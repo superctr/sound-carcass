@@ -145,11 +145,13 @@ static int decode(uint32_t address, uint32_t *offset)
 		*offset = address & (SC8820_DRAM_SIZE - 1);
 		return DEV_DRAM;
 	}
+	if (address - SC8820_PROGRAM_ROM_BASE < SC8820_PROGRAM_ROM_SIZE)
+	{
+		*offset = address - SC8820_PROGRAM_ROM_BASE;
+		return DEV_FLASH;
+	}
 	switch ((address >> 22) & 3)
 	{
-	case 3:
-		*offset = address & (SC8820_PROGRAM_ROM_SIZE - 1);
-		return DEV_FLASH;
 	case 1:
 		switch ((address >> 18) & 0xf)
 		{
@@ -361,7 +363,7 @@ bool sc8820_init(sc8820_t *b, scemu_model_t model, const scemu_roms_t *roms, con
 	};
 	sh2_init(&b->cpu, &bus);
 	sh2_map(&b->cpu, 0x00000000, SC8820_BOOT_ROM_SIZE, b->boot_rom, false);
-	sh2_map(&b->cpu, 0x00d00000, SC8820_PROGRAM_ROM_SIZE, b->program_rom, false);
+	sh2_map(&b->cpu, SC8820_PROGRAM_ROM_BASE, SC8820_PROGRAM_ROM_SIZE, b->program_rom, false);
 	sh2_map(&b->cpu, 0x01000000, SC8820_DRAM_SIZE, b->dram, true);
 	sh2_jit_attach(&b->cpu, &b->jit);
 	if (config->sh2_interpreter)
