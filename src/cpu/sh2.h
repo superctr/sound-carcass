@@ -82,6 +82,7 @@ enum
 typedef struct sh2_sci
 {
 	uint8_t smr, brr, scr, tdr, ssr, rdr;
+	uint8_t ssr_read;
 	uint8_t tx_shift;
 	uint32_t tx_timer;
 	bool tx_busy;

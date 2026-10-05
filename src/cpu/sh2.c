@@ -1011,7 +1011,7 @@ static uint8_t sci_read(sh2_t *cpu, int ch, int reg)
 	case 1: return s->brr;
 	case 2: return s->scr;
 	case 3: return s->tdr;
-	case 4: return s->ssr;
+	case 4: s->ssr_read = s->ssr; return s->ssr;
 	default: return s->rdr;
 	}
 }
@@ -1034,8 +1034,10 @@ static void sci_write(sh2_t *cpu, int ch, int reg, uint8_t data)
 	{
 		uint8_t old = s->ssr;
 		uint8_t clearable = (uint8_t)(SSR_TDRE | SSR_RDRF | SSR_ORER | SSR_FER | SSR_PER);
-		uint8_t held = (uint8_t)(old & (data | (uint8_t)~clearable) & (uint8_t)~SSR_MPBT);
+		uint8_t cleared = (uint8_t)(clearable & s->ssr_read & (uint8_t)~data);
+		uint8_t held = (uint8_t)(old & (uint8_t)~cleared & (uint8_t)~SSR_MPBT);
 		s->ssr = (uint8_t)(held | (data & SSR_MPBT));
+		s->ssr_read &= s->ssr;
 		if ((old & SSR_TDRE) && !(s->ssr & SSR_TDRE))
 		{
 			s->ssr &= (uint8_t)~SSR_TEND;
@@ -2152,6 +2154,7 @@ void sh2_state(sh2_t *cpu, state_registry_t *reg)
 	state_field(reg, cpu->sci, 2, scr);
 	state_field(reg, cpu->sci, 2, tdr);
 	state_field(reg, cpu->sci, 2, ssr);
+	state_field(reg, cpu->sci, 2, ssr_read);
 	state_field(reg, cpu->sci, 2, rdr);
 	state_field(reg, cpu->sci, 2, tx_shift);
 	state_field(reg, cpu->sci, 2, tx_timer);
