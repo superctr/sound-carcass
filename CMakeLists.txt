@@ -15,6 +15,8 @@ option(SCEMU_EXTERNAL_EXEC_ALLOCATOR
 	"Do not build sljit's executable-memory allocator; the integrator supplies one through scemu_config" OFF)
 option(SCEMU_H8500_JIT "Build the H8/510 dynamic translator (the interpreter stays the fallback)" ON)
 option(SCEMU_BUILD_PLUGIN "Build the CLAP plugin" ON)
+set(VST2_SDK "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/vstsdk2.4" CACHE PATH
+	"The reader's own VST 2.4 SDK; without pluginterfaces/vst2.x/aeffectx.h in it the VST2 plugins are not built")
 
 # ---------------------------------------------------------------------------
 # sljit, built from the submodule as a static library
@@ -224,6 +226,60 @@ if(SCEMU_BUILD_PLUGIN AND TARGET scemu_play AND TARGET scemu_gui)
 		endif()
 		if(CMAKE_SYSTEM_NAME STREQUAL "Linux")   # only clap_entry leaves the shared object
 			target_link_options(scemu_clap PRIVATE -Wl,--exclude-libs,ALL)
+		endif()
+
+		# the VST2 plugin: one binary for every model, the CLAP plugin inside; built only where the reader's own
+		# SDK is (its headers are never part of this tree)
+		if(EXISTS "${VST2_SDK}/pluginterfaces/vst2.x/aeffectx.h")
+			add_library(scemu_clap_core OBJECT src/plugin/scemu_clap.c src/plugin/window.c)
+			set_target_properties(scemu_clap_core PROPERTIES C_VISIBILITY_PRESET hidden)
+			target_include_directories(scemu_clap_core PRIVATE thirdparty/clap/include)
+			target_link_libraries(scemu_clap_core PRIVATE scemu_play scemu_gui scemu pugl)
+			if(TARGET scemu_config)
+				target_link_libraries(scemu_clap_core PRIVATE scemu_config)
+				target_compile_definitions(scemu_clap_core PRIVATE SCEMU_HAVE_CONFIG)
+			endif()
+			if(NOT MSVC)
+				target_compile_options(scemu_clap_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
+			endif()
+			add_library(scemu_vst2 MODULE src/plugin/scemu_vst2.cpp $<TARGET_OBJECTS:scemu_clap_core>)
+			set_target_properties(scemu_vst2 PROPERTIES OUTPUT_NAME scemu PREFIX "")
+			if(WIN32)
+				set_target_properties(scemu_vst2 PROPERTIES SUFFIX ".dll")
+				target_sources(scemu_vst2 PRIVATE src/plugin/vst2_exports.def)
+			else()
+				set_target_properties(scemu_vst2 PROPERTIES SUFFIX ".so")
+			endif()
+			target_include_directories(scemu_vst2 PRIVATE thirdparty/clap/include "${VST2_SDK}/pluginterfaces/vst2.x")
+			if(NOT WIN32)   # the SDK spells its calling convention __cdecl
+				target_compile_definitions(scemu_vst2 PRIVATE __cdecl=)
+			endif()
+			target_link_libraries(scemu_vst2 PRIVATE scemu_play scemu_gui scemu pugl pthread)
+			if(TARGET scemu_config)
+				target_link_libraries(scemu_vst2 PRIVATE scemu_config)
+			endif()
+			if(NOT MSVC)
+				target_compile_options(scemu_vst2 PRIVATE -Wall -Wextra -Wno-unused-parameter)
+			endif()
+			if(CMAKE_SYSTEM_NAME STREQUAL "Linux")   # only VSTPluginMain leaves the shared object
+				target_link_options(scemu_vst2 PRIVATE -Wl,--exclude-libs,ALL
+					-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/vst2_exports.map)
+			endif()
+			# the host test: the VST2 against the CLAP plugin; ROM sets and the SDK are the reader's
+			if(NOT WIN32)
+				add_executable(scemu_vst2_test src/plugin/vst2_host_test.cpp)
+				target_include_directories(scemu_vst2_test PRIVATE thirdparty/clap/include "${VST2_SDK}/pluginterfaces/vst2.x")
+				target_compile_definitions(scemu_vst2_test PRIVATE __cdecl=)
+				target_compile_definitions(scemu_vst2_test PRIVATE
+					SCEMU_TEST_VST2="$<TARGET_FILE:scemu_vst2>"
+					SCEMU_TEST_CLAP="$<TARGET_FILE:scemu_clap>")
+				target_link_libraries(scemu_vst2_test PRIVATE scemu_play scemu ${CMAKE_DL_LIBS} pthread)
+				add_dependencies(scemu_vst2_test scemu_vst2 scemu_clap)
+				enable_testing()
+				add_test(NAME vst2_host COMMAND scemu_vst2_test)
+			endif()
+		else()
+			message(STATUS "the VST2 plugin skipped: no VST 2.4 SDK at ${VST2_SDK} (set VST2_SDK)")
 		endif()
 	else()
 		message(STATUS "the plugin skipped: needs OpenGL and X11")

@@ -16,6 +16,10 @@ cmake --build build
 Options: `-DSCEMU_BUILD_TOOLS=OFF` builds the library alone; `-DSCEMU_EXTERNAL_EXEC_ALLOCATOR=ON` leaves
 executable memory to the integrator (see `scemu_config` in `src/scemu.h`).
 
+The CLAP plugin (`scemu.clap`) is built with the tools. A VST2 build, `scemu.so`, needs your own copy of the VST 2.4
+SDK: unpack it to `thirdparty/vstsdk2.4/` or pass `-DVST2_SDK=<path>`; without it the VST2 plugin is skipped
+(`docs/plugin.md`).
+
 ## Using the library
 
 `src/scemu.h` is the whole interface.  Create an instance from the ROM images, boot it, feed it MIDI bytes

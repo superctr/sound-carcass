@@ -59,6 +59,29 @@ Wayland host puts it through XWayland like every other plugin's.  Without the RO
 says which set is missing and where to put it, instead of the panel.  The jacks' clicks of the
 desktop player (its playlist and settings) have no meaning here.
 
+## VST2
+
+The same plugin as a VST2 instrument, `scemu.so` (`scemu.dll` on Windows), for hosts that have no CLAP.
+It is the CLAP plugin inside: the VST2 file links `scemu.clap`'s code and drives it the way a CLAP host does,
+so the sound, the state, the window and the boot cache are the CLAP plugin's own, and a song comes out of the
+two word for word the same.  It is one plugin for all the models (unique ID `Scem`, vendor SoundCarcass):
+the fourth parameter, **Machine**, lists the models whose ROM sets were found, and choosing one builds that
+machine beside the one playing and takes over at the start of the next block; the host's events are not lost
+while it boots, and a window that is open comes back on the new machine's panel.  The state chunk is the CLAP
+state byte for byte, so it carries the model: loading a chunk made on another machine switches to it, and a
+chunk and a CLAP state are interchangeable.
+
+What the host sees differs from the CLAP plugin's in one thing: **MIDI IN A** only, one port of 16
+channels (the VST2 event list has no ports; the SC-8850's other parts are out of reach).  The four outputs
+are OUTPUT 1 and OUTPUT 2 as two stereo pairs; the volume, instrument map and MIDI speed are parameters one to three.
+
+The VST2 SDK is the reader's own and is not in this repository.  Unpack it to `thirdparty/vstsdk2.4/` (kept
+out of the repository) or name it with `-DVST2_SDK=path`; the build looks for `pluginterfaces/vst2.x/aeffectx.h`
+in it and, without it, prints that the VST2 plugin is skipped and builds everything else as before.
+`scemu_vst2_test` (built with the plugin, and registered with `ctest`) loads both plugins in one process and
+compares them on every model whose ROM set is found, checks the state both ways, a machine chosen while
+running, and two instances at once; it takes about ten seconds and skips without a ROM set.
+
 ## Not there yet
 
-A VST3 build.
+A VST3 build.  The VST2 plugin's Windows build is in the CMake file but has not been run.
