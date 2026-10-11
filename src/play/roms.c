@@ -479,6 +479,25 @@ static const catalog_t *catalog_get(const char *rom_path, const char *exe_dir)
 		snprintf(roms, sizeof(roms), "%s/.mame/roms", home);
 		scan_dir(&cache, roms, 1);
 	}
+#ifdef _WIN32
+	/* Wine passes no HOME; it names the Unix home as \??\Z:\home\... instead */
+	const char *wine_home = getenv("WINEHOMEDIR");
+	if (wine_home)
+	{
+		char roms[PATH_LEN];
+		if (!strncmp(wine_home, "\\??\\", 4))
+			wine_home += 4;
+		snprintf(roms, sizeof(roms), "%s/.mame/roms", wine_home);
+		scan_dir(&cache, roms, 1);
+	}
+	const char *profile = getenv("USERPROFILE");
+	if (profile)
+	{
+		char roms[PATH_LEN];
+		snprintf(roms, sizeof(roms), "%s/.mame/roms", profile);
+		scan_dir(&cache, roms, 1);
+	}
+#endif
 	return &cache;
 }
 
