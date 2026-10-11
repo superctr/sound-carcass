@@ -396,6 +396,15 @@ static void default_size(const window_t *w, uint32_t *width, uint32_t *height)
 	*height = (uint32_t)(w->base_h * w->scale + 0.5);
 }
 
+void window_default_size(scemu_model_t model, double scale, uint32_t *width, uint32_t *height)
+{
+	const panel_model_t m = panel_model_for(model);
+	const double s = scale > 0 ? scale : 1;
+
+	*width = (uint32_t)(panel_sizes[m][0].width * s + 0.5);
+	*height = (uint32_t)(panel_sizes[m][0].height * s + 0.5);
+}
+
 window_t *window_create(scemu_model_t model, double scale, const window_actions_t *act, void *user,
                         char *err, size_t err_size)
 {

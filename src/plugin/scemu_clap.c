@@ -1291,6 +1291,12 @@ static bool entry_init(const char *plugin_path)
 
 static void entry_deinit(void) {}
 
+/* the models whose ROM sets the plugin finds, a bit per model: for the VST2 plugin, which links this file */
+unsigned scemu_clap_models_available(void)
+{
+	return scplay_roms_available(&rom_source);
+}
+
 static const void *entry_get_factory(const char *id)
 {
 	return strcmp(id, CLAP_PLUGIN_FACTORY_ID) == 0 ? &factory : NULL;

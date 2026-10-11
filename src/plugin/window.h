@@ -33,6 +33,8 @@ typedef struct window_actions
 window_t *window_create(scemu_model_t model, double scale, const window_actions_t *act, void *user,
                         char *err, size_t err_size);
 void window_destroy(window_t *w);
+/* The size a window of that model and scale opens at, before there is a window. */
+void window_default_size(scemu_model_t model, double scale, uint32_t *width, uint32_t *height);
 const char *window_api(void);
 
 /* Before it is shown: the host's window to sit in, or the one to stay above. */
