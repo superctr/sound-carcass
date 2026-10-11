@@ -10,6 +10,8 @@ static const uint8_t SOURCE_FLAGS[SUB_SOURCES] = { 0x00, 0x10, 0x20 };
 #define TX_RING_END 0xc0
 #define TX_WRITE_PTR 0xd5
 #define TX_READ_PTR 0xd4
+#define TX_ROOM_CODE 0xe1
+#define TX_WAIT_BIT 5
 
 typedef struct exclusive_block { uint8_t model; uint8_t address; uint8_t code; bool paged; } exclusive_block_t;
 
@@ -368,12 +370,16 @@ void sub_hle_set_key(sub_hle_t *sub, int row, int bit, bool down)
 /* ---------------------------------------------------------------- */
 /* MIDI OUT: bytes queued by the main CPU in the dual port RAM ring  */
 
-static uint8_t ring_advance(uint8_t offset, uint8_t count)
+static uint8_t ring_advance(uint8_t offset, uint16_t count)
 {
-	offset += count;
-	if (offset >= TX_RING_END)
-		offset -= TX_RING_END - TX_RING_START;
-	return offset;
+	return (uint8_t)(TX_RING_START + (offset - TX_RING_START + count) % (TX_RING_END - TX_RING_START));
+}
+
+static void tx_release(sub_hle_t *sub, uint8_t read)
+{
+	sub->dpram[TX_READ_PTR] = read;
+	if (BIT(sub->sem, TX_WAIT_BIT))
+		queue(sub, TX_ROOM_CODE, 0, 0, 0, NULL, 0);
 }
 
 static void tx_step(sub_hle_t *sub)
@@ -387,16 +393,22 @@ static void tx_step(sub_hle_t *sub)
 			return;
 		}
 		sub->tx_left = sub->dpram[sub->tx_rd];
-		sub->tx_end = ring_advance(sub->tx_rd, (uint8_t)((sub->tx_left + 4) & ~3));
+		sub->tx_end = ring_advance(sub->tx_rd, (uint16_t)((sub->tx_left + 4) & ~3));
 		sub->tx_rd = ring_advance(sub->tx_rd, 1);
 		if (!sub->tx_left)
-			sub->dpram[TX_READ_PTR] = sub->tx_rd = sub->tx_end;
+		{
+			sub->tx_rd = sub->tx_end;
+			tx_release(sub, sub->tx_rd);
+		}
 	}
 
 	const uint8_t data = sub->dpram[sub->tx_rd];
 	sub->tx_rd = ring_advance(sub->tx_rd, 1);
 	if (!--sub->tx_left)
-		sub->dpram[TX_READ_PTR] = sub->tx_rd = sub->tx_end;
+	{
+		sub->tx_rd = sub->tx_end;
+		tx_release(sub, sub->tx_rd);
+	}
 
 	if (sub->midi_out)
 		sub->midi_out(sub->user, data);
