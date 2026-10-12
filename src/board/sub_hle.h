@@ -19,6 +19,8 @@
 #define SUB_BLOCK_RETRY_FRAMES 3
 #define SUB_BLOCK_TIMEOUT_FRAMES 32
 #define SUB_TX_BYTE_FRAMES 10
+/* the unit of a pause packet, FF hi lo: 1 ms */
+#define SUB_PAUSE_UNIT_FRAMES 32
 
 typedef struct sub_message
 {

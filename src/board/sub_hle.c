@@ -12,6 +12,7 @@ static const uint8_t SOURCE_FLAGS[SUB_SOURCES] = { 0x00, 0x10, 0x20 };
 #define TX_READ_PTR 0xd4
 #define TX_ROOM_CODE 0xe1
 #define TX_WAIT_BIT 5
+#define TX_PAUSE_CODE 0xff
 
 typedef struct exclusive_block { uint8_t model; uint8_t address; uint8_t code; bool paged; } exclusive_block_t;
 
@@ -28,6 +29,7 @@ static const exclusive_block_t BLOCKS[] =
 	{ 0x42, 0x23, 0xb0, false }, { 0x42, 0x24, 0xb1, false }, { 0x42, 0x25, 0xb2, false },
 	{ 0x42, 0x26, 0xb3, false }, { 0x42, 0x27, 0xb4, false },
 	{ 0x42, 0x2b, 0xb8, true },
+	{ 0x42, 0x0c, 0x30, true },
 	{ 0x45, 0x10, 0x10, true },
 };
 
@@ -400,6 +402,17 @@ static void tx_step(sub_hle_t *sub)
 			sub->tx_rd = sub->tx_end;
 			tx_release(sub, sub->tx_rd);
 		}
+	}
+
+	if (sub->tx_left == 3 && sub->dpram[sub->tx_rd] == TX_PAUSE_CODE)
+	{
+		const uint16_t count = (uint16_t)((sub->dpram[ring_advance(sub->tx_rd, 1)] << 8) | sub->dpram[ring_advance(sub->tx_rd, 2)]);
+		sub->tx_left = 0;
+		sub->tx_rd = sub->tx_end;
+		tx_release(sub, sub->tx_rd);
+		sub->tx_running = true;
+		sub->tx_frames = count ? (uint32_t)count * SUB_PAUSE_UNIT_FRAMES : 1;
+		return;
 	}
 
 	const uint8_t data = sub->dpram[sub->tx_rd];
