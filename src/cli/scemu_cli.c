@@ -34,6 +34,9 @@ static const rom_set_t ROM_SETS[] =
 	  { { "roland-r01017834-378.ic20", 0x400000 }, { "roland-r01017845-379.ic21", 0x400000 },
 	    { "roland-r01124778-519.ic22", 0x400000 }, { "roland-r01124789-520.ic23", 0x400000 },
 	    { "roland-r01124790-521.ic24", 0x400000 } }, 5, { NULL, 0 }, { NULL, 0 } },
+	{ "vegspro", SCEMU_MODEL_VEGSPRO, { "roland-r01780078.bin", 0x100000 },
+	  { { "roland-r01567167-301.bin", 0x800000 }, { "roland-r01567178-302.bin", 0x800000 },
+	    { "roland-r01233667-314.bin", 0x400000 } }, 3, { NULL, 0 }, { NULL, 0 } },
 	{ "sc8850", SCEMU_MODEL_SC8850, { "roland-r01678145.ic9", 0x100000 },
 	  { { "roland-r01891445-823.ic53", 0x1000000 }, { "roland-r01891456-824.ic54", 0x1000000 } }, 2,
 	  { "roland-r01783490.ic1", 0x10000 }, { "roland-r01561945.ic10", 0x200000 } },
@@ -305,7 +308,7 @@ static int smf_load(smf_t *s, const uint8_t *data, size_t size, uint32_t rate)
 
 static void usage(const char *argv0)
 {
-	fprintf(stderr, "usage: %s <sc88|sc88vl|sc88pro|sc8850|sc8820|sc55mk2|sc55> <romdir> <out.wav> [--midi file.mid] [--seconds N] [--tail N] [--state boot.state] [--map sc55|sc88|sc88pro|sc8850] [--midi-rate BAUD] [--computer midi|pc1|pc2|usb] [--raw words.bin] [--no-jit]\n", argv0);
+	fprintf(stderr, "usage: %s <sc88|sc88vl|sc88pro|vegspro|sc8850|sc8820|sc55mk2|sc55> <romdir> <out.wav> [--midi file.mid] [--seconds N] [--tail N] [--state boot.state] [--map sc55|sc88|sc88pro|sc8850] [--midi-rate BAUD] [--computer midi|pc1|pc2|usb] [--raw words.bin] [--no-jit]\n", argv0);
 }
 
 int main(int argc, char **argv)
