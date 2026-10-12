@@ -39,7 +39,7 @@ typedef struct app
 	GtkWidget *window, *area, *playlist_window, *list, *list_scroll;
 	GtkWidget *settings_window, *notebook, *audio_label, *audio_drop, *rate_drop, *block_drop, *volume_scale;
 	GtkWidget *system_label, *model_check[MACHINE_SYSTEMS], *computer_check[COMPUTER_POSITIONS], *cache_label;
-	GtkWidget *size_drop, *swap_check, *dock_check, *skip_boot_check;
+	GtkWidget *size_drop, *swap_check, *dock_check, *skip_boot_check, *sensing_check;
 	GtkWidget *logo_popover, *system_popover, *list_popover;
 	int menu_index;            /* the song the right-click menu is on, or -1 */
 	GSimpleAction *system_model_action;   /* the system menu's radio state */
@@ -110,6 +110,7 @@ typedef struct options
 	const char *control, *internal, *wave;   /* --control, --wave: the model's own files, whatever their CRCs */
 	scemu_map_t map;
 	uint32_t midi_rate;
+	bool active_sensing;
 	int size;
 	scemu_computer_switch_t computer[MACHINE_SYSTEMS];
 	bool keep_settings, no_cache, no_audio, boot_animation;
@@ -147,6 +148,7 @@ static void usage(FILE *fp)
 	        "  --map sc55|sc88|sc88pro|sc8850\n"
 	        "                      play every part from that instrument map\n"
 	        "  --midi-rate BAUD    31250 (default), 38400, 0\n"
+	        "  --active-sensing    send active sensing (FE) out of the MIDI OUT\n"
 	        "  --rate native|32000|44100|48000\n"
 	        "                      the rate to ask the output device for; native (the default) is\n"
 	        "                      the machine's own\n"
@@ -186,6 +188,8 @@ static int parse_options(int argc, char **argv, options_t *o, GPtrArray *songs)
 		}
 		else if (!strcmp(a, "--midi-rate") && n + 1 < argc)
 			o->midi_rate = (uint32_t)atoi(argv[++n]);
+		else if (!strcmp(a, "--active-sensing"))
+			o->active_sensing = true;
 		else if (!strcmp(a, "--rate") && n + 1 < argc)
 		{
 			int choice = output_rate_index(argv[++n]);
@@ -295,6 +299,7 @@ static void options_from_config(const scgui_config_t *c, options_t *o)
 		o->computer[n] = computer_position(c->computer[n]);
 	o->map = (scemu_map_t)word_index(map_words, MAP_WORDS, c->map, SCEMU_MAP_NATIVE);
 	o->midi_rate = (uint32_t)c->midi_rate;
+	o->active_sensing = c->active_sensing;
 	o->audio_rate = (unsigned)c->audio_rate;
 	o->keep_settings = c->keep_settings;
 	o->boot_animation = c->boot_animation;
@@ -1360,6 +1365,17 @@ static void on_skip_boot_toggled(GtkCheckButton *b, gpointer user)
 	config_touch(app);
 }
 
+static void on_sensing_toggled(GtkCheckButton *b, gpointer user)
+{
+	app_t *app = user;
+	bool on = gtk_check_button_get_active(b);
+	if (on == app->cfg.active_sensing)
+		return;
+	app->cfg.active_sensing = on;
+	machine_set_active_sensing(app->mc, on);
+	config_touch(app);
+}
+
 static void on_clear_cache(GtkButton *button, gpointer user)
 {
 	app_t *app = user;
@@ -1445,12 +1461,21 @@ static GtkWidget *system_page(app_t *app)
 	                                                  "  A song asked for while a boot is playing cuts it short.");
 	gtk_grid_attach(GTK_GRID(grid), app->skip_boot_check, 0, 4, 3, 1);
 
+	app->sensing_check = gtk_check_button_new_with_label("Send active sensing");
+	gtk_check_button_set_active(GTK_CHECK_BUTTON(app->sensing_check), app->cfg.active_sensing);
+	g_signal_connect(app->sensing_check, "toggled", G_CALLBACK(on_sensing_toggled), app);
+	gtk_widget_set_tooltip_text(app->sensing_check, "Send an active sensing byte (FE) out of the MIDI OUT whenever the"
+	                                                " machine's own firmware or its sub CPU would.  Most MIDI software"
+	                                                " does not want it; a receiver that watches for it cuts off"
+	                                                " its notes when the bytes stop.");
+	gtk_grid_attach(GTK_GRID(grid), app->sensing_check, 0, 5, 3, 1);
+
 	GtkWidget *roms = gtk_button_new_with_label("ROM Files…");
 	gtk_widget_set_halign(roms, GTK_ALIGN_START);
 	gtk_widget_set_tooltip_text(roms, "Where the ROM images are looked for, how each system's set stands,"
 	                                  " and files of your own to take in place of the ones found");
 	g_signal_connect(roms, "clicked", G_CALLBACK(on_rom_files_clicked), app);
-	grid_row(grid, 5, "ROM images", roms);
+	grid_row(grid, 6, "ROM images", roms);
 	system_readout(app);
 	return grid;
 }
@@ -3128,7 +3153,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	rom_source_build(&app);
-	machine_options_t mo = { opt.model, &app.rom_source, opt.map, opt.midi_rate,
+	machine_options_t mo = { opt.model, &app.rom_source, opt.map, opt.midi_rate, opt.active_sensing,
 	                         { 0 },
 	                         opt.tail, opt.keep_settings, opt.no_cache, opt.no_audio, opt.boot_animation,
 	                         app.audio_choice >= 0 ? app.devices[app.audio_choice].index : -1,

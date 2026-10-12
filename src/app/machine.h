@@ -33,6 +33,7 @@ typedef struct machine_options
 	const scplay_rom_source_t *roms;  /* where the ROMs come from, copied; NULL the usual places */
 	scemu_map_t map;
 	uint32_t midi_rate;
+	bool active_sensing;      /* FE out of the MIDI OUT */
 	scemu_computer_switch_t computer[MACHINE_SYSTEMS];  /* the rear switch of each system */
 	double tail;              /* seconds after a song's last event */
 	bool keep_settings, no_cache, no_audio;
@@ -133,6 +134,8 @@ void machine_set_gain(machine_t *mc, float gain);       /* 0..1, applied to the 
 /* The firmware's boot runs at the machine's own speed instead of as fast as
  * the host can, so the display animates; it takes hold at the next start. */
 void machine_set_boot_animation(machine_t *mc, bool on);
+/* Active sensing out of the MIDI OUT, off by default; applied at once. */
+void machine_set_active_sensing(machine_t *mc, bool on);
 /* Another machine, in place: the song is unloaded, the old instance goes and
  * the new one boots from its cache.  On a failure the old one keeps running
  * and the snapshot's error says why. */

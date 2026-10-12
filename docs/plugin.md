@@ -30,6 +30,7 @@ host's log says which set is missing.
   the unit.
 - **MIDI OUT** as a note port out: what the machine sends, the answer to a data request for instance,
   comes back as events.  The SC-8850 on USB has four, A to D, answering on the port that asked.
+  It carries no active sensing: the plugin never sends `FE`, and has no option for it.
 - **Parameters**: the volume knob; the instrument map (the song's own, or every part forced onto the
   SC-55, SC-88, SC-88Pro or SC-8850 map); the MIDI input speed (31250 baud, the 38400 of the computer
   port, or unlimited, which loses setup messages on some songs).
