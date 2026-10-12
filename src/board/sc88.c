@@ -626,6 +626,10 @@ static void ops_set_midi_out(void *board, scemu_midi_out_fn fn, void *user)
 	b->midi_out = fn;
 	b->midi_out_user = user;
 }
+static void ops_set_active_sensing(void *board, bool on)
+{
+	((sc88_t *)board)->sub.sense_out_on = on;
+}
 static void ops_button(void *b, scemu_button_t button, bool down) { sc88_button(b, button, down); }
 static void ops_set_computer_switch(void *b, scemu_computer_switch_t sw) { ((sc88_t *)b)->computer_switch = sw; }
 /* The eight data lines are the same lamps on all three, and the second common is not:
@@ -723,7 +727,7 @@ const board_ops_t sc88_board_ops =
 {
 	ops_validate_roms, ops_init, ops_release, ops_reset, ops_run_frame, ops_idle, ops_frame, ops_rom_id, ops_sample_rate,
 	ops_output_count, ops_output,
-	ops_midi, ops_set_midi_out,
+	ops_midi, ops_set_midi_out, ops_set_active_sensing,
 	ops_button, ops_set_computer_switch, ops_leds, ops_lcd, NULL, NULL,
 	ops_nvram_size, ops_nvram_get, ops_nvram_set,
 	ops_state_register,

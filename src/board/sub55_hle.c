@@ -407,7 +407,7 @@ static void tick(sub55_hle_t *sub)
 	if (sub->sensing && sub->sense_div && !--sub->sense_div)
 	{
 		sub->sense_div = SENSE_PERIOD;
-		if (!sub->tx_count)
+		if (sub->sense_out_on && !sub->tx_count)
 			tx_push(sub, 0xfe);
 	}
 

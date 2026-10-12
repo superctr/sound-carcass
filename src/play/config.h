@@ -79,6 +79,7 @@ typedef struct scgui_config
 	char reset[24];          /* what precedes each song: "none", "gm", "gs", "gm2", "xg", "sc88-single", "sc88-double" */
 	char map[16];            /* instrument map override: "native", "sc55", "sc88", "sc88pro" */
 	int midi_rate;           /* baud of the MIDI input: 31250, 38400, 0 */
+	bool active_sensing;     /* the machine sends active sensing (FE) out of its MIDI OUT */
 	char computer[CONFIG_SYSTEMS][8];  /* the rear switch of each system: "midi", "pc1", "pc2", "mac" ("usb" on the SC-8850 and the SC-8820, whose pc2 is its Mac position) */
 	bool keep_settings;      /* keep the machine's own settings memory across sessions */
 	bool boot_animation;     /* boot the firmware in the machine's own time, so the display animates */

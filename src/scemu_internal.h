@@ -31,6 +31,8 @@ typedef struct board_ops
 
 	midi_queue_t *(*midi)(void *board);
 	void (*set_midi_out)(void *board, scemu_midi_out_fn fn, void *user);
+	/* NULL on a board whose sub CPU is not modelled */
+	void (*set_active_sensing)(void *board, bool on);
 
 	void (*button)(void *board, scemu_button_t button, bool down);
 	void (*set_computer_switch)(void *board, scemu_computer_switch_t sw);
@@ -68,6 +70,9 @@ struct scemu
 		sc55_t sc55;
 	} board;
 	midi_map_t map;
+	bool active_sensing;
+	scemu_midi_out_fn out_fn;
+	void *out_user;
 };
 
 #endif

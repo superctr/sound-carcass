@@ -69,6 +69,7 @@ typedef struct sub55_hle
 	uint32_t tick_reload, tx_reload, boot_reload;
 	uint8_t sense_div;    /* the 25-tick divider under the 250 ms generator */
 	bool sensing;
+	bool sense_out_on;
 
 	void (*attention)(void *user);
 	void (*midi_out)(void *user, uint8_t byte);

@@ -576,7 +576,7 @@ const board_ops_t sc8820_board_ops =
 {
 	ops_validate_roms, ops_init, ops_release, ops_reset, ops_run_frame, ops_idle, ops_frame, ops_rom_id, ops_sample_rate,
 	ops_output_count, ops_output,
-	ops_midi, ops_set_midi_out,
+	ops_midi, ops_set_midi_out, NULL,
 	ops_button, ops_set_computer_switch, ops_leds, NULL, NULL, NULL,
 	ops_nvram_size, ops_nvram_get, ops_nvram_set,
 	ops_state_register,

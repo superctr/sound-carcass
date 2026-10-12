@@ -58,6 +58,8 @@ int unit_midi_ports(const unit_t *u);
 /* The host's settings the machine keeps: applied now and again after every boot. */
 void unit_set_map(unit_t *u, scemu_map_t map);
 void unit_set_midi_rate(unit_t *u, uint32_t baud);
+/* FE out of the MIDI OUT: off until asked for */
+void unit_set_active_sensing(unit_t *u, bool on);
 scemu_map_t unit_map(const unit_t *u);
 /* the machine's MIDI OUT, kept across a replacement */
 void unit_set_midi_out(unit_t *u, scemu_midi_out_fn fn, void *user);

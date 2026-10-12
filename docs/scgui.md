@@ -22,6 +22,7 @@ alone instead (below), and Start brings up the panel once a set is there.
 | `--size 4 \| 8` | the window size: 4 is the small panel (1399 × 440 for the SC-88 and the SC-88Pro, 1399 × 282 for the shallower SC-88VL, SC-55mkII and SC-55, 1696 × 692 for the SC-8850, 1421 × 242 for the SC-8820), 8 twice that.  The bake is named by the glass's dot pitch, which is 4 and 8 on the 88 family and the two SC-55s and 3 and 6 on the SC-8850, whose display has more and smaller dots; the SC-8820 has no glass and its bake is 7 and 14 pixels a millimetre.  On a HiDPI screen the large bake is used for the small size automatically |
 | `--map sc55 \| sc88 \| sc88pro \| sc8850` | play every part from that instrument map, as in scplay |
 | `--midi-rate BAUD` | the speed of the MIDI input, as in scplay |
+| `--active-sensing` | send active sensing out of the MIDI OUT, as in scplay |
 | `--rate native \| 32000 \| 44100 \| 48000` | the rate to ask the output device for, as in scplay; `native`, the default, is the machine's own |
 | `--keep-settings` | keep the machine's settings memory across sessions |
 | `--no-cache` | boot the firmware every time |
@@ -281,6 +282,9 @@ plays whole and the playlist window gets the rows for C and D; its boot puts up 
 MIDI there is the two jacks, groups A and B, and PC-1 and PC-2 take the parts off the jacks and wait
 for a serial host, which is not answered here, so the machine plays nothing.  This is not the MIDI
 speed: a computer port also runs at 38400 baud, which is `--midi-rate`.
+
+**Send active sensing** is a check box on the same tab, off by default (`active_sensing` in the settings file):
+the machine otherwise sends no `FE` out of its MIDI OUT, whichever model runs.  It takes hold at once.
 
 **Clear cache** is a button on the same tab.  The players keep a boot snapshot per machine, ROM set and
 COMPUTER position in `~/.cache/scemu`, with the factory settings image the firmware wrote on its first

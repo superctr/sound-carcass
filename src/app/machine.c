@@ -27,7 +27,7 @@
 typedef enum command_kind
 {
 	CMD_LOAD, CMD_START, CMD_PAUSE, CMD_STOP, CMD_UNLOAD, CMD_SEEK, CMD_TEMPO, CMD_BUTTON, CMD_DIAL, CMD_POWER,
-	CMD_GAIN, CMD_AUDIO, CMD_MIDI_IN, CMD_MIDI_OUT, CMD_RESET, CMD_MAP, CMD_MODEL, CMD_ROMS, CMD_SEND, CMD_ANIMATE, CMD_BRUSH,
+	CMD_GAIN, CMD_AUDIO, CMD_MIDI_IN, CMD_MIDI_OUT, CMD_RESET, CMD_MAP, CMD_MODEL, CMD_ROMS, CMD_SEND, CMD_ANIMATE, CMD_SENSING, CMD_BRUSH,
 	CMD_QUIT
 } command_kind_t;
 
@@ -772,6 +772,10 @@ static void handle(machine_t *mc, const command_t *c)
 		mc->opt.boot_animation = c->a != 0;
 		unit_set_boot_live(mc->unit, mc->opt.boot_animation);
 		break;
+	case CMD_SENSING:
+		mc->opt.active_sensing = c->a != 0;
+		unit_set_active_sensing(mc->unit, mc->opt.active_sensing);
+		break;
 	case CMD_MODEL:
 		if (c->b >= 0)
 			mc->opt.computer[c->b] = (scemu_computer_switch_t)c->c;
@@ -1021,6 +1025,7 @@ machine_t *machine_start(const machine_options_t *o, char *err, size_t err_size)
 	mc->rate = unit_rate(mc->unit);
 	unit_set_map(mc->unit, o->map);
 	unit_set_midi_rate(mc->unit, o->midi_rate);
+	unit_set_active_sensing(mc->unit, o->active_sensing);
 	unit_set_boot_live(mc->unit, o->boot_animation);
 	open_audio(mc);
 	mc->gain = 0.75f * 0.75f;
@@ -1198,6 +1203,12 @@ void machine_set_gain(machine_t *mc, float gain)
 void machine_set_boot_animation(machine_t *mc, bool on)
 {
 	command_t c = { CMD_ANIMATE, on, 0, 0, 0, 0, NULL };
+	post(mc, c);
+}
+
+void machine_set_active_sensing(machine_t *mc, bool on)
+{
+	command_t c = { CMD_SENSING, on, 0, 0, 0, 0, NULL };
 	post(mc, c);
 }
 

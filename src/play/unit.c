@@ -25,6 +25,7 @@ struct unit
 
 	scemu_map_t map;
 	uint32_t midi_rate;
+	bool active_sensing;
 	scemu_midi_out_fn midi_out;
 	void *midi_out_user;
 
@@ -58,6 +59,7 @@ static void apply_settings(unit_t *u)
 {
 	scemu_set_map(u->m, u->map);
 	scemu_set_midi_rate(u->m, u->midi_rate);
+	scemu_set_active_sensing(u->m, u->active_sensing);
 }
 
 static void hold_keys(unit_t *u)
@@ -178,6 +180,12 @@ void unit_set_midi_rate(unit_t *u, uint32_t baud)
 {
 	u->midi_rate = baud;
 	scemu_set_midi_rate(u->m, baud);
+}
+
+void unit_set_active_sensing(unit_t *u, bool on)
+{
+	u->active_sensing = on;
+	scemu_set_active_sensing(u->m, on);
 }
 
 scemu_map_t unit_map(const unit_t *u) { return u->map; }

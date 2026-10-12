@@ -79,6 +79,7 @@ typedef struct sub_hle
 	uint16_t sense_phase;
 	uint16_t sense_out_phase;
 	uint8_t lost_pending;
+	bool sense_out_on;
 
 	uint8_t keys[4];
 
