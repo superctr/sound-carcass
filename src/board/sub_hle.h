@@ -21,6 +21,12 @@
 #define SUB_TX_BYTE_FRAMES 10
 /* the unit of a pause packet, FF hi lo: 1 ms */
 #define SUB_PAUSE_UNIT_FRAMES 32
+#define SUB_SENSE_PERIOD_FRAMES 1280
+#define SUB_SENSE_PERIODS 12
+#define SUB_SENSE_OUT_FRAMES 7680
+#define SUB_LOST_ERROR 0
+#define SUB_LOST_SENSING 1
+#define SUB_LOST_QUEUE 2
 
 typedef struct sub_message
 {
@@ -65,6 +71,14 @@ typedef struct sub_hle
 	uint8_t tx_rd, tx_left, tx_end;
 	bool tx_running;
 	uint32_t tx_frames;
+	uint8_t pause_need;
+	uint16_t pause_count;
+
+	uint8_t sense_seen;
+	uint8_t sense_left[SUB_SOURCES];
+	uint16_t sense_phase;
+	uint16_t sense_out_phase;
+	uint8_t lost_pending;
 
 	uint8_t keys[4];
 
@@ -82,6 +96,7 @@ void sub_hle_reset_w(sub_hle_t *sub, bool state);
 uint8_t sub_hle_read(sub_hle_t *sub, uint32_t offset);
 void sub_hle_write(sub_hle_t *sub, uint32_t offset, uint8_t data);
 void sub_hle_midi_byte(sub_hle_t *sub, int source, uint8_t byte);
+void sub_hle_midi_error(sub_hle_t *sub, int source);
 void sub_hle_set_key(sub_hle_t *sub, int row, int bit, bool down);
 void sub_hle_frame(sub_hle_t *sub);
 

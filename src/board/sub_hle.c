@@ -13,6 +13,10 @@ static const uint8_t SOURCE_FLAGS[SUB_SOURCES] = { 0x00, 0x10, 0x20 };
 #define TX_ROOM_CODE 0xe1
 #define TX_WAIT_BIT 5
 #define TX_PAUSE_CODE 0xff
+#define DEVICE_ID_BASE 0xd0
+#define LOST_CODE 0xe0
+#define LOST_MARK 0xff
+#define SENSING_CODE 0xfe
 
 typedef struct exclusive_block { uint8_t model; uint8_t address; uint8_t code; bool paged; } exclusive_block_t;
 
@@ -30,6 +34,7 @@ static const exclusive_block_t BLOCKS[] =
 	{ 0x42, 0x26, 0xb3, false }, { 0x42, 0x27, 0xb4, false },
 	{ 0x42, 0x2b, 0xb8, true },
 	{ 0x42, 0x0c, 0x30, true },
+	{ 0x42, 0x0f, 0x38, true },
 	{ 0x45, 0x10, 0x10, true },
 };
 
@@ -72,6 +77,13 @@ void sub_hle_reset(sub_hle_t *sub)
 	sub->tx_end = TX_RING_START;
 	sub->tx_running = false;
 	sub->tx_frames = 0;
+	sub->pause_need = 0;
+	sub->pause_count = 0;
+
+	sub->sense_seen = 0;
+	memset(sub->sense_left, 0, sizeof(sub->sense_left));
+	sub->sense_phase = sub->sense_out_phase = 0;
+	sub->lost_pending = 0;
 }
 
 /* ---------------------------------------------------------------- */
@@ -190,6 +202,24 @@ void sub_hle_write(sub_hle_t *sub, uint32_t offset, uint8_t data)
 /* ---------------------------------------------------------------- */
 /* IPC messages to the main CPU                                     */
 
+static void queue(sub_hle_t *sub, uint8_t code, uint8_t flags, uint8_t d1, uint8_t d2,
+		const uint8_t *block, uint8_t block_size);
+
+static void post_lost(sub_hle_t *sub, int source, uint8_t reason)
+{
+	queue(sub, LOST_CODE, SOURCE_FLAGS[source], reason, LOST_MARK, NULL, 0);
+}
+
+static void flush_lost(sub_hle_t *sub)
+{
+	for (int source = 0; source < SUB_SOURCES && sub->lost_pending && sub->queue_count < SUB_QUEUE_SIZE; source++)
+		if (BIT(sub->lost_pending, source))
+		{
+			sub->lost_pending &= (uint8_t)~(1u << source);
+			post_lost(sub, source, SUB_LOST_QUEUE);
+		}
+}
+
 static void deliver(sub_hle_t *sub)
 {
 	if (sub->busy || !sub->queue_count)
@@ -222,6 +252,7 @@ static void deliver(sub_hle_t *sub)
 	sub->queue_count--;
 	sub->busy = true;
 	set_int(sub, true);
+	flush_lost(sub);
 }
 
 bool sub_hle_ready(const sub_hle_t *sub)
@@ -235,6 +266,8 @@ static void queue(sub_hle_t *sub, uint8_t code, uint8_t flags, uint8_t d1, uint8
 	if (sub->queue_count >= SUB_QUEUE_SIZE)
 	{
 		sub->queue_drops++;
+		if (code != TX_ROOM_CODE)
+			sub->lost_pending |= (uint8_t)(1u << ((flags >> 4) & 3));
 		return;
 	}
 
@@ -266,6 +299,8 @@ static void send_sysex(sub_hle_t *sub, int src, const sub_source_t *s)
 
 	if (size >= 8 && x[0] == 0x41 && (x[2] == 0x42 || x[2] == 0x45) && (x[3] == 0x12 || x[3] == 0x11))
 	{
+		if (x[1] != sub->dpram[DEVICE_ID_BASE + src])
+			return;
 		const exclusive_block_t *block = NULL;
 		for (size_t i = 0; i < sizeof(BLOCKS) / sizeof(BLOCKS[0]); i++)
 			if (BLOCKS[i].model == x[2] && BLOCKS[i].address == x[4] && (BLOCKS[i].paged || (x[5] & 0xf0) == 0))
@@ -310,6 +345,10 @@ void sub_hle_midi_byte(sub_hle_t *sub, int source, uint8_t data)
 		return;
 
 	sub_source_t *s = &sub->src[source];
+
+	sub->sense_left[source] = SUB_SENSE_PERIODS;
+	if (data == SENSING_CODE)
+		sub->sense_seen |= (uint8_t)(1u << source);
 
 	if (data >= 0xf8)
 		return;
@@ -361,6 +400,13 @@ void sub_hle_midi_byte(sub_hle_t *sub, int source, uint8_t data)
 			s->data[0], (length == 2) ? s->data[1] : 0, NULL, 0);
 }
 
+void sub_hle_midi_error(sub_hle_t *sub, int source)
+{
+	if (source < 0 || source >= SUB_SOURCES)
+		return;
+	post_lost(sub, source, SUB_LOST_ERROR);
+}
+
 void sub_hle_set_key(sub_hle_t *sub, int row, int bit, bool down)
 {
 	if (down)
@@ -384,19 +430,18 @@ static void tx_release(sub_hle_t *sub, uint8_t read)
 		queue(sub, TX_ROOM_CODE, 0, 0, 0, NULL, 0);
 }
 
-static void tx_step(sub_hle_t *sub)
+static bool tx_fetch(sub_hle_t *sub, uint8_t *data, bool *head)
 {
 	int guard = (TX_RING_END - TX_RING_START) / 4 + 1;
+	*head = false;
 	while (!sub->tx_left)
 	{
 		if (sub->tx_rd == sub->dpram[TX_WRITE_PTR] || !guard--)
-		{
-			sub->tx_running = false;
-			return;
-		}
+			return false;
 		sub->tx_left = sub->dpram[sub->tx_rd];
 		sub->tx_end = ring_advance(sub->tx_rd, (uint16_t)((sub->tx_left + 4) & ~3));
 		sub->tx_rd = ring_advance(sub->tx_rd, 1);
+		*head = true;
 		if (!sub->tx_left)
 		{
 			sub->tx_rd = sub->tx_end;
@@ -404,28 +449,69 @@ static void tx_step(sub_hle_t *sub)
 		}
 	}
 
-	if (sub->tx_left == 3 && sub->dpram[sub->tx_rd] == TX_PAUSE_CODE)
-	{
-		const uint16_t count = (uint16_t)((sub->dpram[ring_advance(sub->tx_rd, 1)] << 8) | sub->dpram[ring_advance(sub->tx_rd, 2)]);
-		sub->tx_left = 0;
-		sub->tx_rd = sub->tx_end;
-		tx_release(sub, sub->tx_rd);
-		sub->tx_running = true;
-		sub->tx_frames = count ? (uint32_t)count * SUB_PAUSE_UNIT_FRAMES : 1;
-		return;
-	}
-
-	const uint8_t data = sub->dpram[sub->tx_rd];
+	*data = sub->dpram[sub->tx_rd];
 	sub->tx_rd = ring_advance(sub->tx_rd, 1);
 	if (!--sub->tx_left)
 	{
 		sub->tx_rd = sub->tx_end;
 		tx_release(sub, sub->tx_rd);
 	}
+	return true;
+}
 
+static void tx_step(sub_hle_t *sub)
+{
+	uint8_t data;
+	bool head;
+
+	while (tx_fetch(sub, &data, &head))
+	{
+		if (sub->pause_need)
+		{
+			sub->pause_count = (uint16_t)((sub->pause_count << 8) | data);
+			if (--sub->pause_need)
+				continue;
+			sub->tx_running = true;
+			sub->tx_frames = sub->pause_count ? (uint32_t)sub->pause_count * SUB_PAUSE_UNIT_FRAMES : 1;
+			return;
+		}
+		if (head && data == TX_PAUSE_CODE)
+		{
+			sub->pause_need = 2;
+			sub->pause_count = 0;
+			continue;
+		}
+
+		if (sub->midi_out)
+			sub->midi_out(sub->user, data);
+
+		sub->tx_running = true;
+		sub->tx_frames = SUB_TX_BYTE_FRAMES;
+		return;
+	}
+	sub->tx_running = false;
+}
+
+static void sense_in(sub_hle_t *sub)
+{
+	for (int source = 0; source < SUB_SOURCES; source++)
+	{
+		if (sub->sense_left[source])
+			sub->sense_left[source]--;
+		if (!sub->sense_left[source] && BIT(sub->sense_seen, source))
+		{
+			sub->sense_seen &= (uint8_t)~(1u << source);
+			post_lost(sub, source, SUB_LOST_SENSING);
+		}
+	}
+}
+
+static void sense_out(sub_hle_t *sub)
+{
+	if (sub->tx_running || sub->pause_need)
+		return;
 	if (sub->midi_out)
-		sub->midi_out(sub->user, data);
-
+		sub->midi_out(sub->user, SENSING_CODE);
 	sub->tx_running = true;
 	sub->tx_frames = SUB_TX_BYTE_FRAMES;
 }
@@ -440,6 +526,17 @@ void sub_hle_frame(sub_hle_t *sub)
 
 	if (sub->tx_running && sub->tx_frames && !--sub->tx_frames)
 		tx_step(sub);
+
+	if (++sub->sense_phase >= SUB_SENSE_PERIOD_FRAMES)
+	{
+		sub->sense_phase = 0;
+		sense_in(sub);
+	}
+	if (++sub->sense_out_phase >= SUB_SENSE_OUT_FRAMES)
+	{
+		sub->sense_out_phase = 0;
+		sense_out(sub);
+	}
 }
 
 /* ---------------------------------------------------------------- the state */
@@ -489,5 +586,12 @@ void sub_hle_state(sub_hle_t *sub, state_registry_t *reg)
 	state_var(reg, sub->tx_end);
 	state_bool(reg, sub->tx_running);
 	state_var(reg, sub->tx_frames);
+	state_var(reg, sub->pause_need);
+	state_var(reg, sub->pause_count);
+	state_var(reg, sub->sense_seen);
+	state_array(reg, sub->sense_left);
+	state_var(reg, sub->sense_phase);
+	state_var(reg, sub->sense_out_phase);
+	state_var(reg, sub->lost_pending);
 	state_array(reg, sub->keys);
 }
