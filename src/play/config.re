@@ -107,6 +107,7 @@ static const config_key_t keys[] = {
 	{ "song_c",           SLOT_TEXT, FIELD(midi[7]),       0, 0,     NULL,           NULL,         group_midi },
 	{ "song_d",           SLOT_TEXT, FIELD(midi[8]),       0, 0,     NULL,           NULL,         group_midi },
 	{ "midi_rate",        SLOT_INT,  FIELD(midi_rate),     0, 0,     NULL,           rate_numbers, group_midi },
+	{ "active_sensing",   SLOT_BOOL, FIELD(active_sensing), 0, 0,    NULL,           NULL,         group_midi },
 	{ "reset",            SLOT_TEXT, FIELD(reset),         0, 0,     reset_words,    NULL,         group_song },
 	{ "tail",             SLOT_REAL, FIELD(tail),          0, 300,   NULL,           NULL,         group_song },
 	{ "sb55_window",      SLOT_BOOL, FIELD(sb55_window),   0, 0,     NULL,           NULL,         group_sb55 },

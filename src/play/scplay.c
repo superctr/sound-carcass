@@ -225,6 +225,7 @@ typedef struct options
 	bool hold;
 	scemu_map_t map;
 	uint32_t midi_rate;
+	bool active_sensing;
 	scemu_computer_switch_t computer;
 	bool computer_given;
 } options_t;
@@ -290,6 +291,8 @@ static void usage(FILE *fp)
 	        "                                the song selects (the SC-88 has no SC-88Pro map)\n"
 	        "  --midi-rate BAUD              speed of the MIDI input: 31250 (the cable, default),\n"
 	        "                                38400 (the computer port), 0 for no limit\n"
+	        "  --active-sensing              send active sensing (FE) out of the MIDI OUT\n"
+	        "                                (off by default)\n"
 	        "  --computer midi|pc1|pc2|mac   the rear COMPUTER switch (default midi, usb on the\n"
 	        "                                SC-8850); usb is the\n"
 	        "                                SC-8850's fourth position, the mac one elsewhere\n"
@@ -344,6 +347,8 @@ static int parse_options(int argc, char **argv, options_t *o)
 		}
 		else if (!strcmp(a, "--midi-rate") && n + 1 < argc)
 			o->midi_rate = (uint32_t)atoi(argv[++n]);
+		else if (!strcmp(a, "--active-sensing"))
+			o->active_sensing = true;
 		else if (!strcmp(a, "--computer") && n + 1 < argc)
 		{
 			o->computer_given = true;
@@ -569,6 +574,7 @@ int main(int argc, char **argv)
 
 	scemu_set_map(m, opt.map);
 	scemu_set_midi_rate(m, opt.midi_rate);
+	scemu_set_active_sensing(m, opt.active_sensing);
 
 	scplay_audio_t *audio = NULL;
 	if (!opt.no_audio && !g_quit)
