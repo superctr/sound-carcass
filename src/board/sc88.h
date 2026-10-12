@@ -87,6 +87,7 @@ typedef struct sc88
 	bool lcd_lit;          /* the SC-88VL's LCDBL line, its P6-0; the glass is dark without it */
 	bool lcd_powered;      /* the controller's own display-on bit, before that line */
 	bool lsp_mute;
+	uint8_t lsp_falls;
 	scemu_computer_switch_t computer_switch;
 
 	uint64_t frame;

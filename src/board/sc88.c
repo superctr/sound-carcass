@@ -348,7 +348,12 @@ static void bus_write_port(void *user, int port, uint8_t data, uint8_t ddr)
 	{
 	case H8500_PORT3:
 		if (ddr & 0x80)
-			b->lsp_mute = !(data & 0x80);
+		{
+			const bool low = !(data & 0x80);
+			if (low && !b->lsp_mute && b->lsp_falls < 255)
+				b->lsp_falls++;
+			b->lsp_mute = low;
+		}
 		break;
 	case H8500_PORT6:
 		if ((ddr & 0x01) && b->model == SCEMU_MODEL_SC88VL)
@@ -358,7 +363,7 @@ static void bus_write_port(void *user, int port, uint8_t data, uint8_t ddr)
 		}
 		break;
 	case H8500_PORT4:
-		if (ddr & 0x04)
+		if ((ddr & 0x04) && b->has_panel)
 			b->mute = !(data & 0x04);
 		if (ddr & 0x01)
 			sub_hle_reset_w(&b->sub, (data & 0x01) != 0);
@@ -495,8 +500,9 @@ void sc88_reset(sc88_t *b)
 {
 	b->cpu_half_cycles = 0;
 	b->xp_int = false;
-	b->mute = true;
+	b->mute = b->has_panel;
 	b->lsp_mute = true;
+	b->lsp_falls = 0;
 	b->lcd_lit = true;
 	b->lcd_powered = false;
 	b->frame = 0;
@@ -555,7 +561,7 @@ void sc88_run_frame(sc88_t *b)
 
 bool sc88_idle(const sc88_t *b)
 {
-	return !b->mute;
+	return b->has_panel ? !b->mute : b->lsp_falls >= 2;
 }
 
 void sc88_queue_midi(sc88_t *b, int port, uint8_t byte, uint32_t frame_offset)
@@ -672,6 +678,7 @@ static void ops_state_register(void *board, state_registry_t *reg)
 	state_bool(reg, b->xp_int);
 	state_bool(reg, b->mute);
 	state_bool(reg, b->lsp_mute);
+	state_var(reg, b->lsp_falls);
 	state_var(reg, b->computer_switch);
 	state_var(reg, b->frame);
 
