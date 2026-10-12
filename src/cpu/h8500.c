@@ -548,7 +548,10 @@ static void sci_tx_start(h8500_t *cpu, int ch)
 		return;
 	if (cpu->io[base + S_SSR] & SSR_TDRE)
 		return;
+	if (!cpu->sci[ch].tdr_new)
+		return;
 	cpu->sci[ch].tx_shift = cpu->io[base + S_TDR];
+	cpu->sci[ch].tdr_new = false;
 	cpu->sci[ch].tx_busy = true;
 	cpu->sci[ch].tx_timer = sci_char_cycles(cpu, ch);
 	cpu->io[base + S_SSR] |= SSR_TDRE;
@@ -1232,6 +1235,15 @@ void h8500_io_write(h8500_t *cpu, uint16_t address, uint8_t data)
 				irq_clear(cpu, vec + 2);
 			if (!(data & 0x04))
 				irq_clear(cpu, vec + 3);
+			return;
+		}
+		case S_TDR:
+		{
+			int base = v->sci_reg[unit];
+			cpu->io[o] = data;
+			cpu->sci[unit].tdr_new = true;
+			if (!(cpu->io[base + S_SSR] & SSR_TDRE))
+				sci_tx_start(cpu, unit);
 			return;
 		}
 		case S_RDR:
@@ -3217,6 +3229,7 @@ void h8500_state(h8500_t *cpu, state_registry_t *reg)
 	state_field(reg, cpu->sci, 2, tx_shift);
 	state_field(reg, cpu->sci, 2, ssr_read);
 	state_bool_field(reg, cpu->sci, 2, tx_busy);
+	state_bool_field(reg, cpu->sci, 2, tdr_new);
 	state_block(reg, cpu->port_out, (size_t)cpu->var->port_count + 1);
 	if (cpu->var->ram_size)
 		state_block(reg, cpu->iram, cpu->var->ram_size);

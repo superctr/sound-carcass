@@ -184,6 +184,7 @@ typedef struct h8500
 		uint8_t tx_shift;
 		uint8_t ssr_read;
 		bool tx_busy;
+		bool tdr_new;
 	} sci[2];
 	uint16_t port_out[H8500_MAX_PORTS];
 
