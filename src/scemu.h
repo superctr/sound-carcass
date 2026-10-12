@@ -270,6 +270,12 @@ void scemu_set_midi_out(scemu_t *m, scemu_midi_out_fn fn, void *user);
 void scemu_set_midi_rate(scemu_t *m, uint32_t baud);
 uint32_t scemu_midi_rate(const scemu_t *m);
 
+/* Whether the machine sends active sensing (FE) out of its MIDI OUT: off by
+ * default, and then no FE reaches the MIDI out callback on any model.  The
+ * lost-sensing detection on the input is not affected. */
+void scemu_set_active_sensing(scemu_t *m, bool on);
+bool scemu_active_sensing(const scemu_t *m);
+
 /* Force one instrument map on every part, whatever the song asks for: the
  * MIDI input is rewritten (bank select LSB replaced, a selection put before
  * the first program change of a part and after every reset), and the

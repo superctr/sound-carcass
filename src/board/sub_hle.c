@@ -508,6 +508,8 @@ static void sense_in(sub_hle_t *sub)
 
 static void sense_out(sub_hle_t *sub)
 {
+	if (!sub->sense_out_on)
+		return;
 	if (sub->tx_running || sub->pause_need)
 		return;
 	if (sub->midi_out)

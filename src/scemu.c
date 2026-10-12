@@ -194,9 +194,45 @@ size_t scemu_map_selection(scemu_map_t map, uint8_t *out, size_t size)
 	return n;
 }
 
+static void midi_out_filter(int port, const uint8_t *bytes, size_t count, void *user)
+{
+	scemu_t *m = user;
+	if (!m->out_fn)
+		return;
+	if (m->active_sensing)
+	{
+		m->out_fn(port, bytes, count, m->out_user);
+		return;
+	}
+	size_t start = 0;
+	for (size_t i = 0; i <= count; i++)
+	{
+		if (i == count || bytes[i] == 0xfe)
+		{
+			if (i > start)
+				m->out_fn(port, bytes + start, i - start, m->out_user);
+			start = i + 1;
+		}
+	}
+}
+
 void scemu_set_midi_out(scemu_t *m, scemu_midi_out_fn fn, void *user)
 {
-	m->ops->set_midi_out(&m->board, fn, user);
+	m->out_fn = fn;
+	m->out_user = user;
+	m->ops->set_midi_out(&m->board, fn ? midi_out_filter : NULL, m);
+}
+
+void scemu_set_active_sensing(scemu_t *m, bool on)
+{
+	m->active_sensing = on;
+	if (m->ops->set_active_sensing)
+		m->ops->set_active_sensing(&m->board, on);
+}
+
+bool scemu_active_sensing(const scemu_t *m)
+{
+	return m->active_sensing;
 }
 
 void scemu_button(scemu_t *m, scemu_button_t button, bool down)
