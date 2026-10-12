@@ -73,6 +73,7 @@ typedef struct sub_hle
 	uint32_t tx_frames;
 	uint8_t pause_need;
 	uint16_t pause_count;
+	bool unpaced;
 
 	uint8_t sense_seen;
 	uint8_t sense_left[SUB_SOURCES];
@@ -99,6 +100,7 @@ void sub_hle_write(sub_hle_t *sub, uint32_t offset, uint8_t data);
 void sub_hle_midi_byte(sub_hle_t *sub, int source, uint8_t byte);
 void sub_hle_midi_error(sub_hle_t *sub, int source);
 void sub_hle_set_key(sub_hle_t *sub, int row, int bit, bool down);
+void sub_hle_set_unpaced(sub_hle_t *sub, bool on);
 void sub_hle_frame(sub_hle_t *sub);
 
 struct state_registry;

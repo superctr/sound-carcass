@@ -54,6 +54,8 @@ void sub_hle_init(sub_hle_t *sub, void (*irq)(void *user, bool state), void (*mi
 	memset(sub->keys, 0xff, sizeof(sub->keys));
 }
 
+static void tx_drain(sub_hle_t *sub);
+
 void sub_hle_reset(sub_hle_t *sub)
 {
 	memset(sub->dpram, 0, sizeof(sub->dpram));
@@ -169,7 +171,9 @@ void sub_hle_write(sub_hle_t *sub, uint32_t offset, uint8_t data)
 	{
 		sub->dpram[offset] = data;
 		sub->flags[offset >> 3] |= (uint8_t)(1u << (offset & 7));
-		if (offset == TX_WRITE_PTR && !sub->tx_running)
+		if (offset == TX_WRITE_PTR && sub->unpaced)
+			tx_drain(sub);
+		else if (offset == TX_WRITE_PTR && !sub->tx_running)
 		{
 			sub->tx_running = true;
 			sub->tx_frames = 1;
@@ -459,10 +463,47 @@ static bool tx_fetch(sub_hle_t *sub, uint8_t *data, bool *head)
 	return true;
 }
 
+static void tx_drain(sub_hle_t *sub)
+{
+	uint8_t data;
+	bool head;
+
+	sub->tx_frames = 0;
+	while (tx_fetch(sub, &data, &head))
+	{
+		if (sub->pause_need)
+		{
+			sub->pause_need--;
+			continue;
+		}
+		if (head && data == TX_PAUSE_CODE)
+		{
+			sub->pause_need = 2;
+			continue;
+		}
+		if (sub->midi_out)
+			sub->midi_out(sub->user, data);
+	}
+	sub->tx_running = false;
+}
+
+void sub_hle_set_unpaced(sub_hle_t *sub, bool on)
+{
+	sub->unpaced = on;
+	if (on)
+		tx_drain(sub);
+}
+
 static void tx_step(sub_hle_t *sub)
 {
 	uint8_t data;
 	bool head;
+
+	if (sub->unpaced)
+	{
+		tx_drain(sub);
+		return;
+	}
 
 	while (tx_fetch(sub, &data, &head))
 	{
