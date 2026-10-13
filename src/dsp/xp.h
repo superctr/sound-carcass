@@ -68,14 +68,20 @@ typedef struct xp_link
 	void *user;
 } xp_link_t;
 
-/* what a voice keeps outside its pages */
+#define XP_PAGES 0x2c
+
+/* a voice: its pages (the host window's 32-bit values, the even half high) and what it keeps outside them */
 typedef struct xp_voice
 {
+	uint32_t page[XP_PAGES];
 	uint8_t phase;
 	uint8_t format;
 	uint8_t fade_entry;
 	uint8_t launched;
 	int32_t sample;
+	uint8_t send_count;
+	uint8_t send_word[4];
+	uint16_t send_level[4];
 } xp_voice_t;
 
 /* the multiply input a slot's col[5:4] selects, and what it selects instead when the function is 0 */
@@ -149,6 +155,7 @@ typedef struct xp
 	xp_voice_t voices[XP_VOICES];
 	uint8_t still[XP_VOICES];
 	uint64_t named_words;
+	uint64_t send_mask;
 	bool sends_dirty;
 	uint64_t run_mask;
 	uint64_t run_pending;
@@ -181,6 +188,7 @@ typedef struct xp
 	jit_alloc_t *jit;
 	jit_code_t code[2];
 	xp_frame_fn frame[2];
+	int64_t region_offset[128];   /* where each 1 MiB region starts in the wave ROM, -1 where the ROM does not back all of it */
 } xp_t;
 
 bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const uint8_t *wave, size_t wave_size, uint32_t chip_size);
@@ -196,6 +204,9 @@ void xp_run_frame(xp_t *xp);
 int32_t xp_output(const xp_t *xp, int channel);
 /* what port A clocked out at the last frame's k-th strobe */
 int32_t xp_port_a_out(const xp_t *xp, int strobe);
+
+/* the host-visible register file in scemu's layout, XP_REGS words */
+void xp_regs_image(const xp_t *xp, uint16_t *out);
 
 /* the DSP words as the frame just run addressed them, and the mixer bank the next frame reads, for the tests */
 int32_t xp_iram(const xp_t *xp, int word);

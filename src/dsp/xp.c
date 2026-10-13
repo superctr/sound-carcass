@@ -134,6 +134,13 @@ bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const uint8_t *w
 	xp->eram = calloc(XP_ERAM_SIZE, sizeof(int32_t));
 	if (!xp->eram)
 		return false;
+	for (int region = 0; region < 128; region++)
+	{
+		const uint32_t address = (uint32_t)region << 20;
+		const uint32_t offset = address & 0xffffff;
+		const size_t n = (size_t)(address >> 24) * chip_size + offset;
+		xp->region_offset[region] = offset + 0x100000 <= chip_size && n + 0x100000 <= wave_size ? (int64_t)n : -1;
+	}
 	for (int i = 0; i <= 256; i++)
 		xp->exp_table[i] = (int32_t)floor(exp2(14.0 + i / 256.0) + 0.5);
 	return true;
@@ -173,6 +180,7 @@ void xp_reset(xp_t *xp)
 	xp->dsp_enabled = false;
 	xp->parity = 0;
 	xp->named_words = 0;
+	xp->send_mask = 0;
 	xp->sends_dirty = true;
 	memset(xp->live, 0, sizeof(xp->live));
 	xp->strobe_count = 0;
@@ -203,38 +211,21 @@ static bool offer_irq(xp_t *xp, int voice, int reason)
 
 /* ---------------------------------------------------------------- host interface */
 
-static inline size_t page_word(int voice, int index)
-{
-	return ((size_t)(index & 0xff) << 7) + ((size_t)(voice & 63) << 1);
-}
-
-#if defined __BYTE_ORDER__ && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 static inline uint32_t page(const xp_t *xp, int voice, int index)
 {
-	uint32_t halves;
-	memcpy(&halves, &xp->regs[page_word(voice, index)], sizeof halves);
-	return (halves << 16) | (halves >> 16);
+	return xp->voices[voice & 63].page[index];
 }
 
 static inline void set_page(xp_t *xp, int voice, int index, uint32_t value)
 {
-	const uint32_t halves = (value << 16) | (value >> 16);
-	memcpy(&xp->regs[page_word(voice, index)], &halves, sizeof halves);
-}
-#else
-static inline uint32_t page(const xp_t *xp, int voice, int index)
-{
-	const size_t word = page_word(voice, index);
-	return ((uint32_t)xp->regs[word] << 16) | xp->regs[word | 1];
+	xp->voices[voice & 63].page[index] = value;
 }
 
-static inline void set_page(xp_t *xp, int voice, int index, uint32_t value)
+static inline uint16_t page_half(const xp_t *xp, uint32_t address)
 {
-	const size_t word = page_word(voice, index);
-	xp->regs[word] = (uint16_t)(value >> 16);
-	xp->regs[word | 1] = (uint16_t)value;
+	const uint32_t value = xp->voices[(address >> 2) & 63].page[address >> 8];
+	return (uint16_t)(bit(address, 1) ? value : value >> 16);
 }
-#endif
 
 static inline uint16_t send(const xp_t *xp, int voice, int bank)
 {
@@ -287,7 +278,7 @@ static void load_latch(xp_t *xp, uint32_t address, uint32_t lane)
 	if (address < XP_CRAM_BASE)
 	{
 		if (bit(address, 1))
-			xp->read_latch = page(xp, (address >> 2) & 63, address >> 8) & page_mask(address >> 8);
+			xp->read_latch = xp->voices[(address >> 2) & 63].page[address >> 8] & page_mask(address >> 8);
 	}
 	else if (address < XP_IRAM_BASE)
 		xp->read_latch = xp->regs[address >> 1];
@@ -379,7 +370,8 @@ uint16_t xp_read(xp_t *xp, uint32_t offset, uint16_t mask)
 void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask)
 {
 	const uint32_t address = translate(xp, (offset << 1) & 0x3ffe);
-	data = (uint16_t)((xp->regs[address >> 1] & ~mask) | (data & mask));
+	const uint16_t old = address < XP_CRAM_BASE ? page_half(xp, address) : xp->regs[address >> 1];
+	data = (uint16_t)((old & ~mask) | (data & mask));
 
 	if (address < XP_CRAM_BASE)
 	{
@@ -387,8 +379,7 @@ void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask)
 			xp->write_latch = data;
 		else
 		{
-			xp->regs[(address >> 1) & ~1] = xp->write_latch;
-			xp->regs[address >> 1] = data;
+			xp->voices[(address >> 2) & 63].page[address >> 8] = ((uint32_t)xp->write_latch << 16) | data;
 			xp->still[(address >> 2) & 63] = 0;
 			if ((address >> 8) == XP_PAGE_TVA1_CONTROL)
 				xp->voices[(address >> 2) & 63].fade_entry = 1;
@@ -519,10 +510,10 @@ static bool s_curve_law(int index, uint32_t control)
 	return index == RAMP_TVA1 && ((control >> 14) & 3) >= 2;
 }
 
-static void service_ramp(xp_t *xp, int n, int k, bool launching)
+static inline __attribute__((always_inline)) void ramp_body(xp_t *xp, int n, uint32_t *p, int k, bool launching, uint32_t service)
 {
 	const ramp_pages_t *rp = &RAMPS[k];
-	uint32_t control = page(xp, n, rp->control);
+	uint32_t control = p[rp->control];
 	if (bit(control, 17))
 		return;
 
@@ -531,19 +522,20 @@ static void service_ramp(xp_t *xp, int n, int k, bool launching)
 	const bool s_curve = s_curve_law(k, control);
 	const int rate = control & 0xfff;
 	const bool reso = k == RAMP_RESO;
-	const uint32_t tpage = page(xp, n, rp->target);
+	const uint32_t tpage = p[rp->target];
 
 	const bool fresh = k == RAMP_TVA1 && xp->voices[n].fade_entry;
 	if (k == RAMP_TVA1)
 		xp->voices[n].fade_entry = 0;
 
-	const uint32_t tick = (k == RAMP_TVA1) ? (xp->frame_counter >> 1) : (xp->frame_counter >> 3);
+	const uint32_t frame = xp->frame_counter;
+	const uint32_t tick = (k == RAMP_TVA1) ? (frame >> 1) : (frame >> 3);
 	if (!launching && (tick & hold_masks[(control >> 12) & 3]) && (s_curve ? !(curve == 2 && (!bit(tpage, 0) || fresh)) : bit(tpage, 0)))
 		return;
 
 	const int32_t target = s_curve ? 0 : reso ? (int32_t)(tpage & 0x3fffe) << 2 : (int32_t)(tpage & 0x3fffe);
-	int32_t current = (int32_t)(page(xp, n, rp->current) & (reso ? 0xfffff : 0x3ffff));
-	int32_t step = rp->step ? wrap20((int32_t)page(xp, n, rp->step)) : 0;
+	int32_t current = (int32_t)(p[rp->current] & (reso ? 0xfffff : 0x3ffff));
+	int32_t step = rp->step ? wrap20((int32_t)p[rp->step]) : 0;
 
 	if (launching)
 	{
@@ -554,17 +546,17 @@ static void service_ramp(xp_t *xp, int n, int k, bool launching)
 	{
 		if (curve == 2 && (!bit(tpage, 0) || fresh))
 		{
-			set_page(xp, n, rp->target, ((uint32_t)current >> 1) | 1);
-			set_page(xp, n, rp->step, 0);
+			p[rp->target] = ((uint32_t)current >> 1) | 1;
+			p[rp->step] = 0;
 			return;
 		}
 	}
 	else if (!bit(tpage, 0))
 	{
-		set_page(xp, n, rp->target, tpage | 1);
+		p[rp->target] = tpage | 1;
 		if (linear)
 		{
-			set_page(xp, n, rp->step, (uint32_t)linear_step(target, current, rate) & 0xfffff);
+			p[rp->step] = (uint32_t)linear_step(target, current, rate) & 0xfffff;
 			return;
 		}
 	}
@@ -574,10 +566,10 @@ static void service_ramp(xp_t *xp, int n, int k, bool launching)
 	int32_t parity;
 	switch (k)
 	{
-	case RAMP_TVA1: parity = (int32_t)((page(xp, n, XP_PAGE_SERVICE) >> 1) & 1); break;
-	case RAMP_TVA2: parity = (int32_t)((xp->frame_counter >> 3) & 1); break;
+	case RAMP_TVA1: parity = (int32_t)((service >> 1) & 1); break;
+	case RAMP_TVA2: parity = (int32_t)((frame >> 3) & 1); break;
 	case RAMP_RESO: parity = 0; break;
-	default: parity = (int32_t)(((xp->frame_counter >> 3) & 1) ^ 1); break;
+	default: parity = (int32_t)(((frame >> 3) & 1) ^ 1); break;
 	}
 
 	if (s_curve)
@@ -586,14 +578,14 @@ static void service_ramp(xp_t *xp, int n, int k, bool launching)
 		const int32_t next = current + ((step + parity) >> 1);
 		current = (next < 0 || next > 0x3ffff) ? 0 : next;
 		const int32_t threshold = (int32_t)(tpage & 0x3fffe);
-		set_page(xp, n, rp->step, (uint32_t)(step + (previous > threshold ? -rate : rate)) & 0xfffff);
-		set_page(xp, n, rp->current, (uint32_t)current);
+		p[rp->step] = (uint32_t)(step + (previous > threshold ? -rate : rate)) & 0xfffff;
+		p[rp->current] = (uint32_t)current;
 		if (previous && !current)
 		{
 			control |= 0x4000;
 			if (bit(control, 16) && offer_irq(xp, n, rp->reason))
 				control |= 0x20000;
-			set_page(xp, n, rp->control, control);
+			p[rp->control] = control;
 		}
 		return;
 	}
@@ -614,29 +606,41 @@ static void service_ramp(xp_t *xp, int n, int k, bool launching)
 			s += reso ? 2 : parity;
 		current = max32(current + s, 0) & (reso ? 0xffffe : 0x3ffff);
 	}
-	set_page(xp, n, rp->current, (uint32_t)current);
+	p[rp->current] = (uint32_t)current;
 
 	if (current == target)
 	{
 		if (bit(control, 16) && offer_irq(xp, n, rp->reason))
 			control |= 0x20000;
-		set_page(xp, n, rp->control, control);
+		p[rp->control] = control;
 	}
 }
 
-static void update_amplitude(xp_t *xp, int n)
+static void service_ramp(xp_t *xp, int n, int k, bool launching)
 {
-	const int32_t tva1 = page(xp, n, XP_PAGE_TVA1_SEED) & 0x3ffff;
-	const int32_t tva2 = page(xp, n, XP_PAGE_TVA2_SEED) & 0x3ffff;
+	uint32_t *p = xp->voices[n].page;
+	ramp_body(xp, n, p, k, launching, p[XP_PAGE_SERVICE]);
+}
+
+static void ramp_pitch(xp_t *xp, int n, uint32_t *p) { ramp_body(xp, n, p, RAMP_PITCH, false, 0); }
+static void ramp_tvf(xp_t *xp, int n, uint32_t *p) { ramp_body(xp, n, p, RAMP_TVF, false, 0); }
+static void ramp_reso(xp_t *xp, int n, uint32_t *p) { ramp_body(xp, n, p, RAMP_RESO, false, 0); }
+static void ramp_tva2(xp_t *xp, int n, uint32_t *p) { ramp_body(xp, n, p, RAMP_TVA2, false, 0); }
+static void ramp_tva1(xp_t *xp, int n, uint32_t *p, uint32_t service) { ramp_body(xp, n, p, RAMP_TVA1, false, service); }
+
+static inline void update_amplitude(uint32_t *p)
+{
+	const int32_t tva1 = p[XP_PAGE_TVA1_SEED] & 0x3ffff;
+	const int32_t tva2 = p[XP_PAGE_TVA2_SEED] & 0x3ffff;
 	int32_t amplitude;
-	if (bit(page(xp, n, XP_PAGE_TVA2_CONTROL), 14))
+	if (bit(p[XP_PAGE_TVA2_CONTROL], 14))
 	{
 		int64_t sum = ((int64_t)tva1 + tva2) << 2;
 		amplitude = (int32_t)(sum > 0xffffe ? 0xffffe : sum < 0 ? 0 : sum) & ~1;
 	}
 	else
 		amplitude = (int32_t)(((int64_t)(tva1 >> 3) * (tva2 >> 4)) >> 8) & ~1;
-	set_page(xp, n, XP_PAGE_AMPLITUDE, (uint32_t)amplitude);
+	p[XP_PAGE_AMPLITUDE] = (uint32_t)amplitude;
 }
 
 /* ---------------------------------------------------------------- address generator and DPCM */
@@ -655,9 +659,10 @@ typedef struct reader_bounds
 
 static reader_bounds_t reader_bounds(const xp_t *xp, int n, uint32_t control)
 {
+	const uint32_t *p = xp->voices[n].page;
 	reader_bounds_t b;
-	b.loop = page(xp, n, XP_PAGE_LOOP) & 0xfffff;
-	b.end = page(xp, n, XP_PAGE_END) & 0xfffff;
+	b.loop = p[XP_PAGE_LOOP] & 0xfffff;
+	b.end = p[XP_PAGE_END] & 0xfffff;
 	b.looping = b.loop < b.end;
 	b.alternate = bit(control, 12);
 	return b;
@@ -665,13 +670,8 @@ static reader_bounds_t reader_bounds(const xp_t *xp, int n, uint32_t control)
 
 static const uint8_t *region_base(const xp_t *xp, int region)
 {
-	const uint32_t address = (uint32_t)(region & 0x7f) << 20;
-	const uint32_t chip = address >> 24;
-	const uint32_t offset = address & 0xffffff;
-	if (offset + 0x100000 > xp->wave_chip_size)
-		return NULL;
-	const size_t n = (size_t)chip * xp->wave_chip_size + offset;
-	return n + 0x100000 <= xp->wave_size ? xp->wave + n : NULL;
+	const int64_t offset = xp->region_offset[region & 0x7f];
+	return offset < 0 ? NULL : xp->wave + offset;
 }
 
 static inline uint8_t region_byte(const xp_t *xp, int region, const uint8_t *base, uint32_t offset)
@@ -679,11 +679,14 @@ static inline uint8_t region_byte(const xp_t *xp, int region, const uint8_t *bas
 	return base ? base[offset & 0xfffff] : rom_byte(xp, region, offset);
 }
 
+/* a decoded cell: the mantissa and the power of two its exponent scales it by (zero when the cell is silent) */
 typedef struct wave_cell
 {
 	int32_t mantissa;
-	int exponent;
+	int32_t scale;
 } wave_cell_t;
+
+static const uint16_t gap_scale[16] = { 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 0, 0, 0, 0, 0 };
 
 static inline wave_cell_t cell_at(const xp_t *xp, int region, const uint8_t *base, int format, uint32_t address)
 {
@@ -692,35 +695,31 @@ static inline wave_cell_t cell_at(const xp_t *xp, int region, const uint8_t *bas
 	{
 		const int shift = (byte >> 4) & 7;
 		const int mantissa = shift ? (byte & 0x0f) + 16 : (byte & 0x0f);
-		return (wave_cell_t){ bit(byte, 7) ? -mantissa : mantissa, shift ? shift + 5 : 6 };
+		return (wave_cell_t){ bit(byte, 7) ? -mantissa : mantissa, 1 << (shift ? shift + 5 : 6) };
 	}
 	if (bit(format, 0))
-		return (wave_cell_t){ (int8_t)byte, 0 };
+		return (wave_cell_t){ (int8_t)byte, 1 };
 
 	const uint8_t shifts = region_byte(xp, region, base, address >> 5);
-	const int exponent = bit(address, 4) ? (shifts >> 4) : (shifts & 0x0f);
-	return (wave_cell_t){ exponent > 10 ? 0 : (int8_t)byte, exponent };
+	return (wave_cell_t){ (int8_t)byte, gap_scale[(shifts >> ((address >> 2) & 4)) & 15] };
 }
 
-static inline int32_t delta_of(wave_cell_t c) { return c.mantissa << c.exponent; }
+static inline int32_t delta_of(wave_cell_t c) { return (int32_t)((uint32_t)c.mantissa * (uint32_t)c.scale); }
 
-static inline int32_t tap(int32_t weight, wave_cell_t c)
-{
-	const int32_t p = (weight * c.mantissa) & ~3;
-	return c.exponent <= 10 ? p >> (10 - c.exponent) : p << (c.exponent - 10);
-}
+static inline int32_t tap(int32_t weight, wave_cell_t c) { return (((weight * c.mantissa) & ~3) * c.scale) >> 10; }
 
 static void launch(xp_t *xp, int n)
 {
+	uint32_t *p = xp->voices[n].page;
 	xp_voice_t *v = &xp->voices[n];
-	const uint32_t control = page(xp, n, XP_PAGE_CONTROL);
+	const uint32_t control = p[XP_PAGE_CONTROL];
 
 	v->format = (uint8_t)((bit(control, 9) << 1) | bit(control, 7));
-	set_page(xp, n, XP_PAGE_CONTROL, control | 0x80);
+	p[XP_PAGE_CONTROL] = control | 0x80;
 
-	const uint32_t address = page(xp, n, XP_PAGE_ADDRESS) & 0xfffff;
+	const uint32_t address = p[XP_PAGE_ADDRESS] & 0xfffff;
 	const uint32_t span = (address >> 5) & ~1u;
-	set_page(xp, n, XP_PAGE_EXPONENTS, rom_byte(xp, (int)control, span) | ((uint32_t)rom_byte(xp, (int)control, span + 1) << 8));
+	p[XP_PAGE_EXPONENTS] = rom_byte(xp, (int)control, span) | ((uint32_t)rom_byte(xp, (int)control, span + 1) << 8);
 }
 
 static inline address_step_t advance(const reader_bounds_t *b, address_step_t s)
@@ -732,6 +731,8 @@ static inline address_step_t advance(const reader_bounds_t *b, address_step_t s)
 
 	if (!s.backward)
 	{
+		if (s.address < end)
+			return (address_step_t){ s.address + 1, false };
 		if (!looping)
 			return (address_step_t){ s.address >= end ? s.address : s.address + 1, false };
 		if (s.address >= end)
@@ -755,61 +756,99 @@ static inline bool at_marker(const reader_bounds_t *b, address_step_t s)
 
 static void marker_reached(xp_t *xp, int n)
 {
-	const uint32_t control = page(xp, n, XP_PAGE_CONTROL);
+	uint32_t *p = xp->voices[n].page;
+	const uint32_t control = p[XP_PAGE_CONTROL];
 	if (bit(control, 16))
 		return;
 	if (bit(control, 15) && !offer_irq(xp, n, bit(control, 14) ? XP_IRQ_LOOP_ALTERNATE : XP_IRQ_LOOP_REACHED))
 		return;
-	set_page(xp, n, XP_PAGE_CONTROL, control | (bit(control, 17) ? 0x10000 : 0x20000));
+	p[XP_PAGE_CONTROL] = control | (bit(control, 17) ? 0x10000 : 0x20000);
 }
 
 static void update_mute(xp_t *xp, int n)
 {
-	const uint32_t control = page(xp, n, XP_PAGE_CONTROL);
+	uint32_t *p = xp->voices[n].page;
+	const uint32_t control = p[XP_PAGE_CONTROL];
 	if (bit(control, 19) == bit(control, 18))
 		return;
 	if (bit(control, 15) && !offer_irq(xp, n, XP_IRQ_MUTE_CHANGED))
 		return;
-	set_page(xp, n, XP_PAGE_CONTROL, control ^ 0x40000);
+	p[XP_PAGE_CONTROL] = control ^ 0x40000;
 }
 
 /* ---------------------------------------------------------------- the voice */
 
-static void deposit(xp_t *xp, int n, int bank, int32_t output)
+static void build_sends(xp_t *xp)
 {
-	const uint16_t s = send(xp, n, bank);
-	const int level = s >> 6;
-	if (!level)
-		return;
-	const int c = cell_of(0x40 + (s & 63), xp->parity ^ 1);
-	xp->iram[c] = clamp24(xp->iram[c] + ((int64_t)output * level) / 512);
+	xp->named_words = 0;
+	xp->send_mask = 0;
+	for (int n = 0; n < voice_count(xp); n++)
+	{
+		xp_voice_t *v = &xp->voices[n];
+		v->send_count = 0;
+		for (int bank = 0; bank < 4; bank++)
+		{
+			const uint16_t s = send(xp, n, bank);
+			xp->named_words |= (uint64_t)1 << (s & 63);
+			if (s >> 6)
+			{
+				v->send_word[v->send_count] = s & 63;
+				v->send_level[v->send_count] = s >> 6;
+				v->send_count++;
+			}
+		}
+		if (v->send_count)
+			xp->send_mask |= (uint64_t)1 << n;
+	}
+	xp->sends_dirty = false;
 }
 
 static void clear_named_words(xp_t *xp)
 {
 	if (xp->sends_dirty)
-	{
-		xp->named_words = 0;
-		for (int n = 0; n < voice_count(xp); n++)
-			for (int bank = 0; bank < 4; bank++)
-				xp->named_words |= (uint64_t)1 << (send(xp, n, bank) & 63);
-		xp->sends_dirty = false;
-	}
+		build_sends(xp);
 	for (uint64_t named = xp->named_words; named; named &= named - 1)
 		xp->iram[cell_of(0x40 + __builtin_ctzll(named), xp->parity ^ 1)] = 0;
 }
 
-static int32_t filter(xp_t *xp, int n, int mode, int32_t in)
+static inline __attribute__((always_inline)) void deposit_sends(int32_t *bus, const xp_voice_t *v, int64_t magnitude, bool negative)
 {
-	const int32_t f = page(xp, n, XP_PAGE_CUTOFF) & 0xfffff;
-	const int32_t q = page(xp, n, XP_PAGE_RESO_SEED) & 0xfffff;
-	int32_t low = wrap24((int32_t)page(xp, n, XP_PAGE_FILTER_LOW));
-	int32_t band = wrap24((int32_t)page(xp, n, XP_PAGE_FILTER_BAND));
+	const int count = v->send_count;
+	for (int i = 0; i < count; i++)
+	{
+		int32_t *cell = bus + v->send_word[i];
+		const int64_t step = (magnitude * v->send_level[i]) >> 9;
+		const int64_t sum = negative ? *cell - step : *cell + step;
+		const int64_t high = sum > 0x7fffff ? 0x7fffff : sum;
+		*cell = (int32_t)(high < -0x800000 ? -0x800000 : high);
+	}
+}
+
+static void deposit_all(xp_t *xp)
+{
+	int32_t *bus = xp->iram + (xp->parity << 6);
+	for (uint64_t mask = xp->run_mask & xp->send_mask; mask; mask &= mask - 1)
+	{
+		const xp_voice_t *v = &xp->voices[__builtin_ctzll(mask)];
+		const int32_t output = wrap24((int32_t)v->page[XP_PAGE_OUTPUT]);
+		if (output > 0)
+			deposit_sends(bus, v, output, false);
+		else if (output < 0)
+			deposit_sends(bus, v, -(int64_t)output, true);
+	}
+}
+
+static inline __attribute__((always_inline)) int32_t filter(uint32_t *p, int mode, int32_t in)
+{
+	const int32_t f = p[XP_PAGE_CUTOFF] & 0xfffff;
+	const int32_t q = p[XP_PAGE_RESO_SEED] & 0xfffff;
+	int32_t low = wrap24((int32_t)p[XP_PAGE_FILTER_LOW]);
+	int32_t band = wrap24((int32_t)p[XP_PAGE_FILTER_BAND]);
 	low = clamp24(low + ((int64_t)f * band) / (1 << 19));
 	const int32_t high = clamp24(in - ((int32_t)(((int64_t)q * band) / (1 << 19)) + low));
 	band = clamp24(band + ((int64_t)f * high) / (1 << 19));
-	set_page(xp, n, XP_PAGE_FILTER_LOW, (uint32_t)low & 0xffffff);
-	set_page(xp, n, XP_PAGE_FILTER_BAND, (uint32_t)band & 0xffffff);
+	p[XP_PAGE_FILTER_LOW] = (uint32_t)low & 0xffffff;
+	p[XP_PAGE_FILTER_BAND] = (uint32_t)band & 0xffffff;
 	switch (mode)
 	{
 	case 0: return low;
@@ -819,160 +858,235 @@ static int32_t filter(xp_t *xp, int n, int mode, int32_t in)
 	}
 }
 
-static int32_t amplify(const xp_t *xp, int n, int32_t value)
+static inline __attribute__((always_inline)) int32_t amplify(const uint32_t *p, int32_t value)
 {
-	return clamp24(((int64_t)value * ((page(xp, n, XP_PAGE_SMOOTH) & 0xffff) << 4)) / (1 << 19));
+	return clamp24(((int64_t)value * ((p[XP_PAGE_SMOOTH] & 0xffff) << 4)) / (1 << 19));
 }
 
-static bool pairs(const xp_t *xp, int n)
+static inline bool pairs(const xp_t *xp, int n)
 {
-	const uint32_t control = page(xp, n, XP_PAGE_FILTER);
+	const uint32_t control = xp->voices[n].page[XP_PAGE_FILTER];
 	const int structure = (control >> 12) & 15;
 	return !bit(n, 0) && bit(control, 4) && structure >= 1 && structure <= 9;
 }
 
 static bool sounding(const xp_t *xp, int n)
 {
-	return xp->voices[n].phase == XP_RUNNING && !bit(page(xp, n, XP_PAGE_CONTROL), 10);
+	const uint32_t *p = xp->voices[n].page;
+	return xp->voices[n].phase == XP_RUNNING && !bit(p[XP_PAGE_CONTROL], 10);
 }
 
-static void run_voice(xp_t *xp, int n)
+enum { READ_GAPPED, READ_PCM8, READ_NIBBLE, READ_ANY };
+
+/* one wave cell as the format decodes it; READ_ANY also covers a region the ROM backs only in part */
+static inline __attribute__((always_inline)) wave_cell_t fetch(const xp_t *xp, int kind, int format, int region, const uint8_t *base, uint32_t address)
 {
+	if (kind == READ_ANY)
+		return cell_at(xp, region, base, format, address);
+	const uint8_t byte = base[address];
+	if (kind == READ_NIBBLE)
+	{
+		const int shift = (byte >> 4) & 7;
+		const int mantissa = shift ? (byte & 0x0f) + 16 : (byte & 0x0f);
+		return (wave_cell_t){ bit(byte, 7) ? -mantissa : mantissa, 1 << (shift ? shift + 5 : 6) };
+	}
+	if (kind == READ_PCM8)
+		return (wave_cell_t){ (int8_t)byte, 1 };
+	const uint8_t shifts = base[address >> 5];
+	return (wave_cell_t){ (int8_t)byte, gap_scale[(shifts >> ((address >> 2) & 4)) & 15] };
+}
+
+/* the phase, address and predictor pages advanced by one frame of the reader; returns the interpolated sample */
+static inline __attribute__((always_inline)) int32_t play(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int kind, int format, int region, const uint8_t *base)
+{
+	const uint32_t packed = p[XP_PAGE_PHASE];
+	uint32_t phase = (packed >> 4) & 0x3fff;
+	const uint32_t address = p[XP_PAGE_ADDRESS] & 0xfffff;
+	int32_t predictor = wrap18((int32_t)p[XP_PAGE_PREDICTOR]);
+	const bool backward = bit(control, 11) ^ bit(control, 13);
+	const reader_bounds_t bounds = reader_bounds(xp, n, control);
+
+	const address_step_t s0 = { address, backward };
+	address_step_t s1, s2;
+	if (__builtin_expect(!backward && address + 2 < bounds.end, 1))
+	{
+		s1 = (address_step_t){ address + 1, false };
+		s2 = (address_step_t){ address + 2, false };
+	}
+	else
+	{
+		s1 = advance(&bounds, s0);
+		s2 = advance(&bounds, s1);
+	}
+	const wave_cell_t c0 = fetch(xp, kind, format, region, base, s0.address);
+	const wave_cell_t c1 = fetch(xp, kind, format, region, base, s1.address);
+	const wave_cell_t c2 = fetch(xp, kind, format, region, base, s2.address);
+	const int32_t sum = 4 * predictor + tap(interp_weights[0][phase >> 7], c0) + tap(interp_weights[1][phase >> 7], c1) + tap(interp_weights[2][phase >> 7], c2);
+	const int32_t sample = wrap20(sum) >> (3 - ((service >> 3) & 3));
+
+	const uint32_t increment = p[XP_PAGE_INCREMENT] & 0x3ffff;
+	const uint32_t span = address >> 6;
+	const uint32_t accumulated = phase + (increment >> 2) + (((increment & 3) > phase_dither[xp->frame_counter & 3]) ? 1 : 0);
+	phase = accumulated & 0x3fff;
+	address_step_t current = s0;
+	for (uint32_t carry = accumulated >> 14; carry; carry--)
+	{
+		predictor = wrap18(predictor + delta_of(fetch(xp, kind, format, region, base, current.address)));
+		if (at_marker(&bounds, current) && !bit(p[XP_PAGE_CONTROL], 16))
+			marker_reached(xp, n);
+		const address_step_t next = advance(&bounds, current);
+		if (next.backward != current.backward)
+		{
+			control ^= 0x2000;
+			p[XP_PAGE_CONTROL] = control;
+		}
+		current = next;
+	}
+	if ((current.address >> 6) != span)
+	{
+		const uint32_t exponents = (current.address >> 5) & ~1u;
+		p[XP_PAGE_EXPONENTS] = rom_byte(xp, (int)control, exponents) | ((uint32_t)rom_byte(xp, (int)control, exponents + 1) << 8);
+	}
+	p[XP_PAGE_PHASE] = (phase << 4) | ((packed + (accumulated >> 14)) & 15);
+	p[XP_PAGE_ADDRESS] = current.address;
+	p[XP_PAGE_PREDICTOR] = (uint32_t)predictor & 0x3ffff;
+	return sample;
+}
+
+static __attribute__((noinline)) int32_t play_any(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
+{
+	return play(xp, n, p, control, service, READ_ANY, format, region, base);
+}
+
+static __attribute__((noinline)) int32_t play_nibble(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
+{
+	return play(xp, n, p, control, service, READ_NIBBLE, format, region, base);
+}
+
+static __attribute__((noinline)) int32_t play_pcm8(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
+{
+	return play(xp, n, p, control, service, READ_PCM8, format, region, base);
+}
+
+static __attribute__((noinline)) int32_t play_gapped(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
+{
+	return play(xp, n, p, control, service, READ_GAPPED, format, region, base);
+}
+
+/* the phases before RUNNING; false for a voice that is in none of them */
+static __attribute__((noinline)) bool start_up(xp_t *xp, int n)
+{
+	uint32_t *p = xp->voices[n].page;
 	xp_voice_t *v = &xp->voices[n];
-
-	if (!running(xp, n))
-	{
-		const int32_t smooth = page(xp, n, XP_PAGE_SMOOTH) & 0xffff;
-		if (smooth && v->launched)
-			set_page(xp, n, XP_PAGE_SMOOTH, (uint32_t)max32((smooth * 7) >> 3, 1));
-		set_page(xp, n, XP_PAGE_FILTER_BAND, 0);
-		set_page(xp, n, XP_PAGE_FILTER_LOW, 0);
-		set_page(xp, n, XP_PAGE_OUTPUT, 0);
-		return;
-	}
-
-	int32_t smooth = page(xp, n, XP_PAGE_SMOOTH) & 0xffff;
-	if (v->phase == XP_STARTING || v->phase == XP_RUNNING)
-	{
-		smooth = (7 * smooth + (int32_t)((page(xp, n, XP_PAGE_AMPLITUDE) & 0xfffff) >> 4) + 3) >> 3;
-		smooth = max32(min32(smooth, 0xffff), 0);
-		set_page(xp, n, XP_PAGE_SMOOTH, (uint32_t)smooth);
-	}
-
-	update_mute(xp, n);
-
 	switch (v->phase)
 	{
 	case XP_PRELOAD:
 		launch(xp, n);
 		v->phase = XP_INITIALIZE;
-		return;
+		return true;
 	case XP_INITIALIZE:
-		set_page(xp, n, XP_PAGE_INCREMENT, (uint32_t)exp_decode(xp, page(xp, n, XP_PAGE_PITCH_SEED) & 0x3ffff) & 0x3ffff);
-		set_page(xp, n, XP_PAGE_CUTOFF, (uint32_t)(exp_decode(xp, page(xp, n, XP_PAGE_TVF_SEED) & 0x3ffff) << 2) & 0xfffff);
+		p[XP_PAGE_INCREMENT] = (uint32_t)exp_decode(xp, p[XP_PAGE_PITCH_SEED] & 0x3ffff) & 0x3ffff;
+		p[XP_PAGE_CUTOFF] = (uint32_t)(exp_decode(xp, p[XP_PAGE_TVF_SEED] & 0x3ffff) << 2) & 0xfffff;
 		service_ramp(xp, n, RAMP_PITCH, true);
-		set_page(xp, n, XP_PAGE_SERVICE, (page(xp, n, XP_PAGE_SERVICE) & 0x1f) | 0x10000);
+		p[XP_PAGE_SERVICE] = (p[XP_PAGE_SERVICE] & 0x1f) | 0x10000;
 		v->phase = XP_STARTING;
-		return;
+		return true;
 	case XP_STARTING:
 		service_ramp(xp, n, RAMP_TVF, true);
-		set_page(xp, n, XP_PAGE_SERVICE, (page(xp, n, XP_PAGE_SERVICE) & 0x1f) | 0x30000);
+		p[XP_PAGE_SERVICE] = (p[XP_PAGE_SERVICE] & 0x1f) | 0x30000;
 		v->phase = XP_RUNNING;
-		return;
+		return true;
 	default:
-		break;
+		return false;
+	}
+}
+
+static void run_voice(xp_t *xp, int n, bool paired)
+{
+	xp_voice_t *v = &xp->voices[n];
+	uint32_t *p = v->page;
+
+	if (__builtin_expect(!running(xp, n), 0))
+	{
+		const int32_t smooth = p[XP_PAGE_SMOOTH] & 0xffff;
+		if (smooth && v->launched)
+			p[XP_PAGE_SMOOTH] = (uint32_t)max32((smooth * 7) >> 3, 1);
+		p[XP_PAGE_FILTER_BAND] = 0;
+		p[XP_PAGE_FILTER_LOW] = 0;
+		p[XP_PAGE_OUTPUT] = 0;
+		return;
 	}
 
-	const uint32_t service = page(xp, n, XP_PAGE_SERVICE);
-	const int counter = (int)(service + 1) & 7;
-	set_page(xp, n, XP_PAGE_SERVICE, (service & ~7u) | (uint32_t)counter);
+	const uint8_t phase = v->phase;
+	if (phase == XP_STARTING || phase == XP_RUNNING)
+	{
+		int32_t smooth = p[XP_PAGE_SMOOTH] & 0xffff;
+		smooth = (7 * smooth + (int32_t)((p[XP_PAGE_AMPLITUDE] & 0xfffff) >> 4) + 3) >> 3;
+		smooth = max32(min32(smooth, 0xffff), 0);
+		p[XP_PAGE_SMOOTH] = (uint32_t)smooth;
+	}
 
-	uint32_t control = page(xp, n, XP_PAGE_CONTROL);
+	if (__builtin_expect(bit(p[XP_PAGE_CONTROL], 19) != bit(p[XP_PAGE_CONTROL], 18), 0))
+		update_mute(xp, n);
+
+	if (__builtin_expect(phase != XP_RUNNING, 0) && start_up(xp, n))
+		return;
+
+	const uint32_t service = p[XP_PAGE_SERVICE];
+	const int counter = (int)(service + 1) & 7;
+	const uint32_t served = (service & ~7u) | (uint32_t)counter;
+	p[XP_PAGE_SERVICE] = served;
+
+	const uint32_t control = p[XP_PAGE_CONTROL];
 	const bool halted = bit(control, 10);
 	int32_t sample = 0;
 	if (!halted)
 	{
-		const uint32_t packed = page(xp, n, XP_PAGE_PHASE);
-		uint32_t phase = (packed >> 4) & 0x3fff;
-		const uint32_t address = page(xp, n, XP_PAGE_ADDRESS) & 0xfffff;
-		int32_t predictor = wrap18((int32_t)page(xp, n, XP_PAGE_PREDICTOR));
-		const bool backward = bit(control, 11) ^ bit(control, 13);
-		const reader_bounds_t bounds = reader_bounds(xp, n, control);
 		const int region = (int)control;
 		const uint8_t *base = region_base(xp, region);
 		const int format = v->format;
-
-		address_step_t s = { address, backward };
-		wave_cell_t cells[3];
-		int32_t sum = 4 * predictor;
-		for (int i = 0; i < 3; i++)
-		{
-			cells[i] = cell_at(xp, region, base, format, s.address);
-			sum += tap(interp_weights[i][phase >> 7], cells[i]);
-			s = advance(&bounds, s);
-		}
-		sample = wrap20(sum) >> (3 - ((service >> 3) & 3));
-
-		const uint32_t increment = page(xp, n, XP_PAGE_INCREMENT) & 0x3ffff;
-		const uint32_t span = address >> 6;
-		const uint32_t accumulated = phase + (increment >> 2) + (((increment & 3) > phase_dither[xp->frame_counter & 3]) ? 1 : 0);
-		phase = accumulated & 0x3fff;
-		address_step_t current = { address, backward };
-		for (uint32_t carry = accumulated >> 14, taken = 0; carry; carry--, taken++)
-		{
-			predictor = wrap18(predictor + delta_of(taken < 3 ? cells[taken] : cell_at(xp, region, base, format, current.address)));
-			if (at_marker(&bounds, current))
-				marker_reached(xp, n);
-			const address_step_t next = advance(&bounds, current);
-			if (next.backward != current.backward)
-			{
-				control ^= 0x2000;
-				set_page(xp, n, XP_PAGE_CONTROL, control);
-			}
-			current = next;
-		}
-		if ((current.address >> 6) != span)
-		{
-			const uint32_t exponents = (current.address >> 5) & ~1u;
-			set_page(xp, n, XP_PAGE_EXPONENTS, rom_byte(xp, (int)control, exponents) | ((uint32_t)rom_byte(xp, (int)control, exponents + 1) << 8));
-		}
-		set_page(xp, n, XP_PAGE_PHASE, (phase << 4) | ((packed + (accumulated >> 14)) & 15));
-		set_page(xp, n, XP_PAGE_ADDRESS, current.address);
-		set_page(xp, n, XP_PAGE_PREDICTOR, (uint32_t)predictor & 0x3ffff);
+		if (!base)
+			sample = play_any(xp, n, p, control, service, format, region, base);
+		else if (bit(format, 1))
+			sample = play_nibble(xp, n, p, control, service, format, region, base);
+		else if (bit(format, 0))
+			sample = play_pcm8(xp, n, p, control, service, format, region, base);
+		else
+			sample = play_gapped(xp, n, p, control, service, format, region, base);
 	}
 
 	if (counter == 6)
 	{
-		set_page(xp, n, XP_PAGE_INCREMENT, (uint32_t)exp_decode(xp, page(xp, n, XP_PAGE_PITCH_SEED) & 0x3ffff) & 0x3ffff);
-		set_page(xp, n, XP_PAGE_CUTOFF, (uint32_t)(exp_decode(xp, page(xp, n, XP_PAGE_TVF_SEED) & 0x3ffff) << 2) & 0xfffff);
+		p[XP_PAGE_INCREMENT] = (uint32_t)exp_decode(xp, p[XP_PAGE_PITCH_SEED] & 0x3ffff) & 0x3ffff;
+		p[XP_PAGE_CUTOFF] = (uint32_t)(exp_decode(xp, p[XP_PAGE_TVF_SEED] & 0x3ffff) << 2) & 0xfffff;
 	}
 
 	if (counter & 1)
 	{
-		update_amplitude(xp, n);
-		service_ramp(xp, n, RAMP_TVA1, false);
+		update_amplitude(p);
+		ramp_tva1(xp, n, p, served);
 	}
 	else
 	{
 		switch (counter)
 		{
 		case 0:
-			service_ramp(xp, n, RAMP_TVA2, false);
+			ramp_tva2(xp, n, p);
 			break;
 		case 2:
-			service_ramp(xp, n, RAMP_RESO, false);
+			ramp_reso(xp, n, p);
 			break;
 		case 4:
 		{
-			const uint32_t tpage = page(xp, n, XP_PAGE_TVF_TARGET);
-			const uint32_t cutoff = page(xp, n, XP_PAGE_TVF_SEED) & 0x3ffff;
+			const uint32_t tpage = p[XP_PAGE_TVF_TARGET];
+			const uint32_t cutoff = p[XP_PAGE_TVF_SEED] & 0x3ffff;
 			if (!bit(tpage, 0) || cutoff != (tpage & 0x3fffe))
-				set_page(xp, n, XP_PAGE_CUTOFF, (uint32_t)(exp_decode(xp, (int32_t)cutoff) << 2) & 0xfffff);
-			service_ramp(xp, n, RAMP_TVF, false);
+				p[XP_PAGE_CUTOFF] = (uint32_t)(exp_decode(xp, (int32_t)cutoff) << 2) & 0xfffff;
+			ramp_tvf(xp, n, p);
 			break;
 		}
 		default:
-			service_ramp(xp, n, RAMP_PITCH, false);
+			ramp_pitch(xp, n, p);
 			break;
 		}
 	}
@@ -980,13 +1094,13 @@ static void run_voice(xp_t *xp, int n)
 	if (halted)
 		return;
 
-	if (pairs(xp, n & ~1))
+	if (paired)
 	{
 		v->sample = sample;
 		return;
 	}
 
-	set_page(xp, n, XP_PAGE_OUTPUT, (uint32_t)amplify(xp, n, filter(xp, n, (page(xp, n, XP_PAGE_FILTER) >> 10) & 3, sample)) & 0xffffff);
+	p[XP_PAGE_OUTPUT] = (uint32_t)amplify(p, filter(p, (p[XP_PAGE_FILTER] >> 10) & 3, sample)) & 0xffffff;
 }
 
 static int32_t boost(int booster, int32_t x) { return clamp16((int64_t)x << booster); }
@@ -994,7 +1108,9 @@ static int32_t ring(int32_t modulator, int32_t carrier) { return clamp24(((int64
 
 static void run_pair(xp_t *xp, int n)
 {
+	uint32_t *p = xp->voices[n].page;
 	const int m = n + 1;
+	uint32_t *q = xp->voices[m].page;
 	const bool sounding1 = running(xp, n) && sounding(xp, n);
 	const bool sounding2 = running(xp, m) && sounding(xp, m);
 	if (!sounding1 && !sounding2)
@@ -1002,7 +1118,7 @@ static void run_pair(xp_t *xp, int n)
 
 	set_page(xp, m, XP_PAGE_OUTPUT, 0);
 
-	const uint32_t control = page(xp, n, XP_PAGE_FILTER);
+	const uint32_t control = p[XP_PAGE_FILTER];
 	const int booster = (control >> 6) & 3;
 	const int mode1 = (control >> 10) & 3;
 	const int mode2 = (control >> 8) & 3;
@@ -1012,33 +1128,34 @@ static void run_pair(xp_t *xp, int n)
 	int32_t out, modulator, carrier;
 	switch ((control >> 12) & 15)
 	{
-	case 1: out = filter(xp, m, mode2, filter(xp, n, mode1, clamp24((int64_t)amplify(xp, n, w1) + w2))); break;
-	case 2: out = filter(xp, m, mode2, boost(booster, filter(xp, n, mode1, clamp24((int64_t)amplify(xp, n, w1) + w2)))); break;
-	case 3: out = filter(xp, m, mode2, filter(xp, n, mode1, boost(booster, clamp24((int64_t)amplify(xp, n, w1) + w2)))); break;
-	case 4: out = filter(xp, m, mode2, filter(xp, n, mode1, ring(amplify(xp, n, w1), w2))); break;
-	case 5: out = filter(xp, m, mode2, filter(xp, n, mode1, clamp24((int64_t)ring(amplify(xp, n, w1), w2) + w2))); break;
-	case 6: out = filter(xp, m, mode2, ring(amplify(xp, n, filter(xp, n, mode1, w1)), w2)); break;
-	case 7: out = filter(xp, m, mode2, clamp24((int64_t)ring(amplify(xp, n, filter(xp, n, mode1, w1)), w2) + w2)); break;
+	case 1: out = filter(q, mode2, filter(p, mode1, clamp24((int64_t)amplify(p, w1) + w2))); break;
+	case 2: out = filter(q, mode2, boost(booster, filter(p, mode1, clamp24((int64_t)amplify(p, w1) + w2)))); break;
+	case 3: out = filter(q, mode2, filter(p, mode1, boost(booster, clamp24((int64_t)amplify(p, w1) + w2)))); break;
+	case 4: out = filter(q, mode2, filter(p, mode1, ring(amplify(p, w1), w2))); break;
+	case 5: out = filter(q, mode2, filter(p, mode1, clamp24((int64_t)ring(amplify(p, w1), w2) + w2))); break;
+	case 6: out = filter(q, mode2, ring(amplify(p, filter(p, mode1, w1)), w2)); break;
+	case 7: out = filter(q, mode2, clamp24((int64_t)ring(amplify(p, filter(p, mode1, w1)), w2) + w2)); break;
 	case 8:
-		modulator = amplify(xp, n, filter(xp, n, mode1, w1));
-		out = ring(modulator, filter(xp, m, mode2, w2));
+		modulator = amplify(p, filter(p, mode1, w1));
+		out = ring(modulator, filter(q, mode2, w2));
 		break;
 	default:
-		modulator = amplify(xp, n, filter(xp, n, mode1, w1));
-		carrier = filter(xp, m, mode2, w2);
+		modulator = amplify(p, filter(p, mode1, w1));
+		carrier = filter(q, mode2, w2);
 		out = clamp24((int64_t)ring(modulator, carrier) + carrier);
 		break;
 	}
 
-	set_page(xp, n, XP_PAGE_OUTPUT, (uint32_t)amplify(xp, m, out) & 0xffffff);
+	p[XP_PAGE_OUTPUT] = (uint32_t)amplify(q, out) & 0xffffff;
 }
 
 /* --- a voice whose frame is the identity but for its service counter is stepped by that counter alone */
 
 static bool ramp_settled(const xp_t *xp, int n, int k)
 {
+	const uint32_t *p = xp->voices[n].page;
 	const ramp_pages_t *rp = &RAMPS[k];
-	const uint32_t control = page(xp, n, rp->control);
+	const uint32_t control = p[rp->control];
 	if (bit(control, 17))
 		return true;
 	if (bit(control, 16))
@@ -1046,12 +1163,12 @@ static bool ramp_settled(const xp_t *xp, int n, int k)
 	const bool s_curve = s_curve_law(k, control);
 	if (s_curve && ((control >> 14) & 3) == 2)
 		return false;
-	const uint32_t tpage = page(xp, n, rp->target);
+	const uint32_t tpage = p[rp->target];
 	if (!bit(tpage, 0))
 		return false;
 	const bool reso = k == RAMP_RESO;
 	const uint32_t mask = reso ? 0xfffff : 0x3ffff;
-	const uint32_t cpage = page(xp, n, rp->current);
+	const uint32_t cpage = p[rp->current];
 	if (cpage & ~mask)
 		return false;
 	const int32_t target = s_curve ? 0 : reso ? (int32_t)(tpage & 0x3fffe) << 2 : (int32_t)(tpage & 0x3fffe);
@@ -1060,10 +1177,11 @@ static bool ramp_settled(const xp_t *xp, int n, int k)
 
 static bool voice_settled(const xp_t *xp, int n)
 {
+	const uint32_t *p = xp->voices[n].page;
 	if (xp->voices[n].phase != XP_RUNNING)
 		return false;
-	const uint32_t control = page(xp, n, XP_PAGE_CONTROL);
-	if (!bit(control, 10) && (page(xp, n, XP_PAGE_INCREMENT) & 0x3ffff))
+	const uint32_t control = p[XP_PAGE_CONTROL];
+	if (!bit(control, 10) && (p[XP_PAGE_INCREMENT] & 0x3ffff))
 		return false;
 	if (bit(control, 19) != bit(control, 18))
 		return false;
@@ -1073,27 +1191,21 @@ static bool voice_settled(const xp_t *xp, int n)
 	return true;
 }
 
-#define XP_PAGES (XP_CRAM_BASE >> 8)
 #define XP_STILL_FRAMES 8
 
 static const uint8_t moving_pages[4] = { XP_PAGE_SMOOTH, XP_PAGE_FILTER_BAND, XP_PAGE_FILTER_LOW, XP_PAGE_OUTPUT };
 
 static void run_voice_watched(xp_t *xp, int n)
 {
-	if (xp->still[n] > XP_STILL_FRAMES)
-	{
-		const uint32_t service = page(xp, n, XP_PAGE_SERVICE);
-		set_page(xp, n, XP_PAGE_SERVICE, (service & ~7u) | ((service + 1) & 7));
-		return;
-	}
+	uint32_t *p = xp->voices[n].page;
 	if (xp->still[n] == 0)
 	{
 		uint32_t moving[4];
 		for (int i = 0; i < 4; i++)
-			moving[i] = page(xp, n, moving_pages[i]);
-		run_voice(xp, n);
+			moving[i] = p[moving_pages[i]];
+		run_voice(xp, n, false);
 		for (int i = 0; i < 4; i++)
-			if (moving[i] != page(xp, n, moving_pages[i]))
+			if (moving[i] != p[moving_pages[i]])
 				return;
 		xp->still[n] = 1;
 		return;
@@ -1101,17 +1213,18 @@ static void run_voice_watched(xp_t *xp, int n)
 	if (!voice_settled(xp, n))
 	{
 		xp->still[n] = 0;
-		run_voice(xp, n);
+		run_voice(xp, n, false);
 		return;
 	}
 	uint32_t before[XP_PAGES];
+	memcpy(before, p, sizeof before);
+	run_voice(xp, n, false);
+	before[XP_PAGE_SERVICE] = (before[XP_PAGE_SERVICE] ^ p[XP_PAGE_SERVICE]) & ~7u;
+	uint32_t diff = before[XP_PAGE_SERVICE];
 	for (int i = 0; i < XP_PAGES; i++)
-		before[i] = page(xp, n, i);
-	run_voice(xp, n);
-	bool same = true;
-	for (int i = 0; i < XP_PAGES && same; i++)
-		same = ((before[i] ^ page(xp, n, i)) & (i == XP_PAGE_SERVICE ? ~7u : ~0u)) == 0;
-	xp->still[n] = same ? xp->still[n] + 1 : 0;
+		if (i != XP_PAGE_SERVICE)
+			diff |= before[i] ^ p[i];
+	xp->still[n] = diff ? 0 : xp->still[n] + 1;
 }
 
 /* ---------------------------------------------------------------- the DSP */
@@ -2039,25 +2152,27 @@ void xp_run_frame(xp_t *xp)
 {
 	xp->irq_frame_used = false;
 	clear_named_words(xp);
-	for (int n = 0; n < voice_count(xp); n++)
+	deposit_all(xp);
+	const int count = voice_count(xp);
+	for (int n = 0; n < count; n++)
 	{
+		const bool paired = pairs(xp, n & ~1);
 		if (!running(xp, n))
-			run_voice(xp, n);
-		else
+			run_voice(xp, n, false);
+		else if (paired)
 		{
-			const int32_t output = wrap24((int32_t)page(xp, n, XP_PAGE_OUTPUT));
-			if (output)
-				for (int bank = 0; bank < 4; bank++)
-					deposit(xp, n, bank, output);
-			if (pairs(xp, n & ~1))
-			{
-				xp->still[n] = 0;
-				run_voice(xp, n);
-			}
-			else
-				run_voice_watched(xp, n);
+			xp->still[n] = 0;
+			run_voice(xp, n, true);
 		}
-		if (bit(n, 0) && pairs(xp, n - 1))
+		else if (xp->still[n] > XP_STILL_FRAMES)
+		{
+			uint32_t *p = xp->voices[n].page;
+			const uint32_t service = p[XP_PAGE_SERVICE];
+			p[XP_PAGE_SERVICE] = (service & ~7u) | ((service + 1) & 7);
+		}
+		else
+			run_voice_watched(xp, n);
+		if (paired && bit(n, 0))
 			run_pair(xp, n - 1);
 	}
 
@@ -2074,6 +2189,18 @@ int32_t xp_output(const xp_t *xp, int channel)
 int32_t xp_port_a_out(const xp_t *xp, int strobe)
 {
 	return xp->port_a_out[strobe & (XP_STROBES - 1)];
+}
+
+void xp_regs_image(const xp_t *xp, uint16_t *out)
+{
+	memcpy(out, xp->regs, sizeof xp->regs);
+	for (int n = 0; n < XP_VOICES; n++)
+		for (int i = 0; i < XP_PAGES; i++)
+		{
+			const uint32_t value = xp->voices[n].page[i];
+			out[(i << 7) + (n << 1)] = (uint16_t)(value >> 16);
+			out[(i << 7) + (n << 1) + 1] = (uint16_t)value;
+		}
 }
 
 int32_t xp_iram(const xp_t *xp, int word)
@@ -2097,15 +2224,36 @@ static bool state_restored(void *user)
 {
 	xp_t *xp = user;
 	xp->named_words = 0;
+	xp->send_mask = 0;
 	xp->sends_dirty = true;
 	xp->program_dirty = true;
 	memset(xp->live, 0, sizeof(xp->live));
 	return true;
 }
 
+static void put_regs(state_writer_t *w, void *user)
+{
+	uint16_t image[XP_REGS];
+	xp_regs_image(user, image);
+	for (int i = 0; i < XP_REGS; i++)
+		put16(w, image[i]);
+}
+
+static void get_regs(state_reader_t *r, void *user)
+{
+	xp_t *xp = user;
+	uint16_t image[XP_REGS];
+	for (int i = 0; i < XP_REGS; i++)
+		image[i] = get16(r);
+	memcpy(&xp->regs[XP_CRAM_BASE >> 1], &image[XP_CRAM_BASE >> 1], sizeof xp->regs - XP_CRAM_BASE);
+	for (int n = 0; n < XP_VOICES; n++)
+		for (int i = 0; i < XP_PAGES; i++)
+			xp->voices[n].page[i] = ((uint32_t)image[(i << 7) + (n << 1)] << 16) | image[(i << 7) + (n << 1) + 1];
+}
+
 void xp_state(xp_t *xp, state_registry_t *reg)
 {
-	state_array(reg, xp->regs);
+	state_custom(reg, put_regs, get_regs, xp);
 	state_field(reg, xp->voices, XP_VOICES, phase);
 	state_field(reg, xp->voices, XP_VOICES, format);
 	state_field(reg, xp->voices, XP_VOICES, fade_entry);
