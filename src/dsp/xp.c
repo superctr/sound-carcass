@@ -532,13 +532,18 @@ static void service_ramp(xp_t *xp, int n, int k, bool launching)
 	const int rate = control & 0xfff;
 	const bool reso = k == RAMP_RESO;
 	const uint32_t tpage = page(xp, n, rp->target);
-	const int32_t target = s_curve ? 0 : reso ? (int32_t)(tpage & 0x3fffe) << 2 : (int32_t)(tpage & 0x3fffe);
-	int32_t current = (int32_t)(page(xp, n, rp->current) & (reso ? 0xfffff : 0x3ffff));
-	int32_t step = rp->step ? wrap20((int32_t)page(xp, n, rp->step)) : 0;
 
 	const bool fresh = k == RAMP_TVA1 && xp->voices[n].fade_entry;
 	if (k == RAMP_TVA1)
 		xp->voices[n].fade_entry = 0;
+
+	const uint32_t tick = (k == RAMP_TVA1) ? (xp->frame_counter >> 1) : (xp->frame_counter >> 3);
+	if (!launching && (tick & hold_masks[(control >> 12) & 3]) && (s_curve ? !(curve == 2 && (!bit(tpage, 0) || fresh)) : bit(tpage, 0)))
+		return;
+
+	const int32_t target = s_curve ? 0 : reso ? (int32_t)(tpage & 0x3fffe) << 2 : (int32_t)(tpage & 0x3fffe);
+	int32_t current = (int32_t)(page(xp, n, rp->current) & (reso ? 0xfffff : 0x3ffff));
+	int32_t step = rp->step ? wrap20((int32_t)page(xp, n, rp->step)) : 0;
 
 	if (launching)
 	{
@@ -564,7 +569,6 @@ static void service_ramp(xp_t *xp, int n, int k, bool launching)
 		}
 	}
 
-	const uint32_t tick = (k == RAMP_TVA1) ? (xp->frame_counter >> 1) : (xp->frame_counter >> 3);
 	if (tick & hold_masks[(control >> 12) & 3])
 		return;
 	int32_t parity;
@@ -605,7 +609,7 @@ static void service_ramp(xp_t *xp, int n, int k, bool launching)
 	{
 		const int32_t diff = target - current;
 		const int quantum = reso ? 4 : 1;
-		int32_t s = ((((diff / quantum) >> 3) * rate) >> 10) * quantum;
+		int32_t s = ((((reso ? diff / 4 : diff) >> 3) * rate) >> 10) * quantum;
 		if ((diff > 0 && current + s < target) || (!rate && diff))
 			s += reso ? 2 : parity;
 		current = max32(current + s, 0) & (reso ? 0xffffe : 0x3ffff);
@@ -681,7 +685,7 @@ typedef struct wave_cell
 	int exponent;
 } wave_cell_t;
 
-static wave_cell_t cell_at(const xp_t *xp, int region, const uint8_t *base, int format, uint32_t address)
+static inline wave_cell_t cell_at(const xp_t *xp, int region, const uint8_t *base, int format, uint32_t address)
 {
 	const uint8_t byte = region_byte(xp, region, base, address);
 	if (bit(format, 1))
@@ -899,10 +903,12 @@ static void run_voice(xp_t *xp, int n)
 		const int format = v->format;
 
 		address_step_t s = { address, backward };
+		wave_cell_t cells[3];
 		int32_t sum = 4 * predictor;
 		for (int i = 0; i < 3; i++)
 		{
-			sum += tap(interp_weights[i][phase >> 7], cell_at(xp, region, base, format, s.address));
+			cells[i] = cell_at(xp, region, base, format, s.address);
+			sum += tap(interp_weights[i][phase >> 7], cells[i]);
 			s = advance(&bounds, s);
 		}
 		sample = wrap20(sum) >> (3 - ((service >> 3) & 3));
@@ -912,9 +918,9 @@ static void run_voice(xp_t *xp, int n)
 		const uint32_t accumulated = phase + (increment >> 2) + (((increment & 3) > phase_dither[xp->frame_counter & 3]) ? 1 : 0);
 		phase = accumulated & 0x3fff;
 		address_step_t current = { address, backward };
-		for (uint32_t carry = accumulated >> 14; carry; carry--)
+		for (uint32_t carry = accumulated >> 14, taken = 0; carry; carry--, taken++)
 		{
-			predictor = wrap18(predictor + delta_of(cell_at(xp, region, base, format, current.address)));
+			predictor = wrap18(predictor + delta_of(taken < 3 ? cells[taken] : cell_at(xp, region, base, format, current.address)));
 			if (at_marker(&bounds, current))
 				marker_reached(xp, n);
 			const address_step_t next = advance(&bounds, current);
