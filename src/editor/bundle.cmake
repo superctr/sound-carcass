@@ -1,0 +1,27 @@
+# The editor's files built into the binary, for host.c and text.c:
+#   cmake -DBASE=<dir> -DFILES=<path,path...> -DOUTPUT=<file.c> [-DNAME=editor_bundle] -P bundle.cmake
+# defines NAME[] ({ name, data, size }, a file each by its path under BASE, or NAME=PATH a file elsewhere by the name
+# given) and NAME_count.
+string(REPLACE "," ";" FILES "${FILES}")
+if(NOT NAME)
+	set(NAME editor_bundle)
+endif()
+set(body "#include <stddef.h>\ntypedef struct { const char *name; const unsigned char *data; size_t size; } editor_file_t;\n")
+set(table "")
+set(n 0)
+foreach(f ${FILES})
+	set(path "${BASE}/${f}")
+	if(f MATCHES "^([^=]+)=(.+)$")
+		set(f "${CMAKE_MATCH_1}")
+		set(path "${CMAKE_MATCH_2}")
+	endif()
+	file(READ "${path}" hex HEX)
+	string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+	string(REGEX REPLACE "(0x[0-9a-f][0-9a-f],){24}" "\\0\n" bytes "${bytes}")
+	string(APPEND body "static const unsigned char file${n}[] = {\n${bytes}0x00\n};\n")
+	string(APPEND table "\t{ \"${f}\", file${n}, sizeof(file${n}) - 1 },\n")
+	math(EXPR n "${n} + 1")
+endforeach()
+string(APPEND body "const editor_file_t ${NAME}[] = {\n${table}};\nconst size_t ${NAME}_count = ${n};\n")
+file(WRITE "${OUTPUT}.tmp" "${body}")
+file(COPY_FILE "${OUTPUT}.tmp" "${OUTPUT}" ONLY_IF_DIFFERENT)

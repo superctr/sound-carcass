@@ -1,0 +1,115 @@
+#ifndef EDITOR_HOST_H
+#define EDITOR_HOST_H
+
+/* The editor's JavaScript (src/editor/js) run in QuickJS-ng, its files built into the binary, on quickdom's document
+ * and window (the browser's, laid out as Firefox lays them out: editor.css, the fonts, <img>'s pictures from the
+ * bundle).  The host gives the modules what the browser gives them (js/native.js installs the platform over it): its
+ * files, the machine's memory and MIDI, the time.  It owns no clock and no thread: the caller runs the machine, hands
+ * over the MIDI the machine sends and moves the editor's time on, and the editor's timers, promises and (without a
+ * window) frames run in editor_host_advance. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "quickdom/quickdom.h"
+
+typedef struct editor_host editor_host_t;
+
+/* a file dialog the editor asks for: a file to open, files to open (their paths answered a line each), a file to save
+ * (`name` the name offered) or a folder; `start` a
+ * path to start from (a file's folder, else the nearest that is there; "~" the home's), or NULL; `filters` count
+ * pairs of a filter's name and its extensions ("ISO images", "iso,cdr") */
+enum { EDITOR_BROWSE_OPEN, EDITOR_BROWSE_SAVE, EDITOR_BROWSE_FOLDER, EDITOR_BROWSE_OPEN_MANY };
+#define EDITOR_BROWSE_FILTERS 4
+typedef struct editor_browse
+{
+	int kind;
+	const char *title, *start, *name;
+	int filter_count;
+	const char *filters[EDITOR_BROWSE_FILTERS][2];
+} editor_browse_t;
+
+typedef struct editor_host_ops
+{
+	/* bytes to the machine's MIDI IN A (port 0) to D (3), a whole message at a time */
+	void (*midi_send)(void *user, int port, const uint8_t *bytes, size_t count);
+	/* the machine's memory: space 0 the CPU's, 1 the wave space; `count` reads of `width` bits into buffer */
+	void (*read)(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width);
+	/* a line the editor logs */
+	void (*log)(void *user, const char *text);
+	void *user;
+	/* the emulated unit's display as the glass shows it, drawn at `pitch` whole pixels a dot pitch (1 a pixel a dot,
+	 * a larger one with the gaps between the dots), `clear` its dots alone for the panel drawing's glass beneath,
+	 * RGBA into `rgba` (room for EDITOR_GLASS_MAX pixels), its size in *width and *height; false without one.
+	 * *version holds the picture the caller has (0 none) and is given the one drawn: where it is still the caller's,
+	 * nothing is drawn and `rgba` is left as it was; one that keeps no versions leaves it 0 */
+	bool (*glass)(void *user, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height);
+	/* the emulator's own answer to a request of the editor's (its MACHINE page), text both ways, malloc'd; NULL
+	 * without one */
+	char *(*machine)(void *user, const char *request);
+	/* a window's: its size asked for, in the page's pixels */
+	void (*resize)(void *user, int width, int height);
+	/* a window's: a file dialog opened, its answer handed back later through editor_host_browsed with the same id;
+	 * false where none can open (one open already) */
+	bool (*browse)(void *user, int id, const editor_browse_t *browse);
+	/* a window's caller: what the editor keeps between sessions held by the caller (a plugin's state) rather than in
+	 * the file beside scgui's settings, its text as the editor starts (NULL none); editor_window_kept gives it back */
+	const char *(*kept)(void *user);
+	/* the machine's video output `output` (scemu_video's) as RGBA into `rgba` (room for `size` bytes), its size in
+	 * *width and *height; false where it has none.  *generation holds the frame the caller has (0 none) and is given
+	 * the one drawn: where it is still the caller's, nothing is drawn */
+	bool (*video)(void *user, int output, uint32_t *generation, uint8_t *rgba, size_t size, int *width, int *height);
+	/* what the board in socket `socket` (0-3 SR-JV80 A-D, 4-7 SRX E-H) lists, JSON (scmachine_board_contents),
+	 * malloc'd; NULL without one */
+	char *(*board)(void *user, int socket);
+} editor_host_ops_t;
+
+#define EDITOR_GLASS_MAX (1 << 21)
+#define EDITOR_VIDEO_MAX (1 << 20)        /* a video frame's pixels at the most */
+/* the machine's MIDI ports the editor reaches: IN A to D, and the outputs answering them */
+#define EDITOR_PORTS 4
+
+/* `files` an extra set of named texts the modules load beside the built-in ones (run/config.json), NULL-ended
+ * pairs; `options` the start options as JSON (the page's query on the web) */
+editor_host_t *editor_host_create(const editor_host_ops_t *ops, const char *options, const char *const *files);
+void editor_host_destroy(editor_host_t *h);
+
+/* what the editor keeps between sessions (storage's favorites, names read and choices; js/native.js), kept in the
+ * file at `path` (JSON), read when a module asks and written whole when it changes; before the editor starts */
+void editor_host_keep(editor_host_t *h, const char *path);
+/* the same kept in memory instead (a plugin's state), the editor's view (its mode, page and part) with it: `text` what
+ * it starts from (or NULL), and the text it holds now, NULL where it holds none; the host's own, valid until the editor
+ * next writes it */
+void editor_host_keep_text(editor_host_t *h, const char *text);
+const char *editor_host_kept_text(const editor_host_t *h);
+
+/* runs a module's source (its imports resolved against js/), its promise followed until it settles */
+bool editor_host_start(editor_host_t *h, const char *name, const char *source);
+/* the MIDI the machine sent on its output `port` (0 its MIDI OUT, 1 to 3 a USB port group's), any amount of it:
+ * whole messages go to the editor with their port */
+void editor_host_receive(editor_host_t *h, int port, const uint8_t *bytes, size_t count);
+/* the MIDI the machine's MIDI IN A (port 0) to D (3) heard from elsewhere (a sequencer, a player): whole messages go
+ * to the editor with their port, which follows the parameters and the channels' state they set */
+void editor_host_heard(editor_host_t *h, int port, const uint8_t *bytes, size_t count);
+/* the editor's time on to `ms`, the timers due run and the promises they settle */
+void editor_host_advance(editor_host_t *h, double ms);
+/* The pointer and the keys as a window hands them over (scgui's --control): kind ("move", "down", "up", "wheel", "key",
+ * "keyup", "text", "leave", "blur"), the pointer in the page's pixels, the button (0 left, 1 middle, 2 right) or the
+ * wheel's notches (a, b), the keys held as 1 shift 2 control 4 alt 8 meta, a key's DOM name or typed text; a key's
+ * repeat as a != 0. */
+void editor_host_input(editor_host_t *h, const char *kind, double x, double y, double a, double b, int mods, const char *text);
+/* the editor's document (quickdom's), for a window to show; its frames from then on the window's, not the host's
+ * every 16 ms of the editor's time */
+qdom_t *editor_host_dom(editor_host_t *h);
+void editor_host_windowed(editor_host_t *h);
+/* a file dialog's answer: the path chosen, or NULL where none was */
+void editor_host_browsed(editor_host_t *h, int id, const char *path);
+/* a global's text taken (deleted after), malloc'd, or NULL; a global function called */
+char *editor_host_take(editor_host_t *h, const char *name);
+void editor_host_call(editor_host_t *h, const char *name);
+
+/* whether the module started has settled, and its value as a string (a thrown error's message and stack), or NULL */
+bool editor_host_done(const editor_host_t *h);
+const char *editor_host_result(const editor_host_t *h);
+
+#endif

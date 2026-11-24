@@ -1,0 +1,441 @@
+// What the edit pages are laid out with besides the bands (ui.js): a set of like items as vertical strips, an item a
+// column and a group a row across them; the key strips and the part strip of a page's head; a performance's parts as
+// thin rows; the controls those take (a slider, a sound's name box, a list given by hand, a curve that picks itself).
+// All of them widget trees, as ui.js's.
+
+import { h, picture, live, signal, watchSignal, watchStore, valueDrag, mixedCase, toggleFade, rangeEnd } from './ui.js';
+import { metrics } from './theme.js';
+import { view } from './view.js';
+import { noteName } from './map.js';
+import { platform } from './platform.js';
+
+export const COLUMN = metrics.column;
+// a picture's width across a strip of n columns
+export const across = (n = 4) => n * COLUMN - 4;
+
+// ------------------------------------------------------------------ controls
+
+// a list of labels chosen from by hand, drawn as a parameter's picker is: index() the one chosen, pick(i) chooses
+export function listOf(labels, index, pick, o = {}) {
+	const p = { name: o.title || '', min: 0, max: labels.length - 1, fmt: {} };
+	const source = { bind() {}, get: () => index(), set: (at, q, v) => pick(Math.max(0, Math.min(labels.length - 1, Math.round(v)))) };
+	const c = { tag: 'ctl', kind: 'dropdown', store: source, at: { base: o.key || 0 }, p, o, labels };
+	return o.label === undefined ? c : h('div', { class: 'ctl' }, o.label ? h('label', {}, o.label) : null, c);
+}
+
+// A value as a bar in its box, dragged sideways and double-clicked to type (a part's level, pan and sends): o.rnd(v)
+// the value drawn as stripes (a random pan), o.text(v) its text
+export function slider(store, at, name, o = {}) {
+	const p = typeof name === 'object' ? name : store.param(at, name);
+	if (p.absent)
+		return null;
+	return { tag: 'ctl', kind: 'slider', store, at, p, o };
+}
+
+// A channel's activity (channels.js) as a bar on its side, as wide as its cell: green, orange from half, red near the
+// top
+export const meter = (C, at) => picture({ w: 0, h: 14, fill: true, cls: 'pmeter', title: 'The notes the part plays', watch: watchSignal(C.levelChanged),
+	draw: (g, W) => {
+		const v = C.level(at);
+		g.rect(0.5, 3.5, Math.max(0, W - 1), 7, { rx: 3, fill: 'well', stroke: 'line' });
+		if (v >= 0.004)
+			g.rect(1.5, 4.5, Math.max(0, (W - 3) * v), 5, { rx: 2, fill: v > 0.9 ? 'red' : v > 0.5 ? 'orange' : 'green', opacity: 0.85 });
+	} });
+
+// The mixer's strips in their box, as tall as the pane leaves it: where that is too short for a whole strip, the
+// strips' parts marked `opt` (the pan and send knobs) are left out and the faders take what there is.
+// o.before and o.after: nodes at its left and right (the arrows to its other groups)
+const mixerAt = {};
+export function mixerBox(strips, o = {}) {
+	const short = signal();
+	const box = live(watchSignal(short), () => h('div', { class: `mixer${mixerAt.short ? ' short' : ''}`, onbox: (b) => {
+		const s = b.height < 500;
+		if (b.height && s !== !!mixerAt.short) {
+			mixerAt.short = s;
+			short.emit();
+		}
+	} }, strips));
+	return o.before || o.after ? h('div', { class: 'mixrow' }, o.before || null, box, o.after || null) : box;
+}
+
+// a sound's name box on one line: its bank and number in small capitals, its name, ▾; a click opens the browser
+export const soundBox = (bank, name, rhythm, onclick, title = 'Choose the sound in the sound browser') =>
+	h('div', { class: 'snd', title, onclick }, h('small', { class: rhythm ? 'rhy' : null }, bank), h('span', {}, name || '—'), h('span', { class: 'dd' }, '▾'));
+
+// A velocity curve that is its own picker: the curve the parameter names out of the machine's own, its number in the
+// corner; the wheel or a drag steps it, a click lists the curves drawn.  Without the curves (a real unit, not read)
+// the number alone is the control.  o.fixed false: the list has no FIXED before its curves.
+export function curvePick(store, at, name, curves, o = {}) {
+	const p = store.param(at, name);
+	if (p.absent)
+		return null;
+	const W = o.w || 56, H = o.h || 64, pad = 3;
+	const of = (v) => (curves ? curves[v - p.min - (o.fixed === false ? 0 : 1)] : null);
+	const top = curves ? Math.max(...curves.flat(), 1) : 1;
+	const draw = (v, w, hh) => (g) => {
+		const c = of(v), d = [];
+		for (let x = 0; x < 128; x += 3)
+			d.push(`${(pad + x / 127 * (w - 2 * pad)).toFixed(1)},${(hh - pad - (c ? c[x] / top : 0.5) * (hh - 2 * pad)).toFixed(1)}`);
+		g.path('M' + d.join(' L'), { fill: 'none', stroke: o.color || 'accent', width: 1.6, dash: c ? '' : '3,3' });
+	};
+	const drag = valueDrag(store, at, p, 8);
+	let moved = false;
+	const face = picture({ w: W, h: H, cls: 'env curvepick', title: `${p.name}: wheel or drag to step, click for the curves`, watch: watchStore(store, at),
+		on: {
+			down: (e) => { moved = false; return drag.down(e); },
+			move: (e) => { if (Math.abs(e.dy) > 3) moved = true; drag.move(e); },
+			wheel: drag.wheel,
+			// a press let go where it was made lists the curves
+			up: (e) => {
+				drag.up(e);
+				if (moved)
+					return;
+				const cur = store.get(at, p);
+				let d = null;
+				d = view.drop(e.box, () => Array.from({ length: p.max - p.min + 1 }, (_, i) => p.min + i).map((v) =>
+					h('div', { class: `crow curve${v === cur ? ' sel' : ''}`, reveal: v === cur, onclick: () => { store.set(at, p, v); d.close(); } },
+						picture({ w: 40, h: 26, cls: 'env', draw: draw(v, 40, 26) }), h('span', { class: 'name' }, p.fmt.text(v)))), { width: 120 });
+			},
+		},
+		draw: (g) => {
+			const v = store.get(at, p), t = p.fmt.text(v);
+			draw(v, W, H)(g);
+			g.text(5, 12, /^FIX/i.test(t) ? 'FIX' : t, { size: 9.5, fill: 'dim', font: 'mono' });
+			g.text(W - 4, H - 4, '▾', { size: 8, fill: 'faint', anchor: 'end' });
+		} });
+	return h('div', { class: 'ctl center' }, o.label === '' ? null : h('label', {}, mixedCase(o.label || 'Curve')), face);
+}
+
+// ------------------------------------------------------------------ vertical strips
+
+// a control in its columns: n of them, set at the left where it is a column of pickers
+export const vc = (k, n = 1, left = false) => h('div', { class: `vc${left ? ' l' : ''}`, style: { width: `${n * COLUMN}px` } }, k || null);
+
+// A set of like items as vertical strips: an item a column four columns wide, a group a row across them.
+//   items: [{ label, sw (its on switch, a node), on (false dims it), linked (edited with the others), pick() (its
+//            LINK button), here (outlined) }]
+//   rows:  [[heading, tools, (i) => [[control, columns, left]...]]]; a row no item has a control for is left out
+// o.cols: the strips' width in columns (4), o.head: the corner's node.  With o.store and o.copy, an item's head dragged
+// onto another's copies it: o.copy(from, to, shown), shown[i] the [leaf, parameter name] pairs item i's controls on
+// this tab were built from, in order.  Once the pointer leaves the head it pressed, its label follows the pointer and
+// the others read "COPY TO ..."; a release anywhere but on another head, or the pointer leaving the strips, lets the
+// drag go.
+let dragFrom = null;
+const dragged = signal();
+const letGo = () => {
+	if (!dragFrom)
+		return;
+	const was = dragFrom.moving;
+	dragFrom = null;
+	if (was)
+		dragged.emit();
+};
+export function strips(items, rows, o = {}) {
+	const n = o.cols || 4, SW = n * COLUMN + 16;
+	const last = (i) => (i === items.length - 1 ? ' lastcol' : '');
+	const cls = (t) => `${t.linked ? ' sel' : ''}${t.on === false ? ' off' : ''}${t.here ? ' here' : ''}`;
+	// the parameters each item's controls ask the store for as they are built
+	const shown = items.map(() => []);
+	const S = o.copy ? o.store : null;
+	const built = rows.filter(Boolean).map(([head, tools, f]) => [head, tools, items.map((_, i) => {
+		if (!S)
+			return (f(i) || []).filter(Boolean);
+		const param = S.param;
+		S.param = function (at, name) {
+			const q = param.call(this, at, name);
+			if (q && !q.absent && !shown[i].some(([a, x]) => a.base === at.base && x === q.name))
+				shown[i].push([at, q.name]);
+			return q;
+		};
+		try {
+			return (f(i) || []).filter(Boolean);
+		} finally {
+			S.param = param;
+		}
+	})]).filter(([, , cells]) => cells.some((c) => c.some(([k]) => k)));
+	// a head pressed and let go on another's: that one copied onto it
+	const drag = (i) => (o.copy ? {
+		onpointerdown: (e) => { if (e.button === 0) dragFrom = { set: shown, i, moving: false, x: e.clientX, y: e.clientY }; },
+		onpointerleave: () => {
+			if (dragFrom && dragFrom.set === shown && dragFrom.i === i && !dragFrom.moving) {
+				dragFrom.moving = true;
+				dragged.emit();
+			}
+		},
+		onpointerup: () => {
+			const d = dragFrom;
+			letGo();
+			// asked once the release is through, not inside it
+			if (d && d.set === shown && d.i !== i)
+				platform.timer(() => o.copy(d.i, i, shown), 0);
+		},
+	} : {});
+	// the dragged head's label beside the pointer
+	const follow = (e) => {
+		if (dragFrom && dragFrom.moving && dragFrom.set === shown) {
+			dragFrom.x = e.clientX;
+			dragFrom.y = e.clientY;
+			dragged.emit();
+		}
+	};
+	const ghost = o.copy ? live(watchSignal(dragged), () => (dragFrom && dragFrom.moving && dragFrom.set === shown
+		? h('div', { class: 'dragghost', style: { left: `${dragFrom.x + 14}px`, top: `${dragFrom.y + 10}px` } }, items[dragFrom.i].label) : h('div', { class: 'dragghost off' }))) : null;
+	// a head's name, or what a drop on it does while another is dragged
+	const nameOf = (t, i) => (o.copy ? live(watchSignal(dragged), () => (dragFrom && dragFrom.moving && dragFrom.set === shown && dragFrom.i !== i
+		? `COPY TO ${t.label}` : t.label)) : t.label);
+	return h('div', { class: 'vgrid', style: { gridTemplateColumns: `136px repeat(${items.length}, ${SW}px)` },
+		...(o.copy ? { onpointerup: letGo, onpointerleave: letGo, onpointermove: follow } : {}) },
+		h('div', { class: 'vcorner' }, o.head || null),
+		items.map((t, i) => h('div', { class: `shead${cls(t)}${last(i)}${o.copy ? ' drag' : ''}`,
+			title: o.copy ? `Drag onto another ${o.word || 'strip'} to copy this one into it` : null, ...drag(i) }, t.sw || null,
+			h('span', { class: 'name' }, nameOf(t, i)),
+			t.pick ? h('button', { class: `link${t.linked ? ' on' : ''}`, title: 'Edit together with the other linked ones: an edit to one goes to all',
+				onclick: t.pick }, 'LINK') : null)),
+		built.map(([head, tools, cells], r) => {
+			const lr = r === built.length - 1 ? ' lastrow' : '';
+			return [h('div', { class: `vhead${lr}` }, h('span', {}, head), tools || null),
+				items.map((t, i) => h('div', { class: `vcell${cls(t)}${last(i)}${lr}` }, cells[i].map(([k, w, l]) => vc(k, w || 1, l))))];
+		}),
+		// last, so it is drawn over the heads
+		ghost);
+}
+
+// The copy a dragged strip asks for: the parameters this tab shows (shown[from], each matched to shown[to] in order),
+// or all of them (all(from, to): [[leaf, name], [leaf, name]] pairs), chosen in a dialog, and set as one step to undo
+// with linking off.  label(i) names an item.
+export function copyStrip(store, from, to, shown, all, label) {
+	const tab = shown[from].map((x, k) => [x, shown[to][k]]).filter(([, y]) => y);
+	const run = (pairs) => {
+		const was = store.linked;
+		store.linked = null;
+		try {
+			store.group(() => pairs.forEach(([[a, p], [b, q]]) => store.set(b, q, store.get(a, p))));
+		} finally {
+			store.linked = was;
+		}
+	};
+	const d = view.dialog(() => [h('h3', {}, `Copy ${label(from)} into ${label(to)}`),
+		h('p', {}, `The parameters on this tab (${tab.length}), or all of ${label(from)}’s?`),
+		h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }),
+			h('button', { class: 'cool', disabled: !tab.length, onclick: () => { d.close(); run(tab); } }, 'THIS TAB'),
+			h('button', { class: 'cool', onclick: () => { d.close(); run(all(from, to)); } }, 'ALL PARAMETERS'),
+			h('button', { onclick: () => d.close() }, 'Cancel'))]);
+}
+
+// a graph named in its row's heading: its picture alone, and the view switch its heading takes ([picture, tools])
+export function bare(graph) {
+	if (!graph)
+		return [null, null];
+	const pic = graph.attrs && graph.attrs.class === 'ctl' ? graph.kids[graph.kids.length - 1] : graph;
+	return [pic, graph.tools || null];
+}
+
+// ------------------------------------------------------------------ the head's rows
+
+const BLACK = [1, 3, 6, 8, 10];
+export const isBlack = (n) => BLACK.includes(n % 12);
+
+// keys lo to hi drawn a semitone a column (X(n) a key's left, cw a column): a white key reaches under half of each
+// black neighbour, the black keys drawn over them; o.hit(n) lights a key
+export function drawKeys(g, lo, hi, X, cw, y, H, o = {}) {
+	for (let n = lo; n <= hi; n++)
+		if (!isBlack(n)) {
+			const a = X(n) - (n > lo && isBlack(n - 1) ? cw / 2 : 0), z = X(n + 1) + (n < hi && isBlack(n + 1) ? cw / 2 : 0);
+			g.rect(a + 0.5, y, z - a - 1, H, { rx: 1.5, fill: o.hit && o.hit(n) ? '#9cc8ec' : 'cap' });
+			if (n % 12 === 0 && z - a > 12)
+				g.text(a + 2, y + H - 4, noteName(n), { size: 8.5, fill: 'ink' });
+		}
+	for (let n = lo; n <= hi; n++)
+		if (isBlack(n))
+			g.rect(X(n) + 0.5, y, cw - 1, H * 0.6, { rx: 1.5, fill: o.hit && o.hit(n) ? '#3a6f99' : 'key-black' });
+}
+
+// A key strip: one height whatever its width.  A column a semitone, at least o.min px; where every key fits, the
+// columns widen to fill it; else it shows what fits about o.focus, and ◀ ▶ move it an octave, greyed at the end.
+//   o.H its height, o.lo and o.hi its keys (21 to 108), o.at an object that keeps where it is ({ from }),
+//   o.paint(g, from, to, X, cw, W) what is drawn, o.watch what it is drawn again for, o.cls
+export function keyStrip(o) {
+	const lo = o.lo ?? 21, hi = o.hi ?? 108, at = o.at || {}, moved = signal(), ends = signal();
+	let end = [true, true], told = null;
+	const pic = picture({ w: 0, h: o.H, fill: true, cls: `kpic${o.cls ? ` ${o.cls}` : ''}`, watch: [watchSignal(moved), ...[o.watch].flat().filter(Boolean)],
+		draw: (g, W) => {
+			if (!W)
+				return;
+			const all = hi - lo + 1, fit = Math.max(12, Math.floor(W / o.min)), n = Math.min(all, fit), cw = W / n;
+			if (at.from == null || at.focus !== o.focus) {
+				// what is chosen kept in view: the strip moves only when it is not
+				if (at.from == null || o.focus == null || o.focus < at.from || o.focus > at.from + n - 1)
+					at.from = all <= fit ? lo : (o.focus ?? 60) - (n >> 1);
+				at.focus = o.focus;
+			}
+			at.from = Math.max(lo, Math.min(hi - n + 1, at.from));
+			const from = at.from, to = from + n - 1;
+			o.paint(g, from, to, (k) => (k - from) * cw, cw, W);
+			const now = [from <= lo, to >= hi];
+			if (now[0] !== end[0] || now[1] !== end[1]) {
+				end = now;
+				platform.cancel(told);
+				told = platform.timer(() => ends.emit(), 0);
+			}
+		} });
+	const step = (d) => () => { at.from = (at.from ?? lo) + d; moved.emit(); };
+	const button = (k, d, label, title) => live(watchSignal(ends), () => h('button', { class: 'scroll', title, disabled: end[k], onclick: step(d) }, label));
+	return h('div', { class: 'kstrip', style: { height: `${o.H}px` } }, button(0, -12, '◀', 'An octave down'), h('div', { class: 'pic' }, pic), button(1, 12, '▶', 'An octave up'));
+}
+
+// A rhythm set's keys, each named on a slant above it, the chosen key outlined: name(n) a key's name, cur the chosen
+// key or null, pick(n) a press on a key or its name
+export function drumStrip(o) {
+	const H = 124, LH = 82;
+	return keyStrip({ H, min: 30, lo: o.lo, hi: o.hi, focus: o.cur ?? 48, at: o.at, watch: o.watch, paint: (g, from, to, X, cw, W) => {
+		for (let n = from; n <= to; n++) {
+			const name = o.name(n);
+			if (name) {
+				const cx = X(n) + cw / 2, on = n === o.cur;
+				g.text(cx, LH - 4, name, { size: 11, fill: on ? 'white' : 'dim', weight: on ? 'bold' : 'normal', rotate: -55 });
+			}
+		}
+		drawKeys(g, from, to, X, cw, LH, H - LH, { hit: (n) => n === o.cur });
+		if (o.cur != null && o.cur >= from && o.cur <= to)
+			g.rect(X(o.cur), LH - 1, cw, H - LH + 1, { rx: 2, fill: 'none', stroke: 'orange', width: 2 });
+		g.rect(0, 0, W, H, { fill: '#00000000', cursor: 'pointer' }).on = {
+			down: (e) => {
+				// a name is over its key's column where it starts, and runs up to the right
+				const n = from + Math.max(0, Math.min(to - from, Math.floor((e.y < LH ? e.x - (LH - e.y) * 0.7 : e.x) / cw)));
+				o.pick(n);
+				return false;
+			},
+		};
+	} });
+}
+
+// A performance's parts as the mixer's strips cut to their heads (the part, its channel, its sound), in the key
+// strip's place: at least 96 px each, widened to fill where all fit, else ◀ ▶ move them.
+//   parts: [{ n (its number as shown), ch, bank, name, rhythm, idle, here, pick(), menu() -> [{ label, run() }] (a
+//            right click's: where the part is opened) }]
+//   at: an object that keeps where the strip is ({ from, fit })
+export function partStrip(parts, at = {}) {
+	const moved = signal();
+	return live(watchSignal(moved), () => {
+		const fit = Math.max(1, at.fit || 13), all = parts.length <= fit;
+		const here = parts.findIndex((p) => p.here);
+		// the chosen part kept in view
+		if (!all && here >= 0 && at.seen !== here) {
+			if (here < (at.from || 0) || here >= (at.from || 0) + fit)
+				at.from = here - (fit >> 1);
+			at.seen = here;
+		}
+		at.from = all ? 0 : Math.max(0, Math.min(parts.length - fit, at.from || 0));
+		const shown = all ? parts : parts.slice(at.from, at.from + fit);
+		const go = (d) => () => { at.from += d; moved.emit(); };
+		return h('div', { class: 'pstrip' },
+			h('button', { class: 'scroll', title: 'The parts before', disabled: at.from <= 0, onclick: go(-8) }, '◀'),
+			h('div', { class: 'parts', onbox: (b) => {
+				const f = Math.max(1, Math.floor((b.width + 4) / 100));
+				if (f !== at.fit) {
+					at.fit = f;
+					moved.emit();
+				}
+			} }, shown.map((p) => h('div', { class: `cs${p.here ? ' here' : ''}${p.idle ? ' idle' : ''}`, key: `p${p.n}`,
+				title: 'A click chooses the part; a right click for where to open it', onclick: p.pick,
+				oncontextmenu: p.menu ? (e) => {
+					e.preventDefault();
+					const d = view.dialog(() => [h('div', { class: 'menu-head' }, `PART ${p.n}${p.name ? `  ${p.name}` : ''}`),
+						...p.menu().map((m) => h('div', { class: 'combo', onclick: () => { d.close(); m.run(); } }, m.label))],
+					{ cls: 'ctxmenu', at: { x: e.clientX, y: e.clientY } });
+				} : null },
+			h('div', { class: 'top' }, h('b', {}, p.n), h('span', {}, p.ch)),
+			h('div', { class: 'pname' }, h('small', { class: p.rhythm ? 'rhy' : null }, p.bank), p.name || '—')))),
+			h('button', { class: 'scroll', title: 'The parts after', disabled: all || at.from + fit >= parts.length, onclick: go(8) }, '▶'));
+	});
+}
+
+// the item's tabs: [[id, label]...], on the one shown, pick(id)
+export const tabBar = (tabs, on, pick, extra) => h('div', { class: 'tabs' }, tabs.map(([id, label]) =>
+	h('button', { class: id === on ? 'on' : null, onclick: () => pick(id) }, label)), extra || null);
+
+// ------------------------------------------------------------------ a performance's parts as rows
+
+// Parts as thin rows under one heading row, across the pane's width: every column keeps its width, the columns with a
+// priority show in its order as the width allows, and what is left stands at the 'gap' column.
+//   cols:  [{ t (heading), w (px, or 'gap'), cell(part) -> node, pri (0 or none: always), tip, head (the heading's
+//            own node) }]
+//   parts: [{ key, open, here, idle, toggle() (its ▸), body() -> nodes (an open row's) }]
+//   at:    an object that keeps the width seen ({ w })
+// o.cls, o.fixed (the columns as given, no fitting: the grid as wide as they are)
+export function partRows(cols, parts, at = {}, o = {}) {
+	const fitted = signal();
+	const shows = (W) => {
+		const show = cols.map((c) => !c.pri);
+		let used = 28 + cols.filter((c) => !c.pri && c.w !== 'gap').reduce((n, c) => n + c.w, 0), full = false;
+		cols.map((c, i) => [c, i]).filter(([c]) => c.pri).sort((x, y) => x[0].pri - y[0].pri).forEach(([c, i]) => {
+			if (!full && used + c.w <= W) {
+				show[i] = true;
+				used += c.w;
+			} else
+				full = true;
+		});
+		return show;
+	};
+	return live(watchSignal(fitted), () => {
+		const show = o.fixed ? cols.map(() => true) : shows((at.w || 1340) - 2);
+		const tmpl = `28px ${cols.filter((c, i) => show[i]).map((c) => (c.w === 'gap' ? 'minmax(0, 1fr)' : `${c.w}px`)).join(' ')}`;
+		const row = (cls, kids, a = {}) => h('div', { class: `prt ${cls}`, style: { gridTemplateColumns: tmpl }, ...a }, kids);
+		return h('div', { class: `plist${o.fixed ? '' : ' wide'}${o.cls ? ` ${o.cls}` : ''}`, onbox: o.fixed ? null : (b) => {
+			const was = shows((at.w || 1340) - 2).join();
+			at.w = b.width;
+			if (shows(b.width - 2).join() !== was)
+				fitted.emit();
+		} },
+		row('phead', [h('span'), cols.filter((c, i) => show[i]).map((c) => c.head || h('span', { title: c.tip || null }, c.t))]),
+		parts.map((p) => [row(`${p.open ? ' open' : ''}${p.here ? ' here' : ''}${p.idle ? ' idle' : ''}`,
+			[p.toggle ? h('span', { class: 'caret', title: p.open ? 'Close' : 'Open the part’s other values', onclick: p.toggle }, p.open ? '▾' : '▸') : h('span'),
+				cols.filter((c, i) => show[i]).map((c) => h('div', { class: c.cls || null }, c.cell(p) || null))], { key: `r${p.key}`, reveal: p.reveal || null }),
+		p.open && p.body ? h('div', { class: `pbody${p.here ? ' here' : ''}`, key: `b${p.key}` }, p.body()) : null]));
+	});
+}
+// the column that takes what is left of the width
+export const GAP = { t: '', w: 'gap', cell: () => null };
+
+// A key range over all 128 keys (a part's in SPLITS), under the keyboard splitKeys draws once in the heading: the
+// range's ends dragged by their white grips, its fades (names.fadeLower, fadeUpper: where the machine has them) by a
+// dot at each slope's foot, shown while the fade has a width; an end dragged keeps its fade's far foot (endDrag); a double-click beside the range, or on
+// an end or a fade's dot, toggles that side's fade (toggleFade).  o.w its width.
+export const splitKeys = (o = {}) => {
+	const W = o.w || 960, cw = W / 128;
+	return picture({ w: W, h: 20, cls: 'pic splitkeys', title: o.title || null, draw: (g) => drawKeys(g, 0, 127, (k) => k * cw, cw, 0, 20) });
+};
+export function splitStrip(store, at, names, o = {}) {
+	const W = o.w || 960, cw = W / 128, X = (k) => k * cw, B = 22;
+	const get = (n) => (n && !store.param(at, n).absent ? store.get(at, n) : 0);
+	const has = (n) => !!n && !store.param(at, n).absent;
+	const key = (e) => (e.x / e.w) * 128;
+	const drag = (set) => ({ down: () => { if (o.grab) o.grab(); return true; }, move: (e) => set(key(e)) });
+	const on = has(names.fadeLower) || has(names.fadeUpper) ? { dblclick: (e) => toggleFade(store, at, names, Math.floor(key(e))) } : null;
+	return picture({ w: W, h: B + 2, cls: 'pic splitstrip', on, watch: watchStore(store, at), draw: (g) => {
+		const lo = get(names.lower), hi = get(names.upper), fl = get(names.fadeLower), fu = get(names.fadeUpper);
+		const a = X(lo), z = X(hi + 1), fa = X(Math.max(0, lo - fl)), fz = X(Math.min(128, hi + 1 + fu));
+		g.rect(0, 1, W, B, { rx: 3, fill: 'well' });
+		if (fl || fu)
+			g.path(`M${fa},${B} L${a},2 L${z},2 L${fz},${B} Z`, { fill: o.color || 'accent', opacity: 0.3 });
+		g.rect(a, 2, Math.max(0, z - a), B - 1, { rx: 2, fill: o.color || 'accent', opacity: 0.85 });
+		if (z - a > 70)
+			g.text(a + 8, 16, `${noteName(lo)} – ${noteName(hi)}`, { size: 11, fill: 'white' });
+		if (fl)
+			g.text(fa - 4, 16, `fade ${fl}`, { size: 9.5, fill: 'dim', anchor: 'end' });
+		if (fu)
+			g.text(fz + 4, 16, `fade ${fu}`, { size: 9.5, fill: 'dim' });
+		// the ends taken a little wider than drawn
+		g.rect(a - 2, 0, 4, B + 2, { rx: 1, fill: 'white' });
+		g.rect(z - 2, 0, 4, B + 2, { rx: 1, fill: 'white' });
+		g.rect(a - 6, 0, 12, B + 2, { fill: 'white', opacity: 0, cursor: 'ew-resize' }).on = rangeEnd(store, at, names, true, key, o);
+		g.rect(z - 6, 0, 12, B + 2, { fill: 'white', opacity: 0, cursor: 'ew-resize' }).on = rangeEnd(store, at, names, false, key, o);
+		// a fade's dot only while it has a width (a double-click makes one)
+		if (has(names.fadeLower) && fl)
+			g.circle(fa, B - 1, 3.5, { fill: 'white', cursor: 'ew-resize' }).on = { ...drag((k) => store.set(at, names.fadeLower, get(names.lower) - Math.round(k))),
+				dblclick: () => toggleFade(store, at, names, 0, 'lower') };
+		if (has(names.fadeUpper) && fu)
+			g.circle(fz, B - 1, 3.5, { fill: 'white', cursor: 'ew-resize' }).on = { ...drag((k) => store.set(at, names.fadeUpper, Math.round(k) - get(names.upper) - 1)),
+				dblclick: () => toggleFade(store, at, names, 0, 'upper') };
+	} });
+}

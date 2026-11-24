@@ -1,0 +1,959 @@
+// The shell: the mode bar, the navigation column, the panel above, the keyboard below, the MIDI ports in the
+// status line, all a widget tree the renderer draws (view.js).  A page is rebuilt from the store whenever it
+// changes shape; values update in place.  The mode tabs are the panel's mode buttons: choosing PATCH,
+// PERFORMANCE, RHYTHM or GM puts the unit in that mode (unit.js).  A machine without an address map has MACHINE
+// alone; one without a panel (headless, or its panel not drawn yet) has the editor always shown.
+
+import { h, keyboard, wheels, nudge, hasKeys, envView, filterView, live, signal, watchSignal } from './ui.js';
+import { machinePage, panelMedia } from './machine.js';
+import { mediaPages } from './media.js';
+import { makePanel } from './panel.js';
+import { keyCapture } from './keys.js';
+import { libraryPage, currentSlot, currentSound, soundBrowser, choose, writeTo, writePicker, slotLabel, banks, recoverSound } from './library.js';
+import { gmPage } from './gm.js';
+import { gsDefaults, monitorReset } from './gs.js';
+import { platform } from './platform.js';
+import { view } from './view.js';
+import { VIEW_KEY, LIBRARY_KEY } from './context.js';
+import { singular, editing, channel, unitMode, readSelection, readSystem, followHeard, followUnit } from './unit.js';
+import { makePorts } from './ports.js';
+import { modeName } from './pages_xv.js';
+import { framePage, sidebar } from './frame.js';
+
+const SHARED = { GM: gmPage, LIBRARY: libraryPage, MACHINE: machinePage };
+
+export async function startShell(ctx) {
+	const { machine, model, opt, midi, store, state, channels, run, map } = ctx;
+	const F = machine.family;
+	// the machine's tabs: its own sound pages and the pages every machine shares
+	const MODES = Object.fromEntries(machine.modes.map((m) => [m, (machine.sounds || {})[m] || SHARED[m]])
+		.filter(([, page]) => !(page.absent && page.absent(ctx))));
+	ctx.modes = MODES;
+	// the tab at the start, the same on every machine: the one the host names (MACHINE or LIBRARY, where the editor
+	// was on it when the machine was switched or started again: opt.mode, below), else the machine's first sound tab,
+	// which the unit's mode then takes the editor from (followRam, or the unit asked as it connects)
+	state.mode = Object.keys(MODES).find((m) => m !== 'LIBRARY' && m !== 'MACHINE') || (MODES.MACHINE ? 'MACHINE' : Object.keys(MODES)[0]);
+	// a link can open a page: ?mode=PERFORMANCE&sub=Mixer&panel=full
+	if (opt.mode && MODES[opt.mode])
+		state.mode = opt.mode;
+	if (opt.sub)
+		state.sub[state.mode] = opt.sub;
+	// a panel to show: a headless machine has none, and a machine whose panel is not drawn yet neither
+	const hasPanel = machine.panel !== false && !machine.headless;
+
+	// what the shell shows besides the page, and the signals its parts follow: the mode bar, the navigation and the
+	// glass (shown), the status line (said), the ports, the MIDI lamp, the panel
+	const ui = { dirty: false, status: 'Offline: no MIDI ports chosen. Values are local.', lamp: false, panel: 'full' };
+	// the MIDI ports (ports.js), made once the shell's own parts are
+	let ports = null;
+	// the frame of the page shown (frame.js), where it has one
+	let framed = null;
+	const shown = signal(), said = signal(), portsChanged = signal(), lamp = signal(), panelChanged = signal();
+	// what an edit changes of the window around the page (UNDO, the name's mark, the glass): told once the sets of one
+	// press are made, not after each (a solo sets every part's level)
+	let shownSoon = false;
+	const showSoon = () => {
+		if (shownSoon)
+			return;
+		shownSoon = true;
+		Promise.resolve().then(() => { shownSoon = false; shown.emit(); });
+	};
+
+	// the keyboard below lights the notes the unit heard, once it is made
+	let keysHeard = () => {};
+	midi.onChannel = (d, port) => {
+		channels.hear(d, port);
+		keysHeard(d);
+		// a played key chooses what the page edits of it (a rhythm key), where the page follows the keys
+		if ((d[0] & 0xf0) === 0x90 && d[2] && ui.editor && state.follow !== false && framed && framed.heard)
+			framed.heard(d[1], d[0] & 15, port);
+	};
+	// the notes the editor plays itself (its keyboard, an audition) count in the channels' activity as those heard do
+	const note = midi.note.bind(midi);
+	midi.note = (ch, n, vel) => {
+		note(ch, n, vel);
+		if (vel)
+			channels.played(ch >> 4, ch & 15, vel);
+	};
+
+	Object.assign(ctx, {
+		render: (reread) => render(reread),
+		// the mode bar drawn again (a page's own bar actions changed)
+		barChanged: () => shown.emit(),
+		reload: () => render(true),
+		// unsaved edits to what is edited; another sound chosen into it, its edits and their history dropped; and the
+		// edits written into a slot, their history kept
+		dirty: () => ui.dirty,
+		loaded: () => { ui.dirty = false; ui.replaced = false; ui.from = null; ui.since = store.tick; store.clearHistory(); shown.emit(); },
+		written: () => { ui.dirty = false; ui.replaced = false; shown.emit(); },
+		// the edit buffer filled anew (INIT, COPY FROM): an edit not in any slot, the history before it dropped, and
+		// WRITE asks where it goes
+		replaced: (kind, part) => { ui.dirty = true; ui.replaced = { kind, part }; ui.from = editedFrom({ kind, part }); ui.since = store.tick; store.clearHistory(); shown.emit(); },
+		// whether that buffer is the one INIT or COPY FROM last filled
+		isReplaced: (kind, part = null) => !!ui.replaced && ui.replaced.kind === kind && ui.replaced.part === part,
+		// a change the unit answers by changing more than it was told (an effect type loads that type's defaults):
+		// read the page back once it has, however many such changes come at once
+		reloadSoon: (ms = 250) => { platform.cancel(ctx.reloadTimer); ctx.reloadTimer = platform.timer(() => render(true), ms); },
+		goto: (mode, sub) => goto(mode, sub),
+		// the view kept now, where a page changed it without being drawn again (a list scrolled)
+		keepView: () => saveView(),
+		status: (t) => { ui.status = t; said.emit(); },
+		audition: (n) => {
+			const ch = channel(ctx);
+			if (ch == null)
+				return;
+			midi.note(ch, n, 100);
+			platform.timer(() => midi.note(ch, n, 0), 250);
+		},
+	});
+
+	// what the edits were made to, and the slot the unit was on then ("XP-A:040"): a read that finds it on another has
+	// read that sound over them (the unit's panel moved on, and a tab was changed or the page read again), and the
+	// edits, which no longer are anywhere, are dropped
+	const editedFrom = (ed) => (ed ? { kind: ed.kind, part: ed.part, at: slotLabel(ctx, ed.kind, ed.part) } : null);
+	function editsLost() {
+		const f = ui.from;
+		if (!ui.dirty || !f || !f.at)
+			return false;
+		const now = slotLabel(ctx, f.kind, f.part);
+		if (!now || now === f.at)
+			return false;
+		ctx.loaded();
+		ctx.status(`The unit is on ${now} now, not ${f.at}: the edits not written were read over and are gone.`);
+		return true;
+	}
+
+	function saveView() {
+		const { sub, part, partBank, tones, linked, key, fxSel, libKind, gsPart, gsGroup, lastPatch, lastRhythm, under, side, showAll, follow, open, partTab, tabOf, s7 } = state;
+		platform.storage.set(VIEW_KEY(model), { sub, part, partBank, tones, linked, key, fxSel, libKind, gsPart, gsGroup, lastPatch, lastRhythm, under, side, showAll, follow, open, partTab, tabOf, s7 });
+		const { libFilter, libCat, libSel, media } = state;
+		platform.storage.set(LIBRARY_KEY(model), { sub: sub.LIBRARY || null, libKind, libFilter, libCat, libSel, media: media || null });
+	}
+
+	const navOf = (page) => (page.navOf ? page.navOf(ctx) : page.nav);
+	// the sub-page a mode is on: the one chosen, else the page's own first (its `first`), else the top of its list
+	const firstOf = (page, nav) => {
+		const all = nav.flatMap(([, items]) => items), f = typeof page.first === 'function' ? page.first(ctx) : page.first;
+		return f && all.includes(f) ? f : all[0];
+	};
+	const subOf = (mode, nav) => state.sub[mode] || firstOf(MODES[mode], nav);
+	const label = (it) => it.split(' › ').pop();
+
+	// every page in order, for the arrows: each mode's sub-pages, a mode without them as one
+	function allPages() {
+		const out = [];
+		for (const m of Object.keys(MODES)) {
+			const nav = navOf(MODES[m]);
+			if (!nav)
+				out.push([m, null]);
+			else
+				for (const [, items] of nav)
+					for (const it of items)
+						out.push([m, it]);
+		}
+		return out;
+	}
+
+	function step(d) {
+		const all = allPages().filter(([m]) => !ctx.noMachine || m === 'MACHINE');
+		const nav = navOf(MODES[state.mode]);
+		const cur = nav ? subOf(state.mode, nav) : null;
+		let i = all.findIndex(([m, s]) => m === state.mode && s === cur);
+		i = (i + d + all.length) % all.length;
+		goto(all[i][0], all[i][1]);
+	}
+
+	// a page's own name, UNDO, REDO, READ and WRITE in the mode bar (MACHINE's for the profiles), else the sound's
+	const pageBar = () => (MODES[state.mode].bar ? MODES[state.mode].bar(ctx) : null);
+	function undo() { const B = pageBar(); B ? B.undo.run() : store && store.undo(); }
+	function redo() { const B = pageBar(); B ? B.redo.run() : store && store.redo(); }
+
+	// the refresh icon: the unit's system asked, the tab that matches its mode shown (the emulator's reading of it
+	// where there is one: followRam), the page read again
+	async function refresh() {
+		// edits the unit may no longer hold (its panel chose another sound over them): asked first, and RECOVER sends
+		// them back into its edit buffer instead of reading it
+		const ed = editing(ctx);
+		if (ui.dirty && ed && midi.connected()) {
+			const how = await new Promise((done) => {
+				const d = view.dialog(() => [h('h3', {}, 'The editor holds edits'),
+					h('p', {}, `The ${singular(ed.kind)} being edited has edits not written to a slot. RELOAD reads the unit, which may be on another sound by now, and drops them; RECOVER sends them back into the unit’s edit buffer.`),
+					h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }),
+						h('button', { class: 'cool', onclick: () => { done('recover'); d.close(); } }, 'RECOVER'),
+						h('button', { class: 'warm', onclick: () => { done('reload'); d.close(); } }, 'RELOAD'),
+						h('button', { onclick: () => d.close() }, 'Cancel'))], { onClose: () => done(null) });
+			});
+			if (!how)
+				return;
+			if (how === 'recover')
+				return recover(ed);
+			ctx.loaded();
+		}
+		await readSystem(ctx);
+		const was = state.mode;
+		if (ramMode())
+			ramSeen = null;
+		else if (F.follow)
+			await F.follow(ctx);
+		else
+			followUnit(ctx);
+		if (state.mode !== was)
+			ctx.status(`The unit is in ${F.modeLabel ? F.modeLabel(ctx) : modeName(ctx, state.mode)}: the editor followed.`);
+		if (!followRam())
+			render(true);
+	}
+
+	// RECOVER: the slot the edits came from chosen again on the unit (its panel may have moved on), and the edits sent
+	// back over it into the edit buffer, still edits.  A buffer INIT or COPY FROM filled is in no slot: sent as it is,
+	// and so is one whose slot the editor cannot choose again, WRITE then asking where it goes where the unit has moved
+	async function recover(ed) {
+		const was = slotLabel(ctx, ed.kind, ed.part);
+		const at = ctx.isReplaced(ed.kind, ed.part) ? null : soundOf(ed);
+		const again = !!at && choose(ctx, ed.kind, at.bank, at.k, ed.kind === 'PERFORMANCES' ? null : ed.part, true) !== false;
+		if (again)
+			await platform.sleep(300);
+		const n = await recoverSound(ctx, ed.kind, ed.part, ui.since || 0);
+		await readSystem(ctx);
+		const now = slotLabel(ctx, ed.kind, ed.part);
+		const moved = !ctx.isReplaced(ed.kind, ed.part) && was !== now;
+		if (moved)
+			ui.replaced = { kind: ed.kind, part: ed.part };
+		// the edits are where the unit is now
+		ui.from = editedFrom(ed);
+		ctx.status(`The edits sent back into the edit buffer (${n} blocks)${again && !moved ? `, ${now} chosen again under them` : ''}${moved ? `: the unit is on ${now || 'another sound'} now, so WRITE asks where they go` : ''}.`);
+		shown.emit();
+	}
+
+	// The unit's mode as the emulator reads it from the firmware's RAM (platform.panel.mode), where it knows the
+	// firmware: nothing is sent.  While the editor is shown on a sound tab, its tab follows the mode whenever it is not
+	// the one last seen; the change a tab chosen here makes is taken as seen, not followed.  True where the tab changed.
+	const ramMode = () => (platform.panel && platform.panel.mode ? platform.panel.mode() : null);
+	const SOUND_TABS = ['PATCH', 'PERFORMANCE', 'RHYTHM', 'GM', 'MULTITIMBRE'];
+	let ramSeen = null, ramQuiet = 0;
+	function followRam() {
+		const m = ramMode();
+		if (!m || !ui.editor || !SOUND_TABS.includes(state.mode) || m === ramSeen)
+			return false;
+		ramSeen = m;
+		const tab = { patch: 'PATCH', performance: 'PERFORMANCE', rhythm: 'RHYTHM', gm: 'GM', multitimbre: 'MULTITIMBRE' }[m];
+		if (platform.now() < ramQuiet || !MODES[tab] || tab === state.mode)
+			return false;
+		state.mode = tab;
+		ctx.status(`The unit is in ${modeName(ctx, tab)} mode: the editor followed.`);
+		// a family that names the mode further reads it (a Studio Canvas: GM2, GS or XG, by its multitimbre's name)
+		Promise.resolve(F.readMode && F.gmModes ? F.readMode(ctx) : null).then(() => render(true));
+		return true;
+	}
+	if (platform.panel && platform.panel.mode)
+		(function poll() { followRam(); platform.timer(poll, 300); })();
+
+	// WRITE, as its button has it (Ctrl+S)
+	function writeNow() {
+		const B = pageBar();
+		const write = B ? B.write : { can: !!editing(ctx), run: writeBack };
+		if (write && write.can)
+			write.run();
+	}
+
+	// the slot what is edited came from, as READ chooses it again and WRITE stores it ("USER:012"); "---" for a buffer
+	// INIT or COPY FROM filled, or a sound the editor finds in no bank; null off the sound tabs
+	function slotText(ed) {
+		if (!ed)
+			return null;
+		if (ctx.isReplaced(ed.kind, ed.part))
+			return '---';
+		return slotLabel(ctx, ed.kind, ed.part) || '---';
+	}
+
+	// the mode bar: the arrows, the modes, the refresh icon, the name of what is edited, the actions
+	function modebar() {
+		const page = MODES[state.mode];
+		const t = page.title(ctx) || '';
+		const ed = editing(ctx);
+		const B = pageBar();
+		// the name chooses what is edited: the page's own choice where it has one (DRUM's drum set), else the sound's
+		const own = !B && page.namePick && page.namePick(ctx);
+		const pick = B ? { title: B.pickTitle, run: B.pick } : own || (ed
+			? { title: `Choose the ${singular(ed.kind)}${ed.part != null ? ` part ${ed.part + 1} plays` : ''}`, run: pickCurrent } : null);
+		const read = B ? B.read : { label: 'READ', title: 'Choose the sound being edited again from its slot: its edits are dropped', can: !!ed, run: readAgain };
+		const write = B ? B.write : { title: 'Store what is being edited in its USER slot', can: !!ed, run: writeBack };
+		const pos = B ? null : slotText(ed);
+		return h('nav', { id: 'modebar' },
+			h('div', { id: 'modes' }, h('button', { class: 'arrow', title: 'The page before (Alt+Left)', onclick: () => step(-1) }, '◀'),
+				h('button', { class: 'arrow', title: 'The page after (Alt+Right)', onclick: () => step(1) }, '▶'),
+				Object.keys(MODES).map((m) => h('button', { class: state.mode === m ? 'on' : '', disabled: ctx.noMachine && m !== 'MACHINE',
+					title: ctx.noMachine && m !== 'MACHINE' ? 'No machine is running' : '', onclick: () => goto(m) }, modeName(ctx, m)))),
+			h('button', { id: 'btn-refresh', class: 'icon', title: 'Ask the unit its mode and read the edit buffer again', disabled: ctx.noMachine || !map,
+				onclick: refresh }, '⟳'),
+			h('div', { id: 'current', class: pick ? 'pick' : null, title: pick ? pick.title : '', onclick: () => pick && pick.run() },
+				h('span', { id: 'dirty' }, (B ? B.dirty : ui.dirty) ? '*' : ''),
+				pos ? h('span', { id: 'current-pos', title: pos === '---' ? 'In no slot: WRITE asks where to store it' : 'The slot READ chooses again and WRITE stores into' }, pos) : null,
+				h('span', { id: 'current-name' }, t || '—'), h('span', { id: 'current-pick' }, '▾')),
+			h('div', { id: 'actions' },
+				h('button', { id: 'btn-undo', title: 'Undo (Ctrl+Z)', disabled: B ? !B.undo.can : !(store && store.undoStack.length), onclick: undo }, 'UNDO'),
+				h('button', { id: 'btn-redo', title: 'Redo (Ctrl+Shift+Z)', disabled: B ? !B.redo.can : !(store && store.redoStack.length), onclick: redo }, 'REDO'),
+				read ? h('button', { id: 'btn-read', class: read.cls || null, title: read.title, disabled: !read.can, onclick: read.run }, read.label) : null,
+				h('button', { id: 'btn-write', class: 'warm', title: `${write.title} (Ctrl+S)`, disabled: !write.can, onclick: write.run }, 'WRITE'),
+				hasPanel ? h('select', { id: 'panel-view', title: 'The panel above the editor', disabled: ctx.noMachine, onchange: (e) => panelView(e.value, true) },
+					[['sb55', 'Full panel with SB-55'], ['full', 'Full panel'], ['compact', machine.crt ? 'CRT and RC-100' : 'Compact panel'], ['crt', 'CRT only'], ['none', 'No panel']].filter(([v]) => panel.has(v))
+						.map(([v, l]) => h('option', { value: v, selected: ui.panel === v }, l))) : null));
+	}
+
+	// the navigation column: a framed page's sounds as a tree (frame.js), else the mode's pages and what they edit
+	function nav(rows) {
+		const page = MODES[state.mode];
+		if (isFramed(page))
+			return framed && sideShown(framed, rows) ? sidebar(ctx, framed, () => render(false), rows()) : h('aside', { id: 'nav' });
+		const groups = navOf(page);
+		if (!groups)
+			return h('aside', { id: 'nav' });
+		const cur = subOf(state.mode, groups);
+		return h('aside', { id: 'nav' }, groups.map(([g, items]) => [h('h4', {}, g),
+			items.map((it) => h('a', { class: it === cur ? 'on' : '', onclick: () => goto(state.mode, it) }, label(it)))]));
+	}
+	// whether a page is drawn in the frame: one that has a frame, on this machine (page.framed)
+	const isFramed = (page) => !!page.frame && (!page.framed || page.framed(ctx));
+	// whether the sidebar is shown: as ☰ left it, else by itself where it lists more than a row and the window is wide;
+	// rows() the frame's tree, worked out once for all who ask while the window is drawn
+	const sideShown = (F, rows = () => F.tree()) => !!F.tree && (state.side != null ? state.side : rows().length > 1 && window.innerWidth >= 1600);
+	const treeOnce = (F) => { let rows = null; return () => rows || (rows = F.tree()); };
+	let sideWas = null;
+	view.onResize = () => {
+		if (framed && sideShown(framed) !== sideWas)
+			shown.emit();
+	};
+
+	async function goto(mode, sub) {
+		if (ctx.noMachine && mode !== 'MACHINE')
+			return;
+		const was = state.mode;
+		state.mode = mode;
+		if (sub)
+			state.sub[mode] = sub;
+		let lost = null;
+		if (mode !== was) {
+			// a page open over the others is left with its mode
+			const page = MODES[mode];
+			if (!sub && page.over && overOf(page, subOf(mode, navOf(page))))
+				state.sub[mode] = underOf(page, mode);
+			ramQuiet = platform.now() + 1000;
+			// another sound chosen into the patch mode's edit buffer: the edits to the one there are gone
+			const f = ui.from;
+			if (await unitMode(ctx, mode) && ui.dirty && f && f.part == null && (f.kind === 'PATCHES' || f.kind === 'RHYTHM SETS')) {
+				ctx.loaded();
+				lost = f;
+			}
+			ramQuiet = platform.now() + 1000;
+		}
+		// done once the page's reads from the unit are in
+		// (a tab of the same mode: what was read a moment ago is not asked for again)
+		await render(true, mode === was);
+		if (lost)
+			ctx.status(`The edits to ${lost.at || `the ${singular(lost.kind)}`} were not written: the unit chose another sound over them.`);
+	}
+
+	// a framed page's pages that open over the others (MIXER, EFFECTS): whether a sub-page is one, and the place under
+	// it, the last the mode was on that is none
+	const overOf = (page, sub) => (page.over ? page.over(ctx) : []).find(([s]) => s === sub) || null;
+	function underOf(page, mode) {
+		const all = navOf(page).flatMap(([, items]) => items), u = (state.under || {})[mode];
+		const f = firstOf(page, navOf(page));
+		return u && all.includes(u) && !overOf(page, u) ? u : !overOf(page, f) ? f : all.find((x) => !overOf(page, x));
+	}
+	// where each page's pane was when it was left
+	const places = new Map();
+	let reading = 0, here = '';
+	// what was read from the unit and when, by block: a change of tab inside a mode within FRESH ms of a read does
+	// not ask for it again (the refresh icon, a sound chosen, a mode changed read everything, and so does the first
+	// change of tab after the unit's panel was played)
+	const FRESH = 15000, fresh = new Map();
+	// the unit's own panel played (a key, the dial, a knob, its mouse, its remote, by the pointer or the computer's
+	// keys): what it changes is not known, so nothing read before counts as read
+	const played = (o, names) => {
+		for (const k of names)
+			if (o && typeof o[k] === 'function') {
+				const f = o[k];
+				o[k] = (...a) => { fresh.clear(); return f(...a); };
+			}
+	};
+	played(platform.panel, ['key', 'dial', 'knob', 'mouse', 'keys', 'power', 'floppy']);
+	played(platform.panel && platform.panel.remote, ['key', 'dial']);
+	const readKey = (r) => { const at = r.at || r; return `${r.store ? 'u' : ''}:${r.range ? `r${r.range.join(',')}` : `${at.base}:${at.id}`}:${r.n || ''}:${r.only ? r.only.join('|') : ''}`; };
+	const isFresh = (r) => platform.now() - (fresh.get(readKey(r)) ?? -Infinity) < FRESH;
+	// the reads made in turn (a function among them gives more once those before it are in), until another page's
+	// begin: true where every one was answered, null where they were cut short; n.count how many were asked
+	async function runReads(reads, mine, lazy, n) {
+		let ok = true;
+		while (reads.length) {
+			const r = reads.shift();
+			if (mine !== reading)
+				return null;
+			if (typeof r === 'function') {
+				reads.unshift(...r());
+				continue;
+			}
+			// a reading of the machine's memory rather than of the unit's parameters (the sample memory's partials)
+			if (r.task) {
+				await r.task();
+				continue;
+			}
+			if (lazy && isFresh(r))
+				continue;
+			const key = readKey(r);
+			n.count++;
+			ctx.status(`Reading ${n.count} of ${n.count + reads.filter((x) => typeof x !== 'function' && !x.task && !(lazy && isFresh(x))).length} blocks…`);
+			// a read of another store's (r.store: a machine's own memories, ctx.user)
+			const st = r.store || store;
+			const got = r.range ? await st.readRange(...r.range) : r.at ? await st.read(r.at, r.n, r.only) : await st.read(r);
+			if (got)
+				fresh.set(key, platform.now());
+			if (got && r.done)
+				r.done();
+			ok = got && ok;
+		}
+		return mine === reading ? ok : null;
+	}
+	async function render(reread, lazy = false) {
+		saveView();
+		const page = MODES[state.mode];
+		if (here && view.place && view.place())
+			places.set(here, view.place());
+		if (store) {
+			store.unbindAll();
+			store.linked = null;
+		}
+		channels.unbindAll();
+		if (ctx.gs && ctx.gs.store !== store)
+			ctx.gs.store.unbindAll();
+		if (ctx.user)
+			ctx.user.store.unbindAll();
+		const now = `${state.mode}/${state.sub[state.mode] || ''}/${state.libKind}`;
+		const same = now === here;
+		here = now;
+		let nodes, rows;
+		framed = null;
+		try {
+			if (isFramed(page)) {
+				const all = navOf(page).flatMap(([, items]) => items), s = state.sub[state.mode];
+				if (s && !all.includes(s))
+					state.sub[state.mode] = s.startsWith('Part › ') && all.includes('Part › Common') ? 'Part › Common' : firstOf(page, navOf(page));
+			}
+			nodes = [page.build(ctx)].flat(2).filter(Boolean);
+			if (isFramed(page)) {
+				// the page in its frame: the head's rows over the pane; a page open over the others under the crumbs of
+				// the place it was opened from
+				const sub = subOf(state.mode, navOf(page)), over = overOf(page, sub);
+				const base = over ? underOf(page, state.mode) : sub;
+				if (!over)
+					(state.under || (state.under = {}))[state.mode] = sub;
+				framed = page.frame(ctx, base);
+				rows = treeOnce(framed);
+				nodes = framePage(ctx, framed, { mode: state.mode, sub, base, over, overs: page.over ? page.over(ctx) : [], goto,
+					side: sideShown(framed, rows), toggleSide: () => { state.side = !sideShown(framed); render(false); },
+					again: () => render(false) }, nodes);
+			}
+		} catch (e) {
+			nodes = [h('pre', { class: 'hint' }, `${e}\n${e.stack || ''}`)];
+		}
+		sideWas = framed ? sideShown(framed, rows) : null;
+		view.page(nodes, same, same ? null : places.get(now) || null);
+		shown.emit();
+		// a function among the reads gives more of them, once those before it are in (what a part plays decides
+		// which of its edit buffers answers)
+		// (on a sound's page the system first: its selection names the slot the mode bar shows, which the unit's panel
+		// may have changed unseen)
+		const reads = reread && ui.editor && store && page.reads && midi.connected()
+			? [...(F.soundMode && editing(ctx) ? [ctx.sys] : []), ...page.reads(ctx)] : [];
+		// a page drawn anew ends the reads of the one before
+		const mine = reread ? ++reading : reading;
+		if (reads.length) {
+			if (!lazy)
+				fresh.clear();
+			const n = { count: 0 }, ok = await runReads(reads, mine, lazy, n);
+			if (ok == null || !n.count)
+				return;
+			if (!editsLost())
+				ctx.status(ok ? `Read ${n.count} blocks from the unit.` : 'The unit did not answer every request: check the ports and the device ID.');
+			render(false);
+		}
+	}
+
+	envView.onChange = () => render(false);
+	filterView.onChange = () => render(false);
+	if (store) {
+		// an undone or redone choice of a sound changes what the page shows of it: drawn again from the unit
+		// and an undone or redone patch type the other kind's pages
+		store.onReplay = (step) => { if (step.some((x) => /Bank Select|Program Number|^Tone Type$/.test(x.p.name))) ctx.reloadSoon(400); };
+		// an edit on MACHINE (a system setting) is the machine's, not the sound's: a step of that page's history
+		const told = store.onEdit;
+		store.onEdit = (at, p) => {
+			told(at, p);
+			// a page that acts on its edits (DRUM: a User Drum Set chosen again on its part, which plays a copy)
+			const pg = MODES[state.mode];
+			if (pg.edited)
+				pg.edited(ctx, at, p);
+			// edits to a sound kept in a slot; a Sound Canvas's temporary patch is kept in none
+			if (state.mode !== 'MACHINE' && (F.soundMode || F.editing)) {
+				if (!ui.dirty)
+					ui.from = editedFrom(editing(ctx));
+				ui.dirty = true;
+			}
+			showSoon();
+		};
+	}
+
+	// the panel above (panel.js): the unit's full panel, the compact strip, or nothing, with the glass of the emulated
+	// unit as the host (or run.py's MAME) draws it; without one, the edit's name in a glass of its own
+	const lcd = run && hasPanel ? await platform.glass() : null;
+	const textGlass = live(watchSignal(shown), () => h('div', { class: 'glass' },
+		h('div', { id: 'glass-mode' }, `${state.mode}${ctx.part != null ? `   part ${ctx.part + 1}` : ''}`),
+		h('div', { id: 'glass-name' }, MODES[state.mode].title(ctx) || ''),
+		h('div', { id: 'glass-sub' }, state.mode === 'PATCH' ? ` ${state.sub.PATCH || 'Common'}` : '')));
+	// the editor below the panel shown or put away (the panel's chevron), the panel and the status line left
+	const editorShown = signal();
+	ui.editor = !hasPanel || platform.storage.get('xv-editor-shown') !== false;
+	// where the window can be sized (scgui), it takes the panel's height while the editor is put away, and the height
+	// it had again when the editor comes back
+	let editorHeight = window.innerHeight;
+	function fitWindow() {
+		if (ui.editor || !platform.resizeWindow)
+			return;
+		requestAnimationFrame(() => {
+			const panelEl = document.getElementById('panel'), statusEl = document.getElementById('status');
+			if (ui.editor || !panelEl || !statusEl)
+				return;
+			const want = Math.ceil(panelEl.getBoundingClientRect().height + statusEl.getBoundingClientRect().height);
+			if (want > 0 && Math.abs(want - window.innerHeight) > 1)
+				platform.resizeWindow(window.innerWidth, want);
+		});
+	}
+	// kept: the user's choice, remembered (scgui's settings); else the start's or a machine's that did not load
+	function showEditor(on, kept = false) {
+		on = on || !hasPanel;
+		const was = ui.editor;
+		ui.editor = on;
+		if (kept)
+			platform.storage.set('xv-editor-shown', on);
+		document.body.classList.toggle('no-editor', !on);
+		editorShown.emit();
+		// the editor's last word goes with it
+		if (!on && was)
+			ctx.status('');
+		// what the panel changed while the editor was away read again from the unit, as the refresh button does (or
+		// the unit asked for the first time, where the editor was put away when its ports were chosen); the editor put
+		// away asks the unit nothing
+		if (on && !was && ports)
+			ports.resume() || refresh();
+		if (!platform.resizeWindow || was === on)
+			return fitWindow();
+		if (!on) {
+			editorHeight = window.innerHeight;
+			fitWindow();
+		} else
+			platform.resizeWindow(window.innerWidth, Math.max(editorHeight, 400));
+	}
+	window.addEventListener('resize', fitWindow);
+	const panel = hasPanel ? await makePanel({ model, name: machine.title, strip: machine.strip, compact: machine.compact, crt: !!machine.crt, lcd, textGlass, midiLamp: { signal: lamp, lit: () => ui.lamp },
+		// a keyboard port's controllers, which the panel's knobs send (the Fantom's REALTIME CONTROL)
+		controllers: machine.keyboard ? (bytes) => midi.sendKeys(bytes, machine.keyboard.port) : null,
+		editor: { shown: () => ui.editor, toggle: () => showEditor(!ui.editor, true), signal: editorShown },
+		// the card slot's and the floppy drive's media, and LIBRARY's page of them, shown with the editor
+		media: platform.machine ? { ...panelMedia(ctx), library: (page) => { if (!ui.editor) showEditor(true, true); goto('LIBRARY', page); },
+			pages: () => mediaPages(ctx) } : null,
+		monitor: () => state.mode === 'MONITOR' && ui.editor }) : null;
+	// MONITOR's view of the panel: its CRT, the view it shows and when that changes
+	Object.assign(ctx, { panel, panelChanged, panelShown: () => (ctx.noMachine || !panel ? 'none' : ui.panel) });
+	// the view asked for or kept, where the machine has it; else the full panel, or the compact one without
+	const panelFirst = hasPanel && !panel.has('full') && panel.has('compact') ? 'compact' : 'full';
+	ui.panel = !hasPanel ? 'none' : opt.panel || platform.storage.get('xv-editor-panel') || panelFirst;
+	if (hasPanel && ui.panel !== 'none' && !panel.has(ui.panel))
+		ui.panel = panelFirst;
+	// the editor put away with no panel kept: a panel, with its chevron to bring the editor back, kept so
+	if (hasPanel && !opt.panel && ui.panel === 'none' && !ui.editor) {
+		ui.panel = panelFirst;
+		platform.storage.set('xv-editor-panel', ui.panel);
+	}
+	function panelView(v, kept = false) {
+		ui.panel = v;
+		if (kept)
+			platform.storage.set('xv-editor-panel', v);
+		panelChanged.emit();
+		fitWindow();
+		// without a panel there is no chevron to bring the editor back
+		if (v === 'none' && !ui.editor)
+			showEditor(true, kept);
+	}
+	panelView(ui.panel);
+	// the machine at the start, as the host has it: none puts the editor on MACHINE's ROM sets, without a panel
+	machinePage.start(ctx, false);
+	showEditor(ui.editor || ui.panel === 'none' || ctx.noMachine);
+	if (store)
+		store.onHistory = () => {
+			if (state.mode === 'MACHINE' && MODES.MACHINE.storeHistory)
+				MODES.MACHINE.storeHistory(ctx);
+			showSoon();
+		};
+
+	// the keyboard below plays where its port and channel say: on Auto the port and channel of what is being edited
+	// (a Sound Canvas's part on its group's port); so do two octaves of the computer keyboard (zsxdcvgbhnjm from C3,
+	// q2w3er5t6y7u from C4, both moved with the octave, as far as every note 0 to 127; the keys below go with it as far
+	// as they fit) while no text box has the keys.  A machine whose keyboard is a
+	// MIDI port of its own (the Fantom's KEYBOARD) starts on that port, where the keys below are the unit's, E1 to G7,
+	// fixed, any channel, and the octave moves the computer's keys alone, as far as they reach the unit's.  A note's end
+	// goes where its start went.
+	const kb = machine.keyboard || null, LO = kb ? kb.lo : 36, HI = kb ? kb.hi : 96;
+	const KEYS_KEY = `xv-editor-keys:${model}`;
+	const kbar = Object.assign({ port: kb ? kb.port : null, channel: null, octave: 0 }, platform.storage.get(KEYS_KEY) || {});
+	const onKeys = () => !!kb && kbar.port === kb.port;
+	// the octaves the computer's keys (two from C3) may move: every note, or on the unit's keyboard as far as some reach it
+	const octaves = () => (onKeys() ? [Math.ceil((LO - 71) / 12), Math.floor((HI - 48) / 12)] : [-4, 5]);
+	const octave = () => Math.max(octaves()[0], Math.min(octaves()[1], kbar.octave));
+	const stripFrom = () => (onKeys() ? LO : LO + 12 * Math.max(Math.ceil(-LO / 12), Math.min(Math.floor((127 - HI) / 12), octave())));
+	// where a message goes now: { port, ch }, or null where Auto finds nothing to play
+	const target = () => {
+		if (onKeys())
+			return { port: kb.port, ch: 0 };
+		const c = kbar.port == null || kbar.channel == null ? channel(ctx) : 0;
+		if (c == null)
+			return null;
+		return { port: kbar.port ?? (c >> 4), ch: kbar.channel ?? (c & 15) };
+	};
+	// the editor's parts' ports through midi.note and send, the unit's ports beside them (KEYBOARD) through sendKeys
+	const out = (t, bytes) => {
+		const b = [bytes[0] | t.ch, ...bytes.slice(1)];
+		if (t.port < Math.max(1, midi.reach) && (b[0] & 0xf0) !== 0xb0 && (b[0] & 0xf0) !== 0xe0)
+			midi.note(t.port * 16 + t.ch, b[1], (b[0] & 0xf0) === 0x90 ? b[2] : 0);
+		else if (t.port < Math.max(1, midi.reach))
+			midi.send(b, t.port);
+		else
+			midi.sendKeys(b, t.port);
+	};
+	const sounding = new Map();
+	const strip = keyboard(stripFrom(), stripFrom() + HI - LO, (n, vel) => {
+		const t = vel ? target() : sounding.get(n);
+		if (vel)
+			sounding.set(n, t);
+		else
+			sounding.delete(n);
+		if (t)
+			out(t, [vel ? 0x90 : 0x80, n, vel || 64]);
+	});
+	keysHeard = strip.hear;
+	const keysChanged = signal();
+	const keepBar = () => {
+		platform.storage.set(KEYS_KEY, { ...kbar });
+		strip.range(stripFrom());
+		keysChanged.emit();
+	};
+	// the port's names: the machine's own where the host says them (scgui), else as many ports as the platform reaches
+	const portNames = () => {
+		const R = platform.midi && platform.midi.routing, r = R && R.get();
+		const names = r && Array.isArray(r.ports) && r.ports.some((x) => x) ? [...r.ports]
+			: Array.from({ length: Math.max(1, platform.midi.reach || 1) }, (_, i) => `PORT ${'ABCD'[i]}`);
+		if (kb && !names[kb.port])
+			names[kb.port] = 'KEYBOARD';
+		return names.map((name, i) => ({ i, name })).filter((x) => x.name);
+	};
+	const keysBar = () => {
+		const names = portNames(), keys = onKeys();
+		const port = names.length > 1 ? h('select', { title: 'The port the keyboard plays: Auto, that of what is being edited',
+			onchange: (e) => { kbar.port = e.value === '' ? null : +e.value; keepBar(); } },
+			h('option', { value: '' }, 'Auto'), names.map((x) => h('option', { value: x.i, selected: x.i === kbar.port }, x.name))) : null;
+		const ch = h('select', { title: keys ? 'The unit’s own keyboard takes any channel' : 'The channel the keyboard plays: Auto, that of what is being edited',
+			disabled: keys, onchange: (e) => { kbar.channel = e.value === '' ? null : +e.value; keepBar(); } },
+			h('option', { value: '' }, 'Auto'), Array.from({ length: 16 }, (_, c) => h('option', { value: c, selected: c === kbar.channel }, `CH ${c + 1}`)));
+		const oct = (d) => h('button', { disabled: octave() + d < octaves()[0] || octave() + d > octaves()[1],
+			title: `The computer’s keys an octave ${d < 0 ? 'down' : 'up'}${keys ? ' (the keys below are the unit’s own)' : ''}`,
+			onclick: () => { kbar.octave = octave() + d; keepBar(); } }, d < 0 ? '−' : '+');
+		return h('div', { class: 'keys-ctl' }, port || h('span', { class: 'keys-oct' }, 'KEYS'), h('div', { class: 'keys-ctl-row' }, ch),
+			h('div', { class: 'keys-ctl-row' }, oct(-1), h('span', { class: 'keys-oct' }, `OCT ${octave() > 0 ? '+' : ''}${octave()}`), oct(1)));
+	};
+	const bend = wheels((bytes) => {
+		const t = target();
+		if (t)
+			out(t, bytes);
+	});
+	// such a keyboard's notes come back on the unit's MIDI OUT, with those the unit plays itself (its arpeggio)
+	if (kb) {
+		const receive = midi.receive.bind(midi);
+		midi.receive = (d, port) => {
+			receive(d, port);
+			if (d[0] < 0xf0)
+				strip.hear(d, true);
+		};
+	}
+	const KEYS = 'zsxdcvgbhnjmq2w3er5t6y7u';
+	// the computer keys playing notes
+	const keysDown = new Map();      // a computer key held -> the note it started
+	view.onKey = (e) => {
+		// the key bindings' page waiting for a key
+		if (keyCapture.take && !e.dialog) {
+			keyCapture.take(e, true);
+			e.preventDefault();
+			return;
+		}
+		if ((e.ctrlKey || e.metaKey) && !e.typing) {
+			const k = e.key.toLowerCase();
+			if (k === 'z' && !e.shiftKey) { undo(); e.preventDefault(); return; }
+			if (k === 'y' || k === 'z' && e.shiftKey) { redo(); e.preventDefault(); return; }
+			if (k === 's' && !e.shiftKey && !e.altKey) { writeNow(); e.preventDefault(); return; }
+			// the emulator's playlist window
+			if (k === 'l' && !e.shiftKey && !e.altKey && platform.machine && platform.machine('playlist show')) { e.preventDefault(); return; }
+		}
+		if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+			step(e.key === 'ArrowLeft' ? -1 : 1);
+			e.preventDefault();
+			return;
+		}
+		// the arrow keys tweak the control last touched with the mouse while it has them
+		if (!e.altKey && !e.typing && !e.dialog && /^Arrow(Up|Down|Left|Right)$/.test(e.key) && hasKeys()) {
+			nudge((/Up|Right/.test(e.key) ? 1 : -1) * (e.shiftKey ? 10 : 1));
+			e.preventDefault();
+			return;
+		}
+		// else the computer's keys that press the panel's
+		if (panel && !e.typing && !e.dialog && !e.metaKey && panel.keyDown(e)) {
+			e.preventDefault();
+			return;
+		}
+		if (e.ctrlKey || e.metaKey || /^Arrow/.test(e.key))
+			return;
+		if (e.altKey || e.repeat || e.typing || e.dialog)
+			return;
+		const k = KEYS.indexOf(e.key.toLowerCase());
+		if (k >= 0 && !keysDown.has(k)) {
+			keysDown.set(k, 48 + 12 * octave() + k);
+			strip.press(keysDown.get(k), 100);
+			e.preventDefault();
+		}
+	};
+	view.onKeyUp = (e) => {
+		if (keyCapture.take) {
+			keyCapture.take(e, false);
+			return;
+		}
+		if (panel)
+			panel.keyUp(e);
+		const k = KEYS.indexOf(e.key.toLowerCase());
+		if (keysDown.has(k)) {
+			strip.press(keysDown.get(k), 0);
+			keysDown.delete(k);
+		}
+	};
+	// a key let go while the window had lost the keys is never heard: every note the keys hold ends with them
+	view.onBlur = () => {
+		if (panel)
+			panel.blur();
+		for (const n of keysDown.values())
+			strip.press(n, 0);
+		keysDown.clear();
+	};
+
+	// the name in the bar chooses what is edited from every bank, as the mixer's names choose a part's sound
+	function pickCurrent() {
+		const ed = editing(ctx);
+		if (!ed)
+			return;
+		if (ed.kind === 'PERFORMANCES' || ed.kind === 'MULTITIMBRES' || ed.part == null || ed.part === F.rhythmPart(ctx))
+			soundBrowser(ctx, ed.part, ed.kind);
+		else
+			soundBrowser(ctx, ed.part);
+	}
+
+	// the slot what is edited is in, as the editor last read the unit's selection: a bank and a number in it
+	function soundOf(ed) {
+		const at = currentSound(ctx, ed.kind, ed.part, ed.part != null);
+		if (at || !F.reportsSlot)
+			return at;
+		// a JV-1080 reports its patch mode's patch by group, ID and number
+		const slot = currentSlot(ctx, ed.kind, ed.part);
+		return slot != null ? { bank: banks(ctx, ed.kind)[0], k: slot } : null;
+	}
+
+	// READ chooses the sound again, its edits dropped
+	async function readAgain() {
+		const ed = editing(ctx);
+		if (!ed || !midi.connected())
+			return;
+		await readSelection(ctx, ed);
+		const at = soundOf(ed);
+		if (!at) {
+			ctx.status(`The ${singular(ed.kind)} being edited is not one the editor can choose again; choose it with its name.`);
+			return;
+		}
+		if (ui.dirty && !(await platform.confirm(`Drop the edits and choose ${at.bank.label}:${String(at.k + 1).padStart(3, '0')} again?`)))
+			return;
+		if (choose(ctx, ed.kind, at.bank, at.k, ed.kind === 'PERFORMANCES' ? null : ed.part, true) === false) {
+			ctx.status(`The ${singular(ed.kind)}’s channel is off: READ chooses it on its channel.`);
+			return;
+		}
+		ctx.loaded();
+		ctx.status(`${at.bank.label}:${String(at.k + 1).padStart(3, '0')} chosen again.`);
+		platform.timer(() => render(true), 250);
+	}
+	// WRITE: into the USER slot the sound came from, asked first; a preset or a board's sound has none, and a buffer
+	// filled by INIT or COPY FROM is no longer that slot's sound, so WRITE asks for the slot in a list
+	async function writeBack() {
+		const ed = editing(ctx);
+		if (!ed)
+			return;
+		const { kind, part } = ed;
+		state.writeFrom = { kind, part };
+		await readSelection(ctx, ed);
+		const slot = currentSlot(ctx, kind, part);
+		const what = part != null ? `part ${part + 1}’s ${singular(kind)}` : `the ${singular(kind)} being edited`;
+		if (slot == null || ctx.isReplaced(kind, part)) {
+			await writePicker(ctx, kind, part, slot);
+			return;
+		}
+		if (!(await platform.confirm(`Write ${what} into USER:${String(slot + 1).padStart(3, '0')}?`)))
+			return;
+		await writeTo(ctx, kind, slot);
+		ctx.written();
+		render(true);
+	}
+
+	ports = makePorts(ctx, { changed: portsChanged, render, shown: () => ui.editor });
+
+	// a program or bank change from elsewhere changes what the unit plays: the page read again once they stop
+	// (a page whose parts follow the channels the unit hears shows the change already; one that knows what a channel's
+	// change touches, reselect(ctx, channels), has that read alone)
+	let selectTimer = null, selected = [];
+	midi.onSelect = (d, port = 0) => {
+		if (!selected.some((c) => c.port === port && c.ch === (d[0] & 15)))
+			selected.push({ port, ch: d[0] & 15 });
+		platform.cancel(selectTimer);
+		selectTimer = platform.timer(async () => {
+			const chans = selected, page = MODES[state.mode];
+			selected = [];
+			if (!['PATCH', 'PERFORMANCE', 'MULTITIMBRE', 'RHYTHM'].includes(state.mode) || page.follows)
+				return;
+			const reads = page.reselect && ui.editor && midi.connected() ? page.reselect(ctx, chans) : null;
+			if (!reads)
+				return render(true);
+			fresh.clear();
+			const n = { count: 0 };
+			// (beside the page's own reads, where they are still going: it ends with them when another page is drawn)
+			if (await runReads([...reads], reading, false, n) != null && n.count)
+				render(false);
+		}, 400);
+	};
+
+	// a reset the unit heard (a song's GS Reset, GM System On): the channels at their rests, and the GS map's values the
+	// unit's defaults again, read back once it has reset where it answers, else its defaults put back (an XV's GS map)
+	midi.onReset = () => unitReset();
+	ctx.unitReset = () => unitReset();
+	// a sound mode switch the unit heard (the playlist's, a sequencer's), or the editor sent itself (the GM tab's
+	// buttons): the tab that matches the unit's mode now, the unit sent nothing more
+	const modeSwitched = async (kind) => {
+		if (!ui.editor)
+			return;
+		// the emulator's reading follows the tab (followRam); a family that names the mode further reads it (a Studio
+		// Canvas: GM2, GS or XG)
+		if (ramMode()) {
+			if (F.readMode && F.gmModes)
+				await F.readMode(ctx);
+			shown.emit();
+			render(false);
+			return;
+		}
+		if (await followHeard(ctx, kind)) {
+			ctx.status(`The unit switched to ${F.modeLabel ? F.modeLabel(ctx) : modeName(ctx, state.mode)}: the editor followed.`);
+			render(true);
+		} else
+			shown.emit();
+	};
+	midi.onModeSwitch = modeSwitched;
+	ctx.modeSent = modeSwitched;
+	function unitReset() {
+		channels.reset();
+		if (ctx.gs)
+			monitorReset(ctx.gs);
+		if (ctx.gs && ctx.gs.store !== store) {
+			ctx.gs.store.leaves.clear();
+			gsDefaults(ctx.gs);
+		}
+		ctx.reloadSoon(600);
+	}
+
+	midi.onActivity = () => {
+		ui.lamp = true;
+		lamp.emit();
+		platform.cancel(midi.lampTimer);
+		midi.lampTimer = platform.timer(() => { ui.lamp = false; lamp.emit(); }, 80);
+	};
+
+	// at the left of the status line, where the editor is an emulator's: the profile playing (the profiles' dialog, from
+	// any page and with the editor put away) and the playlist's window
+	function quick() {
+		if (!platform.machine || !platform.machine('playlist'))
+			return null;
+		const name = machinePage.profileName();
+		return h('span', { id: 'status-quick' },
+			h('button', { id: 'btn-profile', title: 'Choose, make or delete a profile', onclick: () => machinePage.pick(ctx) },
+				h('span', {}, name || 'No profile'), h('span', { class: 'caret' }, '▾')),
+			ctx.noMachine ? null : h('button', { id: 'btn-playlist', title: 'The playlist: Standard MIDI Files played into the machine (Ctrl+L)',
+				onclick: () => platform.machine('playlist show') }, 'PLAYLIST'));
+	}
+
+	// the window: the panel, the mode bar, the navigation and the page, the keyboard, the status line
+	view.title(`${machine.title} Editor`);
+	view.start([
+		live(watchSignal(panelChanged), () => {
+			const v = ctx.noMachine || !panel ? 'none' : ui.panel;
+			return h('header', { id: 'panel', class: `panel-${v}` }, panel ? panel.view(v) : null);
+		}),
+		live(watchSignal(shown), modebar),
+		live(watchSignal(shown), () => {
+			const page = MODES[state.mode], rows = framed ? treeOnce(framed) : undefined;
+			const side = isFramed(page) ? !!framed && sideShown(framed, rows) : !!navOf(page);
+			return h('main', { id: 'main', class: side ? null : 'no-nav' }, nav(rows), h('section', { id: 'page', class: isFramed(page) ? 'framed' : null }));
+		}),
+		h('footer', { id: 'keys' }, h('div', { class: 'keys-row' }, live([watchSignal(keysChanged), watchSignal(portsChanged)], keysBar), bend,
+			h('div', { class: 'keys-strip' }, strip.node))),
+		h('div', { id: 'status' }, quick(), live(watchSignal(said), () => h('span', { id: 'status-text' }, ui.status)),
+			live(watchSignal(portsChanged), ports.bar)),
+	]);
+
+	// an emulator's machine loading behind the window: how far it is in the status line until it runs
+	async function machineUp() {
+		if (!platform.machine)
+			return true;
+		for (;;) {
+			let p = null;
+			try { p = JSON.parse(platform.machine('progress') || 'null'); } catch { /* none */ }
+			if (!p || p.state === 'ready' || p.state === 'none')
+				return true;
+			ctx.status(p.text);
+			if (p.state === 'failed')
+				return false;
+			await platform.sleep(100);
+		}
+	}
+	if (ctx.noMachine)
+		ctx.status('No machine is running: choose a profile with the name in the bar, or make one with NEW.');
+	const up = !ctx.noMachine && await machineUp();
+	// a machine that did not load: MACHINE alone, as without one
+	if (!up && !ctx.noMachine && platform.machine && machinePage.start(ctx, true)) {
+		panelChanged.emit();
+		showEditor(true);
+	}
+	if (up) {
+		try {
+			await midi.init();
+			midi.onPorts = () => ports.update(false);
+			ports.update(true);
+		} catch (e) {
+			ctx.status(`No MIDI: ${e.message}. The editor runs on local values.`);
+		}
+	}
+	render(false);
+	// the machine's tables, read while the editor runs on: the page drawn again with them
+	if (run && up && machine.tables)
+		ctx.tables = machine.tables(model, run.cards || {}, ctx.status).then((t) => {
+			ctx.tablesRead(t);
+			ctx.status('The wave names, the sounds’ names and the effect tables read from the machine.');
+			render(true);
+			return t;
+		});
+}

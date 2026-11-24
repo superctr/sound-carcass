@@ -1,0 +1,8202 @@
+{
+ "model": "SC-8820",
+ "model_id": [
+  66
+ ],
+ "parts": 16,
+ "groups": 2,
+ "blocks": {
+  "sc-setup": {
+   "name": "Setup",
+   "params": [
+    {
+     "offset": 127,
+     "size": 1,
+     "bits": 7,
+     "name": "System Mode Set",
+     "min": 0,
+     "max": 1,
+     "display": "MODE-1, MODE-2",
+     "default": 0
+    },
+    {
+     "offset": 128,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 00",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 129,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 01",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 130,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 02",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 131,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 03",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 132,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 04",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 133,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 05",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 134,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 06",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 135,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 07",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 136,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 08",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 137,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 09",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 138,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 0A",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 139,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 0B",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 140,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 0C",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 141,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 0D",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 142,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 0E",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 143,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 0F",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 0
+    },
+    {
+     "offset": 144,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 10",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 145,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 11",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 146,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 12",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 147,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 13",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 148,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 14",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 149,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 15",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 150,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 16",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 151,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 17",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 152,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 18",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 153,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 19",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 154,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 1A",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 155,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 1B",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 156,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 1C",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 157,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 1D",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 158,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 1E",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    },
+    {
+     "offset": 159,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Port Block 1F",
+     "min": 0,
+     "max": 1,
+     "display": "PORT A, PORT B",
+     "default": 1
+    }
+   ],
+   "size": 160
+  },
+  "gs-1": {
+   "name": "System",
+   "params": [
+    {
+     "offset": 0,
+     "size": 4,
+     "bits": 4,
+     "name": "Master Tune",
+     "min": 24,
+     "max": 2024,
+     "display": "-100.0 - 100.0 [cent]",
+     "default": 1024
+    },
+    {
+     "offset": 4,
+     "size": 1,
+     "bits": 7,
+     "name": "Master Volume",
+     "min": 0,
+     "max": 127,
+     "default": 127
+    },
+    {
+     "offset": 5,
+     "size": 1,
+     "bits": 7,
+     "name": "Master Key Shift",
+     "min": 40,
+     "max": 88,
+     "display": "-24 - +24 [semitone]",
+     "default": 64
+    },
+    {
+     "offset": 6,
+     "size": 1,
+     "bits": 7,
+     "name": "Master Pan",
+     "min": 1,
+     "max": 127,
+     "display": "L63 - 63R",
+     "default": 64
+    },
+    {
+     "offset": 127,
+     "size": 1,
+     "bits": 7,
+     "name": "Mode Set",
+     "min": 0,
+     "max": 127,
+     "display": "GS-RESET, GS-EXIT"
+    }
+   ],
+   "size": 128
+  },
+  "gs-2": {
+   "name": "Common",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 1",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]",
+     "whole": 16
+    },
+    {
+     "offset": 1,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 2",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 2,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 3",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 3,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 4",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 4,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 5",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 5,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 6",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 6,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 7",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 7,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 8",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 8,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 9",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 9,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 10",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 10,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 11",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 11,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 12",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 12,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 13",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 13,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 14",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 14,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 15",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 15,
+     "size": 1,
+     "bits": 7,
+     "name": "Patch Name 16",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 48,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Macro",
+     "min": 0,
+     "max": 7,
+     "display": "Room 1, Room 2, Room 3, Hall 1, Hall 2, Plate, Delay, Panning Delay",
+     "default": 4
+    },
+    {
+     "offset": 49,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Character",
+     "min": 0,
+     "max": 7,
+     "default": 4
+    },
+    {
+     "offset": 50,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Pre-LPF",
+     "min": 0,
+     "max": 7,
+     "default": 0
+    },
+    {
+     "offset": 51,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Level",
+     "min": 0,
+     "max": 127,
+     "default": 64
+    },
+    {
+     "offset": 52,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Time",
+     "min": 0,
+     "max": 127,
+     "default": 64
+    },
+    {
+     "offset": 53,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Delay Feedback",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 55,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Predelay Time",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 127 [ms]",
+     "default": 0
+    },
+    {
+     "offset": 56,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Macro",
+     "min": 0,
+     "max": 7,
+     "display": "Chorus 1, Chorus 2, Chorus 3, Chorus 4, Feedback Chorus, Flanger, Short Delay, Short Delay(FB)",
+     "default": 2
+    },
+    {
+     "offset": 57,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Pre-LPF",
+     "min": 0,
+     "max": 7,
+     "default": 0
+    },
+    {
+     "offset": 58,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Level",
+     "min": 0,
+     "max": 127,
+     "default": 64
+    },
+    {
+     "offset": 59,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Feedback",
+     "min": 0,
+     "max": 127,
+     "default": 8
+    },
+    {
+     "offset": 60,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Delay",
+     "min": 0,
+     "max": 127,
+     "default": 80
+    },
+    {
+     "offset": 61,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Rate",
+     "min": 0,
+     "max": 127,
+     "default": 3
+    },
+    {
+     "offset": 62,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Depth",
+     "min": 0,
+     "max": 127,
+     "default": 19
+    },
+    {
+     "offset": 63,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Send Level to Reverb",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 64,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Send Level to Delay",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 80,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Macro",
+     "min": 0,
+     "max": 9,
+     "display": "Delay 1, Delay 2, Delay 3, Delay 4, Pan Delay 1, Pan Delay 2, Pan Delay 3, Pan Delay 4, Delay to Reverb, Pan Repeat",
+     "default": 0
+    },
+    {
+     "offset": 81,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Pre-LPF",
+     "min": 0,
+     "max": 7,
+     "default": 0
+    },
+    {
+     "offset": 82,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Time Center",
+     "min": 1,
+     "max": 115,
+     "segments": [
+      [
+       1,
+       20,
+       0.1,
+       2.0
+      ],
+      [
+       20,
+       35,
+       2.0,
+       5.0
+      ],
+      [
+       35,
+       45,
+       5.0,
+       10.0
+      ],
+      [
+       45,
+       55,
+       10.0,
+       20.0
+      ],
+      [
+       55,
+       70,
+       20.0,
+       50.0
+      ],
+      [
+       70,
+       80,
+       50.0,
+       100.0
+      ],
+      [
+       80,
+       90,
+       100.0,
+       200.0
+      ],
+      [
+       90,
+       105,
+       200.0,
+       500.0
+      ],
+      [
+       105,
+       115,
+       500.0,
+       1000.0
+      ]
+     ],
+     "display": "0.1 - 1000.0 [ms]",
+     "default": 97
+    },
+    {
+     "offset": 83,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Time Ratio Left",
+     "min": 1,
+     "max": 120,
+     "display": "4.2 - 500.0 [%]",
+     "default": 1
+    },
+    {
+     "offset": 84,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Time Ratio Right",
+     "min": 1,
+     "max": 120,
+     "display": "4.2 - 500.0 [%]",
+     "default": 1
+    },
+    {
+     "offset": 85,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Level Center",
+     "min": 0,
+     "max": 127,
+     "default": 127
+    },
+    {
+     "offset": 86,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Level Left",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 87,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Level Right",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 88,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Level",
+     "min": 0,
+     "max": 127,
+     "default": 64
+    },
+    {
+     "offset": 89,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Feedback",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 80
+    },
+    {
+     "offset": 90,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Sendlevel to Reverb",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    }
+   ],
+   "size": 91
+  },
+  "sc-eq": {
+   "name": "EQ",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "EQ Low Freq",
+     "min": 0,
+     "max": 1,
+     "display": "200, 400 [Hz]",
+     "default": 0
+    },
+    {
+     "offset": 1,
+     "size": 1,
+     "bits": 7,
+     "name": "EQ Low Gain",
+     "min": 52,
+     "max": 76,
+     "display": "-12 - +12 [dB]",
+     "default": 64
+    },
+    {
+     "offset": 2,
+     "size": 1,
+     "bits": 7,
+     "name": "EQ High Freq",
+     "min": 0,
+     "max": 1,
+     "display": "3, 6 [kHz]",
+     "default": 0
+    },
+    {
+     "offset": 3,
+     "size": 1,
+     "bits": 7,
+     "name": "EQ High Gain",
+     "min": 52,
+     "max": 76,
+     "display": "-12 - +12 [dB]",
+     "default": 64
+    }
+   ],
+   "size": 4
+  },
+  "sc-efx": {
+   "name": "EFX",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Type",
+     "min": 0,
+     "max": 127,
+     "default": 0,
+     "whole": 2
+    },
+    {
+     "offset": 1,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Type LSB",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 3,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 1",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 4,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 2",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 5,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 3",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 6,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 4",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 7,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 5",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 8,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 6",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 9,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 7",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 10,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 8",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 11,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 9",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 12,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 10",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 13,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 11",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 14,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 12",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 15,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 13",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 16,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 14",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 17,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 15",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 18,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 16",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 19,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 17",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 20,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 18",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 21,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 19",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 22,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Parameter 20",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 23,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Send Level to Reverb",
+     "min": 0,
+     "max": 127,
+     "default": 40
+    },
+    {
+     "offset": 24,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Send Level to Chorus",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 25,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Send Level to Delay",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 27,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Control Source 1",
+     "min": 0,
+     "max": 127,
+     "display": "OFF, CC01 - CC95, CAF, BEND",
+     "default": 0
+    },
+    {
+     "offset": 28,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Control Depth 1",
+     "min": 0,
+     "max": 127,
+     "display": "-100.0 - +100.0 [%]",
+     "segments": [
+      [
+       0,
+       64,
+       -100,
+       0
+      ],
+      [
+       64,
+       127,
+       0,
+       100
+      ]
+     ],
+     "default": 64
+    },
+    {
+     "offset": 29,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Control Source 2",
+     "min": 0,
+     "max": 127,
+     "display": "OFF, CC01 - CC95, CAF, BEND",
+     "default": 0
+    },
+    {
+     "offset": 30,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Control Depth 2",
+     "min": 0,
+     "max": 127,
+     "display": "-100.0 - +100.0 [%]",
+     "segments": [
+      [
+       0,
+       64,
+       -100,
+       0
+      ],
+      [
+       64,
+       127,
+       0,
+       100
+      ]
+     ],
+     "default": 64
+    },
+    {
+     "offset": 31,
+     "size": 1,
+     "bits": 7,
+     "name": "EFX Send EQ Switch",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    }
+   ],
+   "size": 32
+  },
+  "gs-3": {
+   "name": "Part",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Number CC#00 Value",
+     "min": 0,
+     "max": 127,
+     "default": 0,
+     "whole": 2
+    },
+    {
+     "offset": 1,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Number PC Value",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 2,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Channel",
+     "min": 0,
+     "max": 16,
+     "display": "1 - 16, OFF"
+    },
+    {
+     "offset": 3,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Pitch Bend",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 4,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Channel Pressure",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 5,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Program Change",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 6,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Control Change",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 7,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Poly Pressure",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 8,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Note Message",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 9,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. RPN",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 10,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. NRPN",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 0
+    },
+    {
+     "offset": 11,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Modulation",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 12,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Volume",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 13,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Panpot",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 14,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Expression",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 15,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Hold-1",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 16,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Portamento",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 17,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Sostenuto",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 18,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Soft",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 19,
+     "size": 1,
+     "bits": 7,
+     "name": "Mono / Poly Mode",
+     "min": 0,
+     "max": 1,
+     "display": "MONO, POLY",
+     "default": 1
+    },
+    {
+     "offset": 20,
+     "size": 1,
+     "bits": 7,
+     "name": "Assign Mode",
+     "min": 0,
+     "max": 2,
+     "display": "SINGLE, LIMITED-MULTI, FULL-MULTI"
+    },
+    {
+     "offset": 21,
+     "size": 1,
+     "bits": 7,
+     "name": "Use for Rhythm Part",
+     "min": 0,
+     "max": 2,
+     "display": "OFF, MAP1, MAP2"
+    },
+    {
+     "offset": 22,
+     "size": 1,
+     "bits": 7,
+     "name": "Pitch Key Shift",
+     "min": 40,
+     "max": 88,
+     "display": "-24 - +24 [semitone]",
+     "default": 64
+    },
+    {
+     "offset": 23,
+     "size": 2,
+     "bits": 4,
+     "name": "Pitch Offset Fine",
+     "min": 8,
+     "max": 248,
+     "display": "-12.0 - +12.0 [Hz]",
+     "default": 128
+    },
+    {
+     "offset": 25,
+     "size": 1,
+     "bits": 7,
+     "name": "Part Level (CC# 7)",
+     "min": 0,
+     "max": 127,
+     "default": 100
+    },
+    {
+     "offset": 26,
+     "size": 1,
+     "bits": 7,
+     "name": "Velocity Sens Depth",
+     "min": 0,
+     "max": 127,
+     "default": 64,
+     "display": "-64 - +63"
+    },
+    {
+     "offset": 27,
+     "size": 1,
+     "bits": 7,
+     "name": "Velocity Sens Offset",
+     "min": 0,
+     "max": 127,
+     "default": 64,
+     "display": "-64 - +63"
+    },
+    {
+     "offset": 28,
+     "size": 1,
+     "bits": 7,
+     "name": "Part Panpot (CC# 10)",
+     "min": 0,
+     "max": 127,
+     "display": "RANDOM, L63 - 63R",
+     "default": 64
+    },
+    {
+     "offset": 29,
+     "size": 1,
+     "bits": 7,
+     "name": "Keyboard Range Low",
+     "min": 0,
+     "max": 127,
+     "display": "C-1 - G9",
+     "default": 0
+    },
+    {
+     "offset": 30,
+     "size": 1,
+     "bits": 7,
+     "name": "Keyboard Range High",
+     "min": 0,
+     "max": 127,
+     "display": "C-1 - G9",
+     "default": 127
+    },
+    {
+     "offset": 31,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 Controller Number",
+     "min": 0,
+     "max": 95,
+     "default": 16
+    },
+    {
+     "offset": 32,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 Controller Number",
+     "min": 0,
+     "max": 95,
+     "default": 17
+    },
+    {
+     "offset": 33,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Send Level (CC# 93)",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 34,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Send Level (CC# 91)",
+     "min": 0,
+     "max": 127,
+     "default": 40
+    },
+    {
+     "offset": 35,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Bank Select",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 36,
+     "size": 1,
+     "bits": 1,
+     "name": "Rx. Bank Select LSB",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 42,
+     "size": 2,
+     "bits": 7,
+     "name": "Pitch Fine Tune",
+     "min": 0,
+     "max": 16383,
+     "display": "-100.0 - +100.0 [cent]",
+     "segments": [
+      [
+       0,
+       8192,
+       -100,
+       0
+      ],
+      [
+       8192,
+       16383,
+       0,
+       100
+      ]
+     ],
+     "default": 8192
+    },
+    {
+     "offset": 44,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Send Level",
+     "min": 0,
+     "max": 127,
+     "default": 0
+    },
+    {
+     "offset": 48,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 1 (Vibrato Rate)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 49,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 2 (Vibrato Depth)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 50,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 3 (TVF Cutoff Freq.)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 51,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 4 (TVF Resonance)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 52,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 5 (TVF&TVA Env. Attack)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 53,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 6 (TVF&TVA Env. Decay)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 54,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 7 (TVF&TVA ENv. Release)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 55,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 8 (Vibrato Delay)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 64,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning C",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64,
+     "whole": 12
+    },
+    {
+     "offset": 65,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning C#",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 66,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning D",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 67,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning D#",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 68,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning E",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 69,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning F",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 70,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning F#",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 71,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning G",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 72,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning G#",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 73,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning A",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 74,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning A#",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 75,
+     "size": 1,
+     "bits": 7,
+     "name": "Scale Tuning B",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63 [cent]",
+     "default": 64
+    }
+   ],
+   "size": 76
+  },
+  "gs-4": {
+   "name": "Part Controllers",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod Pitch Control",
+     "min": 40,
+     "max": 88,
+     "display": "-24 - +24 [semitone]",
+     "default": 64
+    },
+    {
+     "offset": 1,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod TVF Cutoff Control",
+     "min": 0,
+     "max": 127,
+     "display": "-9600 - +9600 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 2,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod Amplitude Control",
+     "min": 0,
+     "max": 127,
+     "display": "-100.0 - +100.0 [%]",
+     "default": 64
+    },
+    {
+     "offset": 3,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod LFO1 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 4,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod LFO1 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 10
+    },
+    {
+     "offset": 5,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod LFO1 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 6,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod LFO1 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 7,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod LFO2 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 8,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod LFO2 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 9,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod LFO2 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 10,
+     "size": 1,
+     "bits": 7,
+     "name": "Mod LFO2 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 16,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend Pitch Control",
+     "min": 64,
+     "max": 88,
+     "display": "0 - 24 [semitone]",
+     "default": 66
+    },
+    {
+     "offset": 17,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend TVF Cutoff Control",
+     "min": 0,
+     "max": 127,
+     "display": "-9600 - +9600 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 18,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend Amplitude Control",
+     "min": 0,
+     "max": 127,
+     "display": "-100.0 - +100.0 [%]",
+     "default": 64
+    },
+    {
+     "offset": 19,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend LFO1 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 20,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend LFO1 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 21,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend LFO1 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 22,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend LFO1 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 23,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend LFO2 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 24,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend LFO2 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 25,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend LFO2 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 26,
+     "size": 1,
+     "bits": 7,
+     "name": "Bend LFO2 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 32,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf Pitch Control",
+     "min": 40,
+     "max": 88,
+     "display": "-24 - +24 [semitone]",
+     "default": 64
+    },
+    {
+     "offset": 33,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf TVF Cutoff Control",
+     "min": 0,
+     "max": 127,
+     "display": "-9600 - +9600 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 34,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf Amplitude Control",
+     "min": 0,
+     "max": 127,
+     "display": "-100.0 - +100.0 [%]",
+     "default": 64
+    },
+    {
+     "offset": 35,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf LFO1 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 36,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf LFO1 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 37,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf LFO1 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 38,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf LFO1 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 39,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf LFO2 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 40,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf LFO2 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 41,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf LFO2 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 42,
+     "size": 1,
+     "bits": 7,
+     "name": "CAf LFO2 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 48,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf Pitch Control",
+     "min": 40,
+     "max": 88,
+     "display": "-24 - +24 [semitone]",
+     "default": 64
+    },
+    {
+     "offset": 49,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf TVF Cutoff Control",
+     "min": 0,
+     "max": 127,
+     "display": "-9600 - +9600 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 50,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf Amplitude Control",
+     "min": 0,
+     "max": 127,
+     "display": "-100.0 - +100.0 [%]",
+     "default": 64
+    },
+    {
+     "offset": 51,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf LFO1 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 52,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf LFO1 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 53,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf LFO1 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 54,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf LFO1 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 55,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf LFO2 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 56,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf LFO2 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 57,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf LFO2 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 58,
+     "size": 1,
+     "bits": 7,
+     "name": "PAf LFO2 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 64,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 Pitch Control",
+     "min": 40,
+     "max": 88,
+     "display": "-24 - +24 [semitone]",
+     "default": 64
+    },
+    {
+     "offset": 65,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 TVF Cutoff Control",
+     "min": 0,
+     "max": 127,
+     "display": "-9600 - +9600 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 66,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 Amplitude Control",
+     "min": 0,
+     "max": 127,
+     "display": "-100.0 - +100.0 [%]",
+     "default": 64
+    },
+    {
+     "offset": 67,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 LFO1 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 68,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 LFO1 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 69,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 LFO1 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 70,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 LFO1 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 71,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 LFO2 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 72,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 LFO2 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 73,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 LFO2 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 74,
+     "size": 1,
+     "bits": 7,
+     "name": "CC1 LFO2 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 80,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 Pitch Control",
+     "min": 40,
+     "max": 88,
+     "display": "-24 - +24 [semitone]",
+     "default": 64
+    },
+    {
+     "offset": 81,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 TVF Cutoff Control",
+     "min": 0,
+     "max": 127,
+     "display": "-9600 - +9600 [cent]",
+     "default": 64
+    },
+    {
+     "offset": 82,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 Amplitude Control",
+     "min": 0,
+     "max": 127,
+     "display": "-100.0 - +100.0 [%]",
+     "default": 64
+    },
+    {
+     "offset": 83,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 LFO1 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 84,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 LFO1 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 85,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 LFO1 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 86,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 LFO1 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    },
+    {
+     "offset": 87,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 LFO2 Rate Control",
+     "min": 0,
+     "max": 127,
+     "display": "-10.0 - +10.0 [Hz]",
+     "default": 64
+    },
+    {
+     "offset": 88,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 LFO2 Pitch Control",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 600 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 89,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 LFO2 TVF Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 2400 [cent]",
+     "default": 0
+    },
+    {
+     "offset": 90,
+     "size": 1,
+     "bits": 7,
+     "name": "CC2 LFO2 TVA Depth",
+     "min": 0,
+     "max": 127,
+     "display": "0 - 100.0 [%]",
+     "default": 0
+    }
+   ],
+   "size": 91
+  },
+  "sc-part-ext": {
+   "name": "Part Extension",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Map Number",
+     "min": 0,
+     "max": 4,
+     "display": "SELECTED, SC-55 MAP, SC-88 MAP, SC-88Pro MAP, SC-8820 MAP",
+     "default": 0
+    },
+    {
+     "offset": 1,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Map-0 Number",
+     "min": 1,
+     "max": 4,
+     "display": "SC-55 MAP, SC-88 MAP, SC-88Pro MAP, SC-8820 MAP",
+     "default": 4
+    },
+    {
+     "offset": 25,
+     "size": 1,
+     "bits": 7,
+     "name": "Part Monitor Level",
+     "min": 0,
+     "max": 127,
+     "default": 127
+    },
+    {
+     "offset": 32,
+     "size": 1,
+     "bits": 7,
+     "name": "EQ ON/OFF",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON",
+     "default": 1
+    },
+    {
+     "offset": 34,
+     "size": 1,
+     "bits": 7,
+     "name": "Part EFX Assign",
+     "min": 0,
+     "max": 1,
+     "display": "BYPASS, EFX",
+     "default": 0
+    }
+   ],
+   "size": 35
+  },
+  "sc-drum-name": {
+   "name": "Drum Map Name",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 1",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]",
+     "whole": 12
+    },
+    {
+     "offset": 1,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 2",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 2,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 3",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 3,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 4",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 4,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 5",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 5,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 6",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 6,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 7",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 7,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 8",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 8,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 9",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 9,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 10",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 10,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 11",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 11,
+     "size": 1,
+     "bits": 7,
+     "name": "Drum Map Name 12",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    }
+   ],
+   "size": 12
+  },
+  "sc-drum-note": {
+   "name": "Drum Note",
+   "params": [
+    {
+     "offset": 128,
+     "size": 1,
+     "bits": 7,
+     "name": "Play Note Number",
+     "min": 0,
+     "max": 127,
+     "display": "-60 - +67 [semitone]",
+     "default": 60
+    },
+    {
+     "offset": 256,
+     "size": 1,
+     "bits": 7,
+     "name": "Level",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 384,
+     "size": 1,
+     "bits": 7,
+     "name": "Assign Group Number",
+     "min": 0,
+     "max": 127,
+     "display": "OFF, 1 - 127"
+    },
+    {
+     "offset": 512,
+     "size": 1,
+     "bits": 7,
+     "name": "Panpot",
+     "min": 0,
+     "max": 127,
+     "display": "RANDOM, L63 - 63R"
+    },
+    {
+     "offset": 640,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Send Level",
+     "min": 0,
+     "max": 127,
+     "display": "0.0 - 1.0"
+    },
+    {
+     "offset": 768,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Send Level",
+     "min": 0,
+     "max": 127,
+     "display": "0.0 - 1.0"
+    },
+    {
+     "offset": 896,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Note Off",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON"
+    },
+    {
+     "offset": 1024,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Note On",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON"
+    },
+    {
+     "offset": 1152,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Send Level",
+     "min": 0,
+     "max": 127,
+     "display": "0.0 - 1.0"
+    }
+   ],
+   "rows": true,
+   "size": 1153
+  },
+  "sc-user-inst": {
+   "name": "User Instrument",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "Source Tone Map",
+     "min": 1,
+     "max": 4
+    },
+    {
+     "offset": 128,
+     "size": 1,
+     "bits": 7,
+     "name": "Source Tone CC#00 Value",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 256,
+     "size": 1,
+     "bits": 7,
+     "name": "Source Tone PC Value",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 384,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 1 (Vibrato Rate)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 512,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 2 (Vibrato Depth)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 640,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 3 (TVF Cutoff Freq.)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 768,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 4 (TVF Resonance)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 896,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 5 (TVF&TVA Env. Attack)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 1024,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 6 (TVF&TVA Env. Decay)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 1152,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 7 (TVF&TVA ENv. Release)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    },
+    {
+     "offset": 1280,
+     "size": 1,
+     "bits": 7,
+     "name": "Tone Modify 8 (Vibrato Delay)",
+     "min": 0,
+     "max": 127,
+     "display": "-64 - +63",
+     "default": 64
+    }
+   ],
+   "rows": true,
+   "size": 1281
+  },
+  "sc-user-drum-name": {
+   "name": "User Drum Set Name",
+   "params": [
+    {
+     "offset": 0,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 1",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]",
+     "whole": 12
+    },
+    {
+     "offset": 1,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 2",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 2,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 3",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 3,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 4",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 4,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 5",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 5,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 6",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 6,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 7",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 7,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 8",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 8,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 9",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 9,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 10",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 10,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 11",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    },
+    {
+     "offset": 11,
+     "size": 1,
+     "bits": 7,
+     "name": "User Drum Set Name 12",
+     "min": 32,
+     "max": 127,
+     "display": "32 - 127 [ASCII]"
+    }
+   ],
+   "size": 12
+  },
+  "sc-user-drum-note": {
+   "name": "User Drum Note",
+   "params": [
+    {
+     "offset": 128,
+     "size": 1,
+     "bits": 7,
+     "name": "Play Note",
+     "min": 0,
+     "max": 127,
+     "display": "-60 - +67 [semitone]",
+     "default": 60
+    },
+    {
+     "offset": 256,
+     "size": 1,
+     "bits": 7,
+     "name": "Level",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 384,
+     "size": 1,
+     "bits": 7,
+     "name": "Assign Group Number",
+     "min": 0,
+     "max": 127,
+     "display": "OFF, 1 - 127"
+    },
+    {
+     "offset": 512,
+     "size": 1,
+     "bits": 7,
+     "name": "Panpot",
+     "min": 0,
+     "max": 127,
+     "display": "RANDOM, L63 - 63R"
+    },
+    {
+     "offset": 640,
+     "size": 1,
+     "bits": 7,
+     "name": "Reverb Send Level",
+     "min": 0,
+     "max": 127,
+     "display": "0.0 - 1.0"
+    },
+    {
+     "offset": 768,
+     "size": 1,
+     "bits": 7,
+     "name": "Chorus Send Level",
+     "min": 0,
+     "max": 127,
+     "display": "0.0 - 1.0"
+    },
+    {
+     "offset": 896,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Note Off",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON"
+    },
+    {
+     "offset": 1024,
+     "size": 1,
+     "bits": 7,
+     "name": "Rx. Note On",
+     "min": 0,
+     "max": 1,
+     "display": "OFF, ON"
+    },
+    {
+     "offset": 1152,
+     "size": 1,
+     "bits": 7,
+     "name": "Delay Send Level",
+     "min": 0,
+     "max": 127,
+     "display": "0.0 - 1.0"
+    },
+    {
+     "offset": 1280,
+     "size": 1,
+     "bits": 7,
+     "name": "Source Drum Set Map",
+     "min": 1,
+     "max": 4
+    },
+    {
+     "offset": 1408,
+     "size": 1,
+     "bits": 7,
+     "name": "Source Drum Set PC Value",
+     "min": 0,
+     "max": 127
+    },
+    {
+     "offset": 1536,
+     "size": 1,
+     "bits": 7,
+     "name": "Source Note Number",
+     "min": 0,
+     "max": 127
+    }
+   ],
+   "rows": true,
+   "size": 1537
+  },
+  "sc-drum-setup": {
+   "name": "Drum Setup",
+   "entries": [
+    {
+     "addr": [
+      0,
+      0,
+      0
+     ],
+     "name": "Name",
+     "block": "sc-drum-name"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      0
+     ],
+     "name": "Note (000)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      1
+     ],
+     "name": "Note (001)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      2
+     ],
+     "name": "Note (002)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      3
+     ],
+     "name": "Note (003)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      4
+     ],
+     "name": "Note (004)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      5
+     ],
+     "name": "Note (005)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      6
+     ],
+     "name": "Note (006)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      7
+     ],
+     "name": "Note (007)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      8
+     ],
+     "name": "Note (008)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      9
+     ],
+     "name": "Note (009)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      10
+     ],
+     "name": "Note (010)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      11
+     ],
+     "name": "Note (011)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      12
+     ],
+     "name": "Note (012)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      13
+     ],
+     "name": "Note (013)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      14
+     ],
+     "name": "Note (014)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      15
+     ],
+     "name": "Note (015)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      16
+     ],
+     "name": "Note (016)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      17
+     ],
+     "name": "Note (017)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      18
+     ],
+     "name": "Note (018)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      19
+     ],
+     "name": "Note (019)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      20
+     ],
+     "name": "Note (020)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      21
+     ],
+     "name": "Note (021)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      22
+     ],
+     "name": "Note (022)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      23
+     ],
+     "name": "Note (023)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      24
+     ],
+     "name": "Note (024)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      25
+     ],
+     "name": "Note (025)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      26
+     ],
+     "name": "Note (026)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      27
+     ],
+     "name": "Note (027)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      28
+     ],
+     "name": "Note (028)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      29
+     ],
+     "name": "Note (029)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      30
+     ],
+     "name": "Note (030)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      31
+     ],
+     "name": "Note (031)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      32
+     ],
+     "name": "Note (032)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      33
+     ],
+     "name": "Note (033)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      34
+     ],
+     "name": "Note (034)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      35
+     ],
+     "name": "Note (035)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      36
+     ],
+     "name": "Note (036)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      37
+     ],
+     "name": "Note (037)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      38
+     ],
+     "name": "Note (038)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      39
+     ],
+     "name": "Note (039)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      40
+     ],
+     "name": "Note (040)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      41
+     ],
+     "name": "Note (041)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      42
+     ],
+     "name": "Note (042)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      43
+     ],
+     "name": "Note (043)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      44
+     ],
+     "name": "Note (044)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      45
+     ],
+     "name": "Note (045)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      46
+     ],
+     "name": "Note (046)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      47
+     ],
+     "name": "Note (047)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      48
+     ],
+     "name": "Note (048)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      49
+     ],
+     "name": "Note (049)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      50
+     ],
+     "name": "Note (050)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      51
+     ],
+     "name": "Note (051)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      52
+     ],
+     "name": "Note (052)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      53
+     ],
+     "name": "Note (053)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      54
+     ],
+     "name": "Note (054)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      55
+     ],
+     "name": "Note (055)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      56
+     ],
+     "name": "Note (056)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      57
+     ],
+     "name": "Note (057)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      58
+     ],
+     "name": "Note (058)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      59
+     ],
+     "name": "Note (059)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      60
+     ],
+     "name": "Note (060)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      61
+     ],
+     "name": "Note (061)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      62
+     ],
+     "name": "Note (062)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      63
+     ],
+     "name": "Note (063)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      64
+     ],
+     "name": "Note (064)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      65
+     ],
+     "name": "Note (065)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      66
+     ],
+     "name": "Note (066)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      67
+     ],
+     "name": "Note (067)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      68
+     ],
+     "name": "Note (068)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      69
+     ],
+     "name": "Note (069)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      70
+     ],
+     "name": "Note (070)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      71
+     ],
+     "name": "Note (071)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      72
+     ],
+     "name": "Note (072)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      73
+     ],
+     "name": "Note (073)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      74
+     ],
+     "name": "Note (074)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      75
+     ],
+     "name": "Note (075)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      76
+     ],
+     "name": "Note (076)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      77
+     ],
+     "name": "Note (077)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      78
+     ],
+     "name": "Note (078)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      79
+     ],
+     "name": "Note (079)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      80
+     ],
+     "name": "Note (080)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      81
+     ],
+     "name": "Note (081)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      82
+     ],
+     "name": "Note (082)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      83
+     ],
+     "name": "Note (083)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      84
+     ],
+     "name": "Note (084)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      85
+     ],
+     "name": "Note (085)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      86
+     ],
+     "name": "Note (086)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      87
+     ],
+     "name": "Note (087)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      88
+     ],
+     "name": "Note (088)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      89
+     ],
+     "name": "Note (089)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      90
+     ],
+     "name": "Note (090)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      91
+     ],
+     "name": "Note (091)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      92
+     ],
+     "name": "Note (092)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      93
+     ],
+     "name": "Note (093)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      94
+     ],
+     "name": "Note (094)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      95
+     ],
+     "name": "Note (095)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      96
+     ],
+     "name": "Note (096)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      97
+     ],
+     "name": "Note (097)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      98
+     ],
+     "name": "Note (098)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      99
+     ],
+     "name": "Note (099)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      100
+     ],
+     "name": "Note (100)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      101
+     ],
+     "name": "Note (101)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      102
+     ],
+     "name": "Note (102)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      103
+     ],
+     "name": "Note (103)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      104
+     ],
+     "name": "Note (104)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      105
+     ],
+     "name": "Note (105)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      106
+     ],
+     "name": "Note (106)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      107
+     ],
+     "name": "Note (107)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      108
+     ],
+     "name": "Note (108)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      109
+     ],
+     "name": "Note (109)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      110
+     ],
+     "name": "Note (110)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      111
+     ],
+     "name": "Note (111)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      112
+     ],
+     "name": "Note (112)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      113
+     ],
+     "name": "Note (113)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      114
+     ],
+     "name": "Note (114)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      115
+     ],
+     "name": "Note (115)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      116
+     ],
+     "name": "Note (116)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      117
+     ],
+     "name": "Note (117)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      118
+     ],
+     "name": "Note (118)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      119
+     ],
+     "name": "Note (119)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      120
+     ],
+     "name": "Note (120)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      121
+     ],
+     "name": "Note (121)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      122
+     ],
+     "name": "Note (122)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      123
+     ],
+     "name": "Note (123)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      124
+     ],
+     "name": "Note (124)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      125
+     ],
+     "name": "Note (125)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      126
+     ],
+     "name": "Note (126)",
+     "block": "sc-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      127
+     ],
+     "name": "Note (127)",
+     "block": "sc-drum-note"
+    }
+   ]
+  },
+  "sc-user-drum": {
+   "name": "User Drum Set",
+   "entries": [
+    {
+     "addr": [
+      0,
+      0,
+      0
+     ],
+     "name": "Name",
+     "block": "sc-user-drum-name"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      0
+     ],
+     "name": "Note (000)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      1
+     ],
+     "name": "Note (001)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      2
+     ],
+     "name": "Note (002)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      3
+     ],
+     "name": "Note (003)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      4
+     ],
+     "name": "Note (004)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      5
+     ],
+     "name": "Note (005)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      6
+     ],
+     "name": "Note (006)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      7
+     ],
+     "name": "Note (007)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      8
+     ],
+     "name": "Note (008)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      9
+     ],
+     "name": "Note (009)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      10
+     ],
+     "name": "Note (010)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      11
+     ],
+     "name": "Note (011)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      12
+     ],
+     "name": "Note (012)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      13
+     ],
+     "name": "Note (013)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      14
+     ],
+     "name": "Note (014)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      15
+     ],
+     "name": "Note (015)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      16
+     ],
+     "name": "Note (016)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      17
+     ],
+     "name": "Note (017)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      18
+     ],
+     "name": "Note (018)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      19
+     ],
+     "name": "Note (019)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      20
+     ],
+     "name": "Note (020)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      21
+     ],
+     "name": "Note (021)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      22
+     ],
+     "name": "Note (022)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      23
+     ],
+     "name": "Note (023)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      24
+     ],
+     "name": "Note (024)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      25
+     ],
+     "name": "Note (025)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      26
+     ],
+     "name": "Note (026)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      27
+     ],
+     "name": "Note (027)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      28
+     ],
+     "name": "Note (028)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      29
+     ],
+     "name": "Note (029)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      30
+     ],
+     "name": "Note (030)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      31
+     ],
+     "name": "Note (031)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      32
+     ],
+     "name": "Note (032)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      33
+     ],
+     "name": "Note (033)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      34
+     ],
+     "name": "Note (034)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      35
+     ],
+     "name": "Note (035)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      36
+     ],
+     "name": "Note (036)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      37
+     ],
+     "name": "Note (037)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      38
+     ],
+     "name": "Note (038)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      39
+     ],
+     "name": "Note (039)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      40
+     ],
+     "name": "Note (040)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      41
+     ],
+     "name": "Note (041)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      42
+     ],
+     "name": "Note (042)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      43
+     ],
+     "name": "Note (043)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      44
+     ],
+     "name": "Note (044)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      45
+     ],
+     "name": "Note (045)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      46
+     ],
+     "name": "Note (046)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      47
+     ],
+     "name": "Note (047)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      48
+     ],
+     "name": "Note (048)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      49
+     ],
+     "name": "Note (049)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      50
+     ],
+     "name": "Note (050)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      51
+     ],
+     "name": "Note (051)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      52
+     ],
+     "name": "Note (052)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      53
+     ],
+     "name": "Note (053)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      54
+     ],
+     "name": "Note (054)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      55
+     ],
+     "name": "Note (055)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      56
+     ],
+     "name": "Note (056)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      57
+     ],
+     "name": "Note (057)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      58
+     ],
+     "name": "Note (058)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      59
+     ],
+     "name": "Note (059)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      60
+     ],
+     "name": "Note (060)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      61
+     ],
+     "name": "Note (061)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      62
+     ],
+     "name": "Note (062)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      63
+     ],
+     "name": "Note (063)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      64
+     ],
+     "name": "Note (064)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      65
+     ],
+     "name": "Note (065)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      66
+     ],
+     "name": "Note (066)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      67
+     ],
+     "name": "Note (067)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      68
+     ],
+     "name": "Note (068)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      69
+     ],
+     "name": "Note (069)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      70
+     ],
+     "name": "Note (070)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      71
+     ],
+     "name": "Note (071)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      72
+     ],
+     "name": "Note (072)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      73
+     ],
+     "name": "Note (073)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      74
+     ],
+     "name": "Note (074)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      75
+     ],
+     "name": "Note (075)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      76
+     ],
+     "name": "Note (076)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      77
+     ],
+     "name": "Note (077)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      78
+     ],
+     "name": "Note (078)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      79
+     ],
+     "name": "Note (079)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      80
+     ],
+     "name": "Note (080)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      81
+     ],
+     "name": "Note (081)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      82
+     ],
+     "name": "Note (082)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      83
+     ],
+     "name": "Note (083)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      84
+     ],
+     "name": "Note (084)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      85
+     ],
+     "name": "Note (085)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      86
+     ],
+     "name": "Note (086)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      87
+     ],
+     "name": "Note (087)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      88
+     ],
+     "name": "Note (088)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      89
+     ],
+     "name": "Note (089)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      90
+     ],
+     "name": "Note (090)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      91
+     ],
+     "name": "Note (091)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      92
+     ],
+     "name": "Note (092)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      93
+     ],
+     "name": "Note (093)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      94
+     ],
+     "name": "Note (094)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      95
+     ],
+     "name": "Note (095)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      96
+     ],
+     "name": "Note (096)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      97
+     ],
+     "name": "Note (097)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      98
+     ],
+     "name": "Note (098)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      99
+     ],
+     "name": "Note (099)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      100
+     ],
+     "name": "Note (100)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      101
+     ],
+     "name": "Note (101)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      102
+     ],
+     "name": "Note (102)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      103
+     ],
+     "name": "Note (103)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      104
+     ],
+     "name": "Note (104)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      105
+     ],
+     "name": "Note (105)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      106
+     ],
+     "name": "Note (106)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      107
+     ],
+     "name": "Note (107)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      108
+     ],
+     "name": "Note (108)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      109
+     ],
+     "name": "Note (109)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      110
+     ],
+     "name": "Note (110)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      111
+     ],
+     "name": "Note (111)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      112
+     ],
+     "name": "Note (112)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      113
+     ],
+     "name": "Note (113)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      114
+     ],
+     "name": "Note (114)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      115
+     ],
+     "name": "Note (115)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      116
+     ],
+     "name": "Note (116)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      117
+     ],
+     "name": "Note (117)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      118
+     ],
+     "name": "Note (118)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      119
+     ],
+     "name": "Note (119)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      120
+     ],
+     "name": "Note (120)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      121
+     ],
+     "name": "Note (121)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      122
+     ],
+     "name": "Note (122)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      123
+     ],
+     "name": "Note (123)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      124
+     ],
+     "name": "Note (124)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      125
+     ],
+     "name": "Note (125)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      126
+     ],
+     "name": "Note (126)",
+     "block": "sc-user-drum-note"
+    },
+    {
+     "addr": [
+      0,
+      0,
+      127
+     ],
+     "name": "Note (127)",
+     "block": "sc-user-drum-note"
+    }
+   ]
+  },
+  "top": {
+   "name": "top",
+   "entries": [
+    {
+     "addr": [
+      0,
+      0,
+      0
+     ],
+     "name": "Setup",
+     "block": "sc-setup"
+    },
+    {
+     "addr": [
+      64,
+      0,
+      0
+     ],
+     "name": "System",
+     "block": "gs-1"
+    },
+    {
+     "addr": [
+      64,
+      1,
+      0
+     ],
+     "name": "Common",
+     "block": "gs-2"
+    },
+    {
+     "addr": [
+      64,
+      2,
+      0
+     ],
+     "name": "EQ",
+     "block": "sc-eq"
+    },
+    {
+     "addr": [
+      64,
+      3,
+      0
+     ],
+     "name": "EFX",
+     "block": "sc-efx"
+    },
+    {
+     "addr": [
+      64,
+      17,
+      0
+     ],
+     "name": "Part 1",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      33,
+      0
+     ],
+     "name": "Part 1 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      65,
+      0
+     ],
+     "name": "Part 1 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      18,
+      0
+     ],
+     "name": "Part 2",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      34,
+      0
+     ],
+     "name": "Part 2 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      66,
+      0
+     ],
+     "name": "Part 2 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      19,
+      0
+     ],
+     "name": "Part 3",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      35,
+      0
+     ],
+     "name": "Part 3 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      67,
+      0
+     ],
+     "name": "Part 3 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      20,
+      0
+     ],
+     "name": "Part 4",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      36,
+      0
+     ],
+     "name": "Part 4 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      68,
+      0
+     ],
+     "name": "Part 4 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      21,
+      0
+     ],
+     "name": "Part 5",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      37,
+      0
+     ],
+     "name": "Part 5 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      69,
+      0
+     ],
+     "name": "Part 5 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      22,
+      0
+     ],
+     "name": "Part 6",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      38,
+      0
+     ],
+     "name": "Part 6 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      70,
+      0
+     ],
+     "name": "Part 6 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      23,
+      0
+     ],
+     "name": "Part 7",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      39,
+      0
+     ],
+     "name": "Part 7 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      71,
+      0
+     ],
+     "name": "Part 7 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      24,
+      0
+     ],
+     "name": "Part 8",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      40,
+      0
+     ],
+     "name": "Part 8 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      72,
+      0
+     ],
+     "name": "Part 8 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      25,
+      0
+     ],
+     "name": "Part 9",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      41,
+      0
+     ],
+     "name": "Part 9 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      73,
+      0
+     ],
+     "name": "Part 9 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      16,
+      0
+     ],
+     "name": "Part 10",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      32,
+      0
+     ],
+     "name": "Part 10 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      64,
+      0
+     ],
+     "name": "Part 10 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      26,
+      0
+     ],
+     "name": "Part 11",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      42,
+      0
+     ],
+     "name": "Part 11 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      74,
+      0
+     ],
+     "name": "Part 11 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      27,
+      0
+     ],
+     "name": "Part 12",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      43,
+      0
+     ],
+     "name": "Part 12 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      75,
+      0
+     ],
+     "name": "Part 12 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      28,
+      0
+     ],
+     "name": "Part 13",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      44,
+      0
+     ],
+     "name": "Part 13 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      76,
+      0
+     ],
+     "name": "Part 13 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      29,
+      0
+     ],
+     "name": "Part 14",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      45,
+      0
+     ],
+     "name": "Part 14 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      77,
+      0
+     ],
+     "name": "Part 14 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      30,
+      0
+     ],
+     "name": "Part 15",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      46,
+      0
+     ],
+     "name": "Part 15 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      78,
+      0
+     ],
+     "name": "Part 15 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      64,
+      31,
+      0
+     ],
+     "name": "Part 16",
+     "block": "gs-3"
+    },
+    {
+     "addr": [
+      64,
+      47,
+      0
+     ],
+     "name": "Part 16 Controllers",
+     "block": "gs-4"
+    },
+    {
+     "addr": [
+      64,
+      79,
+      0
+     ],
+     "name": "Part 16 Extension",
+     "block": "sc-part-ext"
+    },
+    {
+     "addr": [
+      65,
+      0,
+      0
+     ],
+     "name": "Drum Setup 1",
+     "block": "sc-drum-setup"
+    },
+    {
+     "addr": [
+      65,
+      16,
+      0
+     ],
+     "name": "Drum Setup 2",
+     "block": "sc-drum-setup"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      0
+     ],
+     "name": "User Instrument 64 (001)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      1
+     ],
+     "name": "User Instrument 64 (002)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      2
+     ],
+     "name": "User Instrument 64 (003)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      3
+     ],
+     "name": "User Instrument 64 (004)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      4
+     ],
+     "name": "User Instrument 64 (005)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      5
+     ],
+     "name": "User Instrument 64 (006)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      6
+     ],
+     "name": "User Instrument 64 (007)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      7
+     ],
+     "name": "User Instrument 64 (008)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      8
+     ],
+     "name": "User Instrument 64 (009)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      9
+     ],
+     "name": "User Instrument 64 (010)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      10
+     ],
+     "name": "User Instrument 64 (011)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      11
+     ],
+     "name": "User Instrument 64 (012)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      12
+     ],
+     "name": "User Instrument 64 (013)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      13
+     ],
+     "name": "User Instrument 64 (014)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      14
+     ],
+     "name": "User Instrument 64 (015)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      15
+     ],
+     "name": "User Instrument 64 (016)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      16
+     ],
+     "name": "User Instrument 64 (017)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      17
+     ],
+     "name": "User Instrument 64 (018)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      18
+     ],
+     "name": "User Instrument 64 (019)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      19
+     ],
+     "name": "User Instrument 64 (020)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      20
+     ],
+     "name": "User Instrument 64 (021)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      21
+     ],
+     "name": "User Instrument 64 (022)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      22
+     ],
+     "name": "User Instrument 64 (023)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      23
+     ],
+     "name": "User Instrument 64 (024)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      24
+     ],
+     "name": "User Instrument 64 (025)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      25
+     ],
+     "name": "User Instrument 64 (026)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      26
+     ],
+     "name": "User Instrument 64 (027)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      27
+     ],
+     "name": "User Instrument 64 (028)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      28
+     ],
+     "name": "User Instrument 64 (029)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      29
+     ],
+     "name": "User Instrument 64 (030)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      30
+     ],
+     "name": "User Instrument 64 (031)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      31
+     ],
+     "name": "User Instrument 64 (032)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      32
+     ],
+     "name": "User Instrument 64 (033)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      33
+     ],
+     "name": "User Instrument 64 (034)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      34
+     ],
+     "name": "User Instrument 64 (035)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      35
+     ],
+     "name": "User Instrument 64 (036)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      36
+     ],
+     "name": "User Instrument 64 (037)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      37
+     ],
+     "name": "User Instrument 64 (038)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      38
+     ],
+     "name": "User Instrument 64 (039)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      39
+     ],
+     "name": "User Instrument 64 (040)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      40
+     ],
+     "name": "User Instrument 64 (041)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      41
+     ],
+     "name": "User Instrument 64 (042)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      42
+     ],
+     "name": "User Instrument 64 (043)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      43
+     ],
+     "name": "User Instrument 64 (044)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      44
+     ],
+     "name": "User Instrument 64 (045)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      45
+     ],
+     "name": "User Instrument 64 (046)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      46
+     ],
+     "name": "User Instrument 64 (047)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      47
+     ],
+     "name": "User Instrument 64 (048)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      48
+     ],
+     "name": "User Instrument 64 (049)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      49
+     ],
+     "name": "User Instrument 64 (050)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      50
+     ],
+     "name": "User Instrument 64 (051)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      51
+     ],
+     "name": "User Instrument 64 (052)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      52
+     ],
+     "name": "User Instrument 64 (053)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      53
+     ],
+     "name": "User Instrument 64 (054)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      54
+     ],
+     "name": "User Instrument 64 (055)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      55
+     ],
+     "name": "User Instrument 64 (056)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      56
+     ],
+     "name": "User Instrument 64 (057)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      57
+     ],
+     "name": "User Instrument 64 (058)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      58
+     ],
+     "name": "User Instrument 64 (059)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      59
+     ],
+     "name": "User Instrument 64 (060)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      60
+     ],
+     "name": "User Instrument 64 (061)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      61
+     ],
+     "name": "User Instrument 64 (062)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      62
+     ],
+     "name": "User Instrument 64 (063)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      63
+     ],
+     "name": "User Instrument 64 (064)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      64
+     ],
+     "name": "User Instrument 64 (065)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      65
+     ],
+     "name": "User Instrument 64 (066)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      66
+     ],
+     "name": "User Instrument 64 (067)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      67
+     ],
+     "name": "User Instrument 64 (068)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      68
+     ],
+     "name": "User Instrument 64 (069)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      69
+     ],
+     "name": "User Instrument 64 (070)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      70
+     ],
+     "name": "User Instrument 64 (071)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      71
+     ],
+     "name": "User Instrument 64 (072)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      72
+     ],
+     "name": "User Instrument 64 (073)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      73
+     ],
+     "name": "User Instrument 64 (074)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      74
+     ],
+     "name": "User Instrument 64 (075)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      75
+     ],
+     "name": "User Instrument 64 (076)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      76
+     ],
+     "name": "User Instrument 64 (077)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      77
+     ],
+     "name": "User Instrument 64 (078)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      78
+     ],
+     "name": "User Instrument 64 (079)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      79
+     ],
+     "name": "User Instrument 64 (080)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      80
+     ],
+     "name": "User Instrument 64 (081)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      81
+     ],
+     "name": "User Instrument 64 (082)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      82
+     ],
+     "name": "User Instrument 64 (083)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      83
+     ],
+     "name": "User Instrument 64 (084)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      84
+     ],
+     "name": "User Instrument 64 (085)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      85
+     ],
+     "name": "User Instrument 64 (086)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      86
+     ],
+     "name": "User Instrument 64 (087)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      87
+     ],
+     "name": "User Instrument 64 (088)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      88
+     ],
+     "name": "User Instrument 64 (089)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      89
+     ],
+     "name": "User Instrument 64 (090)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      90
+     ],
+     "name": "User Instrument 64 (091)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      91
+     ],
+     "name": "User Instrument 64 (092)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      92
+     ],
+     "name": "User Instrument 64 (093)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      93
+     ],
+     "name": "User Instrument 64 (094)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      94
+     ],
+     "name": "User Instrument 64 (095)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      95
+     ],
+     "name": "User Instrument 64 (096)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      96
+     ],
+     "name": "User Instrument 64 (097)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      97
+     ],
+     "name": "User Instrument 64 (098)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      98
+     ],
+     "name": "User Instrument 64 (099)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      99
+     ],
+     "name": "User Instrument 64 (100)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      100
+     ],
+     "name": "User Instrument 64 (101)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      101
+     ],
+     "name": "User Instrument 64 (102)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      102
+     ],
+     "name": "User Instrument 64 (103)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      103
+     ],
+     "name": "User Instrument 64 (104)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      104
+     ],
+     "name": "User Instrument 64 (105)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      105
+     ],
+     "name": "User Instrument 64 (106)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      106
+     ],
+     "name": "User Instrument 64 (107)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      107
+     ],
+     "name": "User Instrument 64 (108)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      108
+     ],
+     "name": "User Instrument 64 (109)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      109
+     ],
+     "name": "User Instrument 64 (110)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      110
+     ],
+     "name": "User Instrument 64 (111)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      111
+     ],
+     "name": "User Instrument 64 (112)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      112
+     ],
+     "name": "User Instrument 64 (113)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      113
+     ],
+     "name": "User Instrument 64 (114)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      114
+     ],
+     "name": "User Instrument 64 (115)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      115
+     ],
+     "name": "User Instrument 64 (116)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      116
+     ],
+     "name": "User Instrument 64 (117)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      117
+     ],
+     "name": "User Instrument 64 (118)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      118
+     ],
+     "name": "User Instrument 64 (119)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      119
+     ],
+     "name": "User Instrument 64 (120)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      120
+     ],
+     "name": "User Instrument 64 (121)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      121
+     ],
+     "name": "User Instrument 64 (122)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      122
+     ],
+     "name": "User Instrument 64 (123)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      123
+     ],
+     "name": "User Instrument 64 (124)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      124
+     ],
+     "name": "User Instrument 64 (125)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      125
+     ],
+     "name": "User Instrument 64 (126)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      126
+     ],
+     "name": "User Instrument 64 (127)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      0,
+      127
+     ],
+     "name": "User Instrument 64 (128)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      0
+     ],
+     "name": "User Instrument 65 (001)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      1
+     ],
+     "name": "User Instrument 65 (002)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      2
+     ],
+     "name": "User Instrument 65 (003)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      3
+     ],
+     "name": "User Instrument 65 (004)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      4
+     ],
+     "name": "User Instrument 65 (005)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      5
+     ],
+     "name": "User Instrument 65 (006)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      6
+     ],
+     "name": "User Instrument 65 (007)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      7
+     ],
+     "name": "User Instrument 65 (008)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      8
+     ],
+     "name": "User Instrument 65 (009)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      9
+     ],
+     "name": "User Instrument 65 (010)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      10
+     ],
+     "name": "User Instrument 65 (011)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      11
+     ],
+     "name": "User Instrument 65 (012)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      12
+     ],
+     "name": "User Instrument 65 (013)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      13
+     ],
+     "name": "User Instrument 65 (014)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      14
+     ],
+     "name": "User Instrument 65 (015)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      15
+     ],
+     "name": "User Instrument 65 (016)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      16
+     ],
+     "name": "User Instrument 65 (017)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      17
+     ],
+     "name": "User Instrument 65 (018)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      18
+     ],
+     "name": "User Instrument 65 (019)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      19
+     ],
+     "name": "User Instrument 65 (020)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      20
+     ],
+     "name": "User Instrument 65 (021)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      21
+     ],
+     "name": "User Instrument 65 (022)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      22
+     ],
+     "name": "User Instrument 65 (023)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      23
+     ],
+     "name": "User Instrument 65 (024)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      24
+     ],
+     "name": "User Instrument 65 (025)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      25
+     ],
+     "name": "User Instrument 65 (026)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      26
+     ],
+     "name": "User Instrument 65 (027)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      27
+     ],
+     "name": "User Instrument 65 (028)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      28
+     ],
+     "name": "User Instrument 65 (029)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      29
+     ],
+     "name": "User Instrument 65 (030)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      30
+     ],
+     "name": "User Instrument 65 (031)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      31
+     ],
+     "name": "User Instrument 65 (032)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      32
+     ],
+     "name": "User Instrument 65 (033)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      33
+     ],
+     "name": "User Instrument 65 (034)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      34
+     ],
+     "name": "User Instrument 65 (035)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      35
+     ],
+     "name": "User Instrument 65 (036)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      36
+     ],
+     "name": "User Instrument 65 (037)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      37
+     ],
+     "name": "User Instrument 65 (038)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      38
+     ],
+     "name": "User Instrument 65 (039)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      39
+     ],
+     "name": "User Instrument 65 (040)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      40
+     ],
+     "name": "User Instrument 65 (041)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      41
+     ],
+     "name": "User Instrument 65 (042)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      42
+     ],
+     "name": "User Instrument 65 (043)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      43
+     ],
+     "name": "User Instrument 65 (044)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      44
+     ],
+     "name": "User Instrument 65 (045)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      45
+     ],
+     "name": "User Instrument 65 (046)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      46
+     ],
+     "name": "User Instrument 65 (047)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      47
+     ],
+     "name": "User Instrument 65 (048)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      48
+     ],
+     "name": "User Instrument 65 (049)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      49
+     ],
+     "name": "User Instrument 65 (050)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      50
+     ],
+     "name": "User Instrument 65 (051)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      51
+     ],
+     "name": "User Instrument 65 (052)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      52
+     ],
+     "name": "User Instrument 65 (053)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      53
+     ],
+     "name": "User Instrument 65 (054)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      54
+     ],
+     "name": "User Instrument 65 (055)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      55
+     ],
+     "name": "User Instrument 65 (056)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      56
+     ],
+     "name": "User Instrument 65 (057)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      57
+     ],
+     "name": "User Instrument 65 (058)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      58
+     ],
+     "name": "User Instrument 65 (059)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      59
+     ],
+     "name": "User Instrument 65 (060)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      60
+     ],
+     "name": "User Instrument 65 (061)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      61
+     ],
+     "name": "User Instrument 65 (062)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      62
+     ],
+     "name": "User Instrument 65 (063)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      63
+     ],
+     "name": "User Instrument 65 (064)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      64
+     ],
+     "name": "User Instrument 65 (065)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      65
+     ],
+     "name": "User Instrument 65 (066)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      66
+     ],
+     "name": "User Instrument 65 (067)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      67
+     ],
+     "name": "User Instrument 65 (068)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      68
+     ],
+     "name": "User Instrument 65 (069)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      69
+     ],
+     "name": "User Instrument 65 (070)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      70
+     ],
+     "name": "User Instrument 65 (071)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      71
+     ],
+     "name": "User Instrument 65 (072)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      72
+     ],
+     "name": "User Instrument 65 (073)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      73
+     ],
+     "name": "User Instrument 65 (074)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      74
+     ],
+     "name": "User Instrument 65 (075)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      75
+     ],
+     "name": "User Instrument 65 (076)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      76
+     ],
+     "name": "User Instrument 65 (077)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      77
+     ],
+     "name": "User Instrument 65 (078)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      78
+     ],
+     "name": "User Instrument 65 (079)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      79
+     ],
+     "name": "User Instrument 65 (080)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      80
+     ],
+     "name": "User Instrument 65 (081)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      81
+     ],
+     "name": "User Instrument 65 (082)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      82
+     ],
+     "name": "User Instrument 65 (083)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      83
+     ],
+     "name": "User Instrument 65 (084)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      84
+     ],
+     "name": "User Instrument 65 (085)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      85
+     ],
+     "name": "User Instrument 65 (086)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      86
+     ],
+     "name": "User Instrument 65 (087)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      87
+     ],
+     "name": "User Instrument 65 (088)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      88
+     ],
+     "name": "User Instrument 65 (089)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      89
+     ],
+     "name": "User Instrument 65 (090)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      90
+     ],
+     "name": "User Instrument 65 (091)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      91
+     ],
+     "name": "User Instrument 65 (092)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      92
+     ],
+     "name": "User Instrument 65 (093)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      93
+     ],
+     "name": "User Instrument 65 (094)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      94
+     ],
+     "name": "User Instrument 65 (095)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      95
+     ],
+     "name": "User Instrument 65 (096)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      96
+     ],
+     "name": "User Instrument 65 (097)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      97
+     ],
+     "name": "User Instrument 65 (098)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      98
+     ],
+     "name": "User Instrument 65 (099)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      99
+     ],
+     "name": "User Instrument 65 (100)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      100
+     ],
+     "name": "User Instrument 65 (101)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      101
+     ],
+     "name": "User Instrument 65 (102)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      102
+     ],
+     "name": "User Instrument 65 (103)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      103
+     ],
+     "name": "User Instrument 65 (104)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      104
+     ],
+     "name": "User Instrument 65 (105)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      105
+     ],
+     "name": "User Instrument 65 (106)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      106
+     ],
+     "name": "User Instrument 65 (107)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      107
+     ],
+     "name": "User Instrument 65 (108)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      108
+     ],
+     "name": "User Instrument 65 (109)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      109
+     ],
+     "name": "User Instrument 65 (110)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      110
+     ],
+     "name": "User Instrument 65 (111)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      111
+     ],
+     "name": "User Instrument 65 (112)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      112
+     ],
+     "name": "User Instrument 65 (113)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      113
+     ],
+     "name": "User Instrument 65 (114)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      114
+     ],
+     "name": "User Instrument 65 (115)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      115
+     ],
+     "name": "User Instrument 65 (116)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      116
+     ],
+     "name": "User Instrument 65 (117)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      117
+     ],
+     "name": "User Instrument 65 (118)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      118
+     ],
+     "name": "User Instrument 65 (119)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      119
+     ],
+     "name": "User Instrument 65 (120)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      120
+     ],
+     "name": "User Instrument 65 (121)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      121
+     ],
+     "name": "User Instrument 65 (122)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      122
+     ],
+     "name": "User Instrument 65 (123)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      123
+     ],
+     "name": "User Instrument 65 (124)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      124
+     ],
+     "name": "User Instrument 65 (125)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      125
+     ],
+     "name": "User Instrument 65 (126)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      126
+     ],
+     "name": "User Instrument 65 (127)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      32,
+      16,
+      127
+     ],
+     "name": "User Instrument 65 (128)",
+     "block": "sc-user-inst"
+    },
+    {
+     "addr": [
+      33,
+      0,
+      0
+     ],
+     "name": "User Drum Set (65)",
+     "block": "sc-user-drum"
+    },
+    {
+     "addr": [
+      33,
+      16,
+      0
+     ],
+     "name": "User Drum Set (66)",
+     "block": "sc-user-drum"
+    }
+   ]
+  }
+ },
+ "other_group": 16
+}

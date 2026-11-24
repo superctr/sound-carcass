@@ -1,0 +1,13207 @@
+{
+"types": [
+{
+"n": 0,
+"name": "Thru",
+"short": "Thru",
+"group": "Filter",
+"msb": 0,
+"lsb": 0,
+"params": []
+},
+{
+"n": 1,
+"name": "Stereo-EQ",
+"short": "Stereo-EQ",
+"group": "Filter",
+"msb": 1,
+"lsb": 0,
+"params": [
+{
+"addr": 3,
+"name": "Low Freq",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"200"
+],
+[
+1,
+"400"
+]
+]
+},
+{
+"addr": 4,
+"name": "Low Gain",
+"ctrl": null,
+"default": 69,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 5,
+"name": "Hi Freq",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"4k"
+],
+[
+1,
+"8k"
+]
+]
+},
+{
+"addr": 6,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 52,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 7,
+"name": "M1 Freq",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"table": 10
+},
+{
+"addr": 8,
+"name": "M1 Q",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 9,
+"name": "M1 Gain",
+"ctrl": null,
+"default": 72,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 10,
+"name": "M2 Freq",
+"ctrl": null,
+"default": 56,
+"range": [
+0,
+127
+],
+"table": 10
+},
+{
+"addr": 11,
+"name": "M2 Q",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 12,
+"name": "M2 Gain",
+"ctrl": null,
+"default": 56,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": 1,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 2,
+"name": "Spectrum",
+"short": "Spectrum",
+"group": "Filter",
+"msb": 1,
+"lsb": 1,
+"params": [
+{
+"addr": 3,
+"name": "Band 1",
+"ctrl": null,
+"default": 60,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 4,
+"name": "Band 2",
+"ctrl": null,
+"default": 65,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 5,
+"name": "Band 3",
+"ctrl": null,
+"default": 67,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 6,
+"name": "Band 4",
+"ctrl": null,
+"default": 70,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 7,
+"name": "Band 5",
+"ctrl": null,
+"default": 66,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 8,
+"name": "Band 6",
+"ctrl": null,
+"default": 63,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 9,
+"name": "Band 7",
+"ctrl": null,
+"default": 60,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 10,
+"name": "Band 8",
+"ctrl": null,
+"default": 59,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 11,
+"name": "Width",
+"ctrl": null,
+"default": 2,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 21,
+"name": "Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": 2,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 3,
+"name": "Enhancer",
+"short": "Enhancer",
+"group": "Filter",
+"msb": 1,
+"lsb": 2,
+"params": [
+{
+"addr": 3,
+"name": "Sens",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Mix",
+"ctrl": 2,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 67,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 4,
+"name": "Humanizer",
+"short": "Humanizer",
+"group": "Filter",
+"msb": 1,
+"lsb": 3,
+"params": [
+{
+"addr": 3,
+"name": "Drive",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Drive Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 5,
+"name": "Vowel",
+"ctrl": 1,
+"default": 0,
+"list": [
+[
+0,
+"a"
+],
+[
+1,
+"i"
+],
+[
+2,
+"u"
+],
+[
+3,
+"e"
+],
+[
+4,
+"o"
+]
+]
+},
+{
+"addr": 6,
+"name": "Accel",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 21,
+"name": "Pan",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": 2,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 5,
+"name": "Overdrive",
+"short": "Overdrive",
+"group": "Distortion",
+"msb": 1,
+"lsb": 16,
+"params": [
+{
+"addr": 3,
+"name": "Drive",
+"ctrl": 1,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Amp Type",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 5,
+"name": "Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 21,
+"name": "Pan",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 6,
+"name": "Distortion",
+"short": "Distortion",
+"group": "Distortion",
+"msb": 1,
+"lsb": 17,
+"params": [
+{
+"addr": 3,
+"name": "Drive",
+"ctrl": 1,
+"default": 76,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Amp Type",
+"ctrl": null,
+"default": 3,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 5,
+"name": "Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 56,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 21,
+"name": "Pan",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 84,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 7,
+"name": "Phaser",
+"short": "Phaser",
+"group": "Modulation",
+"msb": 1,
+"lsb": 32,
+"params": [
+{
+"addr": 3,
+"name": "Manual",
+"ctrl": 1,
+"default": 36,
+"range": [
+0,
+127
+],
+"table": 12
+},
+{
+"addr": 4,
+"name": "Rate",
+"ctrl": 2,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Depth",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Reso",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "Mix",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 104,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 8,
+"name": "Auto Wah",
+"short": "Auto Wah",
+"group": "Modulation",
+"msb": 1,
+"lsb": 33,
+"params": [
+{
+"addr": 3,
+"name": "Fil Type",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"LPF"
+],
+[
+1,
+"BPF"
+]
+]
+},
+{
+"addr": 4,
+"name": "Sens",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "Manual",
+"ctrl": 1,
+"default": 68,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Peak",
+"ctrl": null,
+"default": 62,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "Rate",
+"ctrl": 2,
+"default": 40,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 8,
+"name": "Depth",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "Polarity",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Down"
+],
+[
+1,
+"Up"
+]
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 21,
+"name": "Pan",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 9,
+"name": "Rotary",
+"short": "Rotary",
+"group": "Modulation",
+"msb": 1,
+"lsb": 34,
+"params": [
+{
+"addr": 3,
+"name": "Low Slow",
+"ctrl": null,
+"default": 6,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 4,
+"name": "Low Fast",
+"ctrl": null,
+"default": 113,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Low Accl",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 6,
+"name": "Low Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "Hi Slow",
+"ctrl": null,
+"default": 17,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 8,
+"name": "Hi Fast",
+"ctrl": null,
+"default": 120,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 9,
+"name": "Hi Accl",
+"ctrl": null,
+"default": 88,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 10,
+"name": "Hi Level",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "Separate",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 13,
+"name": "Speed",
+"ctrl": 1,
+"default": 0,
+"list": [
+[
+0,
+"Slow"
+],
+[
+127,
+"Fast"
+]
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": 2,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 10,
+"name": "Stereo Flanger",
+"short": "StereoFlanger",
+"group": "Modulation",
+"msb": 1,
+"lsb": 35,
+"params": [
+{
+"addr": 3,
+"name": "Pre Filter",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"LPF"
+],
+[
+2,
+"HPF"
+]
+]
+},
+{
+"addr": 4,
+"name": "Cutoff",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"table": 9
+},
+{
+"addr": 5,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 6,
+"name": "Rate",
+"ctrl": 1,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 7,
+"name": "Depth",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "Feedback",
+"ctrl": 2,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 9,
+"name": "Phase",
+"ctrl": null,
+"default": 90,
+"range": [
+0,
+90
+],
+"show": [
+0,
+180
+],
+"step": 2
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 104,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 11,
+"name": "Step Flanger",
+"short": "Step Flanger",
+"group": "Modulation",
+"msb": 1,
+"lsb": 36,
+"params": [
+{
+"addr": 3,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Rate",
+"ctrl": null,
+"default": 5,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Depth",
+"ctrl": null,
+"default": 95,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Feedback",
+"ctrl": 1,
+"default": 79,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 7,
+"name": "Phase",
+"ctrl": null,
+"default": 90,
+"range": [
+0,
+90
+],
+"show": [
+0,
+180
+],
+"step": 2
+},
+{
+"addr": 8,
+"name": "Step Rate",
+"ctrl": 2,
+"default": 54,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 12,
+"name": "Tremolo",
+"short": "Tremolo",
+"group": "Modulation",
+"msb": 1,
+"lsb": 37,
+"params": [
+{
+"addr": 3,
+"name": "Mod Wave",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Tri"
+],
+[
+1,
+"Sqr"
+],
+[
+2,
+"Sin"
+],
+[
+3,
+"Saw1"
+],
+[
+4,
+"Saw2"
+]
+]
+},
+{
+"addr": 4,
+"name": "Mod Rate",
+"ctrl": 1,
+"default": 60,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Mod Depth",
+"ctrl": 2,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 13,
+"name": "Auto Pan",
+"short": "Auto Pan",
+"group": "Modulation",
+"msb": 1,
+"lsb": 38,
+"params": [
+{
+"addr": 3,
+"name": "Mod Wave",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Tri"
+],
+[
+1,
+"Sqr"
+],
+[
+2,
+"Sin"
+],
+[
+3,
+"Saw1"
+],
+[
+4,
+"Saw2"
+]
+]
+},
+{
+"addr": 4,
+"name": "Mod Rate",
+"ctrl": 1,
+"default": 60,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Mod Depth",
+"ctrl": 2,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 14,
+"name": "Compressor",
+"short": "Compressor",
+"group": "Compressor",
+"msb": 1,
+"lsb": 48,
+"params": [
+{
+"addr": 3,
+"name": "Attack",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Sustain",
+"ctrl": null,
+"default": 100,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "Post Gain",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"0"
+],
+[
+1,
+"+6"
+],
+[
+2,
+"+12"
+],
+[
+3,
+"+18"
+]
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 21,
+"name": "Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": 2,
+"default": 104,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 15,
+"name": "Limiter",
+"short": "Limiter",
+"group": "Compressor",
+"msb": 1,
+"lsb": 49,
+"params": [
+{
+"addr": 3,
+"name": "Threshold",
+"ctrl": null,
+"default": 85,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Ratio",
+"ctrl": null,
+"default": 3,
+"list": [
+[
+0,
+"1/1.5"
+],
+[
+1,
+"1/2"
+],
+[
+2,
+"1/4"
+],
+[
+3,
+"1/100"
+]
+]
+},
+{
+"addr": 5,
+"name": "Release",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Post Gain",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"0"
+],
+[
+1,
+"+6"
+],
+[
+2,
+"+12"
+],
+[
+3,
+"+18"
+]
+]
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 21,
+"name": "Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": 2,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 16,
+"name": "Hexa Chorus",
+"short": "Hexa Chorus",
+"group": "Chorus",
+"msb": 1,
+"lsb": 64,
+"params": [
+{
+"addr": 3,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Rate",
+"ctrl": 1,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Depth",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Pre Dly Dev",
+"ctrl": null,
+"default": 5,
+"range": [
+0,
+20
+],
+"show": [
+0,
+20
+]
+},
+{
+"addr": 7,
+"name": "Depth Dev",
+"ctrl": null,
+"default": 66,
+"range": [
+44,
+84
+],
+"show": [
+-20,
+20
+]
+},
+{
+"addr": 8,
+"name": "Pan Dev",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+20
+],
+"show": [
+0,
+20
+]
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 112,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 17,
+"name": "Tremolo Chorus",
+"short": "TremoloChorus",
+"group": "Chorus",
+"msb": 1,
+"lsb": 65,
+"params": [
+{
+"addr": 3,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Cho Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Trem Phase",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+90
+],
+"show": [
+0,
+180
+],
+"step": 2
+},
+{
+"addr": 7,
+"name": "Trem Rate",
+"ctrl": 1,
+"default": 60,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 8,
+"name": "Trem Sep",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 18,
+"name": "Stereo Chorus",
+"short": "Stereo Chorus",
+"group": "Chorus",
+"msb": 1,
+"lsb": 66,
+"params": [
+{
+"addr": 3,
+"name": "Pre Filter",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"LPF"
+],
+[
+2,
+"HPF"
+]
+]
+},
+{
+"addr": 4,
+"name": "Cutoff",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"table": 9
+},
+{
+"addr": 5,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 6,
+"name": "Rate",
+"ctrl": 1,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 7,
+"name": "Depth",
+"ctrl": null,
+"default": 111,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "Phase",
+"ctrl": null,
+"default": 90,
+"range": [
+0,
+90
+],
+"show": [
+0,
+180
+],
+"step": 2
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 104,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 19,
+"name": "Space D",
+"short": "Space D",
+"group": "Chorus",
+"msb": 1,
+"lsb": 67,
+"params": [
+{
+"addr": 3,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 32,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Rate",
+"ctrl": 1,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Depth",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Phase",
+"ctrl": null,
+"default": 90,
+"range": [
+0,
+90
+],
+"show": [
+0,
+180
+],
+"step": 2
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 20,
+"name": "3D Chorus",
+"short": "3D Chorus",
+"group": "Chorus",
+"msb": 1,
+"lsb": 68,
+"params": [
+{
+"addr": 3,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Cho Rate",
+"ctrl": 1,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "Out",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Speaker"
+],
+[
+1,
+"Phones"
+]
+]
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 21,
+"name": "Stereo Delay",
+"short": "Stereo Delay",
+"group": "Delay/reverb",
+"msb": 1,
+"lsb": 80,
+"params": [
+{
+"addr": 3,
+"name": "Dly Tm L",
+"ctrl": null,
+"default": 101,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 4,
+"name": "Dly Tm R",
+"ctrl": null,
+"default": 116,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 5,
+"name": "Feedback",
+"ctrl": 1,
+"default": 88,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 6,
+"name": "Fb Mode",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Norm"
+],
+[
+1,
+"Cross"
+]
+]
+},
+{
+"addr": 7,
+"name": "Phase L",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Norm"
+],
+[
+1,
+"Invert"
+]
+]
+},
+{
+"addr": 8,
+"name": "Phase R",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Norm"
+],
+[
+1,
+"Invert"
+]
+]
+},
+{
+"addr": 10,
+"name": "HF Damp",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 22,
+"name": "Mod Delay",
+"short": "Mod Delay",
+"group": "Delay/reverb",
+"msb": 1,
+"lsb": 81,
+"params": [
+{
+"addr": 3,
+"name": "Dly Tm L",
+"ctrl": null,
+"default": 90,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 4,
+"name": "Dly Tm R",
+"ctrl": null,
+"default": 108,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 5,
+"name": "Feedback",
+"ctrl": null,
+"default": 88,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 6,
+"name": "Fb Mode",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Norm"
+],
+[
+1,
+"Cross"
+]
+]
+},
+{
+"addr": 7,
+"name": "Mod Rate",
+"ctrl": 1,
+"default": 12,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 8,
+"name": "Mod Depth",
+"ctrl": null,
+"default": 21,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "Mod Phase",
+"ctrl": null,
+"default": 90,
+"range": [
+0,
+90
+],
+"show": [
+0,
+180
+],
+"step": 2
+},
+{
+"addr": 10,
+"name": "HF Damp",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 23,
+"name": "3 Tap Delay",
+"short": "3 Tap Delay",
+"group": "Delay/reverb",
+"msb": 1,
+"lsb": 82,
+"params": [
+{
+"addr": 3,
+"name": "Dly Tm C",
+"ctrl": null,
+"default": 20,
+"range": [
+0,
+115
+],
+"table": 2
+},
+{
+"addr": 4,
+"name": "Dly Tm L",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+115
+],
+"table": 2
+},
+{
+"addr": 5,
+"name": "Dly Tm R",
+"ctrl": null,
+"default": 7,
+"range": [
+0,
+115
+],
+"table": 2
+},
+{
+"addr": 6,
+"name": "Feedback",
+"ctrl": 1,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 7,
+"name": "Dly Lev C",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "Dly Lev L",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "Dly Lev R",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 10,
+"name": "HF Damp",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 24,
+"name": "4 Tap Delay",
+"short": "4 Tap Delay",
+"group": "Delay/reverb",
+"msb": 1,
+"lsb": 83,
+"params": [
+{
+"addr": 3,
+"name": "Dly Tm 1",
+"ctrl": null,
+"default": 60,
+"range": [
+0,
+115
+],
+"table": 2
+},
+{
+"addr": 4,
+"name": "Dly Tm 2",
+"ctrl": null,
+"default": 20,
+"range": [
+0,
+115
+],
+"table": 2
+},
+{
+"addr": 5,
+"name": "Dly Tm 3",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+115
+],
+"table": 2
+},
+{
+"addr": 6,
+"name": "Dly Tm 4",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+115
+],
+"table": 2
+},
+{
+"addr": 7,
+"name": "Dly Lev 1",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "Dly Lev 2",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "Dly Lev 3",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 10,
+"name": "Dly Lev 4",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "Feedback",
+"ctrl": 1,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 12,
+"name": "HF Damp",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 25,
+"name": "Tm Ctrl Delay",
+"short": "Tm Ctrl Delay",
+"group": "Delay/reverb",
+"msb": 1,
+"lsb": 84,
+"params": [
+{
+"addr": 3,
+"name": "Dly Time",
+"ctrl": 1,
+"default": 60,
+"range": [
+0,
+127
+],
+"table": 3
+},
+{
+"addr": 4,
+"name": "Accel",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 5,
+"name": "Feedback",
+"ctrl": 2,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 6,
+"name": "HF Damp",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 7,
+"name": "EFX Pan",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 26,
+"name": "Reverb",
+"short": "Reverb",
+"group": "Delay/reverb",
+"msb": 1,
+"lsb": 85,
+"params": [
+{
+"addr": 4,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 112,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 5,
+"name": "Time",
+"ctrl": 1,
+"default": 120,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "HF Damp",
+"ctrl": null,
+"default": 104,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 27,
+"name": "Gate Reverb",
+"short": "Gate Reverb",
+"group": "Delay/reverb",
+"msb": 1,
+"lsb": 86,
+"params": [
+{
+"addr": 3,
+"name": "Type",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Norm"
+],
+[
+1,
+"Reverse"
+],
+[
+2,
+"Sweep1"
+],
+[
+3,
+"Sweep2"
+]
+]
+},
+{
+"addr": 4,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 5,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 5,
+"name": "Gate Time",
+"ctrl": null,
+"default": 12,
+"range": [
+0,
+99
+],
+"show": [
+5,
+500
+],
+"step": 5,
+"unit": "ms"
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 1,
+"default": 42,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 61,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": 2,
+"default": 112,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 28,
+"name": "3D Delay",
+"short": "3D Delay",
+"group": "Delay/reverb",
+"msb": 1,
+"lsb": 87,
+"params": [
+{
+"addr": 3,
+"name": "Dly Tm C",
+"ctrl": null,
+"default": 116,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 4,
+"name": "Dly Tm L",
+"ctrl": null,
+"default": 106,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 5,
+"name": "Dly Tm R",
+"ctrl": null,
+"default": 110,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 6,
+"name": "Feedback",
+"ctrl": 1,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 7,
+"name": "Dly Lev C",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "Dly Lev L",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "Dly Lev R",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 10,
+"name": "HF Damp",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 17,
+"name": "Out",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Speaker"
+],
+[
+1,
+"Phones"
+]
+]
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 29,
+"name": "2 Pitch Shifter",
+"short": "2PitchShifter",
+"group": "Pitch/shift",
+"msb": 1,
+"lsb": 96,
+"params": [
+{
+"addr": 3,
+"name": "Coarse 1",
+"ctrl": 1,
+"default": 71,
+"range": [
+40,
+76
+],
+"show": [
+-24,
+12
+]
+},
+{
+"addr": 4,
+"name": "Fine 1",
+"ctrl": null,
+"default": 62,
+"range": [
+14,
+114
+],
+"show": [
+-100,
+100
+],
+"step": 2
+},
+{
+"addr": 5,
+"name": "Pre Dly 1",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 6,
+"name": "EFX Pan 1",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 7,
+"name": "Coarse 2",
+"ctrl": 2,
+"default": 59,
+"range": [
+40,
+76
+],
+"show": [
+-24,
+12
+]
+},
+{
+"addr": 8,
+"name": "Fine 2",
+"ctrl": null,
+"default": 66,
+"range": [
+14,
+114
+],
+"show": [
+-100,
+100
+],
+"step": 2
+},
+{
+"addr": 9,
+"name": "Pre Dly 2",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 10,
+"name": "EFX Pan 2",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 11,
+"name": "Shift Mode",
+"ctrl": null,
+"default": 2,
+"range": [
+0,
+4
+],
+"show": [
+1,
+5
+]
+},
+{
+"addr": 12,
+"name": "L.Bal",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "AB"
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 95,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 30,
+"name": "Fb P.Shifter",
+"short": "Fb P.Shifter",
+"group": "Pitch/shift",
+"msb": 1,
+"lsb": 97,
+"params": [
+{
+"addr": 3,
+"name": "P.Coarse",
+"ctrl": 1,
+"default": 71,
+"range": [
+40,
+76
+],
+"show": [
+-24,
+12
+]
+},
+{
+"addr": 4,
+"name": "P.Fine",
+"ctrl": null,
+"default": 64,
+"range": [
+14,
+114
+],
+"show": [
+-100,
+100
+],
+"step": 2
+},
+{
+"addr": 5,
+"name": "Feedback",
+"ctrl": 2,
+"default": 84,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 6,
+"name": "Pre Dly",
+"ctrl": null,
+"default": 95,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 7,
+"name": "Mode",
+"ctrl": null,
+"default": 2,
+"range": [
+0,
+4
+],
+"show": [
+1,
+5
+]
+},
+{
+"addr": 8,
+"name": "EFX Pan",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 58,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 31,
+"name": "3D Auto",
+"short": "3D Auto",
+"group": "Others",
+"msb": 1,
+"lsb": 112,
+"params": [
+{
+"addr": 3,
+"name": "Azimuth",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+121
+],
+"table": 13
+},
+{
+"addr": 4,
+"name": "Speed",
+"ctrl": 1,
+"default": 25,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Clockwise",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"-"
+],
+[
+1,
+"+"
+]
+]
+},
+{
+"addr": 6,
+"name": "Turn",
+"ctrl": 2,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 17,
+"name": "Out",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Speaker"
+],
+[
+1,
+"Phones"
+]
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 32,
+"name": "3D Manual",
+"short": "3D Manual",
+"group": "Others",
+"msb": 1,
+"lsb": 113,
+"params": [
+{
+"addr": 3,
+"name": "Azimuth",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+121
+],
+"table": 13
+},
+{
+"addr": 17,
+"name": "Out",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Speaker"
+],
+[
+1,
+"Phones"
+]
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": 2,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 33,
+"name": "Lo-Fi 1",
+"short": "Lo-Fi 1",
+"group": "Others",
+"msb": 1,
+"lsb": 114,
+"params": [
+{
+"addr": 3,
+"name": "Pre Filter",
+"ctrl": null,
+"default": 1,
+"range": [
+0,
+5
+],
+"show": [
+1,
+6
+]
+},
+{
+"addr": 4,
+"name": "Lo-Fi Type",
+"ctrl": null,
+"default": 5,
+"range": [
+0,
+8
+],
+"show": [
+1,
+9
+]
+},
+{
+"addr": 5,
+"name": "Post Filter",
+"ctrl": null,
+"default": 1,
+"range": [
+0,
+5
+],
+"show": [
+1,
+6
+]
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 1,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 21,
+"name": "Pan",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 34,
+"name": "Lo-Fi 2",
+"short": "Lo-Fi 2",
+"group": "Others",
+"msb": 1,
+"lsb": 115,
+"params": [
+{
+"addr": 3,
+"name": "Lo-Fi Type",
+"ctrl": null,
+"default": 1,
+"range": [
+0,
+5
+],
+"show": [
+1,
+6
+]
+},
+{
+"addr": 4,
+"name": "Fil Type",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"LPF"
+],
+[
+2,
+"HPF"
+]
+]
+},
+{
+"addr": 5,
+"name": "Cutoff",
+"ctrl": null,
+"default": 36,
+"range": [
+0,
+127
+],
+"table": 9
+},
+{
+"addr": 6,
+"name": "R.Detune",
+"ctrl": 1,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "R.Nz Lev",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "W/P Sel",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"White"
+],
+[
+1,
+"Pink"
+]
+]
+},
+{
+"addr": 9,
+"name": "W/P LPF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 11
+},
+{
+"addr": 10,
+"name": "W/P Level",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "Disc Type",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"LP"
+],
+[
+1,
+"EP"
+],
+[
+2,
+"SP"
+],
+[
+3,
+"RND"
+]
+]
+},
+{
+"addr": 12,
+"name": "Disc LPF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 11
+},
+{
+"addr": 13,
+"name": "Disc Nz Lev",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 14,
+"name": "Hum Type",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"50Hz"
+],
+[
+1,
+"60Hz"
+]
+]
+},
+{
+"addr": 15,
+"name": "Hum LPF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 11
+},
+{
+"addr": 16,
+"name": "Hum Level",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "M/S",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Mono"
+],
+[
+1,
+"Stereo"
+]
+]
+},
+{
+"addr": 18,
+"name": "Balance",
+"ctrl": 2,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 21,
+"name": "Pan(Mono)",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 35,
+"name": "OD → Chorus",
+"short": "OD -> Chorus",
+"group": "Series 2",
+"msb": 2,
+"lsb": 0,
+"params": [
+{
+"addr": 3,
+"name": "OD Drive",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "OD Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 5,
+"name": "OD Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 8,
+"name": "Cho Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 9,
+"name": "Cho Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 12,
+"name": "Cho Bal",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 36,
+"name": "OD → Flanger",
+"short": "OD -> Flanger",
+"group": "Series 2",
+"msb": 2,
+"lsb": 1,
+"params": [
+{
+"addr": 3,
+"name": "OD Drive",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "OD Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 5,
+"name": "OD Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 8,
+"name": "FL Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 9,
+"name": "FL Rate",
+"ctrl": null,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "FL Depth",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "FL Fb",
+"ctrl": null,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 12,
+"name": "FL Bal",
+"ctrl": 2,
+"default": 32,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 37,
+"name": "OD → Delay",
+"short": "OD -> Delay",
+"group": "Series 2",
+"msb": 2,
+"lsb": 2,
+"params": [
+{
+"addr": 3,
+"name": "OD Drive",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "OD Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 5,
+"name": "OD Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 8,
+"name": "Dly Time",
+"ctrl": null,
+"default": 111,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 9,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 10,
+"name": "Dly HF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 12,
+"name": "Dly Bal",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 38,
+"name": "DS → Chorus",
+"short": "DS -> Chorus",
+"group": "Series 2",
+"msb": 2,
+"lsb": 3,
+"params": [
+{
+"addr": 3,
+"name": "DS Drive",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "DS Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 5,
+"name": "DS Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "DS Amp Sw",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 8,
+"name": "Cho Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 9,
+"name": "Cho Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 12,
+"name": "Cho Bal",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 39,
+"name": "DS → Flanger",
+"short": "DS -> Flanger",
+"group": "Series 2",
+"msb": 2,
+"lsb": 4,
+"params": [
+{
+"addr": 3,
+"name": "DS Drive",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "DS Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 5,
+"name": "DS Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "DS Amp Sw",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 8,
+"name": "FL Dly",
+"ctrl": null,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 9,
+"name": "FL Rate",
+"ctrl": null,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "FL Depth",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "FL Fb",
+"ctrl": null,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 12,
+"name": "FL Bal",
+"ctrl": 2,
+"default": 32,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 40,
+"name": "DS → Delay",
+"short": "DS -> Delay",
+"group": "Series 2",
+"msb": 2,
+"lsb": 5,
+"params": [
+{
+"addr": 3,
+"name": "DS Drive",
+"ctrl": null,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "DS Pan",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 5,
+"name": "DS Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "DS Amp Sw",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 8,
+"name": "Dly Time",
+"ctrl": null,
+"default": 111,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 9,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 10,
+"name": "Dly HF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 12,
+"name": "Dly Bal",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 41,
+"name": "EH → Chorus",
+"short": "EH -> Chorus",
+"group": "Series 2",
+"msb": 2,
+"lsb": 6,
+"params": [
+{
+"addr": 3,
+"name": "EH Sens",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "EH Mix",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "Cho Dly",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 9,
+"name": "Cho Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 101,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 12,
+"name": "Cho Bal",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 42,
+"name": "EH → Flanger",
+"short": "EH -> Flanger",
+"group": "Series 2",
+"msb": 2,
+"lsb": 7,
+"params": [
+{
+"addr": 3,
+"name": "EH Sens",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "EH Mix",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "FL Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 9,
+"name": "FL Rate",
+"ctrl": null,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "FL Depth",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "FL Fb",
+"ctrl": null,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 12,
+"name": "FL Bal",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 43,
+"name": "EH → Delay",
+"short": "EH -> Delay",
+"group": "Series 2",
+"msb": 2,
+"lsb": 8,
+"params": [
+{
+"addr": 3,
+"name": "EH Sens",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "EH Mix",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "Dly Time",
+"ctrl": null,
+"default": 111,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 9,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 10,
+"name": "Dly HF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 12,
+"name": "Dly Bal",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 88,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 44,
+"name": "Cho → Delay",
+"short": "Cho -> Delay",
+"group": "Series 2",
+"msb": 2,
+"lsb": 9,
+"params": [
+{
+"addr": 3,
+"name": "Cho Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Cho Rate",
+"ctrl": null,
+"default": 9,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 120,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "Cho Bal",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 8,
+"name": "Dly Time",
+"ctrl": null,
+"default": 111,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 9,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 10,
+"name": "Dly HF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 12,
+"name": "Dly Bal",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 45,
+"name": "FL → Delay",
+"short": "FL -> Delay",
+"group": "Series 2",
+"msb": 2,
+"lsb": 10,
+"params": [
+{
+"addr": 3,
+"name": "FL Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "FL Rate",
+"ctrl": null,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "FL Depth",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "FL Fb",
+"ctrl": 1,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 7,
+"name": "FL Bal",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 8,
+"name": "Dly Time",
+"ctrl": null,
+"default": 111,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 9,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 10,
+"name": "Dly HF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 12,
+"name": "Dly Bal",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 46,
+"name": "Cho → Flanger",
+"short": "Cho-> Flanger",
+"group": "Series 2",
+"msb": 2,
+"lsb": 11,
+"params": [
+{
+"addr": 3,
+"name": "Cho Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Cho Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 120,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "Cho Bal",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 8,
+"name": "FL Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 9,
+"name": "FL Rate",
+"ctrl": null,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "FL Depth",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "FL Fb",
+"ctrl": null,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 12,
+"name": "FL Bal",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 19,
+"name": "Low Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 20,
+"name": "Hi Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 112,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 47,
+"name": "Rotary Multi",
+"short": "Rotary Multi",
+"group": "Series 3/4/5",
+"msb": 3,
+"lsb": 0,
+"params": [
+{
+"addr": 3,
+"name": "OD Drive",
+"ctrl": 1,
+"default": 13,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "OD Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 5,
+"name": "EQ L Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 6,
+"name": "EQ M Fq",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"table": 10
+},
+{
+"addr": 7,
+"name": "EQ M Q",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 8,
+"name": "EQ M Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 9,
+"name": "EQ H Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 10,
+"name": "RT L Slow",
+"ctrl": null,
+"default": 6,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 11,
+"name": "RT L Fast",
+"ctrl": null,
+"default": 113,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 12,
+"name": "RT Lo Accl",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 13,
+"name": "RT Lo Lev",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 14,
+"name": "RT H Slow",
+"ctrl": null,
+"default": 17,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 15,
+"name": "RT H Fast",
+"ctrl": null,
+"default": 120,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 16,
+"name": "RT Hi Accl",
+"ctrl": null,
+"default": 88,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 17,
+"name": "RT Hi Lev",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 18,
+"name": "RT Sept",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "RT Speed",
+"ctrl": 2,
+"default": 0,
+"list": [
+[
+0,
+"Slow"
+],
+[
+127,
+"Fast"
+]
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 48,
+"name": "GTR Multi 1",
+"short": "GTR Multi 1",
+"group": "Series 3/4/5",
+"msb": 4,
+"lsb": 0,
+"params": [
+{
+"addr": 3,
+"name": "Cmp Atck",
+"ctrl": null,
+"default": 100,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Cmp Sus",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "Cmp Level",
+"ctrl": null,
+"default": 100,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Cmp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 7,
+"name": "OD Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 8,
+"name": "OD Drive",
+"ctrl": 1,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "OD Amp",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 10,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 11,
+"name": "OD L Gain",
+"ctrl": null,
+"default": 69,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 12,
+"name": "OD H Gain",
+"ctrl": null,
+"default": 74,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 13,
+"name": "OD Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 14,
+"name": "CF Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Chorus"
+],
+[
+1,
+"Flangr"
+]
+]
+},
+{
+"addr": 15,
+"name": "CF Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 16,
+"name": "CF Depth",
+"ctrl": null,
+"default": 30,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "CF Fb",
+"ctrl": null,
+"default": 102,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 18,
+"name": "CF Mix",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Dly Time",
+"ctrl": null,
+"default": 60,
+"range": [
+0,
+127
+],
+"table": 5
+},
+{
+"addr": 20,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 34,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 21,
+"name": "Dly Mix",
+"ctrl": 2,
+"default": 15,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 110,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 49,
+"name": "GTR Multi 2",
+"short": "GTR Multi 2",
+"group": "Series 3/4/5",
+"msb": 4,
+"lsb": 1,
+"params": [
+{
+"addr": 3,
+"name": "Cmp Atck",
+"ctrl": null,
+"default": 70,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Cmp Sus",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "Cmp Level",
+"ctrl": null,
+"default": 90,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Cmp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 7,
+"name": "OD Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 8,
+"name": "OD Drive",
+"ctrl": 1,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "OD Amp",
+"ctrl": null,
+"default": 2,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 10,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 11,
+"name": "OD Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 12,
+"name": "EQ L Gain",
+"ctrl": null,
+"default": 76,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 13,
+"name": "EQ M Fq",
+"ctrl": null,
+"default": 56,
+"range": [
+0,
+127
+],
+"table": 10
+},
+{
+"addr": 14,
+"name": "EQ M Q",
+"ctrl": null,
+"default": 2,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 15,
+"name": "EQ M Gain",
+"ctrl": null,
+"default": 69,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 16,
+"name": "EQ H Gain",
+"ctrl": null,
+"default": 54,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 17,
+"name": "CF Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Chorus"
+],
+[
+1,
+"Flangr"
+]
+]
+},
+{
+"addr": 18,
+"name": "CF Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 19,
+"name": "CF Depth",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 20,
+"name": "CF Fb",
+"ctrl": null,
+"default": 102,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 21,
+"name": "CF Mix",
+"ctrl": 2,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 50,
+"name": "GTR Multi 3",
+"short": "GTR Multi 3",
+"group": "Series 3/4/5",
+"msb": 4,
+"lsb": 2,
+"params": [
+{
+"addr": 3,
+"name": "Wah Fil",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"LPF"
+],
+[
+1,
+"BPF"
+]
+]
+},
+{
+"addr": 4,
+"name": "Wah Man",
+"ctrl": 1,
+"default": 60,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "Wah Peak",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Wah Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 7,
+"name": "OD Sel",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 8,
+"name": "OD Drive",
+"ctrl": 2,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "OD Amp",
+"ctrl": null,
+"default": 2,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 10,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 11,
+"name": "OD L Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 12,
+"name": "OD H Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 13,
+"name": "OD Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 14,
+"name": "CF Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Chorus"
+],
+[
+1,
+"Flangr"
+]
+]
+},
+{
+"addr": 15,
+"name": "CF Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 16,
+"name": "CF Depth",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "CF Fb",
+"ctrl": null,
+"default": 89,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 18,
+"name": "CF Mix",
+"ctrl": null,
+"default": 50,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Dly Time",
+"ctrl": null,
+"default": 32,
+"range": [
+0,
+127
+],
+"table": 5
+},
+{
+"addr": 20,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 21,
+"name": "Dly Mix",
+"ctrl": null,
+"default": 30,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 88,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 51,
+"name": "Clean Gt Multi 1",
+"short": "CleanGtMulti1",
+"group": "Series 3/4/5",
+"msb": 4,
+"lsb": 3,
+"params": [
+{
+"addr": 3,
+"name": "Cmp Atck",
+"ctrl": null,
+"default": 50,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Cmp Sus",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "Cmp Level",
+"ctrl": null,
+"default": 75,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Cmp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 7,
+"name": "EQ L Gain",
+"ctrl": null,
+"default": 76,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 8,
+"name": "EQ M Fq",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"table": 10
+},
+{
+"addr": 9,
+"name": "EQ M Q",
+"ctrl": null,
+"default": 2,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 10,
+"name": "EQ M Gain",
+"ctrl": null,
+"default": 69,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 11,
+"name": "EQ H Gain",
+"ctrl": null,
+"default": 52,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 12,
+"name": "CF Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Chorus"
+],
+[
+1,
+"Flangr"
+]
+]
+},
+{
+"addr": 13,
+"name": "CF Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 14,
+"name": "CF Depth",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 15,
+"name": "CF Fb",
+"ctrl": null,
+"default": 79,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 16,
+"name": "CF Mix",
+"ctrl": 1,
+"default": 100,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "Dly Time",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"table": 5
+},
+{
+"addr": 18,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Dly HF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 20,
+"name": "Dly Mix",
+"ctrl": 2,
+"default": 30,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 95,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 52,
+"name": "Clean Gt Multi2",
+"short": "CleanGtMulti2",
+"group": "Series 3/4/5",
+"msb": 4,
+"lsb": 4,
+"params": [
+{
+"addr": 3,
+"name": "AW Filter",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"LPF"
+],
+[
+1,
+"BPF"
+]
+]
+},
+{
+"addr": 4,
+"name": "AW Man",
+"ctrl": 1,
+"default": 55,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "AW Peak",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "AW Rate",
+"ctrl": null,
+"default": 29,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 7,
+"name": "AW Depth",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "AW Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 9,
+"name": "EQ L Gain",
+"ctrl": null,
+"default": 76,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 10,
+"name": "EQ M Fq",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"table": 10
+},
+{
+"addr": 11,
+"name": "EQ M Q",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 12,
+"name": "EQ M Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 13,
+"name": "EQ H Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 14,
+"name": "CF Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Chorus"
+],
+[
+1,
+"Flangr"
+]
+]
+},
+{
+"addr": 15,
+"name": "CF Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 16,
+"name": "CF Depth",
+"ctrl": null,
+"default": 20,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "CF Fb",
+"ctrl": null,
+"default": 102,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 18,
+"name": "CF Mix",
+"ctrl": null,
+"default": 100,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Dly Time",
+"ctrl": null,
+"default": 6,
+"range": [
+0,
+127
+],
+"table": 5
+},
+{
+"addr": 20,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 15,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 21,
+"name": "Dly Mix",
+"ctrl": 2,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 76,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 53,
+"name": "Bass Multi",
+"short": "Bass Multi",
+"group": "Series 3/4/5",
+"msb": 4,
+"lsb": 5,
+"params": [
+{
+"addr": 3,
+"name": "Cmp Atck",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "Cmp Sus",
+"ctrl": null,
+"default": 100,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "Cmp Level",
+"ctrl": null,
+"default": 75,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "Cmp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 7,
+"name": "OD Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 8,
+"name": "OD Drive",
+"ctrl": 1,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "OD Amp",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+]
+]
+},
+{
+"addr": 10,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 11,
+"name": "OD Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 12,
+"name": "EQ L Gain",
+"ctrl": null,
+"default": 66,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 13,
+"name": "EQ M Fq",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"table": 10
+},
+{
+"addr": 14,
+"name": "EQ M Q",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 15,
+"name": "EQ M Gain",
+"ctrl": null,
+"default": 68,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 16,
+"name": "EQ H Gain",
+"ctrl": null,
+"default": 64,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 17,
+"name": "CF Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Chorus"
+],
+[
+1,
+"Flangr"
+]
+]
+},
+{
+"addr": 18,
+"name": "CF Rate",
+"ctrl": null,
+"default": 5,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 19,
+"name": "CF Depth",
+"ctrl": null,
+"default": 20,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 20,
+"name": "CF Fb",
+"ctrl": null,
+"default": 102,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 21,
+"name": "CF Mix",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 76,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 54,
+"name": "Rhodes Multi",
+"short": "Rhodes Multi",
+"group": "Series 3/4/5",
+"msb": 4,
+"lsb": 6,
+"params": [
+{
+"addr": 3,
+"name": "EH Sens",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "EH Mix",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "PH Man",
+"ctrl": null,
+"default": 36,
+"range": [
+0,
+127
+],
+"table": 12
+},
+{
+"addr": 6,
+"name": "PH Rate",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 7,
+"name": "PH Depth",
+"ctrl": null,
+"default": 32,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "PH Reso",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 9,
+"name": "PH Mix",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 10,
+"name": "CF Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Chorus"
+],
+[
+1,
+"Flangr"
+]
+]
+},
+{
+"addr": 11,
+"name": "CF LPF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 11
+},
+{
+"addr": 12,
+"name": "CF Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 13,
+"name": "CF Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 14,
+"name": "CF Depth",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 15,
+"name": "CF Fb",
+"ctrl": null,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 16,
+"name": "CF Mix",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "TP Sel",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Trem"
+],
+[
+1,
+"Pan"
+]
+]
+},
+{
+"addr": 18,
+"name": "TP Mod WV",
+"ctrl": null,
+"default": 2,
+"list": [
+[
+0,
+"Tri"
+],
+[
+1,
+"Sqr"
+],
+[
+2,
+"Sin"
+],
+[
+3,
+"Saw1"
+],
+[
+4,
+"Saw2"
+]
+]
+},
+{
+"addr": 19,
+"name": "TP Mod RT",
+"ctrl": 1,
+"default": 60,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 20,
+"name": "TP Mod Dep",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 21,
+"name": "TP Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 55,
+"name": "Keyboard Multi",
+"short": "KeyboardMulti",
+"group": "Series 3/4/5",
+"msb": 5,
+"lsb": 0,
+"params": [
+{
+"addr": 3,
+"name": "RM Mod Freq",
+"ctrl": 1,
+"default": 50,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 4,
+"name": "RM Bal",
+"ctrl": 2,
+"default": 20,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 5,
+"name": "EQ L Gain",
+"ctrl": null,
+"default": 67,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 6,
+"name": "EQ M Fq",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"table": 10
+},
+{
+"addr": 7,
+"name": "EQ M Q",
+"ctrl": null,
+"default": 2,
+"list": [
+[
+0,
+"0.5"
+],
+[
+1,
+"1.0"
+],
+[
+2,
+"2.0"
+],
+[
+3,
+"4.0"
+],
+[
+4,
+"9.0"
+]
+]
+},
+{
+"addr": 8,
+"name": "EQ M Gain",
+"ctrl": null,
+"default": 69,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 9,
+"name": "EQ H Gain",
+"ctrl": null,
+"default": 61,
+"range": [
+52,
+76
+],
+"show": [
+-12,
+12
+]
+},
+{
+"addr": 10,
+"name": "PS Coarse",
+"ctrl": null,
+"default": 71,
+"range": [
+40,
+76
+],
+"show": [
+-24,
+12
+]
+},
+{
+"addr": 11,
+"name": "PS Fine",
+"ctrl": null,
+"default": 64,
+"range": [
+14,
+114
+],
+"show": [
+-100,
+100
+],
+"step": 2
+},
+{
+"addr": 12,
+"name": "PS Mode",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+4
+],
+"show": [
+1,
+5
+]
+},
+{
+"addr": 13,
+"name": "PS Bal",
+"ctrl": null,
+"default": 39,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 14,
+"name": "PH Man",
+"ctrl": null,
+"default": 36,
+"range": [
+0,
+127
+],
+"table": 12
+},
+{
+"addr": 15,
+"name": "PH Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 7
+},
+{
+"addr": 16,
+"name": "PH Depth",
+"ctrl": null,
+"default": 90,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "PH Reso",
+"ctrl": null,
+"default": 80,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 18,
+"name": "PH Mix",
+"ctrl": null,
+"default": 75,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 19,
+"name": "Dly Time",
+"ctrl": null,
+"default": 20,
+"range": [
+0,
+127
+],
+"table": 5
+},
+{
+"addr": 20,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 21,
+"name": "Dly Mix",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 56,
+"name": "Cho / Delay",
+"short": "Cho / Delay",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 0,
+"params": [
+{
+"addr": 3,
+"name": "Cho Dly",
+"ctrl": null,
+"default": 10,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Cho Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 120,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "Cho Bal",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 18,
+"name": "Cho Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "Cho Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "Dly Time",
+"ctrl": null,
+"default": 111,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 9,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 10,
+"name": "Dly HF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 12,
+"name": "Dly Bal",
+"ctrl": 2,
+"default": 40,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 20,
+"name": "Dly Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "Dly Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 57,
+"name": "FL / Delay",
+"short": "FL / Delay",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 1,
+"params": [
+{
+"addr": 3,
+"name": "FL Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "FL Rate",
+"ctrl": null,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "FL Depth",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "FL Fb",
+"ctrl": null,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 7,
+"name": "FL Bal",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 18,
+"name": "FL Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "FL Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "Dly Time",
+"ctrl": null,
+"default": 111,
+"range": [
+0,
+127
+],
+"table": 4
+},
+{
+"addr": 9,
+"name": "Dly Fb",
+"ctrl": null,
+"default": 80,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 10,
+"name": "Dly HF",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"table": 8
+},
+{
+"addr": 12,
+"name": "Dly Bal",
+"ctrl": 2,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 20,
+"name": "Dly Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "Dly Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 58,
+"name": "Cho / Flanger",
+"short": "Cho / Flanger",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 2,
+"params": [
+{
+"addr": 3,
+"name": "Cho Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 4,
+"name": "Cho Rate",
+"ctrl": null,
+"default": 8,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "Cho Depth",
+"ctrl": null,
+"default": 120,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "Cho Bal",
+"ctrl": 1,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 18,
+"name": "Cho Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "Cho Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "FL Dly",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 1
+},
+{
+"addr": 9,
+"name": "FL Rate",
+"ctrl": null,
+"default": 11,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "FL Depth",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "FL Fb",
+"ctrl": null,
+"default": 104,
+"range": [
+15,
+113
+],
+"show": [
+-98,
+98
+],
+"step": 2,
+"unit": "%"
+},
+{
+"addr": 12,
+"name": "FL Bal",
+"ctrl": 2,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": "balance",
+"sides": "DE"
+},
+{
+"addr": 20,
+"name": "FL Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "FL Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 88,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 59,
+"name": "OD1 / OD2",
+"short": "OD1 / OD2",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 3,
+"params": [
+{
+"addr": 3,
+"name": "OD1 Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 4,
+"name": "OD1 Drive",
+"ctrl": 1,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "OD1 Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "OD1 Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 18,
+"name": "OD1 Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "OD1 Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "OD2 Sel",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 9,
+"name": "OD2 Drive",
+"ctrl": 2,
+"default": 76,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 10,
+"name": "OD2 Amp",
+"ctrl": null,
+"default": 3,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 11,
+"name": "OD2 Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 20,
+"name": "OD2 Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "OD2 Level",
+"ctrl": null,
+"default": 84,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 60,
+"name": "OD / Rotary",
+"short": "OD / Rotary",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 4,
+"params": [
+{
+"addr": 3,
+"name": "OD Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 4,
+"name": "OD Drive",
+"ctrl": 1,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "OD Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 18,
+"name": "OD Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "OD Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "RT L Slow",
+"ctrl": null,
+"default": 6,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 9,
+"name": "RT L Fast",
+"ctrl": null,
+"default": 113,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "RT Lo Accl",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 11,
+"name": "RT Lo Lev",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 12,
+"name": "RT H Slow",
+"ctrl": null,
+"default": 17,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 13,
+"name": "RT H Fast",
+"ctrl": null,
+"default": 120,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 14,
+"name": "RT Hi Accl",
+"ctrl": null,
+"default": 88,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 15,
+"name": "RT Hi Lev",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 16,
+"name": "RT Sept",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "RT Speed",
+"ctrl": 2,
+"default": 0,
+"list": [
+[
+0,
+"Slow"
+],
+[
+127,
+"Fast"
+]
+]
+},
+{
+"addr": 20,
+"name": "RT Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "RT Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 61,
+"name": "OD / Phaser",
+"short": "OD / Phaser",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 5,
+"params": [
+{
+"addr": 3,
+"name": "OD Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 4,
+"name": "OD Drive",
+"ctrl": 1,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "OD Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 18,
+"name": "OD Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "OD Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "PH Man",
+"ctrl": null,
+"default": 36,
+"range": [
+0,
+127
+],
+"table": 12
+},
+{
+"addr": 9,
+"name": "PH Rate",
+"ctrl": 2,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "PH Depth",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "PH Reso",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 12,
+"name": "PH Mix",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 20,
+"name": "PH Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "PH Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 62,
+"name": "OD / AutoWah",
+"short": "OD / AutoWah",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 6,
+"params": [
+{
+"addr": 3,
+"name": "OD Sel",
+"ctrl": null,
+"default": 0,
+"list": [
+[
+0,
+"Odrv"
+],
+[
+1,
+"Dist"
+]
+]
+},
+{
+"addr": 4,
+"name": "OD Drive",
+"ctrl": 1,
+"default": 48,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 5,
+"name": "OD Amp",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Small"
+],
+[
+1,
+"BltIn"
+],
+[
+2,
+"2-Stk"
+],
+[
+3,
+"3-Stk"
+]
+]
+},
+{
+"addr": 6,
+"name": "OD Amp Sw",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Off"
+],
+[
+1,
+"On"
+]
+]
+},
+{
+"addr": 18,
+"name": "OD Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "OD Level",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "AW Filter",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"LPF"
+],
+[
+1,
+"BPF"
+]
+]
+},
+{
+"addr": 9,
+"name": "AW Sens",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 10,
+"name": "AW Man",
+"ctrl": 2,
+"default": 68,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "AW Peak",
+"ctrl": null,
+"default": 62,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 12,
+"name": "AW Rate",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 13,
+"name": "AW Depth",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 14,
+"name": "AW Pol",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Down"
+],
+[
+1,
+"Up"
+]
+]
+},
+{
+"addr": 20,
+"name": "AW Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "AW Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 63,
+"name": "PH / Rotary",
+"short": "PH / Rotary",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 7,
+"params": [
+{
+"addr": 3,
+"name": "PH Man",
+"ctrl": null,
+"default": 36,
+"range": [
+0,
+127
+],
+"table": 12
+},
+{
+"addr": 4,
+"name": "PH Rate",
+"ctrl": 1,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "PH Depth",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "PH Reso",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "PH Mix",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 18,
+"name": "PH Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "PH Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "RT L Slow",
+"ctrl": null,
+"default": 6,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 9,
+"name": "RT L Fast",
+"ctrl": null,
+"default": 113,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 10,
+"name": "RT Lo Accl",
+"ctrl": null,
+"default": 24,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 11,
+"name": "RT Lo Lev",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 12,
+"name": "RT H Slow",
+"ctrl": null,
+"default": 17,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 13,
+"name": "RT H Fast",
+"ctrl": null,
+"default": 120,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 14,
+"name": "RT Hi Accl",
+"ctrl": null,
+"default": 88,
+"range": [
+0,
+127
+],
+"table": 14
+},
+{
+"addr": 15,
+"name": "RT Hi Lev",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 16,
+"name": "RT Sept",
+"ctrl": null,
+"default": 96,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 17,
+"name": "RT Speed",
+"ctrl": 2,
+"default": 0,
+"list": [
+[
+0,
+"Slow"
+],
+[
+127,
+"Fast"
+]
+]
+},
+{
+"addr": 20,
+"name": "RT Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "RT Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+},
+{
+"n": 64,
+"name": "PH / AutoWah",
+"short": "PH / AutoWah",
+"group": "Parallel 2",
+"msb": 17,
+"lsb": 8,
+"params": [
+{
+"addr": 3,
+"name": "PH Man",
+"ctrl": null,
+"default": 36,
+"range": [
+0,
+127
+],
+"table": 12
+},
+{
+"addr": 4,
+"name": "PH Rate",
+"ctrl": 1,
+"default": 16,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 5,
+"name": "PH Depth",
+"ctrl": null,
+"default": 64,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 6,
+"name": "PH Reso",
+"ctrl": null,
+"default": 16,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 7,
+"name": "PH Mix",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 18,
+"name": "PH Pan",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 19,
+"name": "PH Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 8,
+"name": "AW Filter",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"LPF"
+],
+[
+1,
+"BPF"
+]
+]
+},
+{
+"addr": 9,
+"name": "AW Sens",
+"ctrl": null,
+"default": 0,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 10,
+"name": "AW Man",
+"ctrl": 2,
+"default": 68,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 11,
+"name": "AW Peak",
+"ctrl": null,
+"default": 62,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 12,
+"name": "AW Rate",
+"ctrl": null,
+"default": 40,
+"range": [
+0,
+127
+],
+"table": 6
+},
+{
+"addr": 13,
+"name": "AW Depth",
+"ctrl": null,
+"default": 72,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 14,
+"name": "AW Pol",
+"ctrl": null,
+"default": 1,
+"list": [
+[
+0,
+"Down"
+],
+[
+1,
+"Up"
+]
+]
+},
+{
+"addr": 20,
+"name": "AW Pan",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": "pan"
+},
+{
+"addr": 21,
+"name": "AW Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+},
+{
+"addr": 22,
+"name": "Level",
+"ctrl": null,
+"default": 127,
+"range": [
+0,
+127
+],
+"show": [
+0,
+127
+]
+}
+]
+}
+],
+"tables": {
+"1": [
+"0.0",
+"0.1",
+"0.2",
+"0.3",
+"0.4",
+"0.5",
+"0.6",
+"0.7",
+"0.8",
+"0.9",
+"1.0",
+"1.1",
+"1.2",
+"1.3",
+"1.4",
+"1.5",
+"1.6",
+"1.7",
+"1.8",
+"1.9",
+"2.0",
+"2.1",
+"2.2",
+"2.3",
+"2.4",
+"2.5",
+"2.6",
+"2.7",
+"2.8",
+"2.9",
+"3.0",
+"3.1",
+"3.2",
+"3.3",
+"3.4",
+"3.5",
+"3.6",
+"3.7",
+"3.8",
+"3.9",
+"4.0",
+"4.1",
+"4.2",
+"4.3",
+"4.4",
+"4.5",
+"4.6",
+"4.7",
+"4.8",
+"4.9",
+"5.0",
+"5.5",
+"6.0",
+"6.5",
+"7.0",
+"7.5",
+"8.0",
+"8.5",
+"9.0",
+"9.5",
+"10",
+"11",
+"12",
+"13",
+"14",
+"15",
+"16",
+"17",
+"18",
+"19",
+"20",
+"21",
+"22",
+"23",
+"24",
+"25",
+"26",
+"27",
+"28",
+"29",
+"30",
+"31",
+"32",
+"33",
+"34",
+"35",
+"36",
+"37",
+"38",
+"39",
+"40",
+"41",
+"42",
+"43",
+"44",
+"45",
+"46",
+"47",
+"48",
+"49",
+"50",
+"52",
+"54",
+"56",
+"58",
+"60",
+"62",
+"64",
+"66",
+"68",
+"70",
+"72",
+"74",
+"76",
+"78",
+"80",
+"82",
+"84",
+"86",
+"88",
+"90",
+"92",
+"94",
+"96",
+"98",
+"100",
+"100",
+"100"
+],
+"2": [
+"200",
+"205",
+"210",
+"215",
+"220",
+"225",
+"230",
+"235",
+"240",
+"245",
+"250",
+"255",
+"260",
+"265",
+"270",
+"275",
+"280",
+"285",
+"290",
+"295",
+"300",
+"305",
+"310",
+"315",
+"320",
+"325",
+"330",
+"335",
+"340",
+"345",
+"350",
+"355",
+"360",
+"365",
+"370",
+"375",
+"380",
+"385",
+"390",
+"395",
+"400",
+"405",
+"410",
+"415",
+"420",
+"425",
+"430",
+"435",
+"440",
+"445",
+"450",
+"455",
+"460",
+"465",
+"470",
+"475",
+"480",
+"485",
+"490",
+"495",
+"500",
+"505",
+"510",
+"515",
+"520",
+"525",
+"530",
+"535",
+"540",
+"545",
+"550",
+"560",
+"570",
+"580",
+"590",
+"600",
+"610",
+"620",
+"630",
+"640",
+"650",
+"660",
+"670",
+"680",
+"690",
+"700",
+"710",
+"720",
+"730",
+"740",
+"750",
+"760",
+"770",
+"780",
+"790",
+"800",
+"810",
+"820",
+"830",
+"840",
+"850",
+"860",
+"870",
+"880",
+"890",
+"900",
+"910",
+"920",
+"930",
+"940",
+"950",
+"960",
+"970",
+"980",
+"990",
+"1000",
+"–",
+"–",
+"–",
+"–",
+"–",
+"–",
+"–",
+"–",
+"–",
+"–",
+"–",
+"–"
+],
+"3": [
+"200",
+"205",
+"210",
+"215",
+"220",
+"225",
+"230",
+"235",
+"240",
+"245",
+"250",
+"255",
+"260",
+"265",
+"270",
+"275",
+"280",
+"285",
+"290",
+"295",
+"300",
+"305",
+"310",
+"315",
+"320",
+"325",
+"330",
+"335",
+"340",
+"345",
+"350",
+"355",
+"360",
+"365",
+"370",
+"375",
+"380",
+"385",
+"390",
+"395",
+"400",
+"405",
+"410",
+"415",
+"420",
+"425",
+"430",
+"435",
+"440",
+"445",
+"450",
+"455",
+"460",
+"465",
+"470",
+"475",
+"480",
+"485",
+"490",
+"495",
+"500",
+"505",
+"510",
+"515",
+"520",
+"525",
+"530",
+"535",
+"540",
+"545",
+"550",
+"555",
+"560",
+"565",
+"570",
+"575",
+"580",
+"585",
+"590",
+"595",
+"600",
+"610",
+"620",
+"630",
+"640",
+"650",
+"660",
+"670",
+"680",
+"690",
+"700",
+"710",
+"720",
+"730",
+"740",
+"750",
+"760",
+"770",
+"780",
+"790",
+"800",
+"810",
+"820",
+"830",
+"840",
+"850",
+"860",
+"870",
+"880",
+"890",
+"900",
+"910",
+"920",
+"930",
+"940",
+"950",
+"960",
+"970",
+"980",
+"990",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000"
+],
+"4": [
+"0.0",
+"0.1",
+"0.2",
+"0.3",
+"0.4",
+"0.5",
+"0.6",
+"0.7",
+"0.8",
+"0.9",
+"1.0",
+"1.1",
+"1.2",
+"1.3",
+"1.4",
+"1.5",
+"1.6",
+"1.7",
+"1.8",
+"1.9",
+"2.0",
+"2.1",
+"2.2",
+"2.3",
+"2.4",
+"2.5",
+"2.6",
+"2.7",
+"2.8",
+"2.9",
+"3.0",
+"3.1",
+"3.2",
+"3.3",
+"3.4",
+"3.5",
+"3.6",
+"3.7",
+"3.8",
+"3.9",
+"4.0",
+"4.1",
+"4.2",
+"4.3",
+"4.4",
+"4.5",
+"4.6",
+"4.7",
+"4.8",
+"4.9",
+"5.0",
+"5.5",
+"6.0",
+"6.5",
+"7.0",
+"7.5",
+"8.0",
+"8.5",
+"9.0",
+"9.5",
+"10",
+"11",
+"12",
+"13",
+"14",
+"15",
+"16",
+"17",
+"18",
+"19",
+"20",
+"21",
+"22",
+"23",
+"24",
+"25",
+"26",
+"27",
+"28",
+"29",
+"30",
+"31",
+"32",
+"33",
+"34",
+"35",
+"36",
+"37",
+"38",
+"39",
+"40",
+"50",
+"60",
+"70",
+"80",
+"90",
+"100",
+"110",
+"120",
+"130",
+"140",
+"150",
+"160",
+"170",
+"180",
+"190",
+"200",
+"210",
+"220",
+"230",
+"240",
+"250",
+"260",
+"270",
+"280",
+"290",
+"300",
+"320",
+"340",
+"360",
+"380",
+"400",
+"420",
+"440",
+"460",
+"480",
+"500",
+"500"
+],
+"5": [
+"0",
+"5",
+"10",
+"15",
+"20",
+"25",
+"30",
+"35",
+"40",
+"45",
+"50",
+"55",
+"60",
+"65",
+"70",
+"75",
+"80",
+"85",
+"90",
+"95",
+"100",
+"105",
+"110",
+"115",
+"120",
+"125",
+"130",
+"135",
+"140",
+"145",
+"150",
+"155",
+"160",
+"165",
+"170",
+"175",
+"180",
+"185",
+"190",
+"195",
+"200",
+"205",
+"210",
+"215",
+"220",
+"225",
+"230",
+"235",
+"240",
+"245",
+"250",
+"255",
+"260",
+"265",
+"270",
+"275",
+"280",
+"285",
+"290",
+"295",
+"300",
+"305",
+"310",
+"315",
+"320",
+"325",
+"330",
+"335",
+"340",
+"345",
+"350",
+"355",
+"360",
+"365",
+"370",
+"375",
+"380",
+"385",
+"390",
+"395",
+"400",
+"405",
+"410",
+"415",
+"420",
+"425",
+"430",
+"435",
+"440",
+"445",
+"450",
+"455",
+"460",
+"465",
+"470",
+"475",
+"480",
+"485",
+"490",
+"495",
+"500",
+"505",
+"510",
+"515",
+"520",
+"525",
+"530",
+"535",
+"540",
+"545",
+"550",
+"555",
+"560",
+"565",
+"570",
+"575",
+"580",
+"585",
+"590",
+"595",
+"600",
+"605",
+"610",
+"615",
+"620",
+"625",
+"630",
+"635"
+],
+"6": [
+"0.05",
+"0.10",
+"0.15",
+"0.20",
+"0.25",
+"0.30",
+"0.35",
+"0.40",
+"0.45",
+"0.50",
+"0.55",
+"0.60",
+"0.65",
+"0.70",
+"0.75",
+"0.80",
+"0.85",
+"0.90",
+"0.95",
+"1.00",
+"1.05",
+"1.10",
+"1.15",
+"1.20",
+"1.25",
+"1.30",
+"1.35",
+"1.40",
+"1.45",
+"1.50",
+"1.55",
+"1.60",
+"1.65",
+"1.70",
+"1.75",
+"1.80",
+"1.85",
+"1.90",
+"1.95",
+"2.00",
+"2.05",
+"2.10",
+"2.15",
+"2.20",
+"2.25",
+"2.30",
+"2.35",
+"2.40",
+"2.45",
+"2.50",
+"2.55",
+"2.60",
+"2.65",
+"2.70",
+"2.75",
+"2.80",
+"2.85",
+"2.90",
+"2.95",
+"3.00",
+"3.05",
+"3.10",
+"3.15",
+"3.20",
+"3.25",
+"3.30",
+"3.35",
+"3.40",
+"3.45",
+"3.50",
+"3.55",
+"3.60",
+"3.65",
+"3.70",
+"3.75",
+"3.80",
+"3.85",
+"3.90",
+"3.95",
+"4.00",
+"4.05",
+"4.10",
+"4.15",
+"4.20",
+"4.25",
+"4.30",
+"4.35",
+"4.40",
+"4.45",
+"4.50",
+"4.55",
+"4.60",
+"4.65",
+"4.70",
+"4.75",
+"4.80",
+"4.85",
+"4.90",
+"4.95",
+"5.00",
+"5.10",
+"5.20",
+"5.30",
+"5.40",
+"5.50",
+"5.60",
+"5.70",
+"5.80",
+"5.90",
+"6.00",
+"6.10",
+"6.20",
+"6.30",
+"6.40",
+"6.50",
+"6.60",
+"6.70",
+"6.80",
+"6.90",
+"7.00",
+"7.50",
+"8.00",
+"8.50",
+"9.00",
+"9.50",
+"10.00",
+"10.00",
+"10.00"
+],
+"7": [
+"0.05",
+"0.10",
+"0.15",
+"0.20",
+"0.25",
+"0.30",
+"0.35",
+"0.40",
+"0.45",
+"0.50",
+"0.55",
+"0.60",
+"0.65",
+"0.70",
+"0.75",
+"0.80",
+"0.85",
+"0.90",
+"0.95",
+"1.00",
+"1.05",
+"1.10",
+"1.15",
+"1.20",
+"1.25",
+"1.30",
+"1.35",
+"1.40",
+"1.45",
+"1.50",
+"1.55",
+"1.60",
+"1.65",
+"1.70",
+"1.75",
+"1.80",
+"1.85",
+"1.90",
+"1.95",
+"2.00",
+"2.05",
+"2.10",
+"2.15",
+"2.20",
+"2.25",
+"2.30",
+"2.35",
+"2.40",
+"2.45",
+"2.50",
+"2.55",
+"2.60",
+"2.65",
+"2.70",
+"2.75",
+"2.80",
+"2.85",
+"2.90",
+"2.95",
+"3.00",
+"3.05",
+"3.10",
+"3.15",
+"3.20",
+"3.25",
+"3.30",
+"3.35",
+"3.40",
+"3.45",
+"3.50",
+"3.55",
+"3.60",
+"3.65",
+"3.70",
+"3.75",
+"3.80",
+"3.85",
+"3.90",
+"3.95",
+"4.00",
+"4.05",
+"4.10",
+"4.15",
+"4.20",
+"4.25",
+"4.30",
+"4.35",
+"4.40",
+"4.45",
+"4.50",
+"4.55",
+"4.60",
+"4.65",
+"4.70",
+"4.75",
+"4.80",
+"4.85",
+"4.90",
+"4.95",
+"5.00",
+"5.05",
+"5.10",
+"5.15",
+"5.20",
+"5.25",
+"5.30",
+"5.35",
+"5.40",
+"5.45",
+"5.50",
+"5.55",
+"5.60",
+"5.65",
+"5.70",
+"5.75",
+"5.80",
+"5.85",
+"5.90",
+"5.95",
+"6.00",
+"6.05",
+"6.10",
+"6.15",
+"6.20",
+"6.25",
+"6.30",
+"6.35",
+"6.40"
+],
+"8": [
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"8000",
+"8000",
+"8000",
+"8000",
+"8000",
+"8000",
+"8000",
+"8000",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass"
+],
+"9": [
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"8000",
+"8000",
+"8000",
+"8000",
+"8000",
+"8000",
+"8000",
+"8000"
+],
+"10": [
+"200",
+"200",
+"200",
+"200",
+"200",
+"200",
+"200",
+"200",
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300"
+],
+"11": [
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"250",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"315",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"400",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"500",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"630",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"800",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1000",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1250",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"1600",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2000",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"2500",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"3150",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"4000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"5000",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"6300",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass",
+"Bypass"
+],
+"12": [
+"100",
+"110",
+"120",
+"130",
+"140",
+"150",
+"160",
+"170",
+"180",
+"190",
+"200",
+"210",
+"220",
+"230",
+"240",
+"250",
+"260",
+"270",
+"280",
+"290",
+"300",
+"320",
+"340",
+"360",
+"380",
+"400",
+"420",
+"440",
+"460",
+"480",
+"500",
+"520",
+"540",
+"560",
+"580",
+"600",
+"620",
+"640",
+"660",
+"680",
+"700",
+"720",
+"740",
+"760",
+"780",
+"800",
+"820",
+"840",
+"860",
+"880",
+"900",
+"920",
+"940",
+"960",
+"980",
+"1000",
+"1100",
+"1200",
+"1300",
+"1400",
+"1500",
+"1600",
+"1700",
+"1800",
+"1900",
+"2000",
+"2100",
+"2200",
+"2300",
+"2400",
+"2500",
+"2600",
+"2700",
+"2800",
+"2900",
+"3000",
+"3100",
+"3200",
+"3300",
+"3400",
+"3500",
+"3600",
+"3700",
+"3800",
+"3900",
+"4000",
+"4100",
+"4200",
+"4300",
+"4400",
+"4500",
+"4600",
+"4700",
+"4800",
+"4900",
+"5000",
+"5100",
+"5200",
+"5300",
+"5400",
+"5500",
+"5600",
+"5700",
+"5800",
+"5900",
+"6000",
+"6100",
+"6200",
+"6300",
+"6400",
+"6500",
+"6600",
+"6700",
+"6800",
+"6900",
+"7000",
+"7100",
+"7200",
+"7300",
+"7400",
+"7500",
+"7600",
+"7700",
+"7800",
+"7900",
+"8000",
+"8000",
+"8000"
+],
+"13": [
+"L180(=R180)",
+"L180(=R180)",
+"L180(=R180)",
+"L180(=R180)",
+"L180(=R180)",
+"L180(=R180)",
+"L168",
+"L168",
+"L168",
+"L168",
+"L156",
+"L156",
+"L156",
+"L156",
+"L144",
+"L144",
+"L144",
+"L144",
+"L132",
+"L132",
+"L132",
+"L132",
+"L120",
+"L120",
+"L120",
+"L120",
+"L108",
+"L108",
+"L108",
+"L108",
+"L96",
+"L96",
+"L96",
+"L96",
+"L84",
+"L84",
+"L84",
+"L84",
+"L72",
+"L72",
+"L72",
+"L72",
+"L60",
+"L60",
+"L60",
+"L60",
+"L48",
+"L48",
+"L48",
+"L48",
+"L36",
+"L36",
+"L36",
+"L36",
+"L24",
+"L24",
+"L24",
+"L24",
+"L12",
+"L12",
+"L12",
+"L12",
+"0",
+"0",
+"0",
+"0",
+"R12",
+"R12",
+"R12",
+"R12",
+"R24",
+"R24",
+"R24",
+"R24",
+"R36",
+"R36",
+"R36",
+"R36",
+"R48",
+"R48",
+"R48",
+"R48",
+"R60",
+"R60",
+"R60",
+"R60",
+"R72",
+"R72",
+"R72",
+"R72",
+"R84",
+"R84",
+"R84",
+"R84",
+"R96",
+"R96",
+"R96",
+"R96",
+"R108",
+"R108",
+"R108",
+"R108",
+"R120",
+"R120",
+"R120",
+"R120",
+"R132",
+"R132",
+"R132",
+"R132",
+"R144",
+"R144",
+"R144",
+"R144",
+"R156",
+"R156",
+"R156",
+"R156",
+"R168",
+"R168",
+"R168",
+"R168",
+"R180(=L180)",
+"R180(=L180)",
+"R180(=L180)",
+"R180(=L180)",
+"R180(=L180)",
+"R180(=L180)"
+],
+"14": [
+"0",
+"0",
+"0",
+"0",
+"0",
+"0",
+"0",
+"0",
+"1",
+"1",
+"1",
+"1",
+"1",
+"1",
+"1",
+"1",
+"2",
+"2",
+"2",
+"2",
+"2",
+"2",
+"2",
+"2",
+"3",
+"3",
+"3",
+"3",
+"3",
+"3",
+"3",
+"3",
+"4",
+"4",
+"4",
+"4",
+"4",
+"4",
+"4",
+"4",
+"5",
+"5",
+"5",
+"5",
+"5",
+"5",
+"5",
+"5",
+"6",
+"6",
+"6",
+"6",
+"6",
+"6",
+"6",
+"6",
+"7",
+"7",
+"7",
+"7",
+"7",
+"7",
+"7",
+"7",
+"8",
+"8",
+"8",
+"8",
+"8",
+"8",
+"8",
+"8",
+"9",
+"9",
+"9",
+"9",
+"9",
+"9",
+"9",
+"9",
+"10",
+"10",
+"10",
+"10",
+"10",
+"10",
+"10",
+"10",
+"11",
+"11",
+"11",
+"11",
+"11",
+"11",
+"11",
+"11",
+"12",
+"12",
+"12",
+"12",
+"12",
+"12",
+"12",
+"12",
+"13",
+"13",
+"13",
+"13",
+"13",
+"13",
+"13",
+"13",
+"14",
+"14",
+"14",
+"14",
+"14",
+"14",
+"14",
+"14",
+"15",
+"15",
+"15",
+"15",
+"15",
+"15",
+"15",
+"15"
+]
+},
+"units": {
+"1": "ms",
+"2": "ms",
+"3": "ms",
+"4": "ms",
+"5": "ms",
+"6": "Hz",
+"7": "Hz",
+"8": "Hz",
+"9": "Hz",
+"10": "Hz",
+"11": "Hz",
+"12": "Hz",
+"13": "deg",
+"14": ""
+}
+}

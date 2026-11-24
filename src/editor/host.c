@@ -1,0 +1,903 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
+#include "quickjs.h"
+#include "editor/host.h"
+
+/* the editor's files, built in by bundle.cmake: js/*.js, maps/*.json, the panels' artwork and editor.css by their path
+ * under src/editor, and synthfs's address maps (thirdparty/synthfs/maps) as maps/ too */
+typedef struct editor_file
+{
+	const char *name;
+	const unsigned char *data;
+	size_t size;
+} editor_file_t;
+extern const editor_file_t editor_bundle[];
+extern const size_t editor_bundle_count;
+extern const editor_file_t about_bundle[];
+extern const size_t about_bundle_count;
+
+/* a stream of MIDI cut into whole messages, each handed to a global of the editor's */
+typedef struct parser
+{
+	const char *global;
+	int port;                    /* handed on beside each message, or -1 for none */
+	uint8_t msg[65536];
+	size_t msg_len;
+	size_t msg_want;
+	uint8_t running_status;
+} parser_t;
+
+struct editor_host
+{
+	JSRuntime *rt;
+	JSContext *ctx;
+	editor_host_ops_t ops;
+	const char *const *files;
+	double now;
+	JSValue started;
+	qdom_t *dom;
+	bool windowed;               /* the frames the window's */
+	double frame_at;             /* the host's last frame, without a window */
+	bool running;
+	char *result;
+	/* a message being put together: from the machine, and from what each of the machine's inputs heard */
+	parser_t from_machine[EDITOR_PORTS], heard[EDITOR_PORTS];
+	int browses;                 /* the file dialogs asked for, each one's id */
+	char *keep_path;             /* the file of what the editor keeps between sessions, or NULL */
+	bool keep_in_memory;         /* or the text itself, keep_text */
+	char *keep_text;
+	uint64_t glass_version;      /* the glass's picture last handed over, as the host's ops number it */
+};
+
+static const unsigned char *find(const editor_host_t *h, const char *name, size_t *size)
+{
+	for (const char *const *f = h->files; f && f[0]; f += 2)
+		if (!strcmp(f[0], name))
+		{
+			*size = strlen(f[1]);
+			return (const unsigned char *)f[1];
+		}
+	for (size_t n = 0; n < editor_bundle_count; n++)
+		if (!strcmp(editor_bundle[n].name, name))
+		{
+			*size = editor_bundle[n].size;
+			return editor_bundle[n].data;
+		}
+	for (size_t n = 0; n < about_bundle_count; n++)
+		if (!strcmp(about_bundle[n].name, name))
+		{
+			*size = about_bundle[n].size;
+			return about_bundle[n].data;
+		}
+	return NULL;
+}
+
+static editor_host_t *host_of(JSContext *ctx)
+{
+	return JS_GetContextOpaque(ctx);
+}
+
+static void log_exception(editor_host_t *h)
+{
+	JSValue e = JS_GetException(h->ctx);
+	const char *text = JS_ToCString(h->ctx, e);
+	JSValue stack = JS_IsError(e) ? JS_GetPropertyStr(h->ctx, e, "stack") : JS_UNDEFINED;
+	const char *where = JS_IsUndefined(stack) ? NULL : JS_ToCString(h->ctx, stack);
+	char line[4096];
+	snprintf(line, sizeof(line), "%s\n%s", text ? text : "(exception)", where ? where : "");
+	if (h->ops.log)
+		h->ops.log(h->ops.user, line);
+	JS_FreeCString(h->ctx, where);
+	JS_FreeCString(h->ctx, text);
+	JS_FreeValue(h->ctx, stack);
+	JS_FreeValue(h->ctx, e);
+}
+
+static JSModuleDef *load_module(JSContext *ctx, const char *name, void *opaque)
+{
+	editor_host_t *h = opaque;
+	size_t size;
+	const unsigned char *src = find(h, name, &size);
+	if (!src)
+	{
+		JS_ThrowReferenceError(ctx, "no module %s", name);
+		return NULL;
+	}
+	char *text = malloc(size + 1);
+	memcpy(text, src, size);
+	text[size] = 0;
+	JSValue fn = JS_Eval(ctx, text, size, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+	free(text);
+	if (JS_IsException(fn))
+		return NULL;
+	JSModuleDef *m = JS_VALUE_GET_PTR(fn);
+	JS_FreeValue(ctx, fn);
+	return m;
+}
+
+/* ---------------------------------------------------------------- what the modules call */
+
+/* load(path, binary): a file's text, or its bytes as an ArrayBuffer, or null */
+static JSValue js_load(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	const char *path = JS_ToCString(ctx, argv[0]);
+	if (!path)
+		return JS_EXCEPTION;
+	size_t size;
+	const unsigned char *data = find(h, path, &size);
+	JS_FreeCString(ctx, path);
+	if (!data)
+		return JS_NULL;
+	if (argc > 1 && JS_ToBool(ctx, argv[1]))
+		return JS_NewArrayBufferCopy(ctx, data, size);
+	return JS_NewStringLen(ctx, (const char *)data, size);
+}
+
+/* read(space, address, count, width): the machine's memory as an ArrayBuffer */
+static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	int32_t space, width;
+	uint32_t address, count;
+	if (JS_ToInt32(ctx, &space, argv[0]) || JS_ToUint32(ctx, &address, argv[1]) || JS_ToUint32(ctx, &count, argv[2])
+		|| JS_ToInt32(ctx, &width, argv[3]))
+		return JS_EXCEPTION;
+	const size_t bytes = (size_t)count * (width == 16 ? 2 : 1);
+	uint8_t *buffer = calloc(bytes ? bytes : 1, 1);
+	if (!buffer)
+		return JS_ThrowOutOfMemory(ctx);
+	if (h->ops.read)
+		h->ops.read(h->ops.user, space, address, buffer, count, width);
+	JSValue out = JS_NewArrayBufferCopy(ctx, buffer, bytes);
+	free(buffer);
+	return out;
+}
+
+/* midiSend(bytes, port): a message to the machine's MIDI IN A (0, without one) to D */
+static JSValue js_midi_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	size_t size;
+	uint8_t *bytes = JS_GetUint8Array(ctx, &size, argv[0]);
+	if (!bytes)
+		return JS_EXCEPTION;
+	if (h->ops.midi_send)
+	{
+		int32_t port = 0;
+		if (argc > 1)
+			JS_ToInt32(ctx, &port, argv[1]);
+		h->ops.midi_send(h->ops.user, port >= 0 && port < EDITOR_PORTS ? port : 0, bytes, size);
+	}
+	return JS_UNDEFINED;
+}
+
+static JSValue js_now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	return JS_NewFloat64(ctx, host_of(ctx)->now);
+}
+
+static JSValue js_log(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	const char *text = JS_ToCString(ctx, argv[0]);
+	if (text && h->ops.log)
+		h->ops.log(h->ops.user, text);
+	JS_FreeCString(ctx, text);
+	return JS_UNDEFINED;
+}
+
+/* glass(pitch, clear): the unit's display at `pitch` pixels a dot pitch (1 when none is given), its dots alone over
+ * a clear glass where `clear`, { width, height, pixels
+ * (RGBA) }, or null; { width, height, same: true } without the pixels when they are the ones the last call handed
+ * over */
+static JSValue js_glass(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	static uint8_t rgba[EDITOR_GLASS_MAX * 4], last[EDITOR_GLASS_MAX * 4];
+	static int last_w, last_h;
+	int w = 0, hh = 0, pitch = 1;
+	if (argc > 0 && JS_ToInt32(ctx, &pitch, argv[0]))
+		return JS_EXCEPTION;
+	const bool clear = argc > 1 && JS_ToBool(ctx, argv[1]) > 0;
+	const uint64_t had = h->glass_version;
+	uint64_t version = had;
+	if (!h->ops.glass || !h->ops.glass(h->ops.user, pitch, clear, &version, rgba, &w, &hh) || w <= 0 || hh <= 0 || w * hh > EDITOR_GLASS_MAX)
+	{
+		h->glass_version = 0;
+		return JS_NULL;
+	}
+	h->glass_version = version;
+	const size_t n = (size_t)w * hh * 4;
+	const bool same = version ? version == had : w == last_w && hh == last_h && !memcmp(rgba, last, n);
+	JSValue out = JS_NewObject(ctx);
+	JS_SetPropertyStr(ctx, out, "width", JS_NewInt32(ctx, w));
+	JS_SetPropertyStr(ctx, out, "height", JS_NewInt32(ctx, hh));
+	if (same)
+		JS_SetPropertyStr(ctx, out, "same", JS_TRUE);
+	else
+	{
+		if (!version)
+		{
+			memcpy(last, rgba, n);
+			last_w = w;
+			last_h = hh;
+		}
+		JS_SetPropertyStr(ctx, out, "pixels", JS_NewArrayBufferCopy(ctx, rgba, n));
+	}
+	return out;
+}
+
+/* video(output, generation): the machine's video output as { width, height, generation, pixels (RGBA) }, without the
+ * pixels where the frame is still the one of that generation, or null where it has none */
+static JSValue js_video(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	static uint8_t rgba[EDITOR_VIDEO_MAX * 4];
+	int32_t output = 0;
+	uint32_t had = 0;
+	if (argc > 0 && JS_ToInt32(ctx, &output, argv[0]))
+		return JS_EXCEPTION;
+	if (argc > 1 && JS_ToUint32(ctx, &had, argv[1]))
+		return JS_EXCEPTION;
+	uint32_t generation = had;
+	int w = 0, hh = 0;
+	if (!h->ops.video || !h->ops.video(h->ops.user, output, &generation, rgba, sizeof(rgba), &w, &hh) || w <= 0 || hh <= 0)
+		return JS_NULL;
+	JSValue out = JS_NewObject(ctx);
+	JS_SetPropertyStr(ctx, out, "width", JS_NewInt32(ctx, w));
+	JS_SetPropertyStr(ctx, out, "height", JS_NewInt32(ctx, hh));
+	JS_SetPropertyStr(ctx, out, "generation", JS_NewUint32(ctx, generation));
+	if (!had || generation != had)
+		JS_SetPropertyStr(ctx, out, "pixels", JS_NewArrayBufferCopy(ctx, rgba, (size_t)w * hh * 4));
+	return out;
+}
+
+/* machine(request): the emulator's answer, a string, or null where it has none */
+static JSValue js_machine(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	if (!h->ops.machine || argc < 1)
+		return JS_NULL;
+	const char *request = JS_ToCString(ctx, argv[0]);
+	if (!request)
+		return JS_EXCEPTION;
+	char *answer = h->ops.machine(h->ops.user, request);
+	JS_FreeCString(ctx, request);
+	if (!answer)
+		return JS_NULL;
+	JSValue out = JS_NewString(ctx, answer);
+	free(answer);
+	return out;
+}
+
+/* board(socket): what the board in a socket lists (0-3 SR-JV80 A-D, 4-7 SRX E-H), its JSON text, or null */
+static JSValue js_board(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	int32_t socket;
+	if (!h->ops.board || argc < 1 || JS_ToInt32(ctx, &socket, argv[0]))
+		return JS_NULL;
+	char *answer = h->ops.board(h->ops.user, socket);
+	if (!answer)
+		return JS_NULL;
+	JSValue out = JS_NewString(ctx, answer);
+	free(answer);
+	return out;
+}
+
+/* resizeWindow(width, height): the window asked to take that size, in the page's pixels */
+static JSValue js_resize_window(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	int32_t w, hh;
+	if (JS_ToInt32(ctx, &w, argv[0]) || JS_ToInt32(ctx, &hh, argv[1]))
+		return JS_EXCEPTION;
+	if (h->ops.resize && w > 0 && hh > 0)
+		h->ops.resize(h->ops.user, w, hh);
+	return JS_UNDEFINED;
+}
+
+/* a string property of an object, malloc'd, or NULL where it has none */
+static char *string_of(JSContext *ctx, JSValueConst obj, const char *name)
+{
+	JSValue v = JS_GetPropertyStr(ctx, obj, name);
+	char *out = NULL;
+	if (JS_IsString(v))
+	{
+		const char *s = JS_ToCString(ctx, v);
+		if (s)
+		{
+			out = malloc(strlen(s) + 1);
+			if (out)
+				strcpy(out, s);
+			JS_FreeCString(ctx, s);
+		}
+	}
+	JS_FreeValue(ctx, v);
+	return out;
+}
+
+/* browse({ kind: 'open' | 'open-many' | 'save' | 'folder', title, start, name, filters: [[name, 'ext,ext'], ...] }): a file
+ * dialog opened, its id (its answer comes to __browsed as { id, path }), or null where none can open */
+static JSValue js_browse(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	if (!h->ops.browse || argc < 1 || !JS_IsObject(argv[0]))
+		return JS_NULL;
+	char *kind = string_of(ctx, argv[0], "kind");
+	char *title = string_of(ctx, argv[0], "title"), *start = string_of(ctx, argv[0], "start"), *name = string_of(ctx, argv[0], "name");
+	char *filters[EDITOR_BROWSE_FILTERS][2] = { { NULL } };
+	editor_browse_t b = { kind && !strcmp(kind, "save") ? EDITOR_BROWSE_SAVE : kind && !strcmp(kind, "folder") ? EDITOR_BROWSE_FOLDER
+	                      : kind && !strcmp(kind, "open-many") ? EDITOR_BROWSE_OPEN_MANY
+	                      : EDITOR_BROWSE_OPEN, title, start, name, 0, { { NULL } } };
+	JSValue list = JS_GetPropertyStr(ctx, argv[0], "filters");
+	for (int i = 0; JS_IsArray(list) && b.filter_count < EDITOR_BROWSE_FILTERS; i++)
+	{
+		JSValue f = JS_GetPropertyUint32(ctx, list, (uint32_t)i);
+		if (!JS_IsArray(f))
+		{
+			JS_FreeValue(ctx, f);
+			break;
+		}
+		filters[b.filter_count][0] = string_of(ctx, f, "0");
+		filters[b.filter_count][1] = string_of(ctx, f, "1");
+		JS_FreeValue(ctx, f);
+		if (filters[b.filter_count][0] && filters[b.filter_count][1])
+		{
+			b.filters[b.filter_count][0] = filters[b.filter_count][0];
+			b.filters[b.filter_count][1] = filters[b.filter_count][1];
+			b.filter_count++;
+		}
+	}
+	JS_FreeValue(ctx, list);
+	const int id = ++h->browses;
+	const bool open = h->ops.browse(h->ops.user, id, &b);
+	free(kind);
+	free(title);
+	free(start);
+	free(name);
+	for (int i = 0; i < EDITOR_BROWSE_FILTERS; i++)
+	{
+		free(filters[i][0]);
+		free(filters[i][1]);
+	}
+	return open ? JS_NewInt32(ctx, id) : JS_NULL;
+}
+
+/* readFile(path): a file's bytes as an ArrayBuffer, or null */
+static JSValue js_read_file(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	const char *path = JS_ToCString(ctx, argv[0]);
+	if (!path)
+		return JS_EXCEPTION;
+	FILE *f = fopen(path, "rb");
+	JS_FreeCString(ctx, path);
+	if (!f)
+		return JS_NULL;
+	JSValue out = JS_NULL;
+	long n = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+	uint8_t *data = n >= 0 && !fseek(f, 0, SEEK_SET) ? malloc(n ? (size_t)n : 1) : NULL;
+	if (data && fread(data, 1, (size_t)n, f) == (size_t)n)
+		out = JS_NewArrayBufferCopy(ctx, data, (size_t)n);
+	free(data);
+	fclose(f);
+	return out;
+}
+
+/* writeFile(path, bytes): the bytes (a Uint8Array) written to a file, whether they were */
+static JSValue js_write_file(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	size_t size;
+	const uint8_t *data = JS_GetUint8Array(ctx, &size, argv[1]);
+	if (!data)
+		return JS_EXCEPTION;
+	const char *path = JS_ToCString(ctx, argv[0]);
+	if (!path)
+		return JS_EXCEPTION;
+	bool ok = false;
+	FILE *f = fopen(path, "wb");
+	JS_FreeCString(ctx, path);
+	if (f)
+	{
+		ok = fwrite(data, 1, size, f) == size;
+		ok = !fclose(f) && ok;
+	}
+	return JS_NewBool(ctx, ok);
+}
+
+/* kept(): the text of what the editor keeps between sessions, or null */
+static JSValue js_kept(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	if (h->keep_in_memory)
+		return h->keep_text ? JS_NewString(ctx, h->keep_text) : JS_NULL;
+	FILE *f = h->keep_path ? fopen(h->keep_path, "rb") : NULL;
+	if (!f)
+		return JS_NULL;
+	JSValue out = JS_NULL;
+	long n = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+	char *text = n >= 0 && !fseek(f, 0, SEEK_SET) ? malloc((size_t)n + 1) : NULL;
+	if (text && fread(text, 1, (size_t)n, f) == (size_t)n)
+		out = JS_NewStringLen(ctx, text, (size_t)n);
+	free(text);
+	fclose(f);
+	return out;
+}
+
+/* keep(text): what the editor keeps between sessions written whole, its folder made where it is missing, over the
+ * file only once all of it is written; whether it was */
+static JSValue js_keep(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	if (!h->keep_path && !h->keep_in_memory)
+		return JS_FALSE;
+	size_t size;
+	const char *text = JS_ToCStringLen(ctx, &size, argv[0]);
+	if (!text)
+		return JS_EXCEPTION;
+	if (h->keep_in_memory)
+	{
+		char *copy = malloc(size + 1);
+		if (copy)
+		{
+			memcpy(copy, text, size + 1);
+			free(h->keep_text);
+			h->keep_text = copy;
+		}
+		JS_FreeCString(ctx, text);
+		return JS_NewBool(ctx, copy != NULL);
+	}
+	const size_t n = strlen(h->keep_path);
+	char *temp = malloc(n + 5);
+	bool ok = false;
+	if (temp)
+	{
+		memcpy(temp, h->keep_path, n + 1);
+		char *slash = strrchr(temp, '/');
+		if (slash && slash != temp)
+		{
+			*slash = 0;
+#ifdef _WIN32
+			_mkdir(temp);
+#else
+			mkdir(temp, 0755);
+#endif
+		}
+		memcpy(temp + n, ".new", 5);
+		memcpy(temp, h->keep_path, n);
+		FILE *f = fopen(temp, "wb");
+		if (f)
+		{
+			ok = fwrite(text, 1, size, f) == size;
+			ok = !fclose(f) && ok;
+#ifdef _WIN32
+			if (ok)
+				remove(h->keep_path);
+#endif
+			ok = ok && !rename(temp, h->keep_path);
+			if (!ok)
+				remove(temp);
+		}
+		free(temp);
+	}
+	JS_FreeCString(ctx, text);
+	return JS_NewBool(ctx, ok);
+}
+
+static const JSCFunctionListEntry KEEP_FUNCS[] = {
+	JS_CFUNC_DEF("kept", 0, js_kept),
+	JS_CFUNC_DEF("keep", 1, js_keep),
+};
+
+static const JSCFunctionListEntry HOST_FUNCS[] = {
+	JS_CFUNC_DEF("load", 2, js_load),
+	JS_CFUNC_DEF("read", 4, js_read),
+	JS_CFUNC_DEF("midiSend", 1, js_midi_send),
+	JS_CFUNC_DEF("now", 0, js_now),
+	JS_CFUNC_DEF("log", 1, js_log),
+	JS_CFUNC_DEF("glass", 2, js_glass),
+	JS_CFUNC_DEF("video", 2, js_video),
+	JS_CFUNC_DEF("machine", 1, js_machine),
+	JS_CFUNC_DEF("board", 1, js_board),
+	JS_CFUNC_DEF("resizeWindow", 2, js_resize_window),
+	JS_CFUNC_DEF("browse", 1, js_browse),
+	JS_CFUNC_DEF("readFile", 1, js_read_file),
+	JS_CFUNC_DEF("writeFile", 2, js_write_file),
+};
+
+/* ---------------------------------------------------------------- the document */
+
+static void dom_log(void *user, const char *text)
+{
+	editor_host_t *h = user;
+	if (h->ops.log)
+		h->ops.log(h->ops.user, text);
+}
+
+/* an <img>'s src: the bundle's file (the panels' artwork) */
+static void dom_resource(void *user, const char *src)
+{
+	editor_host_t *h = user;
+	size_t size = 0;
+	const unsigned char *data = find(h, src, &size);
+	qdom_resource(h->dom, src, data, data ? size : 0);
+}
+
+/* ---------------------------------------------------------------- the host */
+
+editor_host_t *editor_host_create(const editor_host_ops_t *ops, const char *options, const char *const *files)
+{
+	editor_host_t *h = calloc(1, sizeof(*h));
+	if (!h)
+		return NULL;
+	h->ops = *ops;
+	h->files = files;
+	h->started = JS_UNDEFINED;
+	for (int i = 0; i < EDITOR_PORTS; i++)
+	{
+		h->from_machine[i].global = "__receive";
+		h->from_machine[i].port = i;
+		h->heard[i].global = "__heard";
+		h->heard[i].port = i;
+	}
+	h->rt = JS_NewRuntime();
+	h->ctx = h->rt ? JS_NewContext(h->rt) : NULL;
+	if (!h->ctx)
+	{
+		editor_host_destroy(h);
+		return NULL;
+	}
+	JS_SetContextOpaque(h->ctx, h);
+	JS_SetModuleLoaderFunc(h->rt, NULL, load_module, h);
+	/* the browser's document and window, the stylesheet as index.html links it, the window's size until one is
+	 * shown */
+	const qdom_options_t dom_options = { .log = dom_log, .resource = dom_resource, .user = h };
+	h->dom = qdom_create(h->ctx, &dom_options);
+	if (!h->dom)
+	{
+		editor_host_destroy(h);
+		return NULL;
+	}
+	qdom_add_default_fonts(h->dom);
+	size_t css_size = 0;
+	const unsigned char *css = find(h, "editor.css", &css_size);
+	if (css)
+		qdom_add_stylesheet(h->dom, (const char *)css, css_size);
+	qdom_set_viewport(h->dom, 1600, 1000, 1);
+	JSValue global = JS_GetGlobalObject(h->ctx);
+	JSValue host = JS_NewObject(h->ctx);
+	JS_SetPropertyFunctionList(h->ctx, host, HOST_FUNCS, sizeof(HOST_FUNCS) / sizeof(HOST_FUNCS[0]));
+	if (!h->ops.browse)
+	{
+		JSAtom browse = JS_NewAtom(h->ctx, "browse");
+		JS_DeleteProperty(h->ctx, host, browse, 0);
+		JS_FreeAtom(h->ctx, browse);
+	}
+	JSValue opts = JS_ParseJSON(h->ctx, options ? options : "{}", strlen(options ? options : "{}"), "options");
+	JS_SetPropertyStr(h->ctx, host, "options", opts);
+	JS_SetPropertyStr(h->ctx, global, "__host", host);
+	JS_FreeValue(h->ctx, global);
+	return h;
+}
+
+void editor_host_destroy(editor_host_t *h)
+{
+	if (!h)
+		return;
+	if (h->ctx)
+	{
+		JS_FreeValue(h->ctx, h->started);
+		qdom_destroy(h->dom);
+		JS_FreeContext(h->ctx);
+	}
+	if (h->rt)
+		JS_FreeRuntime(h->rt);
+	free(h->result);
+	free(h->keep_path);
+	free(h->keep_text);
+	free(h);
+}
+
+static void keep_funcs(editor_host_t *h)
+{
+	JSValue global = JS_GetGlobalObject(h->ctx);
+	JSValue host = JS_GetPropertyStr(h->ctx, global, "__host");
+	if ((h->keep_path || h->keep_in_memory) && JS_IsObject(host))
+	{
+		JS_SetPropertyFunctionList(h->ctx, host, KEEP_FUNCS, sizeof(KEEP_FUNCS) / sizeof(KEEP_FUNCS[0]));
+		JS_SetPropertyStr(h->ctx, host, "keepsView", JS_NewBool(h->ctx, h->keep_in_memory));
+	}
+	JS_FreeValue(h->ctx, host);
+	JS_FreeValue(h->ctx, global);
+}
+
+void editor_host_keep(editor_host_t *h, const char *path)
+{
+	free(h->keep_path);
+	h->keep_path = NULL;
+	h->keep_in_memory = false;
+	if (path && (h->keep_path = malloc(strlen(path) + 1)))
+		strcpy(h->keep_path, path);
+	keep_funcs(h);
+}
+
+void editor_host_keep_text(editor_host_t *h, const char *text)
+{
+	free(h->keep_path);
+	h->keep_path = NULL;
+	free(h->keep_text);
+	h->keep_text = text ? malloc(strlen(text) + 1) : NULL;
+	if (h->keep_text)
+		strcpy(h->keep_text, text);
+	h->keep_in_memory = true;
+	keep_funcs(h);
+}
+
+const char *editor_host_kept_text(const editor_host_t *h)
+{
+	return h->keep_in_memory ? h->keep_text : NULL;
+}
+
+static void run_jobs(editor_host_t *h)
+{
+	JSContext *c;
+	int r;
+	while ((r = JS_ExecutePendingJob(h->rt, &c)) != 0)
+		if (r < 0)
+			log_exception(h);
+}
+
+/* the module started: settled, its result kept */
+static void follow(editor_host_t *h)
+{
+	if (!h->running)
+		return;
+	const JSPromiseStateEnum state = JS_PromiseState(h->ctx, h->started);
+	if (state == JS_PROMISE_PENDING)
+		return;
+	h->running = false;
+	if (state == JS_PROMISE_REJECTED)
+	{
+		JSValue e = JS_PromiseResult(h->ctx, h->started);
+		JSValue stack = JS_IsError(e) ? JS_GetPropertyStr(h->ctx, e, "stack") : JS_UNDEFINED;
+		const char *text = JS_ToCString(h->ctx, e), *where = JS_IsUndefined(stack) ? "" : JS_ToCString(h->ctx, stack);
+		const size_t n = strlen(text ? text : "") + strlen(where ? where : "") + 16;
+		h->result = malloc(n);
+		snprintf(h->result, n, "error: %s\n%s", text ? text : "", where ? where : "");
+		JS_FreeCString(h->ctx, text);
+		if (!JS_IsUndefined(stack))
+			JS_FreeCString(h->ctx, where);
+		JS_FreeValue(h->ctx, stack);
+		JS_FreeValue(h->ctx, e);
+		return;
+	}
+	/* a module's promise holds no value: what it leaves for the host is globalThis.__result */
+	JSValue global = JS_GetGlobalObject(h->ctx);
+	JSValue value = JS_GetPropertyStr(h->ctx, global, "__result");
+	JS_FreeValue(h->ctx, global);
+	const char *text = JS_IsUndefined(value) ? NULL : JS_ToCString(h->ctx, value);
+	const size_t n = strlen(text ? text : "") + 1;
+	h->result = malloc(n);
+	memcpy(h->result, text ? text : "", n);
+	JS_FreeCString(h->ctx, text);
+	JS_FreeValue(h->ctx, value);
+}
+
+bool editor_host_start(editor_host_t *h, const char *name, const char *source)
+{
+	JSValue v = JS_Eval(h->ctx, source, strlen(source), name, JS_EVAL_TYPE_MODULE);
+	if (JS_IsException(v))
+	{
+		log_exception(h);
+		return false;
+	}
+	h->started = v;
+	h->running = true;
+	run_jobs(h);
+	follow(h);
+	return true;
+}
+
+static void call_global(editor_host_t *h, const char *fn, JSValue arg)
+{
+	JSValue global = JS_GetGlobalObject(h->ctx);
+	JSValue f = JS_GetPropertyStr(h->ctx, global, fn);
+	if (JS_IsFunction(h->ctx, f))
+	{
+		JSValue r = JS_Call(h->ctx, f, global, 1, &arg);
+		if (JS_IsException(r))
+			log_exception(h);
+		JS_FreeValue(h->ctx, r);
+	}
+	JS_FreeValue(h->ctx, f);
+	JS_FreeValue(h->ctx, global);
+	JS_FreeValue(h->ctx, arg);
+}
+
+static void deliver(editor_host_t *h, const parser_t *p, const uint8_t *msg, size_t n)
+{
+	JSValue global = JS_GetGlobalObject(h->ctx);
+	JSValue f = JS_GetPropertyStr(h->ctx, global, p->global);
+	if (JS_IsFunction(h->ctx, f))
+	{
+		JSValue args[2] = { JS_NewArrayBufferCopy(h->ctx, msg, n), JS_NewInt32(h->ctx, p->port) };
+		JSValue r = JS_Call(h->ctx, f, global, p->port < 0 ? 1 : 2, args);
+		if (JS_IsException(r))
+			log_exception(h);
+		JS_FreeValue(h->ctx, r);
+		JS_FreeValue(h->ctx, args[0]);
+		JS_FreeValue(h->ctx, args[1]);
+	}
+	JS_FreeValue(h->ctx, f);
+	JS_FreeValue(h->ctx, global);
+	run_jobs(h);
+}
+
+/* a status byte's message length, data bytes included; 0 for System Exclusive */
+static size_t message_length(uint8_t status)
+{
+	if (status < 0xf0)
+		return (status & 0xe0) == 0xc0 ? 2 : 3;
+	switch (status)
+	{
+	case 0xf0: return 0;
+	case 0xf1: case 0xf3: return 2;
+	case 0xf2: return 3;
+	default: return 1;
+	}
+}
+
+static void parse(editor_host_t *h, parser_t *p, const uint8_t *bytes, size_t count)
+{
+	for (size_t i = 0; i < count; i++)
+	{
+		const uint8_t b = bytes[i];
+		if (b >= 0xf8)
+		{
+			deliver(h, p, &b, 1);
+			continue;
+		}
+		if (b & 0x80)
+		{
+			if (b == 0xf7 && p->msg_len && p->msg[0] == 0xf0)
+			{
+				if (p->msg_len < sizeof(p->msg))
+					p->msg[p->msg_len++] = b;
+				deliver(h, p, p->msg, p->msg_len);
+				p->msg_len = 0;
+				continue;
+			}
+			p->msg_len = 0;
+			p->msg[p->msg_len++] = b;
+			p->msg_want = message_length(b);
+			p->running_status = b < 0xf0 ? b : 0;
+		}
+		else
+		{
+			if (!p->msg_len)
+			{
+				if (!p->running_status)
+					continue;
+				p->msg[p->msg_len++] = p->running_status;
+				p->msg_want = message_length(p->running_status);
+			}
+			if (p->msg_len < sizeof(p->msg))
+				p->msg[p->msg_len++] = b;
+		}
+		if (p->msg_want && p->msg_len == p->msg_want)
+		{
+			deliver(h, p, p->msg, p->msg_len);
+			p->msg_len = 0;
+		}
+	}
+}
+
+void editor_host_receive(editor_host_t *h, int port, const uint8_t *bytes, size_t count)
+{
+	if (port >= 0 && port < EDITOR_PORTS)
+		parse(h, &h->from_machine[port], bytes, count);
+}
+
+void editor_host_heard(editor_host_t *h, int port, const uint8_t *bytes, size_t count)
+{
+	if (port >= 0 && port < EDITOR_PORTS)
+		parse(h, &h->heard[port], bytes, count);
+}
+
+void editor_host_advance(editor_host_t *h, double ms)
+{
+	h->now = ms;
+	call_global(h, "__tick", JS_NewFloat64(h->ctx, ms));
+	qdom_advance(h->dom, ms);
+	/* without a window, a frame every 16 ms of the editor's time, as a browser's */
+	if (!h->windowed && ms - h->frame_at >= 16)
+	{
+		h->frame_at = ms;
+		qdom_frame(h->dom, ms);
+	}
+	run_jobs(h);
+	follow(h);
+}
+
+void editor_host_input(editor_host_t *h, const char *kind, double x, double y, double a, double b, int mods, const char *text)
+{
+	if (!strcmp(kind, "move"))
+		qdom_input_pointer(h->dom, QDOM_POINTER_MOVE, x, y, 0, mods);
+	else if (!strcmp(kind, "down") || !strcmp(kind, "up"))
+		qdom_input_pointer(h->dom, kind[0] == 'd' ? QDOM_POINTER_DOWN : QDOM_POINTER_UP, x, y, (int)a, mods);
+	else if (!strcmp(kind, "wheel"))
+		qdom_input_wheel(h->dom, x, y, a, b, mods);
+	else if (!strcmp(kind, "key") || !strcmp(kind, "keyup"))
+		qdom_input_key(h->dom, kind[3] == 0, text ? text : "", NULL, a != 0, mods);
+	else if (!strcmp(kind, "text") && text)
+		qdom_input_text(h->dom, text, strlen(text));
+	else if (!strcmp(kind, "leave"))
+		qdom_input_leave(h->dom);
+	else if (!strcmp(kind, "blur"))
+		qdom_input_blur(h->dom);
+	run_jobs(h);
+}
+
+qdom_t *editor_host_dom(editor_host_t *h)
+{
+	return h->dom;
+}
+
+void editor_host_windowed(editor_host_t *h)
+{
+	h->windowed = true;
+}
+
+char *editor_host_take(editor_host_t *h, const char *name)
+{
+	JSValue global = JS_GetGlobalObject(h->ctx);
+	JSValue v = JS_GetPropertyStr(h->ctx, global, name);
+	char *out = NULL;
+	if (!JS_IsUndefined(v) && !JS_IsNull(v))
+	{
+		const char *s = JS_ToCString(h->ctx, v);
+		if (s)
+		{
+			out = malloc(strlen(s) + 1);
+			if (out)
+				strcpy(out, s);
+			JS_FreeCString(h->ctx, s);
+		}
+		JS_SetPropertyStr(h->ctx, global, name, JS_UNDEFINED);
+	}
+	JS_FreeValue(h->ctx, v);
+	JS_FreeValue(h->ctx, global);
+	return out;
+}
+
+void editor_host_browsed(editor_host_t *h, int id, const char *path)
+{
+	JSValue answer = JS_NewObject(h->ctx);
+	JS_SetPropertyStr(h->ctx, answer, "id", JS_NewInt32(h->ctx, id));
+	JS_SetPropertyStr(h->ctx, answer, "path", path ? JS_NewString(h->ctx, path) : JS_NULL);
+	call_global(h, "__browsed", answer);
+	run_jobs(h);
+}
+
+void editor_host_call(editor_host_t *h, const char *name)
+{
+	call_global(h, name, JS_UNDEFINED);
+	run_jobs(h);
+}
+
+bool editor_host_done(const editor_host_t *h)
+{
+	return !h->running && h->result;
+}
+
+const char *editor_host_result(const editor_host_t *h)
+{
+	return h->result;
+}

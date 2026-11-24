@@ -1,0 +1,92 @@
+{
+ "base": "xv5080",
+ "add": {
+  "chorus": {
+   "3": [
+    {
+     "n": 1,
+     "name": "Type",
+     "min": 0,
+     "max": 5,
+     "init": 2,
+     "list": true,
+     "values": [
+      "Chorus 1",
+      "Chorus 2",
+      "Chorus 3",
+      "Chorus 4",
+      "FB Chorus",
+      "Flanger"
+     ]
+    },
+    {
+     "n": 2,
+     "name": "Mod Rate",
+     "min": 0,
+     "max": 127,
+     "init": 3
+    },
+    {
+     "n": 3,
+     "name": "Mod Depth",
+     "min": 0,
+     "max": 127,
+     "init": 19
+    },
+    {
+     "n": 4,
+     "name": "Feedback",
+     "min": 0,
+     "max": 127,
+     "init": 8
+    },
+    {
+     "n": 5,
+     "name": "Send To Reverb",
+     "min": 0,
+     "max": 127,
+     "init": 0
+    }
+   ]
+  },
+  "reverb": {
+   "5": [
+    {
+     "n": 1,
+     "name": "Type",
+     "min": 0,
+     "max": 8,
+     "init": 4,
+     "list": true,
+     "values": [
+      "Small Room",
+      "Medium Room",
+      "Large Room",
+      "Medium Hall",
+      "Large Hall",
+      "—",
+      "—",
+      "—",
+      "Plate"
+     ]
+    },
+    {
+     "n": 2,
+     "name": "Time",
+     "min": 0,
+     "max": 127,
+     "init": 64
+    }
+   ]
+  }
+ },
+ "init": {
+  "chorus": {
+   "2": {
+    "1": 250,
+    "2": 500,
+    "3": 750
+   }
+  }
+ }
+}
