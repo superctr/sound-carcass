@@ -1,0 +1,1367 @@
+/* scemu-cli: headless renderer.  Loads a ROM directory, boots the machine, plays a
+ * Standard MIDI File into it and writes the output as a WAV file. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zlib.h>
+#include "scemu/scemu.h"
+#include "host/files.h"
+#include "host/keys.h"
+#include "host/build.h"
+#include "editor/host.h"
+#include "host/glass.h"
+#include "host/machine.h"
+#include "smf/smf.h"
+#include "smf/rcm.h"
+
+/* ---------------------------------------------------------------- files */
+
+static bool save_file(const char *path, const void *data, size_t size)
+{
+	FILE *fp = fopen(path, "wb");
+	if (!fp)
+		return false;
+	const bool ok = fwrite(data, 1, size, fp) == size;
+	fclose(fp);
+	return ok;
+}
+
+static void write_u32(FILE *fp, uint32_t v) { uint8_t b[4] = { v, v >> 8, v >> 16, v >> 24 }; fwrite(b, 1, 4, fp); }
+static void write_u16(FILE *fp, uint16_t v) { uint8_t b[2] = { v, v >> 8 }; fwrite(b, 1, 2, fp); }
+
+static int write_raw(const char *path, const int32_t *stereo, size_t frames)
+{
+	FILE *fp = fopen(path, "wb");
+	if (!fp)
+		return 0;
+	fwrite(stereo, sizeof(int32_t), frames * 2, fp);
+	fclose(fp);
+	return 1;
+}
+
+static int write_wav(const char *path, const int32_t *words, size_t frames, int channels, uint32_t rate)
+{
+	FILE *fp = fopen(path, "wb");
+	if (!fp)
+		return 0;
+	uint32_t data_size = (uint32_t)(frames * channels * 2);
+	fwrite("RIFF", 1, 4, fp); write_u32(fp, 36 + data_size); fwrite("WAVE", 1, 4, fp);
+	fwrite("fmt ", 1, 4, fp); write_u32(fp, 16); write_u16(fp, 1); write_u16(fp, (uint16_t)channels);
+	write_u32(fp, rate); write_u32(fp, rate * channels * 2); write_u16(fp, (uint16_t)(channels * 2)); write_u16(fp, 16);
+	fwrite("data", 1, 4, fp); write_u32(fp, data_size);
+	for (size_t n = 0; n < frames * channels; n++)
+	{
+		int32_t v = words[n] >> 8;
+		if (v > 32767) v = 32767;
+		if (v < -32768) v = -32768;
+		write_u16(fp, (uint16_t)(int16_t)v);
+	}
+	fclose(fp);
+	return 1;
+}
+
+/* A WAV file as an input pair's words: 16-, 24- or 32-bit PCM, mono or stereo, at the machine's rate; NULL with why */
+static int32_t *read_wav(const char *path, uint32_t rate, size_t *frames, char *why, size_t why_size)
+{
+	size_t size;
+	uint8_t *f = scemu_file_load(path, &size);
+	if (!f)
+		return snprintf(why, why_size, "%s: cannot read", path), NULL;
+	int32_t *out = NULL;
+	unsigned channels = 0, bits = 0, file_rate = 0, format = 0;
+	const uint8_t *data = NULL;
+	size_t data_size = 0;
+	if (size < 12 || memcmp(f, "RIFF", 4) || memcmp(f + 8, "WAVE", 4))
+	{
+		snprintf(why, why_size, "%s: not a WAV file", path);
+		goto done;
+	}
+	for (size_t at = 12; at + 8 <= size;)
+	{
+		const uint32_t len = f[at + 4] | f[at + 5] << 8 | f[at + 6] << 16 | (uint32_t)f[at + 7] << 24;
+		const uint8_t *c = f + at + 8;
+		const size_t have = size - at - 8 < len ? size - at - 8 : len;
+		if (!memcmp(f + at, "fmt ", 4) && have >= 16)
+		{
+			format = c[0] | c[1] << 8;
+			channels = c[2] | c[3] << 8;
+			file_rate = c[4] | c[5] << 8 | c[6] << 16 | (uint32_t)c[7] << 24;
+			bits = c[14] | c[15] << 8;
+			if (format == 0xfffe && have >= 26)
+				format = c[24] | c[25] << 8;
+		}
+		else if (!memcmp(f + at, "data", 4))
+		{
+			data = c;
+			data_size = have;
+		}
+		at += 8 + (size_t)len + (len & 1);
+	}
+	if (format != 1 || (bits != 16 && bits != 24 && bits != 32) || (channels != 1 && channels != 2) || !data)
+	{
+		snprintf(why, why_size, "%s: not 16-, 24- or 32-bit PCM in one or two channels", path);
+		goto done;
+	}
+	if (file_rate != rate)
+	{
+		snprintf(why, why_size, "%s: %u Hz, the machine runs at %u", path, file_rate, rate);
+		goto done;
+	}
+	const unsigned step = bits / 8;
+	*frames = data_size / (step * channels);
+	out = malloc((*frames ? *frames : 1) * 2 * sizeof(int32_t));
+	if (!out)
+	{
+		snprintf(why, why_size, "out of memory");
+		goto done;
+	}
+	for (size_t n = 0; n < *frames; n++)
+		for (unsigned ch = 0; ch < 2; ch++)
+		{
+			const uint8_t *b = data + (n * channels + (channels == 2 ? ch : 0)) * step;
+			int32_t v = bits == 16 ? (int16_t)(b[0] | b[1] << 8) * 256
+			          : bits == 24 ? ((int32_t)((uint32_t)b[0] << 8 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 24)) >> 8
+			                       : ((int32_t)((uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24)) >> 8;
+			out[2 * n + ch] = v;
+		}
+done:
+	free(f);
+	return out;
+}
+
+/* ---------------------------------------------------------------- the panel */
+
+typedef enum press_kind
+{
+	PRESS_BUTTON,
+	PRESS_DIAL,
+	PRESS_MOVE,         /* --mouse: motion */
+	PRESS_CLICK,        /* --click: a mouse button held */
+	PRESS_POINTER,      /* --pointer: the firmware's pointer placed */
+	PRESS_REMOTE,       /* --remote: an RC-100 key held */
+	PRESS_REMOTE_DIAL,
+} press_kind_t;
+
+typedef struct press
+{
+	double at, hold;
+	press_kind_t kind;
+	int button;                /* the panel's button, the mouse's (SCEMU_MOUSE_*) or the remote's key */
+	const char *key;           /* the panel's button's name, looked up once the model is known */
+	int x, y;                  /* the dial's or the remote dial's steps (x); motion; the pointer's place */
+} press_t;
+
+#define MAX_PRESSES 256
+
+static unsigned mouse_held;
+
+static void press_down(scemu_t *m, const press_t *p, double now)
+{
+	switch (p->kind)
+	{
+	case PRESS_BUTTON:
+		scemu_button(m, (scemu_button_t)p->button, true);
+		break;
+	case PRESS_DIAL:
+		scemu_dial(m, p->x);
+		break;
+	case PRESS_MOVE:
+		scemu_mouse(m, p->x, p->y, mouse_held);
+		break;
+	case PRESS_CLICK:
+		mouse_held |= (unsigned)p->button;
+		scemu_mouse(m, 0, 0, mouse_held);
+		break;
+	case PRESS_POINTER:
+		if (!scemu_pointer(m, 0, p->x, p->y))
+			fprintf(stderr, "%.2f s: the firmware's pointer is not known yet\n", now);
+		break;
+	case PRESS_REMOTE:
+		scemu_remote_key(m, (scemu_remote_key_t)p->button, true);
+		break;
+	case PRESS_REMOTE_DIAL:
+		scemu_remote_dial(m, p->x);
+		break;
+	}
+}
+
+static void press_up(scemu_t *m, const press_t *p)
+{
+	if (p->kind == PRESS_BUTTON)
+		scemu_button(m, (scemu_button_t)p->button, false);
+	else if (p->kind == PRESS_CLICK)
+	{
+		mouse_held &= ~(unsigned)p->button;
+		scemu_mouse(m, 0, 0, mouse_held);
+	}
+	else if (p->kind == PRESS_REMOTE)
+		scemu_remote_key(m, (scemu_remote_key_t)p->button, false);
+}
+
+static bool press_held(const press_t *p)
+{
+	return p->kind == PRESS_BUTTON || p->kind == PRESS_CLICK || p->kind == PRESS_REMOTE;
+}
+
+/* the presses, dial turns, mouse moves and clicks, pointer places and remote keys due by `now` (seconds), each done
+ * once and let go once */
+static void apply_presses(scemu_t *m, const press_t *presses, int count, bool *pressed, bool *released, double now)
+{
+	for (int k = 0; k < count; k++)
+	{
+		if (!pressed[k] && now >= presses[k].at)
+		{
+			pressed[k] = true;
+			press_down(m, &presses[k], now);
+		}
+		if (pressed[k] && !released[k] && press_held(&presses[k]) && now >= presses[k].at + presses[k].hold)
+		{
+			released[k] = true;
+			press_up(m, &presses[k]);
+		}
+	}
+}
+
+/* ---------------------------------------------------------------- the editor */
+
+/* --editor FILE: the editor (src/editor) run in QuickJS on this machine, every page built once the machine has been
+ * read, the pages' trees written to FILE as JSON -- the same as the browser's on MAME (js/pagetrees.js) */
+typedef struct editor_run
+{
+	scemu_t *m;
+	uint8_t midi[1 << 16];
+	size_t midi_len;
+	double now;                  /* the editor's time, the machine's */
+	const char *model;
+	const scemu_board_file_t *boards;
+	int board_count;
+} editor_run_t;
+
+static void editor_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
+{
+	editor_run_t *e = user;
+	scemu_midi_write(e->m, port, bytes, count, 0);
+}
+
+static void editor_midi_out(int port, const uint8_t *bytes, size_t count, void *user)
+{
+	editor_run_t *e = user;
+	/* the MIDI OUT alone: the trees are the XVs' and the JVs' */
+	if (port == 0 && e->midi_len + count <= sizeof(e->midi))
+	{
+		memcpy(e->midi + e->midi_len, bytes, count);
+		e->midi_len += count;
+	}
+}
+
+static void editor_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
+{
+	editor_run_t *e = user;
+	scemu_read(e->m, space ? SCEMU_SPACE_WAVE : SCEMU_SPACE_PROGRAM, address, buffer, count, width);
+}
+
+static char *editor_board(void *user, int socket)
+{
+	const editor_run_t *e = user;
+	return scmachine_board_contents(e->boards, e->board_count, socket);
+}
+
+static void editor_log(void *user, const char *text)
+{
+	fprintf(stderr, "[editor] %s\n", text);
+}
+
+/* the unit's display, as scgui's glass shows it */
+static bool editor_glass(void *user, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height)
+{
+	editor_run_t *e = user;
+	*version = 0;
+	return scemu_glass(e->m, scemu_model(e->m), ((long long)e->now / 409) & 1, pitch, clear, rgba, width,
+	                   height);
+}
+
+/* --editor-media: the MACHINE page's requests and the media library's stood in for, a profile of the model with
+ * nothing in it and a few made-up files on each MEDIA page, so that those pages are built too */
+static char *editor_machine(void *user, const char *request)
+{
+	editor_run_t *e = user;
+	char word[32] = "", page[32] = "";
+	sscanf(request, "%31s %31s", word, page);
+	sctext_t t = { 0 };
+	if (!strcmp(word, "get"))
+	{
+		static scgui_settings_t settings;
+		static scgui_profile_t p;
+		snprintf(p.model, sizeof(p.model), "%s", e->model);
+		snprintf(p.name, sizeof(p.name), "stand-in");
+		snprintf(p.path, sizeof(p.path), "/profiles/stand-in.conf");
+		sctext_put(&t, "{\"machine\":true,\"running\":true,\"problem\":\"\",\"romsets\":");
+		scmachine_put_romsets(&t, &settings, true);
+		sctext_put(&t, ",\"samples\":[],\"mame_samples\":\"\",\"profile\":");
+		scmachine_put_profile(&t, &p, true);
+		sctext_put(&t, ",\"file\":");
+		scmachine_put_profile(&t, &p, false);
+		sctext_put(&t, ",\"romdir\":\"\",\"fixes_known\":0,\"fixes\":0,\"versions\":[],\"nvram_file\":\"\",\"nvram_kept\":false,"
+		               "\"dir\":\"/profiles\",\"profiles\":[{\"name\":\"stand-in\",\"model\":\"%s\",\"current\":true,\"boards\":0,"
+		               "\"memory\":false}],\"board_dir\":\"\",\"found\":[],\"audio\":{\"device\":-1,\"devices\":[]},\"rate\":%u}",
+		           e->model, scemu_sample_rate(e->m));
+	}
+	else if (!strcmp(word, "library-state"))
+		sctext_put(&t, "{\"generation\":1,\"scanning\":false,\"done\":2,\"total\":2,\"read_at\":0}");
+	else if (!strcmp(word, "library"))
+	{
+		const bool board = !strcmp(page, "expansions");
+		sctext_put(&t, "{\"generation\":1,\"items\":[");
+		for (int i = 0; i < 3; i++)
+			sctext_put(&t, "%s{\"path\":\"/media/%s/file%d.img\",\"name\":\"%s %d\",\"type\":\"%s\",\"contents\":\"%s\","
+			           "\"label\":\"\",\"size\":%d,\"folder\":\"media/%s\",\"read\":%s,\"blank\":false,\"kind\":\"%s\",\"card\":\"\","
+			           "\"profiles\":[%s]}", i ? "," : "", page, i, board ? "Board" : "Image", i, board ? "SR-JV80" : "S-7xx",
+			           i == 2 ? "" : "2 volumes", board ? 8388608 : 1474560, page, i == 2 ? "false" : "true", board ? (i ? "srx" : "srjv80") : "",
+			           i == 1 ? "\"another\"" : "");
+		sctext_put(&t, "]}");
+	}
+	else if (!strcmp(word, "cd-in"))
+		sctext_put(&t, "{\"drives\":[]}");
+	else if (!strcmp(word, "floppy-in") || !strcmp(word, "card-in"))
+		sctext_put(&t, "{\"path\":\"\"}");
+	return t.s;
+}
+
+static const char EDITOR_ENTRY[] =
+	"import './native.js';\n"
+	"import './headless.js';\n"
+	"import './app.js';\n"
+	"import { pageTrees } from './pagetrees.js';\n"
+	"globalThis.__result = JSON.stringify(await pageTrees(globalThis.xv));\n";
+
+/* --editor-tables: what the firmware readers given as modules (--editor-module gen/NAME.js=FILE, the generators' own
+ * modules in docs/editor/web/fw) find in the machine's firmware: the wave names, the sounds' names, the effect tables,
+ * the boards' (docs/editor/web/make_fx.py, make_rom_names.py) */
+static const char TABLES_ENTRY[] =
+	"import './native.js';\n"
+	"import { platform } from './platform.js';\n"
+	"import { tables } from '../gen/tables.js';\n"
+	"const run = await platform.load('run/config.json');\n"
+	"globalThis.__result = JSON.stringify(await tables(run.model, run.cards || {}, (t) => console.log(t)));\n";
+
+/* --editor-module: a module of the run's beside the editor's own, by its name and its file's text */
+#define MAX_EDITOR_MODULES 32
+static const char *editor_modules[2 * MAX_EDITOR_MODULES + 2];
+static int editor_module_count;
+
+/* --editor-boxes: every page laid out as the window draws it (js/pageboxes.js), its elements' boxes instead */
+static const char BOXES_ENTRY[] =
+	"import './native.js';\n"
+	"import './dom.js';\n"
+	"import './app.js';\n"
+	"import { pageBoxes } from './pageboxes.js';\n"
+	"const only = globalThis.__host.options.only;\n"
+	"globalThis.__result = JSON.stringify(await pageBoxes(globalThis.xv, only ? only.split(',') : null));\n";
+
+static int run_editor(scemu_t *m, const char *model, const char *config_json, const char *out_path, double limit,
+                      bool boxes, bool tables, bool media, const char *only, const press_t *presses, int press_count,
+                      const scemu_board_file_t *boards, int board_count)
+{
+	static editor_run_t e;
+	e.m = m;
+	e.boards = boards;
+	e.board_count = board_count;
+	e.model = model;
+	scemu_set_midi_out(m, editor_midi_out, &e);
+	static const char *files[2 * MAX_EDITOR_MODULES + 4];
+	files[0] = "run/config.json";
+	files[1] = config_json;
+	for (int n = 0; n < 2 * editor_module_count; n++)
+		files[2 + n] = editor_modules[n];
+	files[2 + 2 * editor_module_count] = NULL;
+	editor_host_ops_t ops = { editor_midi_send, editor_read, editor_log, &e, editor_glass, media ? editor_machine : NULL };
+	ops.board = editor_board;
+	char options[4096];
+	snprintf(options, sizeof(options), "{\"run\":\"1\"%s%s%s}", only ? ",\"only\":\"" : "", only ? only : "", only ? "\"" : "");
+	editor_host_t *h = editor_host_create(&ops, options, files);
+	if (!h || !editor_host_start(h, tables ? "js/scemu_tables.js" : boxes ? "js/scemu_boxes.js" : "js/scemu_trees.js",
+	                             tables ? TABLES_ENTRY : boxes ? BOXES_ENTRY : EDITOR_ENTRY))
+		return 1;
+	const uint32_t rate = scemu_sample_rate(m);
+	int32_t *const none[SCEMU_MAX_OUTPUTS] = { NULL };
+	const size_t block = rate / 1000;
+	uint64_t frames = 0;
+	bool pressed[MAX_PRESSES] = { false }, released[MAX_PRESSES] = { false };
+	while (!editor_host_done(h) && (double)frames / rate < limit)
+	{
+		apply_presses(m, presses, press_count, pressed, released, (double)frames / rate);
+		scemu_render(m, none, block);
+		frames += block;
+		if (e.midi_len)
+		{
+			const size_t n = e.midi_len;
+			e.midi_len = 0;
+			editor_host_receive(h, 0, e.midi, n);
+		}
+		e.now = 1000.0 * (double)frames / rate;
+		editor_host_advance(h, e.now);
+	}
+	const char *result = editor_host_done(h) ? editor_host_result(h) : NULL;
+	fprintf(stderr, "editor: %s after %.1f s of the machine's time\n", result ? "done" : "not done", (double)frames / rate);
+	int rc = 1;
+	if (result && strncmp(result, "error: ", 7))
+		rc = save_file(out_path, result, strlen(result)) ? 0 : 1;
+	else if (result)
+		fprintf(stderr, "%s\n", result);
+	editor_host_destroy(h);
+	return rc;
+}
+
+/* ---------------------------------------------------------------- the floppy disk */
+
+/* --save-floppy: the disk held in memory, written to the file at the end */
+typedef struct ram_floppy
+{
+	scemu_disk_t disk;
+	uint8_t *data;
+	size_t size;
+} ram_floppy_t;
+
+static bool ram_floppy_read(void *user, uint64_t block, uint32_t count, void *data)
+{
+	const ram_floppy_t *r = user;
+	if ((block + count) * 512u > r->size)
+		return false;
+	memcpy(data, r->data + block * 512u, (size_t)count * 512u);
+	return true;
+}
+
+static bool ram_floppy_write(void *user, uint64_t block, uint32_t count, const void *data)
+{
+	ram_floppy_t *r = user;
+	if ((block + count) * 512u > r->size)
+		return false;
+	memcpy(r->data + block * 512u, data, (size_t)count * 512u);
+	return true;
+}
+
+/* ---------------------------------------------------------------- main */
+
+static void usage(const char *argv0)
+{
+	fprintf(stderr, "usage: %s --board-contents BOARD.bin\n"
+		"       %s <romdir> <out.wav> [--model xv3080|xv5080|jv1080|jv880|sc55|sc55mk2|sc88|sc88vl|sc88pro|vegspro|sc880|sc8820|sc8850|sd80|sd90|fantom|sp700|s760|s770|s750] [--midi file.mid|file.rcp] [--midi-at SECONDS] [--midi-port N|KEY] [--seconds N] [--tail N]\n"
+		"       [--state boot.state] [--nvram FILE | --mame-nvram FILE] [--save-nvram FILE | --save-mame-nvram FILE]\n"
+		"       [--board srjv80:A..D=FILE | srx:E..H=FILE] [--pcm-card FILE] [--data-card FILE [--data-card-protect]] [--save-data-card FILE]\n"
+		"       [--simm A|B|C=MB] [--scsi ID=[cd:|hd:]IMAGE | ID=cd] [--cd-speed N] [--writable-disks] [--floppy IMAGE] [--save-floppy FILE] [--system-disk IMAGE]\n"
+		"       [--press SECONDS BUTTON [HOLD]] [--dial SECONDS STEPS]\n"
+		"       [--editor TREES.json [--editor-boxes | --editor-tables --editor-module NAME=FILE ...] [--editor-only MODE/PAGE,...] [--editor-media]]\n"
+		"       [--option-board] [--digital-input RATE[+emphasis]] [--video-every SECONDS [--video-png PREFIX]]\n"
+		"       [--ext-port none|mouse|rc100|rc100+mouse] [--mouse SECONDS DX DY] [--click SECONDS left|right [HOLD]]\n"
+		"       [--pointer SECONDS X Y] [--remote SECONDS KEY [HOLD]] [--remote-dial SECONDS STEPS]\n"
+		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked]\n"
+		"       [--map sc55|sc88|sc88pro|sc8850] [--computer midi|pc1|pc2|usb] [--start-up midi|usb] [--midi-out FILE]\n"
+		"       [--dump-ram DIR BASE SIZE --dump-at SECONDS ...] [--program-id]\n"
+		"buttons, by the editor's panels' names (host/keys.c):", argv0, argv0);
+	for (int n = 0; scemu_key_at(n); n++)
+		fprintf(stderr, " %s", scemu_key_at(n));
+	fprintf(stderr, "\nthe RC-100's keys (--remote):");
+	for (int n = 0; scemu_remote_key_at(n); n++)
+		fprintf(stderr, " %s", scemu_remote_key_at(n));
+	fprintf(stderr, "\n");
+}
+
+static const char *lcd_pgm;
+static const char *video_png;
+
+static void png_chunk(FILE *f, const char *type, const uint8_t *data, uint32_t size)
+{
+	const uint8_t head[8] = { (uint8_t)(size >> 24), (uint8_t)(size >> 16), (uint8_t)(size >> 8), (uint8_t)size,
+	                          (uint8_t)type[0], (uint8_t)type[1], (uint8_t)type[2], (uint8_t)type[3] };
+	uLong crc = crc32(0, head + 4, 4);
+	if (size)
+		crc = crc32(crc, data, size);
+	const uint8_t tail[4] = { (uint8_t)(crc >> 24), (uint8_t)(crc >> 16), (uint8_t)(crc >> 8), (uint8_t)crc };
+	fwrite(head, 1, 8, f);
+	fwrite(data, 1, size, f);
+	fwrite(tail, 1, 4, f);
+}
+
+/* an RGBA frame as an RGB PNG, its rows unfiltered */
+static bool write_png(const char *path, const uint8_t *rgba, int width, int height)
+{
+	const size_t row = (size_t)width * 3 + 1, raw_size = row * (size_t)height;
+	uint8_t *raw = malloc(raw_size);
+	uLongf packed_size = compressBound((uLong)raw_size);
+	uint8_t *packed = malloc(packed_size);
+	FILE *f = raw && packed ? fopen(path, "wb") : NULL;
+	bool ok = f != NULL;
+	if (ok)
+	{
+		for (int y = 0; y < height; y++)
+		{
+			uint8_t *r = raw + row * (size_t)y;
+			r[0] = 0;
+			for (int x = 0; x < width; x++)
+				memcpy(r + 1 + 3 * x, rgba + 4 * ((size_t)y * width + x), 3);
+		}
+		ok = compress2(packed, &packed_size, raw, (uLong)raw_size, 9) == Z_OK;
+	}
+	if (ok)
+	{
+		static const uint8_t SIGNATURE[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+		const uint8_t ihdr[13] = { (uint8_t)(width >> 24), (uint8_t)(width >> 16), (uint8_t)(width >> 8), (uint8_t)width,
+		                           (uint8_t)(height >> 24), (uint8_t)(height >> 16), (uint8_t)(height >> 8), (uint8_t)height,
+		                           8, 2, 0, 0, 0 };
+		fwrite(SIGNATURE, 1, 8, f);
+		png_chunk(f, "IHDR", ihdr, 13);
+		png_chunk(f, "IDAT", packed, (uint32_t)packed_size);
+		png_chunk(f, "IEND", NULL, 0);
+	}
+	if (f)
+		ok = fclose(f) == 0 && ok;
+	free(packed);
+	free(raw);
+	return ok;
+}
+
+/* --video-every: each video output's frame, as a PNG with --video-png, else a line with its generation and the
+ * FNV-1a hash of its R, G and B bytes */
+static void print_video(scemu_t *m, double at)
+{
+	int count;
+	const scemu_video_output_t *outputs = scemu_video_outputs(m, &count);
+	for (int n = 0; n < count; n++)
+	{
+		int width, height;
+		scemu_video_size(m, n, &width, &height);
+		const size_t size = (size_t)width * height * 4;
+		uint8_t *rgba = malloc(size);
+		if (!rgba || !scemu_video(m, n, rgba, size))
+		{
+			free(rgba);
+			continue;
+		}
+		if (video_png)
+		{
+			char path[1024];
+			snprintf(path, sizeof(path), "%s%s_%07.2f.png", video_png, outputs[n].key, at);
+			if (!write_png(path, rgba, width, height))
+				fprintf(stderr, "cannot write %s\n", path);
+		}
+		else
+		{
+			uint32_t h = 0x811c9dc5u;
+			for (size_t i = 0; i < size; i++)
+				if ((i & 3) != 3)
+					h = (h ^ rgba[i]) * 0x01000193u;
+			printf("%7.2f s |%s %d x %d, generation %u, rgb %08x", at, outputs[n].name, width, height,
+			       scemu_video_generation(m, n), h);
+			int out, x, y;
+			if (scemu_pointer_position(m, &out, &x, &y) && out == n)
+				printf(", pointer %d,%d", x, y);
+			printf("|\n");
+		}
+		free(rgba);
+	}
+}
+
+/* --midi-out FILE: what the machine sends, a line a message as it comes: the time of the block it came in, the
+ * port's key and the bytes */
+typedef struct midi_log
+{
+	FILE *f;
+	const scemu_midi_port_t *ports;
+	int count;
+	double at;
+} midi_log_t;
+
+static void midi_log_out(int port, const uint8_t *bytes, size_t count, void *user)
+{
+	midi_log_t *log = user;
+	fprintf(log->f, "%9.4f %s", log->at, port >= 0 && port < log->count ? log->ports[port].key : "?");
+	for (size_t n = 0; n < count; n++)
+		fprintf(log->f, " %02x", bytes[n]);
+	fputc('\n', log->f);
+}
+
+/* a MIDI input by its number or its key in the model's list; -1 if it has none such */
+static int midi_input_named(const char *model, const char *name)
+{
+	const scemu_model_info_t *info = scemu_model_info(model);
+	char *end;
+	const long n = strtol(name, &end, 10);
+	if (!*end && end != name)
+		return n >= 0 && (!info->midi_input_count || n < info->midi_input_count) ? (int)n : -1;
+	for (int i = 0; i < info->midi_input_count; i++)
+		if (!strcmp(info->midi_inputs[i].key, name))
+			return i;
+	return -1;
+}
+
+static void write_pgm(const uint8_t *frame, int width, int height, double at)
+{
+	char path[1024];
+	snprintf(path, sizeof(path), "%s%07.2f.pgm", lcd_pgm, at);
+	FILE *f = fopen(path, "wb");
+	if (!f)
+		return;
+	fprintf(f, "P5 %d %d 255\n", width, height);
+	for (int y = 0; y < height; y++)
+		for (int x = 0; x < width; x++)
+			fputc(255 - frame[y * width + x], f);
+	fclose(f);
+}
+
+static void print_lcd(scemu_t *m, double at)
+{
+	if (scemu_display_kind(m) == SCEMU_DISPLAY_GRAPHIC)
+	{
+		static uint8_t frame[SCEMU_BITMAP_PIXELS];
+		int width, height;
+		scemu_bitmap(m, frame);
+		scemu_bitmap_size(m, &width, &height);
+		if (lcd_pgm)
+		{
+			write_pgm(frame, width, height, at);
+			return;
+		}
+		printf("%7.2f s |bitmap, generation %u|\n", at, scemu_bitmap_generation(m));
+		for (int y = 0; y < height; y += 2)
+		{
+			char line[SCEMU_BITMAP_MAX_WIDTH / 2 + 1];
+			for (int x = 0; x < width; x += 2)
+			{
+				int dots = 0;
+				for (int dy = 0; dy < 2; dy++)
+					for (int dx = 0; dx < 2; dx++)
+						dots += frame[(y + dy) * width + x + dx] >= 128;
+				line[x / 2] = " .:+#"[dots];
+			}
+			line[width / 2] = '\0';
+			printf("          |%s|\n", line);
+		}
+		return;
+	}
+	char l1[41], l2[41];
+	scemu_lcd_text(m, l1, l2);
+	printf("%7.2f s |%s|\n          |%s|\n", at, l1, l2);
+}
+
+int main(int argc, char **argv)
+{
+	/* --board-contents FILE: what a board's image lists, as the editor asks its host (run.py's /run/board/) */
+	if (argc == 3 && !strcmp(argv[1], "--board-contents"))
+	{
+		scemu_board_info_t info;
+		const scemu_board_file_t board = { scemu_board_identify_file(argv[2], &info) ? info.kind : SCEMU_SLOT_SRJV80, 0, argv[2] };
+		char *json = scmachine_board_contents(&board, 1, board.kind == SCEMU_SLOT_SRX ? 4 : 0);
+		if (!json)
+		{
+			fprintf(stderr, "%s: not a board's image\n", argv[2]);
+			return 1;
+		}
+		puts(json);
+		free(json);
+		return 0;
+	}
+	if (argc < 3)
+	{
+		usage(argv[0]);
+		return 2;
+	}
+	const char *midi_path = NULL, *state_path = NULL, *raw_path = NULL;
+	const char *nvram_path = NULL, *save_nvram_path = NULL;
+	const char *pcm_card_path = NULL, *data_card_path = NULL, *save_data_card_path = NULL, *editor_path = NULL, *editor_only = NULL;
+	bool editor_boxes = false, editor_tables = false, editor_media = false;
+	const char *model = "xv3080";
+	bool data_card_protect = false;
+	bool nvram_mame = false, save_nvram_mame = false, all_outputs = false, active_sensing = false, no_boot = false, no_factory = false, force_factory = false;
+	double seconds = 0, tail = 2.0, midi_at = 0, lcd_every = 0, video_every = 0;
+	bool option_board = false;
+	unsigned digital_rate = 0;
+	bool digital_emphasis = false;
+	const char *ext_port = NULL;
+	/* --dump-ram: the CPU's space from BASE, SIZE bytes, into DIR/ram_NN.bin at each --dump-at, the lamps (scemu_leds)
+	 * into DIR/leds_NN.txt (tools/find_mode_byte.py) */
+	const char *dump_dir = NULL;
+	uint32_t dump_base = 0, dump_size = 0;
+	double dump_at[64];
+	int dump_count = 0;
+	bool program_id = false;
+	uint32_t midi_rate = 31250;
+	int midi_port = 0;
+	bool midi_port_given = false;
+	const char *midi_port_name = NULL, *midi_out_path = NULL;
+	scemu_map_t map = SCEMU_MAP_NATIVE;
+	int computer = -1, start_up = -1;
+	scemu_config_t config = { 0 };
+	scemu_board_file_t boards[SCEMU_SRJV80_SLOTS + SCEMU_SRX_SLOTS];
+	int board_count = 0;
+	static press_t presses[MAX_PRESSES];
+	int press_count = 0;
+	unsigned simm_mb[SCEMU_BUILD_SIMM_SLOTS] = { 0 };
+	scemu_medium_file_t units[SCEMU_DRIVES];
+	int unit_count = 0;
+	unsigned cd_speed = 0;
+	bool writable_disks = false;
+	const char *floppy_path = NULL, *save_floppy_path = NULL, *system_disk_path = NULL;
+	const char *input_spec[SCEMU_MAX_INPUTS];
+	int input_spec_count = 0;
+
+	for (int n = 3; n < argc; n++)
+	{
+		if (!strcmp(argv[n], "--editor") && n + 1 < argc)
+			editor_path = argv[++n];
+		else if (!strcmp(argv[n], "--editor-boxes"))
+			editor_boxes = true;
+		else if (!strcmp(argv[n], "--editor-tables"))
+			editor_tables = true;
+		else if (!strcmp(argv[n], "--editor-module") && n + 1 < argc && editor_module_count < MAX_EDITOR_MODULES)
+		{
+			const char *spec = argv[++n], *eq = strchr(spec, '=');
+			size_t size;
+			char *text = eq ? scemu_file_load(eq + 1, &size) : NULL;
+			if (!text)
+			{
+				fprintf(stderr, "--editor-module %s: no NAME=FILE, or the file cannot be read\n", spec);
+				return 2;
+			}
+			char *name = malloc((size_t)(eq - spec) + 1), *whole = malloc(size + 1);
+			if (!name || !whole)
+				return 1;
+			memcpy(name, spec, (size_t)(eq - spec));
+			name[eq - spec] = 0;
+			memcpy(whole, text, size);
+			whole[size] = 0;
+			free(text);
+			editor_modules[2 * editor_module_count] = name;
+			editor_modules[2 * editor_module_count + 1] = whole;
+			editor_module_count++;
+		}
+		else if (!strcmp(argv[n], "--editor-media"))
+			editor_media = true;
+		else if (!strcmp(argv[n], "--editor-only") && n + 1 < argc)
+			editor_only = argv[++n];
+		else if (!strcmp(argv[n], "--midi") && n + 1 < argc)
+			midi_path = argv[++n];
+		else if (!strcmp(argv[n], "--model") && n + 1 < argc)
+		{
+			model = argv[++n];
+			const scemu_model_info_t *info = scemu_model_info(model);
+			if (!info || !info->emulated)
+			{
+				usage(argv[0]);
+				return 2;
+			}
+		}
+		else if (!strcmp(argv[n], "--pcm-card") && n + 1 < argc)
+			pcm_card_path = argv[++n];
+		else if (!strcmp(argv[n], "--data-card") && n + 1 < argc)
+			data_card_path = argv[++n];
+		else if (!strcmp(argv[n], "--data-card-protect"))
+			data_card_protect = true;
+		else if (!strcmp(argv[n], "--save-data-card") && n + 1 < argc)
+			save_data_card_path = argv[++n];
+		else if (!strcmp(argv[n], "--midi-port") && n + 1 < argc)
+		{
+			midi_port_name = argv[++n];
+			midi_port_given = true;
+		}
+		else if (!strcmp(argv[n], "--map") && n + 1 < argc)
+		{
+			const char *name = argv[++n];
+			map = !strcmp(name, "sc55") ? SCEMU_MAP_SC55 : !strcmp(name, "sc88") ? SCEMU_MAP_SC88
+			    : !strcmp(name, "sc88pro") ? SCEMU_MAP_SC88PRO : !strcmp(name, "sc8850") ? SCEMU_MAP_SC8850 : SCEMU_MAP_NATIVE;
+			if (map == SCEMU_MAP_NATIVE)
+			{
+				usage(argv[0]);
+				return 2;
+			}
+		}
+		else if (!strcmp(argv[n], "--start-up") && n + 1 < argc)
+		{
+			const char *name = argv[++n];
+			start_up = !strcmp(name, "usb") ? 1 : !strcmp(name, "midi") ? 0 : -1;
+			if (start_up < 0)
+			{
+				fprintf(stderr, "--start-up takes midi or usb\n");
+				return 1;
+			}
+		}
+		else if (!strcmp(argv[n], "--computer") && n + 1 < argc)
+		{
+			const char *name = argv[++n];
+			computer = !strcmp(name, "midi") ? SCEMU_COMPUTER_MIDI : !strcmp(name, "pc1") ? SCEMU_COMPUTER_PC1
+			         : !strcmp(name, "pc2") ? SCEMU_COMPUTER_PC2 : !strcmp(name, "usb") || !strcmp(name, "mac") ? SCEMU_COMPUTER_MAC : -1;
+			if (computer < 0)
+			{
+				usage(argv[0]);
+				return 2;
+			}
+		}
+		else if (!strcmp(argv[n], "--midi-out") && n + 1 < argc)
+			midi_out_path = argv[++n];
+		else if (!strcmp(argv[n], "--midi-at") && n + 1 < argc)
+			midi_at = atof(argv[++n]);
+		else if (!strcmp(argv[n], "--seconds") && n + 1 < argc)
+			seconds = atof(argv[++n]);
+		else if (!strcmp(argv[n], "--tail") && n + 1 < argc)
+			tail = atof(argv[++n]);
+		else if (!strcmp(argv[n], "--state") && n + 1 < argc)
+			state_path = argv[++n];
+		else if (!strcmp(argv[n], "--nvram") && n + 1 < argc)
+			nvram_path = argv[++n], nvram_mame = false;
+		else if (!strcmp(argv[n], "--mame-nvram") && n + 1 < argc)
+			nvram_path = argv[++n], nvram_mame = true;
+		else if (!strcmp(argv[n], "--save-nvram") && n + 1 < argc)
+			save_nvram_path = argv[++n], save_nvram_mame = false;
+		else if (!strcmp(argv[n], "--save-mame-nvram") && n + 1 < argc)
+			save_nvram_path = argv[++n], save_nvram_mame = true;
+		else if (!strcmp(argv[n], "--fix-timer-relink"))
+			config.fixes |= SCEMU_FIX_TIMER_RELINK;
+		else if (!strcmp(argv[n], "--fix-xfer-masked"))
+			config.fixes |= SCEMU_FIX_XFER_MASKED;
+		else if (!strcmp(argv[n], "--no-jit"))
+			config.sh2_interpreter = true;
+		else if (!strcmp(argv[n], "--no-factory"))
+			no_factory = true;
+		else if (!strcmp(argv[n], "--factory"))
+			force_factory = true;
+		else if (!strcmp(argv[n], "--no-boot"))
+			no_boot = true;
+		else if (!strcmp(argv[n], "--raw") && n + 1 < argc)
+			raw_path = argv[++n];
+		else if (!strcmp(argv[n], "--all-outputs"))
+			all_outputs = true;
+		else if (!strcmp(argv[n], "--input") && n + 1 < argc && input_spec_count < SCEMU_MAX_INPUTS)
+			input_spec[input_spec_count++] = argv[++n];
+		else if (!strcmp(argv[n], "--active-sensing"))
+			active_sensing = true;
+		else if (!strcmp(argv[n], "--midi-rate") && n + 1 < argc)
+			midi_rate = (uint32_t)atoi(argv[++n]);
+		else if (!strcmp(argv[n], "--lcd-every") && n + 1 < argc)
+			lcd_every = atof(argv[++n]);
+		else if (!strcmp(argv[n], "--video-every") && n + 1 < argc)
+			video_every = atof(argv[++n]);
+		else if (!strcmp(argv[n], "--video-png") && n + 1 < argc)
+			video_png = argv[++n];
+		else if (!strcmp(argv[n], "--option-board"))
+			option_board = true;
+		else if (!strcmp(argv[n], "--digital-input") && n + 1 < argc)
+		{
+			/* the signal at the digital input: its rate, "+emphasis" after it where it is marked so */
+			digital_rate = (unsigned)strtoul(argv[++n], NULL, 10);
+			digital_emphasis = strstr(argv[n], "+emphasis") != NULL;
+		}
+		else if (!strcmp(argv[n], "--dump-ram") && n + 3 < argc)
+		{
+			dump_dir = argv[++n];
+			dump_base = (uint32_t)strtoul(argv[++n], NULL, 0);
+			dump_size = (uint32_t)strtoul(argv[++n], NULL, 0);
+		}
+		else if (!strcmp(argv[n], "--dump-at") && n + 1 < argc && dump_count < 64)
+			dump_at[dump_count++] = atof(argv[++n]);
+		else if (!strcmp(argv[n], "--program-id"))
+			program_id = true;
+		else if (!strcmp(argv[n], "--simm") && n + 1 < argc)
+		{
+			const char *spec = argv[++n];
+			const int slot = (spec[0] | 0x20) - 'a';
+			if (slot < 0 || slot >= SCEMU_BUILD_SIMM_SLOTS || spec[1] != '=')
+			{
+				usage(argv[0]);
+				return 2;
+			}
+			simm_mb[slot] = (unsigned)atoi(spec + 2);
+		}
+		else if (!strcmp(argv[n], "--scsi") && n + 1 < argc && unit_count < SCEMU_DRIVES)
+		{
+			if (!scemu_medium_parse(argv[++n], &units[unit_count]) || units[unit_count].kind == SCEMU_MEDIUM_FLOPPY)
+			{
+				usage(argv[0]);
+				return 2;
+			}
+			unit_count++;
+		}
+		else if (!strcmp(argv[n], "--cd-speed") && n + 1 < argc)
+			cd_speed = (unsigned)atoi(argv[++n]);
+		else if (!strcmp(argv[n], "--lcd-pgm") && n + 1 < argc)
+			lcd_pgm = argv[++n];
+		else if (!strcmp(argv[n], "--writable-disks"))
+			writable_disks = true;
+		else if (!strcmp(argv[n], "--floppy") && n + 1 < argc)
+			floppy_path = argv[++n];
+		else if (!strcmp(argv[n], "--system-disk") && n + 1 < argc)
+			system_disk_path = argv[++n];
+		else if (!strcmp(argv[n], "--save-floppy") && n + 1 < argc)
+			save_floppy_path = argv[++n];
+		else if (!strcmp(argv[n], "--board") && n + 1 < argc && board_count < SCEMU_SRJV80_SLOTS + SCEMU_SRX_SLOTS)
+		{
+			if (!scemu_board_parse(argv[++n], &boards[board_count]))
+			{
+				usage(argv[0]);
+				return 2;
+			}
+			board_count++;
+		}
+		else if ((!strcmp(argv[n], "--dial") || !strcmp(argv[n], "--remote-dial")) && n + 2 < argc && press_count < MAX_PRESSES)
+		{
+			press_t *p = &presses[press_count++];
+			memset(p, 0, sizeof(*p));
+			p->kind = argv[n][2] == 'd' ? PRESS_DIAL : PRESS_REMOTE_DIAL;
+			p->at = atof(argv[n + 1]);
+			p->x = atoi(argv[n + 2]);
+			n += 2;
+		}
+		else if ((!strcmp(argv[n], "--mouse") || !strcmp(argv[n], "--pointer")) && n + 3 < argc && press_count < MAX_PRESSES)
+		{
+			press_t *p = &presses[press_count++];
+			memset(p, 0, sizeof(*p));
+			p->kind = argv[n][2] == 'm' ? PRESS_MOVE : PRESS_POINTER;
+			p->at = atof(argv[n + 1]);
+			p->x = atoi(argv[n + 2]);
+			p->y = atoi(argv[n + 3]);
+			n += 3;
+		}
+		else if ((!strcmp(argv[n], "--press") || !strcmp(argv[n], "--click") || !strcmp(argv[n], "--remote")) && n + 2 < argc &&
+		         press_count < MAX_PRESSES)
+		{
+			press_t *p = &presses[press_count];
+			memset(p, 0, sizeof(*p));
+			p->kind = argv[n][2] == 'p' ? PRESS_BUTTON : argv[n][2] == 'c' ? PRESS_CLICK : PRESS_REMOTE;
+			p->at = atof(argv[n + 1]);
+			p->hold = p->kind == PRESS_BUTTON ? 0.25 : 0.12;
+			p->key = argv[n + 2];
+			n += 2;
+			if (n + 1 < argc && argv[n + 1][0] != '-')
+				p->hold = atof(argv[++n]);
+			if (p->kind == PRESS_CLICK)
+			{
+				p->button = !strcmp(p->key, "left") ? (int)SCEMU_MOUSE_LEFT : !strcmp(p->key, "right") ? (int)SCEMU_MOUSE_RIGHT : 0;
+				if (!p->button)
+				{
+					fprintf(stderr, "--click takes left or right\n");
+					return 2;
+				}
+			}
+			else if (p->kind == PRESS_REMOTE && (p->button = scemu_remote_key_named(p->key)) < 0)
+			{
+				fprintf(stderr, "unknown RC-100 key %s\n", p->key);
+				usage(argv[0]);
+				return 2;
+			}
+			press_count++;
+		}
+		else if (!strcmp(argv[n], "--ext-port") && n + 1 < argc)
+		{
+			ext_port = argv[++n];
+			if (scemu_ext_port_named(ext_port) < 0)
+			{
+				usage(argv[0]);
+				return 2;
+			}
+		}
+		else
+		{
+			usage(argv[0]);
+			return 2;
+		}
+	}
+
+	for (int k = 0; k < press_count; k++)
+		if (presses[k].kind == PRESS_BUTTON && (presses[k].button = scemu_key_named(model, presses[k].key)) < 0)
+		{
+			fprintf(stderr, "unknown button %s\n", presses[k].key);
+			usage(argv[0]);
+			return 2;
+		}
+	if (midi_port_name && (midi_port = midi_input_named(model, midi_port_name)) < 0)
+	{
+		fprintf(stderr, "--midi-port: the %s has no MIDI input %s\n", model, midi_port_name);
+		return 2;
+	}
+
+	char err[1024];
+	/* the parts, as a front end gives them (host/build.h): the card, the memory and the state read here, so that
+	 * one not there is an error rather than a blank */
+	size_t card_size = 0, state_size = 0;
+	void *card = NULL, *state = NULL;
+	if (data_card_path && !(card = scemu_card_load(data_card_path, &card_size)))
+	{
+		fprintf(stderr, "%s: cannot read\n", data_card_path);
+		return 1;
+	}
+	size_t nvram_size = 0;
+	void *nvram_check = nvram_path ? scemu_file_load(nvram_path, &nvram_size) : NULL;
+	if (nvram_path && !nvram_check)
+	{
+		fprintf(stderr, "cannot read %s\n", nvram_path);
+		return 1;
+	}
+	free(nvram_check);
+	if (state_path && !nvram_path && !no_boot)
+		state = scemu_file_load(state_path, &state_size);
+	/* a Sound Canvas's computer switch, read as it comes up: USB on the SC-8850 and the SC-8820 unless asked; a
+	 * computer on the SD-80's and SD-90's USB unless asked */
+	const bool usb_model = !strcmp(model, "sc8850") || !strcmp(model, "sc8820") || !strcmp(model, "sd80") || !strcmp(model, "sd90");
+	if (computer < 0)
+		computer = usb_model ? SCEMU_COMPUTER_MAC : SCEMU_COMPUTER_MIDI;
+	if (floppy_path && !save_floppy_path && unit_count < SCEMU_DRIVES)
+		units[unit_count++] = (scemu_medium_file_t){ SCEMU_DRIVE_FLOPPY(0), SCEMU_MEDIUM_FLOPPY, floppy_path };
+	const scemu_build_t build = {
+		.model = model, .romdir = argv[1], .config = config, .boards = boards, .board_count = board_count,
+		.pcm_card = pcm_card_path, .card = card, .card_size = card_size, .card_protect = data_card_protect,
+		.simm = { simm_mb[0], simm_mb[1], simm_mb[2] }, .media = units, .media_count = unit_count, .cd_speed = cd_speed,
+		.system_disk = system_disk_path, .option_board = option_board, .ext_port = ext_port,
+		.disks_writable = writable_disks, .nvram_file = nvram_path, .nvram_mame = nvram_mame, .computer = computer,
+		.factory = no_factory ? SCEMU_FACTORY_NEVER : force_factory && !nvram_path ? SCEMU_FACTORY_ALWAYS : SCEMU_FACTORY_BLANK,
+		.state = state, .state_size = state_size,
+	};
+	scemu_built_t built;
+	scemu_t *m = scemu_build_open(&build, &built, err, sizeof(err));
+	if (!m)
+	{
+		fprintf(stderr, "%s\n", err);
+		return 1;
+	}
+	/* the floppy with --save-floppy: a copy in memory (a blank 1.44 MB disk without --floppy), written to that file at
+	 * the end; without it --floppy is one of the builder's media, written back with --writable-disks */
+	static ram_floppy_t ram_floppy;
+	if (save_floppy_path)
+	{
+		ram_floppy.data = floppy_path ? scemu_file_load(floppy_path, &ram_floppy.size) : calloc(1, ram_floppy.size = 1474560);
+		if (!ram_floppy.data || ram_floppy.size % 512)
+		{
+			fprintf(stderr, "%s: cannot read a floppy image\n", floppy_path ? floppy_path : save_floppy_path);
+			return 1;
+		}
+		ram_floppy.disk = (scemu_disk_t){ 512, ram_floppy.size / 512, false, ram_floppy_read, ram_floppy_write, &ram_floppy };
+		if (!scemu_set_medium(m, SCEMU_DRIVE_FLOPPY(0), SCEMU_MEDIUM_FLOPPY, &ram_floppy.disk))
+		{
+			fprintf(stderr, "--save-floppy: %s\n", scemu_error(m));
+			return 1;
+		}
+	}
+	if (program_id)
+	{
+		printf("%016llx\n", (unsigned long long)scemu_program_id(m));
+		return 0;
+	}
+	scemu_set_active_sensing(m, active_sensing);
+	static midi_log_t midi_log;
+	if (midi_out_path)
+	{
+		midi_log.f = fopen(midi_out_path, "w");
+		if (!midi_log.f)
+		{
+			fprintf(stderr, "cannot write %s\n", midi_out_path);
+			return 1;
+		}
+		midi_log.ports = scemu_midi_outputs(m, &midi_log.count);
+		scemu_set_midi_out(m, midi_log_out, &midi_log);
+	}
+	/* a Sound Canvas takes a song's ports as its tracks name them, unless --midi-port puts it all on one */
+	const bool follow_ports = !midi_port_given && scemu_model_info(model)->series[0] == 'S';
+	const bool usb = computer == SCEMU_COMPUTER_MAC;
+	const int midi_ports = !strcmp(model, "sc8850") ? (usb ? 4 : 2) : !strcmp(model, "sc8820") ? (usb ? 2 : 1) : 2;
+	const uint32_t rate = scemu_sample_rate(m);
+	/* the SD-90's MIDI Start Up saved into its memory before it starts */
+	if (start_up >= 0 && !scemu_save_start_up(m, start_up == 1))
+	{
+		fprintf(stderr, "--start-up: the %s has no MIDI Start Up to save\n", model);
+		return 1;
+	}
+
+	if (!no_boot)
+	{
+		if (!scemu_build_start(m, &build, &built))
+		{
+			fprintf(stderr, "the factory reset did not complete\n");
+			return 1;
+		}
+		if (state && !built.from_state)
+			fprintf(stderr, "%s: not a state for this machine, booting instead (the file is left as it is)\n", state_path);
+		if (!built.from_state)
+		{
+			fprintf(stderr, "booted in %llu frames (%.2f s)\n", (unsigned long long)built.boot_frames, (double)built.boot_frames / rate);
+			if (built.factory)
+				fprintf(stderr, "blank battery SRAM: factory reset from the panel\n");
+			/* the boot kept as the state where there was none; a state refused (another machine's, an older
+			 * build's) is left as it was */
+			if (state_path && !nvram_path && !state)
+			{
+				const size_t size = scemu_state_size(m);
+				void *saved = malloc(size);
+				if (saved && scemu_state_save(m, saved, size) == size)
+					save_file(state_path, saved, size);
+				free(saved);
+			}
+		}
+		print_lcd(m, 0);
+	}
+	/* the card again: a state saved from a boot without one holds none */
+	if (card && !scemu_set_data_card(m, card, card_size, data_card_protect))
+	{
+		fprintf(stderr, "%s: %s\n", data_card_path, scemu_error(m));
+		return 1;
+	}
+	free(card);
+	free(state);
+	scemu_set_map(m, map);
+	scemu_set_midi_rate(m, midi_rate);
+	if (editor_path)
+	{
+		/* the run's configuration as run.py writes it */
+		char config[1024];
+		scemu_editor_config(model, boards, board_count, config, sizeof(config));
+		return run_editor(m, model, config, editor_path, seconds > 0 ? seconds : 1800, editor_boxes, editor_tables, editor_media, editor_only,
+		                  presses, press_count, boards, board_count);
+	}
+
+	smf_t smf = { 0 };
+	if (midi_path)
+	{
+		if (rcm_is_song(midi_path))
+		{
+			char why[256];
+			size_t size;
+			uint8_t *bytes = rcm_convert(midi_path, 1, &size, why, sizeof(why));
+			if (!bytes)
+			{
+				fprintf(stderr, "%s: %s\n", midi_path, why);
+				return 1;
+			}
+			if (!smf_parse(&smf, bytes, size, rate, 1))
+			{
+				fprintf(stderr, "%s: the converter made no Standard MIDI File\n", midi_path);
+				return 1;
+			}
+		}
+		else if (!smf_load(&smf, midi_path, rate))
+		{
+			fprintf(stderr, "%s: cannot read as a Standard MIDI File\n", midi_path);
+			return 1;
+		}
+		if (seconds <= 0 && smf.count)
+			seconds = midi_at + (double)smf.events[smf.count - 1].frame / rate + tail;
+	}
+	if (seconds <= 0)
+		seconds = 5.0;
+
+	const size_t frames = (size_t)(seconds * rate);
+	const int pairs = scemu_output_count(m);
+	if (digital_rate && !scemu_set_digital_input(m, digital_rate, digital_emphasis))
+	{
+		fprintf(stderr, "--digital-input %u: %s\n", digital_rate, scemu_error(m));
+		return 1;
+	}
+	/* --input PAIR=FILE: the pair by its key or its number from 1, the file's words from the first frame, silence after */
+	int input_count;
+	const scemu_pair_t *input_pairs = scemu_inputs(m, &input_count);
+	int32_t *input_buf[SCEMU_MAX_INPUTS] = { NULL };
+	size_t input_frames[SCEMU_MAX_INPUTS] = { 0 };
+	for (int k = 0; k < input_spec_count; k++)
+	{
+		const char *eq = strchr(input_spec[k], '=');
+		int pair = -1;
+		for (int p = 0; eq && p < input_count; p++)
+			if ((size_t)(eq - input_spec[k]) == strlen(input_pairs[p].key) && !strncmp(input_spec[k], input_pairs[p].key, (size_t)(eq - input_spec[k])))
+				pair = p;
+		if (eq && pair < 0 && eq - input_spec[k] == 1 && input_spec[k][0] >= '1' && input_spec[k][0] < '1' + input_count)
+			pair = input_spec[k][0] - '1';
+		if (pair < 0)
+		{
+			fprintf(stderr, "--input %s: the %s %s", input_spec[k], scemu_model_info(model)->title, input_count ? "takes" : "has no inputs");
+			for (int p = 0; p < input_count; p++)
+				fprintf(stderr, "%s %s (%s)", p ? "," : "", input_pairs[p].key, input_pairs[p].name);
+			fprintf(stderr, "\n");
+			return 2;
+		}
+		free(input_buf[pair]);
+		input_buf[pair] = read_wav(eq + 1, rate, &input_frames[pair], err, sizeof(err));
+		if (!input_buf[pair])
+		{
+			fprintf(stderr, "%s\n", err);
+			return 1;
+		}
+	}
+	if (all_outputs)
+	{
+		int count;
+		const scemu_pair_t *names = scemu_outputs(m, &count);
+		fprintf(stderr, "outputs:");
+		for (int p = 0; p < count; p++)
+			fprintf(stderr, "%s channels %d-%d %s", p ? "," : "", 2 * p + 1, 2 * p + 2, names[p].name);
+		fprintf(stderr, "\n");
+	}
+	const int channels = all_outputs ? 2 * pairs : 2;
+	int32_t *buf = calloc(frames * channels, sizeof(int32_t));
+	int32_t *pair_buf[SCEMU_MAX_OUTPUTS] = { NULL };
+	bool pairs_ok = true;
+	for (int p = 0; all_outputs && p < pairs; p++)
+	{
+		pair_buf[p] = calloc(frames * 2, sizeof(int32_t));
+		pairs_ok = pairs_ok && pair_buf[p];
+	}
+	if (!buf || !pairs_ok)
+	{
+		fprintf(stderr, "out of memory\n");
+		return 1;
+	}
+	int32_t *mix_out = all_outputs ? pair_buf[0] : buf;
+	const size_t block = 256;
+	size_t next_event = 0;
+	const uint32_t midi_offset = (uint32_t)(midi_at * rate);
+	/* the song stands at an event the machine cannot hold yet, and all after it goes that much later */
+	uint64_t late = 0;
+	size_t longest = 1;
+	for (size_t i = 0; i < smf.count; i++)
+		if (smf.events[i].status[0] == 0xf0 && smf.events[i].bytes && smf.events[i].length > longest)
+			longest = smf.events[i].length;
+	uint8_t *sysex = malloc(longest);
+	if (!sysex)
+	{
+		fprintf(stderr, "out of memory\n");
+		return 1;
+	}
+	bool pressed[MAX_PRESSES] = { false }, released[MAX_PRESSES] = { false };
+	double next_lcd = lcd_every, next_video = video_every;
+	int dumped = 0;
+	for (size_t done = 0; done < frames; done += block)
+	{
+		const size_t n = frames - done < block ? frames - done : block;
+		const double now = (double)done / rate;
+		midi_log.at = now;
+		apply_presses(m, presses, press_count, pressed, released, now);
+		while (next_event < smf.count && smf.events[next_event].frame + (uint64_t)midi_offset + late < done + n)
+		{
+			const smf_event_t *e = &smf.events[next_event];
+			const uint64_t frame = e->frame + (uint64_t)midi_offset + late;
+			uint32_t offset = frame > done ? (uint32_t)(frame - done) : 0;
+			int port = midi_port;
+			if (follow_ports)
+				port = e->port == SMF_PORT_UNSET ? 0 : e->port;
+			if (e->tempo_change || (follow_ports && port >= midi_ports))
+			{
+				next_event++;
+				continue;
+			}
+			bool taken;
+			if (e->status[0] == 0xf0 && e->bytes)
+			{
+				sysex[0] = 0xf0;
+				memcpy(sysex + 1, e->bytes, e->length - 1u);
+				taken = scemu_midi_write(m, port, sysex, e->length, offset);
+			}
+			else if (e->bytes)
+				taken = scemu_midi_write(m, port, e->bytes, e->length, offset);
+			else
+				taken = scemu_midi_write(m, port, e->status, e->length, offset);
+			if (!taken)
+			{
+				late += done + n - frame;
+				break;
+			}
+			next_event++;
+		}
+		int32_t *out[SCEMU_MAX_OUTPUTS] = { NULL };
+		out[0] = mix_out + done * 2;
+		for (int p = 1; p < pairs; p++)
+			out[p] = all_outputs ? pair_buf[p] + done * 2 : NULL;
+		const int32_t *in[SCEMU_MAX_INPUTS] = { NULL };
+		static int32_t in_block[SCEMU_MAX_INPUTS][256 * 2];
+		for (int p = 0; p < input_count; p++)
+			if (input_buf[p])
+			{
+				for (size_t i = 0; i < n; i++)
+				{
+					const bool have = done + i < input_frames[p];
+					in_block[p][2 * i] = have ? input_buf[p][2 * (done + i)] : 0;
+					in_block[p][2 * i + 1] = have ? input_buf[p][2 * (done + i) + 1] : 0;
+				}
+				in[p] = in_block[p];
+			}
+		scemu_process(m, in, out, n);
+		if (lcd_every > 0 && (double)(done + n) / rate >= next_lcd)
+		{
+			print_lcd(m, (double)(done + n) / rate);
+			next_lcd += lcd_every;
+		}
+		if (video_every > 0 && (double)(done + n) / rate >= next_video)
+		{
+			print_video(m, (double)(done + n) / rate);
+			next_video += video_every;
+		}
+		if (dump_dir && dumped < dump_count && (double)(done + n) / rate >= dump_at[dumped])
+		{
+			uint8_t *ram = malloc(dump_size);
+			char path[1024];
+			snprintf(path, sizeof(path), "%s/ram_%02d.bin", dump_dir, dumped);
+			if (ram)
+			{
+				scemu_read(m, SCEMU_SPACE_PROGRAM, dump_base, ram, dump_size, 8);
+				if (!save_file(path, ram, dump_size))
+					fprintf(stderr, "cannot write %s\n", path);
+			}
+			free(ram);
+			/* and the lamps then, as scemu_leds has them */
+			char lamps[32];
+			snprintf(path, sizeof(path), "%s/leds_%02d.txt", dump_dir, dumped++);
+			snprintf(lamps, sizeof(lamps), "%u\n", (unsigned)scemu_leds(m));
+			save_file(path, lamps, strlen(lamps));
+		}
+	}
+	if (all_outputs)
+		for (size_t n = 0; n < frames; n++)
+			for (int p = 0; p < pairs; p++)
+				for (int c = 0; c < 2; c++)
+					buf[n * channels + p * 2 + c] = pair_buf[p][n * 2 + c];
+
+	if (raw_path && !write_raw(raw_path, mix_out, frames))
+	{
+		fprintf(stderr, "cannot write %s\n", raw_path);
+		return 1;
+	}
+	if (!write_wav(argv[2], buf, frames, channels, rate))
+	{
+		fprintf(stderr, "cannot write %s\n", argv[2]);
+		return 1;
+	}
+	fprintf(stderr, "wrote %zu frames to %s\n", frames, argv[2]);
+	print_lcd(m, seconds);
+
+	if (save_data_card_path && scemu_has_data_card(m))
+	{
+		const size_t want = scemu_data_card_size(m);
+		uint8_t *card = malloc(want);
+		const size_t size = card ? scemu_data_card_get(m, card, want) : 0;
+		if (!size || !save_file(save_data_card_path, card, size))
+			fprintf(stderr, "cannot write %s\n", save_data_card_path);
+		free(card);
+	}
+	if (save_floppy_path && !save_file(save_floppy_path, ram_floppy.data, ram_floppy.size))
+		fprintf(stderr, "cannot write %s\n", save_floppy_path);
+	if (save_nvram_path)
+	{
+		const size_t size = scemu_nvram_size(m);
+		uint8_t *nvram = malloc(size);
+		if (nvram && scemu_nvram_get(m, nvram, size) == size)
+		{
+			if (save_nvram_mame)
+				scemu_nvram_mame_order(m, nvram, size);
+			if (!save_file(save_nvram_path, nvram, size))
+				fprintf(stderr, "cannot write %s\n", save_nvram_path);
+		}
+		free(nvram);
+	}
+
+	free(buf);
+	free(sysex);
+	for (int p = 0; p < pairs; p++)
+		free(pair_buf[p]);
+	for (int p = 0; p < SCEMU_MAX_INPUTS; p++)
+		free(input_buf[p]);
+	smf_free(&smf);
+	scemu_destroy(m);
+	scemu_build_close_disks(&built);
+	free(ram_floppy.data);
+	if (midi_log.f)
+		fclose(midi_log.f);
+	return 0;
+}
