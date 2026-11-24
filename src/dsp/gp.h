@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "core/bus.h"
 #include <stddef.h>
 
 /* Roland GP PCM gate array: GP-2 (TC24SC201AF) and GP-4 (TC6116AF), 28 DPCM voices and a
@@ -32,8 +33,7 @@ typedef struct gp_slot
 typedef struct gp
 {
 	gp_link_t link;
-	const uint8_t *wave;
-	size_t wave_size;
+	const bus_t *wave;              /* the wave ROMs' bus, 24 address lines */
 	bool gp4;
 
 	gp_slot_t slots[GP_SLOTS];
@@ -63,9 +63,7 @@ typedef struct gp
 	int32_t sample[2][2];
 } gp_t;
 
-/* the wave ROM is the flat 24-bit space the chip presents; the board owns the chip-select
-   decoding that fills it */
-void gp_init(gp_t *gp, const gp_link_t *link, bool gp4, const uint8_t *wave, size_t wave_size);
+void gp_init(gp_t *gp, const gp_link_t *link, bool gp4, const bus_t *wave);
 void gp_reset(gp_t *gp);
 
 /* the board must run the frames the elapsed clocks are worth before a bus access */

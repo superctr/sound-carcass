@@ -1,0 +1,365 @@
+#ifndef SCEMU_XV_H
+#define SCEMU_XV_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "core/jit.h"
+#include "core/bus.h"
+
+/* Roland XV tone generator (TC223C660CF): 64 voices, a three-word-row effect DSP, one frame per sample. */
+
+enum
+{
+	XV_OBJECTS = 64,
+	XV_FIFO_DEPTH = 512,
+	XV_IRQ_REASONS = 16,
+	XV_BUSES = 64,
+	XV_SENDS = 6,
+	XV_CACHE_CELLS = 16,
+	XV_CACHE_AHEAD = 12,
+	XV_CLOCKS_PER_SAMPLE = 768,
+	XV_RATE_CODES = 16,
+	XV_CELL_BITS = 24,
+	XV_DSP_ROWS = 0x400,
+	XV_DSP_ROWS_MAPPED = 0x380,
+	XV_DSP_ROW_BUDGET = 768,
+	XV_RING_CELLS = 0x200,
+	XV_WORK_CELLS = 0x100,
+	XV_RECORDS = 192,
+	XV_ERAM_CELLS = 1 << 19,
+	XV_TAPS = 2 * 768,
+	XV_IORAM_WORDS = 0x100,
+	XV_SERIAL_OUTS = 5,
+	XV_OUTPUTS = 2 * XV_SERIAL_OUTS,
+	XV_BANK_BYTE_WIDE = 1
+};
+
+#define XV_PHASE_MASK 0x1fffffu
+#define XV_PHASE_LAP (1u << 21)
+#define XV_ADDRESS_MASK 0x0fffffffu
+#define XV_PAGE_MASK 0x000fffffu
+#define XV_INDEX_MASK 0x01ffffffu
+
+enum
+{
+	XV_IDENTITY = 0x00, XV_MODE = 0x02, XV_DATA_HIGH = 0x04, XV_DATA_LOW = 0x05, XV_ADDRESS = 0x06, XV_FIFO = 0x08, XV_FIFO_CONTROL = 0x09,
+	XV_RUN_MASK = 0x0a, XV_RUN_COMMIT = 0x0e, XV_IRQ_MASK = 0x0f, XV_IRQ_ACK = 0x10, XV_IRQ_VOICE = 0x10, XV_STATUS = 0x1b, XV_SWITCH_INDEX = 0x1c,
+	XV_XFER_COMMAND = 0x25, XV_WRITE_ADDRESS = 0x26, XV_WRITE_LENGTH = 0x2a, XV_READ_GO = 0x2d, XV_READ_ADDRESS = 0x2e,
+	XV_READ_LENGTH = 0x32, XV_COMMAND_STROBE = 0x36,
+	XV_OBJECT_BASE = 0x60, XV_OBJECT_END = 0x100
+};
+
+enum
+{
+	XV_VOICE_CONTROL = 0x60, XV_VOICE_CONTROL2 = 0x61, XV_ACCUMULATOR = 0x62, XV_EXPONENTS = 0x63,
+	XV_PHASE = 0x70, XV_PITCH_STEP = 0x72, XV_LOOP_FRACTION = 0x74, XV_WAVE_SCALE = 0x76,
+	XV_PITCH_SLOPE = 0x7c, XV_START = 0x80, XV_LOOP_START = 0x82, XV_END = 0x84,
+	XV_FILTER_BAND = 0xb0, XV_FILTER_LOW = 0xb2, XV_PAIR_SMOOTH = 0xb4, XV_FILTER_OUTPUT = 0xb4,
+	XV_CUTOFF_RAMP = 0x90, XV_RESONANCE_RAMP = 0x92, XV_AMPLITUDE_RAMP = 0x94, XV_BLOCK_CONTROL = 0x96,
+	XV_SEND_PORT_A = 0x98, XV_SEND_PORT_B = 0x9a, XV_PITCH_RAMP = 0x9c,
+	XV_CUTOFF_SLOPE = 0xa0, XV_RESONANCE_SLOPE = 0xa2, XV_AMPLITUDE_SLOPE = 0xa4, XV_PARAMETER_SLOPE = 0xa6,
+	XV_SEND_SLOPE_A = 0xa8, XV_SEND_SLOPE_B = 0xaa,
+	XV_CUTOFF = 0xc0, XV_RESONANCE = 0xc1, XV_AMPLITUDE = 0xc2, XV_PAIR_BOOST = 0xc3, XV_FILTER_TYPE = 0xc4,
+	XV_VOICE_OUTPUT = 0xe4, XV_SEND_BASE = 0xf0
+};
+
+enum
+{
+	XV_IRQ_FINISHED = 0, XV_IRQ_PITCH_LANDED = 1, XV_IRQ_CUTOFF_LANDED = 2, XV_IRQ_RESONANCE_LANDED = 3,
+	XV_IRQ_AMPLITUDE_LANDED = 4, XV_IRQ_PARAMETER_LANDED = 5, XV_IRQ_SEND_A_LANDED = 6, XV_IRQ_SEND_B_LANDED = 7, XV_IRQ_VOICE_MARKER = 8, XV_IRQ_SWITCH = 14
+};
+
+enum
+{
+	XV_RAMP_CURVE = 0x10, XV_RAMP_EVENT = 0x20, XV_RAMP_REUSE = 0x40, XV_RAMP_HOLD = 0x380,
+	XV_PITCH_EVENT = 0x80, XV_PITCH_REUSE = 0x100, XV_PITCH_HOLD = 0x200
+};
+
+enum { XV_USE_PARAMETER, XV_USE_COEFFICIENT, XV_USE_SEND };
+
+enum
+{
+	XV_FILTER_LPF = 0, XV_FILTER_BPF = 1, XV_FILTER_HPF = 2, XV_FILTER_PKG = 3, XV_FILTER_NOTCH = 4,
+	XV_FILTER_LOW_SHELF = 5, XV_FILTER_PEAK = 6, XV_FILTER_HIGH_SHELF = 7,
+	XV_FILTER_HIGH_POLE = 8, XV_FILTER_LOW_POLE = 9, XV_FILTER_TYPES = 10
+};
+
+enum
+{
+	XV_STRUCTURE_NONE = 0, XV_STRUCTURE_SUM = 1, XV_STRUCTURE_BOOST = 2, XV_STRUCTURE_BOOST_FILTERED = 3,
+	XV_STRUCTURE_RING = 7, XV_STRUCTURE_RING_CARRIER = 8, XV_STRUCTURE_RING_FILTERED = 9, XV_STRUCTURE_RING_FILTERED_CARRIER = 10,
+	XV_STRUCTURE_RING_BOTH = 11, XV_STRUCTURE_RING_BOTH_CARRIER = 12
+};
+
+enum { XV_FORMAT_WIDE = 0, XV_FORMAT_DPCM = 1, XV_FORMAT_IDLE = 2, XV_FORMAT_FULL = 3 };
+
+enum { XV_MODE_CLEAR = 0x0040, XV_MODE_READ_STEP = 0x2000, XV_MODE_WRITE_STEP = 0x4000, XV_MODE_STEP_DOWN = 0x8000 };
+
+enum { XV_LOOP_NONE = 0, XV_LOOP_FORWARD = 1, XV_LOOP_ALTERNATE = 2 };
+
+enum { XV_END_NEVER = 0, XV_END_INSIDE_LOOP = 2, XV_END_AT_END = 3 };
+
+enum { XV_REGION_END = 1, XV_REGION_LOOP = 0, XV_REGION_BEFORE = 2 };
+
+enum { XV_SPACE_IRAM = 0x0000, XV_SPACE_PRAM = 0x1000, XV_SPACE_IORAM = 0x2000, XV_SPACE_RECORDS = 0x3000, XV_SPACE_CACHE = 0x3400, XV_SPACE_CACHE_END = 0x3800 };
+
+enum { XV_OUT_SDO4 = 0, XV_OUT_SDO5 = 1, XV_OUT_SDO6 = 2, XV_OUT_SDO7 = 3, XV_OUT_SDO3 = 4 };
+
+enum
+{
+	XV_IBUS_STATIC = 0x200, XV_IBUS_IRAM_END = 0x280, XV_IBUS_MIX = 0x280, XV_IBUS_TRANSPORT = 0x2c0, XV_IBUS_STAGING = 0x300,
+	XV_IBUS_BANK = 0x380, XV_IBUS_BANK_END = 0x3c0, XV_IBUS_SERIAL_CELLS = 0x40
+};
+
+enum
+{
+	XV_IO_FAMILY = 0x300, XV_IO_SET_TRANSMIT = 0x100, XV_IO_SET_RECEIVE = 0x200,
+	XV_IO_TRANSMIT = 0x080, XV_IO_RECEIVE = 0x090, XV_IO_RECEIVE_AUX = 0x0a0, XV_IO_SDO3 = 0x0b0,
+	XV_IO_SDO4 = 0x0c0, XV_IO_SDO7 = 0x0f0, XV_IO_END = 0x3ff
+};
+
+enum { XV_MEM_NONE = 0, XV_MEM_STORE_P = 1, XV_MEM_STORE_A = 2, XV_MEM_STORE_B = 3, XV_MEM_READ_R = 4, XV_MEM_READ_S = 5, XV_MEM_READ_M = 6, XV_MEM_READ_C = 7 };
+
+enum { XV_LEFT_ZERO = 0, XV_LEFT_R = 1, XV_LEFT_S = 2, XV_LEFT_M = 3, XV_LEFT_A = 4, XV_LEFT_B = 5, XV_LEFT_MAG_A = 6, XV_LEFT_MAG_B = 7 };
+enum { XV_RIGHT_ZERO = 0, XV_RIGHT_A = 1, XV_RIGHT_B = 2, XV_RIGHT_R = 3, XV_RIGHT_K23 = 4, XV_RIGHT_K19 = 5, XV_RIGHT_K15 = 6, XV_RIGHT_P = 7 };
+
+enum { XV_SOURCE_R = 0, XV_SOURCE_S = 1, XV_SOURCE_M = 2, XV_SOURCE_C = 3, XV_SOURCE_A = 4, XV_SOURCE_B = 5, XV_SOURCE_P = 6, XV_SOURCE_ZERO = 7 };
+
+enum { XV_ROW_PLAIN = 0, XV_ROW_PREDICATED = 1, XV_ROW_BRANCH = 2, XV_ROW_JUMP = 3 };
+
+enum
+{
+	XV_PREDICATE_WRITE = 0, XV_PREDICATE_LEFT = 1, XV_PREDICATE_RIGHT = 2, XV_PREDICATE_SHIFT = 3, XV_PREDICATE_SPECIAL = 4,
+	XV_PREDICATE_SOURCE = 6, XV_PREDICATE_COEFFICIENT = 7, XV_PREDICATE_PARAMETER = 8, XV_PREDICATE_PARAMETER_STORE = 11
+};
+
+enum { XV_SPECIAL_MAX = 0, XV_SPECIAL_MIN = 1, XV_SPECIAL_FEEDBACK = 2, XV_SPECIAL_NORMALIZE = 3, XV_SPECIAL_AND = 4, XV_SPECIAL_OR = 5, XV_SPECIAL_XOR = 6, XV_SPECIAL_COPY = 7 };
+
+enum
+{
+	XV_XFER_WRITE, XV_XFER_READ, XV_XFER_RETURN, XV_XFER_TAP_FIRST, XV_XFER_TAP_SECOND, XV_XFER_TAP_FRACTION,
+	XV_XFER_TAP_FIRST_RETURN, XV_XFER_TAP_SECOND_RETURN
+};
+
+/* ---------------------------------------------------------------- the chip */
+
+typedef struct xv_link
+{
+	void (*irq)(void *user, bool state);
+	uint64_t (*switches)(void *user);
+	void (*led)(void *user, unsigned number, uint8_t level);
+	void (*lcd)(void *user, unsigned rs, uint8_t data);
+	void *user;
+} xv_link_t;
+
+typedef struct xv_dsp_state
+{
+	int32_t acc[2];
+	int64_t product;
+	int32_t latch[4];
+	int32_t flag;
+	int32_t last;
+	uint8_t flag_carry;
+	uint8_t last_carry;
+	uint8_t last_hold;
+	uint8_t product_shift;
+	uint32_t steps;
+	uint32_t tap_count;
+	uint32_t late_count;
+	uint32_t cursor;
+	uint32_t work_phase;
+} xv_dsp_state_t;
+
+typedef struct xv_fields
+{
+	uint8_t left;
+	uint8_t right;
+	uint8_t source;
+	uint8_t shift;
+	bool negate_left;
+	bool negate_right;
+	bool clamp;
+	bool multiply;
+	bool cell_coefficient;
+	int32_t immediate;
+} xv_fields_t;
+
+typedef struct xv_row
+{
+	uint16_t w0;
+	uint16_t w1;
+	uint16_t operand;
+	uint8_t kind;
+	uint8_t condition;
+	uint8_t predicate;
+	uint8_t argument;
+	uint16_t target;
+	int16_t displacement;
+	bool gated;
+	bool special;
+	bool hold;
+	bool wrap;
+	bool to_b;
+	bool inert;
+	uint8_t mode;
+	uint16_t address;
+	bool second;
+	uint8_t mode2;
+	uint16_t address2;
+	int32_t coefficient;
+	xv_fields_t fields[2];
+} xv_row_t;
+
+typedef struct xv_voice
+{
+	bool backward;
+	bool fetching;
+	bool lap;
+	uint8_t region;
+	bool scaled;
+	int8_t end_cell;
+	int32_t filter_low;
+	int32_t filter_band;
+	int32_t pair_smooth;
+	int32_t pair_ceiling;
+} xv_voice_t;
+
+typedef struct xv_transfer
+{
+	uint16_t slot;
+	uint8_t kind;
+	uint16_t cell;
+	uint32_t offset;
+} xv_transfer_t;
+
+typedef struct xv_io_receive
+{
+	uint16_t cell;
+	int16_t index;
+} xv_io_receive_t;
+
+typedef struct xv_recompiler xv_recompiler_t;
+
+typedef struct xv
+{
+	xv_link_t link;
+	const bus_t *wave;             /* the wave bus, a 16-bit cell an address */
+	jit_alloc_t *jit;
+	xv_recompiler_t *recompiler;
+	uint32_t clock;
+	struct xv *other;
+	struct xv *master;
+	uint32_t scan_phase;
+
+	uint32_t *space;
+	uint32_t iram[XV_IBUS_IRAM_END];
+	int32_t work[2 * XV_WORK_CELLS];
+	int32_t *bus;
+	int32_t *bus_other;
+	xv_dsp_state_t dsp;
+	uint8_t ramp_phase;
+
+	uint16_t regs[0x100];
+	uint16_t object_regs[XV_OBJECTS][XV_OBJECT_END - XV_OBJECT_BASE];
+	uint32_t cache[XV_OBJECTS][XV_CACHE_CELLS];
+	uint16_t address;
+	uint16_t high_latch;
+	uint16_t bus_latch;
+	uint32_t read_latch;
+	bool run_pending;
+	uint16_t row_stage[2];
+	uint16_t fifo[XV_FIFO_DEPTH];
+	int fifo_write;
+	int fifo_read;
+	int scan_select;
+	int scan_read;
+	int scan_write;
+	int led_select;
+	uint16_t led[16];
+	uint16_t scan[16];
+	uint64_t switch_state;
+	uint64_t switch_changed;
+	uint8_t switch_index;
+	uint16_t irq_enable;
+	uint16_t irq_pending;
+	uint8_t irq_voice[XV_IRQ_REASONS];
+	uint64_t irq_waiting[XV_IRQ_REASONS];
+	bool int_state;
+	uint64_t run_mask;
+	xv_voice_t voices[XV_OBJECTS];
+
+	xv_row_t rows[XV_DSP_ROWS];
+	int rows_end;
+	int32_t *eram;
+	int32_t bank[XV_IBUS_BANK_END - XV_IBUS_BANK];
+	int32_t bank_next[XV_IBUS_BANK_END - XV_IBUS_BANK];
+	uint64_t bank_live;
+	uint8_t threshold;
+	uint16_t tap_cell[XV_TAPS];
+	int32_t tap_delay[XV_TAPS];
+	uint16_t tap_slot[XV_TAPS];
+	uint16_t late_cell[2];
+	xv_transfer_t transfers[2 * XV_RECORDS];
+	int transfer_count;
+	bool transfers_stale;
+	xv_transfer_t tap_events[5 * XV_TAPS];
+	int32_t fetched[XV_RECORDS];
+	int32_t tap_fetched[XV_TAPS][2];
+	int16_t return_order[2][XV_WORK_CELLS];
+	uint16_t io_transmit[XV_IORAM_WORDS];
+	int io_transmit_count;
+	xv_io_receive_t io_receive[XV_IORAM_WORDS];
+	int io_receive_count;
+	int16_t io_out[XV_OUTPUTS];
+	bool io_stale;
+	int32_t out[XV_OUTPUTS];
+} xv_t;
+
+bool xv_init(xv_t *xv, const xv_link_t *link, jit_alloc_t *jit, const bus_t *wave, uint32_t clock);
+void xv_release(xv_t *xv);
+void xv_reset(xv_t *xv);
+
+/* the chip whose transport slots this one's are linked to; xv_run_frame on this one runs the other's frame too */
+void xv_set_link(xv_t *xv, xv_t *other);
+/* the clock on the CKI pin; a linked chip takes its master's */
+void xv_set_clock(xv_t *xv, uint32_t clock);
+uint32_t xv_internal_clock(const xv_t *xv);
+uint32_t xv_sample_rate(const xv_t *xv);
+
+/* the 512 byte window, byte wide; peek reads without the side effects a read has */
+uint8_t xv_read(xv_t *xv, uint32_t offset);
+uint8_t xv_peek(xv_t *xv, uint32_t offset);
+void xv_write(xv_t *xv, uint32_t offset, uint8_t data);
+
+/* one output sample, the linked chip's included; the five serial outputs' left and right words follow */
+void xv_run_frame(xv_t *xv);
+int32_t xv_output(const xv_t *xv, int channel);
+
+/* the panel scanner's pass over the switch lines, which xv_run_frame makes every 4 ms of sample time */
+void xv_scan_switches(xv_t *xv);
+
+void xv_frame(xv_t *xv);
+void xv_serial_out(xv_t *xv);
+void xv_exchange(xv_t *xv);
+void xv_run_dsp(xv_t *xv, const int64_t *mix, uint64_t claimed);
+int32_t xv_cell_r(const xv_t *xv, uint16_t address);
+void xv_cell_w(xv_t *xv, uint16_t address, int32_t value);
+bool xv_running(const xv_t *xv, int voice);
+uint8_t xv_ramp_threshold(uint8_t phase);
+uint32_t xv_bank_slot(int index);
+
+/* the effect DSP's rows translated through sljit (xv_drc.c); none where the host has no translator, and then the DSP
+   does not run and the serial outputs are zero */
+xv_recompiler_t *xv_recompiler_create(xv_t *device, jit_alloc_t *jit);
+void xv_recompiler_release(xv_recompiler_t *rc);
+void xv_recompiler_reset(xv_recompiler_t *rc);
+void xv_recompiler_touched(xv_recompiler_t *rc, int row);
+bool xv_recompiler_run(xv_recompiler_t *rc);
+bool xv_recompiler_failed(const xv_recompiler_t *rc);
+uint16_t xv_ramp(uint16_t current, uint16_t target, uint16_t *control, int32_t *slope, int use, bool event_free, uint8_t threshold);
+
+struct state_registry;
+void xv_state(xv_t *xv, struct state_registry *reg);
+
+#endif

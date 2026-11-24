@@ -1,6 +1,6 @@
 #include <string.h>
 #include "dsp/gp.h"
-#include "state.h"
+#include "core/state.h"
 
 static const int16_t interp_weights[3][128] = {
 	{
@@ -173,8 +173,7 @@ static void eram_write(gp_t *gp, uint32_t base, int32_t value)
 
 static uint8_t read_byte(const gp_t *gp, uint32_t address)
 {
-	address &= 0xffffff;
-	return address < gp->wave_size ? gp->wave[address] : 0;
+	return bus_load8(gp->wave, address & 0xffffff);
 }
 
 static int8_t byte_at(const gp_t *gp, int slot, uint32_t address)
@@ -809,13 +808,12 @@ uint8_t gp_read(gp_t *gp, uint8_t offset)
 
 /* ---------------------------------------------------------------- device */
 
-void gp_init(gp_t *gp, const gp_link_t *link, bool gp4, const uint8_t *wave, size_t wave_size)
+void gp_init(gp_t *gp, const gp_link_t *link, bool gp4, const bus_t *wave)
 {
 	memset(gp, 0, sizeof(*gp));
 	gp->link = *link;
 	gp->gp4 = gp4;
 	gp->wave = wave;
-	gp->wave_size = wave_size;
 	gp_reset(gp);
 }
 
@@ -875,31 +873,31 @@ uint16_t gp_narrow(const gp_t *gp, int slot, int index)
 void gp_state(gp_t *gp, state_registry_t *reg)
 {
 	for (int n = 0; n < 6; n++)
-		state_field(reg, gp->slots, GP_SLOTS, wide[n]);
+		state_field(reg, 1000 + n, gp->slots, GP_SLOTS, wide[n]);
 	for (int n = 0; n < 12; n++)
-		state_field(reg, gp->slots, GP_SLOTS, narrow[n]);
-	state_field(reg, gp->slots, GP_SLOTS, filter_low);
-	state_field(reg, gp->slots, GP_SLOTS, filter_band);
-	state_field(reg, gp->slots, GP_SLOTS, prefetch);
-	state_bool_field(reg, gp->slots, GP_SLOTS, crossed);
+		state_field(reg, 1020 + n, gp->slots, GP_SLOTS, narrow[n]);
+	state_field(reg, 3, gp->slots, GP_SLOTS, filter_low);
+	state_field(reg, 4, gp->slots, GP_SLOTS, filter_band);
+	state_field(reg, 5, gp->slots, GP_SLOTS, prefetch);
+	state_bool_field(reg, 6, gp->slots, GP_SLOTS, crossed);
 
-	state_var(reg, gp->key_mask);
-	state_var(reg, gp->key_mask_pending);
-	state_bool(reg, gp->key_mask_dirty);
-	state_var(reg, gp->write_latch);
-	state_var(reg, gp->read_latch);
-	state_var(reg, gp->rom_address);
-	state_var(reg, gp->rom_byte);
-	state_var(reg, gp->output_config);
-	state_var(reg, gp->slot_config);
-	state_var(reg, gp->selected_slot);
-	state_var(reg, gp->irq_slot);
-	state_bool(reg, gp->irq_pending);
-	state_var(reg, gp->frame_counter);
-	state_bool(reg, gp->first_frame);
-	state_array(reg, gp->mix);
-	state_array(reg, gp->send);
-	state_array(reg, gp->returns);
-	state_block(reg, &gp->sample[0][0], 4);
-	state_array(reg, gp->eram);
+	state_var(reg, 7, gp->key_mask);
+	state_var(reg, 8, gp->key_mask_pending);
+	state_bool(reg, 9, gp->key_mask_dirty);
+	state_var(reg, 10, gp->write_latch);
+	state_var(reg, 11, gp->read_latch);
+	state_var(reg, 12, gp->rom_address);
+	state_var(reg, 13, gp->rom_byte);
+	state_var(reg, 14, gp->output_config);
+	state_var(reg, 15, gp->slot_config);
+	state_var(reg, 16, gp->selected_slot);
+	state_var(reg, 17, gp->irq_slot);
+	state_bool(reg, 18, gp->irq_pending);
+	state_var(reg, 19, gp->frame_counter);
+	state_bool(reg, 20, gp->first_frame);
+	state_array(reg, 21, gp->mix);
+	state_array(reg, 22, gp->send);
+	state_array(reg, 23, gp->returns);
+	state_block(reg, 24, &gp->sample[0][0], 4);
+	state_array(reg, 25, gp->eram);
 }

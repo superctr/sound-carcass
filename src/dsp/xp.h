@@ -4,7 +4,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "jit.h"
+#include "core/jit.h"
+#include "core/bus.h"
 
 /* Roland XP (MBCS30109): 64-voice PCM engine with a 288-slot effect DSP, one frame per sample. */
 
@@ -17,7 +18,9 @@
 #define XP_DSP_BUDGET 256
 #define XP_IRAM_CELLS 192
 #define XP_ERAM_SIZE 0x10000
-#define XP_STROBES 16
+#define XP_STROBES 512
+#define XP_STROBES_STATE 16
+#define XP_CLOCK 24576000u
 
 enum
 {
@@ -77,7 +80,8 @@ typedef struct xp_voice
 	uint8_t phase;
 	uint8_t format;
 	uint8_t fade_entry;
-	uint8_t launched;
+	uint8_t preloaded;
+	uint8_t advanced;
 	int32_t sample;
 	uint8_t send_count;
 	uint8_t send_word[4];
@@ -147,9 +151,7 @@ typedef void (*xp_frame_fn)(struct xp *xp);
 typedef struct xp
 {
 	xp_link_t link;
-	const uint8_t *wave;
-	size_t wave_size;
-	uint32_t wave_chip_size;
+	const bus_t *wave;              /* the wave ROMs' bus: the region byte above twenty address lines */
 
 	uint16_t regs[XP_REGS];
 	xp_voice_t voices[XP_VOICES];
@@ -184,14 +186,15 @@ typedef struct xp
 	uint8_t parity;
 	int32_t port_word[XP_OUTPUT_PORTS][2];
 	int32_t port_a_out[XP_STROBES];
+	uint32_t state_strobes;
+	uint32_t frame_rate;
 
 	jit_alloc_t *jit;
 	jit_code_t code[2];
 	xp_frame_fn frame[2];
-	int64_t region_offset[128];   /* where each 1 MiB region starts in the wave ROM, -1 where the ROM does not back all of it */
 } xp_t;
 
-bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const uint8_t *wave, size_t wave_size, uint32_t chip_size);
+bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const bus_t *wave);
 void xp_release(xp_t *xp);
 void xp_reset(xp_t *xp);
 
@@ -200,6 +203,11 @@ uint16_t xp_read(xp_t *xp, uint32_t offset, uint16_t mask);
 void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask);
 
 void xp_run_frame(xp_t *xp);
+/* frames a second: 32 kHz until HIGHEST_VOICE is written, then the clock over three times the DSP's slots */
+uint32_t xp_frame_rate(const xp_t *xp);
+/* what a clock-driven quantity amounts to in one frame at this rate, given its amount in a frame of 32 kHz, and how many frames a span of 32 kHz frames lasts */
+static inline uint32_t xp_per_frame(uint32_t at_32k, uint32_t rate) { return (uint32_t)(((uint64_t)at_32k * 32000u + rate / 2) / rate); }
+static inline uint32_t xp_frames_for(uint32_t at_32k, uint32_t rate) { const uint32_t n = (uint32_t)(((uint64_t)at_32k * rate + 16000u) / 32000u); return n ? n : 1; }
 /* a port's word for the stream: port * 2 + half */
 int32_t xp_output(const xp_t *xp, int channel);
 /* what port A clocked out at the last frame's k-th strobe */

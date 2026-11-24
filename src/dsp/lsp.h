@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "jit.h"
+#include "core/jit.h"
 
 /* Roland/Boss LSP (MB87837): the insertion-effect DSP, one 384-word program pass per sample. */
 

@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "dsp/lsp.h"
-#include "state.h"
+#include "core/state.h"
 
 static const int32_t IMMEDIATE[5] = { 0, 1 << 7, 1 << 12, 1 << 17, 1 << 22 };
 
@@ -1450,33 +1450,33 @@ static bool state_restored(void *user)
 
 void lsp_state(lsp_t *lsp, state_registry_t *reg)
 {
-	state_array(reg, lsp->program);
-	state_array(reg, lsp->iram);
-	state_array(reg, lsp->eram_cmd);
+	state_array(reg, 1, lsp->program);
+	state_array(reg, 2, lsp->iram);
+	state_array(reg, 3, lsp->eram_cmd);
 
 	lsp_state_t *s = &lsp->state;
-	state_array(reg, s->acc);
-	state_block(reg, &s->hist[0][0], 2 * 3);
-	state_var(reg, s->eram_read);
-	state_array(reg, s->multiplier);
-	state_var(reg, s->eram_latch);
-	state_array(reg, s->eram_base);
-	state_var(reg, s->tap);
-	state_var(reg, s->eram_pos);
-	state_var(reg, s->slot);
-	state_array(reg, s->eram_tap2);
-	state_var(reg, s->prev_offset);
-	state_var(reg, s->buffer_pos);
+	state_array(reg, 4, s->acc);
+	state_block(reg, 5, &s->hist[0][0], 2 * 3);
+	state_var(reg, 6, s->eram_read);
+	state_array(reg, 7, s->multiplier);
+	state_var(reg, 8, s->eram_latch);
+	state_array(reg, 9, s->eram_base);
+	state_var(reg, 10, s->tap);
+	state_var(reg, 11, s->eram_pos);
+	state_var(reg, 12, s->slot);
+	state_array(reg, 13, s->eram_tap2);
+	state_var(reg, 14, s->prev_offset);
+	state_var(reg, 15, s->buffer_pos);
 
-	state_var(reg, lsp->configuration);
-	state_bool(reg, lsp->running);
-	state_array(reg, lsp->patched);
-	state_array(reg, lsp->serial_in);
-	state_array(reg, lsp->serial_out);
-	state_var(reg, lsp->audio_out);
-	state_var(reg, lsp->host_data);
-	state_var(reg, lsp->host_read);
-	state_var(reg, lsp->host_address);
-	state_block(reg, lsp->eram, LSP_ERAM_SIZE);
+	state_var(reg, 16, lsp->configuration);
+	state_bool(reg, 17, lsp->running);
+	state_array(reg, 18, lsp->patched);
+	state_array(reg, 19, lsp->serial_in);
+	state_array(reg, 20, lsp->serial_out);
+	state_var(reg, 21, lsp->audio_out);
+	state_var(reg, 22, lsp->host_data);
+	state_var(reg, 23, lsp->host_read);
+	state_var(reg, 24, lsp->host_address);
+	state_block(reg, 25, lsp->eram, LSP_ERAM_SIZE);
 	state_after_load(reg, state_restored, lsp);
 }
