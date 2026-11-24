@@ -1,7 +1,9 @@
 #include <stdlib.h>
 #include <string.h>
-#include "scemu_internal.h"
-#include "board/wave_rom.h"
+#include "board/sc88.h"
+#include "board/matrix.h"
+#include "scemu/scemu_internal.h"
+#include "board/wave.h"
 
 typedef struct rom_layout
 {
@@ -9,27 +11,42 @@ typedef struct rom_layout
 	bool program_word_swapped;
 } rom_layout_t;
 
-static const rom_layout_t LAYOUT[SCEMU_MODEL_COUNT] =
+static const rom_layout_t LAYOUT[SC_MODEL_COUNT] =
 {
-	[SCEMU_MODEL_SC88]    = { 0x080000, false },
-	[SCEMU_MODEL_SC88VL]  = { 0x080000, true },
-	[SCEMU_MODEL_SC88PRO] = { 0x100000, false },
-	[SCEMU_MODEL_VEGSPRO] = { 0x100000, true },
+	[SC_MODEL_SC88]    = { 0x080000, false },
+	[SC_MODEL_SC88VL]  = { 0x080000, true },
+	[SC_MODEL_SC88PRO] = { 0x100000, false },
+	[SC_MODEL_VEGSPRO] = { 0x100000, true },
+	[SC_MODEL_SC880]   = { 0x200000, false },
 };
 
 static const sc88_map_t MAP_SC88 = { 0x080000, { 0x008000, 0x0e8000 }, 0x0e0000, 0x0f0000, 0x0fc100, 0 };
 static const sc88_map_t MAP_PRO = { 0xc00000, { 0, 0 }, 0xc80000, 0xe00000, 0xefc100, 0xf00000 };
 
-const char *sc88_validate_roms(scemu_model_t model, const scemu_roms_t *roms)
+static const wave_set_t *sc88_wave_set(sc_model_t model)
 {
-	if (model < 0 || model >= SCEMU_MODEL_COUNT)
+	switch (model)
+	{
+	case SC_MODEL_SC88:
+	case SC_MODEL_SC88VL:
+		return &WAVE_SET_SC88;
+	case SC_MODEL_SC88PRO:
+		return &WAVE_SET_SC88PRO;
+	default:
+		return &WAVE_SET_VEGSPRO;
+	}
+}
+
+const char *sc88_validate_roms(sc_model_t model, const scemu_roms_t *roms)
+{
+	if (model < 0 || model >= SC_MODEL_COUNT)
 		return "unknown model";
 	const rom_layout_t *l = &LAYOUT[model];
 	if (!roms || !roms->program_rom)
 		return "no program ROM";
 	if (roms->program_rom_size != l->program_size)
 		return "program ROM has the wrong size";
-	return wave_rom_validate(model, roms);
+	return wave_set_check(sc88_wave_set(model), roms);
 }
 
 /* ---------------------------------------------------------------- the gate array */
@@ -107,14 +124,25 @@ void sc88_ga_write(sc88_ga_t *ga, uint32_t offset, uint8_t data)
 		int bytes = ga->lcd_fifo_count;
 		if (ga->lcd_command_pending)
 		{
-			lcd_command(ga->lcd, ga->regs[0x1f]);
+			if (ga->glass)
+				t6a04_command(ga->glass, ga->regs[0x1f]);
+			else
+				lcd_command(ga->lcd, ga->regs[0x1f]);
 			bytes++;
 		}
 		for (int i = 0; i < ga->lcd_fifo_count; i++)
-			lcd_data(ga->lcd, ga->lcd_fifo[i]);
+		{
+			if (ga->glass)
+				t6a04_data(ga->glass, ga->lcd_fifo[i]);
+			else
+				lcd_data(ga->lcd, ga->lcd_fifo[i]);
+		}
 		ga->lcd_command_pending = false;
 		ga->lcd_fifo_count = 0;
-		ga->lcd_busy_frames = (uint32_t)((40 * (bytes + 1) * 32 + 999) / 1000);
+		/* the HD44780's 40 us a byte; the SC-880's controller is Roland's own, its time unmeasured, taken as 4 us so
+		   that the firmware's own pace sets the refresh */
+		const int us = ga->glass ? 4 : 40;
+		ga->lcd_busy_frames = (uint32_t)((us * (bytes + 1) * 32 + 999) / 1000);
 		break;
 	}
 	case 0x1f:
@@ -152,7 +180,7 @@ static void sc88_update_display(sc88_t *b)
    so the pair behind it comes back from those two. */
 void sc88_display_restored(sc88_t *b)
 {
-	b->lcd_lit = b->model != SCEMU_MODEL_SC88VL || (b->cpu.port_out[H8500_PORT6] & 1) != 0;
+	b->lcd_lit = b->model != SC_MODEL_SC88VL || (b->cpu.port_out[H8500_PORT6] & 1) != 0;
 	b->lcd_powered = b->lcd.out.display_on || !b->lcd_lit;
 }
 
@@ -181,7 +209,7 @@ static void sub_midi_out(void *user, uint8_t byte)
 {
 	sc88_t *b = user;
 	if (b->midi_out)
-		b->midi_out(SCEMU_MIDI_IN_A, &byte, 1, b->midi_out_user);
+		b->midi_out(SC_MIDI_IN_A, &byte, 1, b->midi_out_user);
 }
 
 /* Port B's SDOB carries the EFX send to the LSP's TRR: the XP's port carries the top 18 bits of its word,
@@ -222,7 +250,7 @@ static int decode(const sc88_t *b, uint32_t address, uint32_t *offset)
 		*offset = address;
 		return DEV_ROM;
 	}
-	if (address >= m->sram_base && address < m->sram_base + SC88_SRAM_SIZE)
+	if (address >= m->sram_base && address < m->sram_base + b->sram_size)
 	{
 		*offset = address - m->sram_base;
 		return DEV_SRAM;
@@ -259,7 +287,7 @@ static uint16_t bus_read16(void *user, uint32_t address)
 	case DEV_ROM:  return (uint16_t)((b->program_rom[offset] << 8) | b->program_rom[offset + 1]);
 	case DEV_SRAM: return (uint16_t)((b->sram[offset] << 8) | b->sram[offset + 1]);
 	case DEV_XP:   return xp_read(&b->xp, offset >> 1, 0xffff);
-	case DEV_SUB:  return (uint16_t)((sub_hle_read(&b->sub, offset) << 8) | sub_hle_read(&b->sub, offset + 1));
+	case DEV_SUB:  return (uint16_t)((sc88_hle_read(&b->sub, offset) << 8) | sc88_hle_read(&b->sub, offset + 1));
 	case DEV_GA:   return (uint16_t)((sc88_ga_read(&b->ga, offset) << 8) | sc88_ga_read(&b->ga, offset + 1));
 	case DEV_LSP:  return (uint16_t)((lsp_host_read(&b->lsp, offset) << 8) | lsp_host_read(&b->lsp, offset + 1));
 	default:       return 0;
@@ -279,7 +307,7 @@ static uint8_t bus_read8(void *user, uint32_t address)
 		const uint16_t word = xp_read(&b->xp, offset >> 1, (address & 1) ? 0x00ff : 0xff00);
 		return (uint8_t)((address & 1) ? word : word >> 8);
 	}
-	case DEV_SUB:  return sub_hle_read(&b->sub, offset);
+	case DEV_SUB:  return sc88_hle_read(&b->sub, offset);
 	case DEV_GA:   return sc88_ga_read(&b->ga, offset);
 	case DEV_LSP:  return lsp_host_read(&b->lsp, offset);
 	default:       return 0;
@@ -294,9 +322,9 @@ static void bus_write8(void *user, uint32_t address, uint8_t data)
 	{
 	case DEV_SRAM: b->sram[offset] = data; break;
 	case DEV_XP:   xp_write(&b->xp, offset >> 1, (uint16_t)(data * 0x101), (address & 1) ? 0x00ff : 0xff00); break;
-	case DEV_SUB:  sub_hle_write(&b->sub, offset, data); break;
+	case DEV_SUB:  sc88_hle_write(&b->sub, offset, data); break;
 	case DEV_GA:
-		if (offset == 0x1e)
+		if (offset == 0x1e && !b->ga.glass)
 		{
 			b->lcd.out.display_on = b->lcd_powered;   /* the controller's own bit takes the commands */
 			sc88_ga_write(&b->ga, offset, data);
@@ -356,7 +384,7 @@ static void bus_write_port(void *user, int port, uint8_t data, uint8_t ddr)
 		}
 		break;
 	case H8500_PORT6:
-		if ((ddr & 0x01) && b->model == SCEMU_MODEL_SC88VL)
+		if ((ddr & 0x01) && b->model == SC_MODEL_SC88VL)
 		{
 			b->lcd_lit = (data & 0x01) != 0;
 			sc88_update_display(b);
@@ -366,7 +394,7 @@ static void bus_write_port(void *user, int port, uint8_t data, uint8_t ddr)
 		if ((ddr & 0x04) && b->has_panel)
 			b->mute = !(data & 0x04);
 		if (ddr & 0x01)
-			sub_hle_reset_w(&b->sub, (data & 0x01) != 0);
+			sc88_hle_reset_w(&b->sub, (data & 0x01) != 0);
 		break;
 	default:
 		break;
@@ -385,42 +413,30 @@ static void bus_sci_tx(void *user, int channel, uint8_t byte)
 {
 	sc88_t *b = user;
 	if (!b->has_panel && channel == H8500_SCI1 && b->midi_out)
-		b->midi_out(SCEMU_MIDI_IN_A, &byte, 1, b->midi_out_user);
+		b->midi_out(SC_MIDI_IN_A, &byte, 1, b->midi_out_user);
 }
 
 /* ---------------------------------------------------------------- lifetime */
 
-static uint64_t hash_add(uint64_t h, const void *data, size_t size)
-{
-	const uint8_t *p = data;
-	for (size_t n = 0; n + 8 <= size; n += 8)
-	{
-		uint64_t v;
-		memcpy(&v, p + n, 8);
-		h = (h ^ v) * 0x100000001b3ull;
-	}
-	for (size_t n = size & ~(size_t)7; n < size; n++)
-		h = (h ^ p[n]) * 0x100000001b3ull;
-	return h ^ (uint64_t)size;
-}
-
-bool sc88_init(sc88_t *b, scemu_model_t model, const scemu_roms_t *roms, const scemu_config_t *config)
+bool sc88_init(sc88_t *b, sc_model_t model, const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	memset(b, 0, sizeof(*b));
 	b->model = model;
 	midi_queue_init(&b->midi, SC88_MIDI_PORTS, SC88_SAMPLE_RATE);
 	jit_alloc_init(&b->jit, config);
 
-	const bool sc88 = (model == SCEMU_MODEL_SC88 || model == SCEMU_MODEL_SC88VL);
+	const bool sc88 = (model == SC_MODEL_SC88 || model == SC_MODEL_SC88VL);
 	b->map = sc88 ? MAP_SC88 : MAP_PRO;
 	b->has_lsp = !sc88;
-	b->has_panel = (model != SCEMU_MODEL_VEGSPRO);
+	b->has_panel = (model != SC_MODEL_VEGSPRO);
 
-	uint64_t id = 0xcbf29ce484222325ull;
-	id = hash_add(id, roms->program_rom, roms->program_rom_size);
-	for (int n = 0; n < roms->wave_rom_count; n++)
-		id = hash_add(id, roms->wave_rom[n], roms->wave_rom_size[n]);
-	b->rom_id = id;
+	uint64_t id = WAVE_ID_SEED;
+	id = wave_hash_add(id, roms->program_rom, roms->program_rom_size);
+
+	b->sram_size = model == SC_MODEL_SC880 ? SC880_SRAM_SIZE : SC88_SRAM_SIZE;
+	b->sram = calloc(1, b->sram_size);
+	if (!b->sram)
+		return false;
 
 	const rom_layout_t *l = &LAYOUT[model];
 	b->program_rom_size = l->program_size;
@@ -438,10 +454,11 @@ bool sc88_init(sc88_t *b, scemu_model_t model, const scemu_roms_t *roms, const s
 		}
 	}
 
-	b->wave_rom_size = wave_rom_size(model);
-	b->wave_rom = malloc(b->wave_rom_size);
-	if (!b->wave_rom || !wave_rom_build(model, roms, b->wave_rom, b->wave_rom_size))
+	const wave_set_t *wave = sc88_wave_set(model);
+	b->wave_rom_size = wave->size;
+	if (!(b->wave_rom = wave_set_take(wave, roms, &b->wave_owned)))
 		return false;
+	b->rom_id = wave_hash_add(id, b->wave_rom, b->wave_rom_size);
 
 	h8500_bus_t bus =
 	{
@@ -457,15 +474,17 @@ bool sc88_init(sc88_t *b, scemu_model_t model, const scemu_roms_t *roms, const s
 	}
 	else
 		h8500_map(&b->cpu, 0x000000, (uint32_t)b->program_rom_size, b->program_rom, false);
-	h8500_map(&b->cpu, b->map.sram_base, SC88_SRAM_SIZE, b->sram, true);
+	h8500_map(&b->cpu, b->map.sram_base, (uint32_t)b->sram_size, b->sram, true);
 #ifdef SCEMU_H8500_JIT
 	h8500_jit_attach(&b->cpu, &b->jit);
-	if (config->h8500_interpreter || (getenv("SCEMU_H8500_JIT") && !atoi(getenv("SCEMU_H8500_JIT"))))
+	if (config->sh2_interpreter || (getenv("SCEMU_H8500_JIT") && !atoi(getenv("SCEMU_H8500_JIT"))))
 		b->cpu.jit_enabled = false;
 #endif
 
 	xp_link_t link = { xp_irq, b->has_lsp ? xp_port_out : NULL, b->has_lsp ? xp_port_a_in : NULL, NULL, b };
-	if (!xp_init(&b->xp, &link, &b->jit, b->wave_rom, b->wave_rom_size, wave_rom_chip_size(model)))
+	space_init(&b->wave_space, 8, space_pulled_up, b);
+	wave_map_selects(&b->wave_space, b->wave_rom, b->wave_rom_size, model == SC_MODEL_SC88 || model == SC_MODEL_SC88VL ? 0x200000 : 0x400000);
+	if (!xp_init(&b->xp, &link, &b->jit, &b->wave_space.bus))
 		return false;
 
 	if (b->has_lsp)
@@ -476,11 +495,15 @@ bool sc88_init(sc88_t *b, scemu_model_t model, const scemu_roms_t *roms, const s
 
 	lcd_init(&b->lcd);
 	sc88_ga_init(&b->ga, &b->lcd, ga_irq, b);
-	sub_hle_init(&b->sub, sub_irq, sub_midi_out, b);
-	b->sub.xg = (model == SCEMU_MODEL_SC88PRO);
+	if (model == SC_MODEL_SC880)
+		b->ga.glass = &b->glass;
+	sc88_hle_init(&b->sub, sub_irq, sub_midi_out, b);
+	b->sub.xg = (model == SC_MODEL_SC88PRO || model == SC_MODEL_SC880);
+	b->sub.strobes_low = (model == SC_MODEL_SC880);
+	b->sub.raw_45 = (model == SC_MODEL_SC880);
 	/* the SC-88VL's main board straps return SD7 to strobe SSC2, which selects its own chord table */
-	if (model == SCEMU_MODEL_SC88VL)
-		sub_hle_set_key(&b->sub, 2, 7, true);
+	if (model == SC_MODEL_SC88VL)
+		sc88_hle_set_key(&b->sub, 2, 7, true);
 	return true;
 }
 
@@ -490,10 +513,13 @@ void sc88_release(sc88_t *b)
 	if (b->has_lsp)
 		lsp_release(&b->lsp);
 	xp_release(&b->xp);
-	free(b->wave_rom);
+	free(b->wave_owned);
 	free(b->program_rom);
+	free(b->sram);
 	b->wave_rom = NULL;
+	b->wave_owned = NULL;
 	b->program_rom = NULL;
+	b->sram = NULL;
 }
 
 void sc88_reset(sc88_t *b)
@@ -511,8 +537,9 @@ void sc88_reset(sc88_t *b)
 	if (b->has_lsp)
 		lsp_reset(&b->lsp);
 	lcd_reset(&b->lcd);
+	t6a04_reset(&b->glass);
 	sc88_ga_reset(&b->ga);
-	sub_hle_reset(&b->sub);
+	sc88_hle_reset(&b->sub);
 	h8500_reset(&b->cpu);
 }
 
@@ -523,9 +550,9 @@ static bool midi_take(void *user, int port, uint8_t byte)
 	sc88_t *b = user;
 	if (b->has_panel)
 	{
-		if (!sub_hle_ready(&b->sub))
+		if (!sc88_hle_ready(&b->sub))
 			return false;
-		sub_hle_midi_byte(&b->sub, port, byte);
+		sc88_hle_midi_byte(&b->sub, port, byte);
 		return true;
 	}
 	if (b->cpu.sci[port].rx_pending)
@@ -541,9 +568,12 @@ void sc88_deliver_midi(sc88_t *b)
 
 void sc88_run_frame(sc88_t *b)
 {
+	const uint32_t rate = xp_frame_rate(&b->xp);
+	midi_queue_set_rate(&b->midi, rate);
 	sc88_deliver_midi(b);
+	lcd_advance(&b->lcd, 1000000000u / rate);
 
-	b->cpu_half_cycles += SC88_H8_HALF_CYCLES_PER_FRAME;
+	b->cpu_half_cycles += xp_per_frame(SC88_H8_HALF_CYCLES_PER_FRAME, rate);
 	int cycles = (int)(b->cpu_half_cycles >> 1);
 	b->cpu_half_cycles &= 1;
 	int ran = h8500_run(&b->cpu, cycles);
@@ -552,7 +582,7 @@ void sc88_run_frame(sc88_t *b)
 
 	if (b->has_panel)
 	{
-		sub_hle_frame(&b->sub);
+		sc88_hle_frame(&b->sub);
 		sc88_ga_frame(&b->ga);
 	}
 	xp_run_frame(&b->xp);
@@ -570,44 +600,49 @@ void sc88_queue_midi(sc88_t *b, int port, uint8_t byte, uint32_t frame_offset)
 }
 
 /* Matrix position of each button: strobe row and return bit. */
-static const uint8_t BUTTON_ROW[SCEMU_BUTTON_F1] =
-{
-	0, 0, 0, 0, 0,
-	2, 1, 0, 0, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1,
-	3, 3, 3, 3, 3, 3, 3, 3
-};
-
-static const uint8_t BUTTON_BIT[SCEMU_BUTTON_F1] =
-{
-	6, 5, 2, 1, 7,
-	6, 6, 3, 4, 4, 5, 4, 5, 2, 3, 2, 3, 0, 1, 0, 1,
-	0, 1, 2, 3, 4, 5, 6, 7
+static const struct { scemu_button_t button; uint8_t row, bit; } KEYS[] = {
+	{ SCEMU_BUTTON_ALL, 0, 6 }, { SCEMU_BUTTON_MUTE, 0, 5 }, { SCEMU_BUTTON_SC55_MAP, 0, 2 },
+	{ SCEMU_BUTTON_SC88_MAP, 0, 1 }, { SCEMU_BUTTON_PREVIEW, 0, 7 }, { SCEMU_BUTTON_PART_LEFT, 2, 6 },
+	{ SCEMU_BUTTON_PART_RIGHT, 1, 6 }, { SCEMU_BUTTON_INSTRUMENT_LEFT, 0, 3 },
+	{ SCEMU_BUTTON_INSTRUMENT_RIGHT, 0, 4 }, { SCEMU_BUTTON_LEVEL_LEFT, 2, 4 }, { SCEMU_BUTTON_LEVEL_RIGHT, 2, 5 },
+	{ SCEMU_BUTTON_PAN_LEFT, 1, 4 }, { SCEMU_BUTTON_PAN_RIGHT, 1, 5 }, { SCEMU_BUTTON_REVERB_LEFT, 2, 2 },
+	{ SCEMU_BUTTON_REVERB_RIGHT, 2, 3 }, { SCEMU_BUTTON_CHORUS_LEFT, 1, 2 }, { SCEMU_BUTTON_CHORUS_RIGHT, 1, 3 },
+	{ SCEMU_BUTTON_KEY_SHIFT_LEFT, 2, 0 }, { SCEMU_BUTTON_KEY_SHIFT_RIGHT, 2, 1 },
+	{ SCEMU_BUTTON_MIDI_CH_LEFT, 1, 0 }, { SCEMU_BUTTON_MIDI_CH_RIGHT, 1, 1 }, { SCEMU_BUTTON_USER_INST, 3, 0 },
+	{ SCEMU_BUTTON_SELECT, 3, 1 }, { SCEMU_BUTTON_EDIT1_LEFT, 3, 2 }, { SCEMU_BUTTON_EDIT1_RIGHT, 3, 3 },
+	{ SCEMU_BUTTON_EDIT2_LEFT, 3, 4 }, { SCEMU_BUTTON_EDIT2_RIGHT, 3, 5 }, { SCEMU_BUTTON_EDIT3_LEFT, 3, 6 },
+	{ SCEMU_BUTTON_EDIT3_RIGHT, 3, 7 }
 };
 
 void sc88_button(sc88_t *b, scemu_button_t button, bool down)
 {
 	/* the SC-88VL's POWER/STANDBY key is SW401, the position its siblings leave free */
-	if (button == SCEMU_BUTTON_POWER && b->model == SCEMU_MODEL_SC88VL)
+	if (button == SCEMU_BUTTON_POWER && b->model == SC_MODEL_SC88VL)
 	{
-		sub_hle_set_key(&b->sub, 0, 0, down);
+		sc88_hle_set_key(&b->sub, 0, 0, down);
 		return;
 	}
-	if (button < 0 || button >= SCEMU_BUTTON_F1 || !b->has_panel)
+	if (!b->has_panel)
 		return;
-	sub_hle_set_key(&b->sub, BUTTON_ROW[button], BUTTON_BIT[button], down);
+	for (size_t n = 0; n < sizeof(KEYS) / sizeof(KEYS[0]); n++)
+		if (KEYS[n].button == button)
+			sc88_hle_set_key(&b->sub, KEYS[n].row, KEYS[n].bit, down);
+}
+
+void sc88_matrix_key(sc88_t *b, int row, int bit, bool down)
+{
+	if (b->has_panel)
+		sc88_hle_set_key(&b->sub, row, bit, down);
 }
 
 /* ---------------------------------------------------------------- the board as the API sees it */
 
-static const char *ops_validate_roms(scemu_model_t model, const scemu_roms_t *roms) { return sc88_validate_roms(model, roms); }
-static bool ops_init(void *b, scemu_model_t model, const scemu_roms_t *roms, const scemu_config_t *config) { return sc88_init(b, model, roms, config); }
 static void ops_release(void *b) { sc88_release(b); }
 static void ops_reset(void *b) { sc88_reset(b); }
-static void ops_run_frame(void *b) { sc88_run_frame(b); }
 static bool ops_idle(const void *b) { return sc88_idle(b); }
 static uint64_t ops_frame(const void *b) { return ((const sc88_t *)b)->frame; }
 static uint64_t ops_rom_id(const void *b) { return ((const sc88_t *)b)->rom_id; }
-static uint32_t ops_sample_rate(const void *b) { (void)b; return SC88_SAMPLE_RATE; }
+static uint32_t ops_sample_rate(const void *b) { return xp_frame_rate(&((const sc88_t *)b)->xp); }
 static int ops_output_count(const void *b) { return ((const sc88_t *)b)->has_lsp ? 2 : 1; }
 
 /* one DAC on SDOC, the frame half picking left or right; the Pro's OUTPUT2 is the pair after it, on SDOD */
@@ -630,7 +665,7 @@ static void ops_set_active_sensing(void *board, bool on)
 {
 	((sc88_t *)board)->sub.sense_out_on = on;
 }
-static void ops_button(void *b, scemu_button_t button, bool down) { sc88_button(b, button, down); }
+static void ops_button(void *b, scemu_button_t button, bool down) { sc88_button(b, sc_button(button), down); }
 static void ops_set_computer_switch(void *b, scemu_computer_switch_t sw) { ((sc88_t *)b)->computer_switch = sw; }
 /* The eight data lines are the same lamps on all three, and the second common is not:
    the SC-88Pro's drives its lens's red die, the SC-88VL's its STANDBY lamp, and the
@@ -638,27 +673,33 @@ static void ops_set_computer_switch(void *b, scemu_computer_switch_t sw) { ((sc8
 static uint32_t ops_leds(const void *board)
 {
 	const sc88_t *b = board;
+	if (b->model == SC_MODEL_SC880)
+		return b->ga.regs[0x00] | (uint32_t)(~b->ga.regs[0x01] & 3) << 8;
 	const uint32_t leds = b->ga.leds;
-	if (b->model == SCEMU_MODEL_SC88PRO)
+	if (b->model == SC_MODEL_SC88PRO)
 		return leds;
-	const uint32_t standby = (b->model == SCEMU_MODEL_SC88VL && (leds & 0x100)) ? 1u << SCEMU_LED_STANDBY : 0;
+	const uint32_t standby = (b->model == SC_MODEL_SC88VL && (leds & 0x100)) ? 1u << SCEMU_SC_LED_STANDBY : 0;
 	return (leds & 0xff) | standby;
 }
-static scemu_lcd_t *ops_lcd(void *b) { return &((sc88_t *)b)->lcd.out; }
+static const scemu_lcd_t *ops_lcd(void *b) { return &((sc88_t *)b)->lcd.out; }
+static void ops_lcd_ack(void *b) { ((sc88_t *)b)->lcd.out.changed = false; }
+static scemu_display_kind_t ops_display_kind(const void *b) { (void)b; return SCEMU_DISPLAY_CANVAS; }
 
-static size_t ops_nvram_size(const void *b) { (void)b; return SC88_SRAM_SIZE; }
+static size_t ops_nvram_size(const void *b) { return ((const sc88_t *)b)->sram_size; }
 static size_t ops_nvram_get(const void *board, void *buffer, size_t size)
 {
-	if (size < SC88_SRAM_SIZE)
+	const sc88_t *b = board;
+	if (size < b->sram_size)
 		return 0;
-	memcpy(buffer, ((const sc88_t *)board)->sram, SC88_SRAM_SIZE);
-	return SC88_SRAM_SIZE;
+	memcpy(buffer, b->sram, b->sram_size);
+	return b->sram_size;
 }
 static bool ops_nvram_set(void *board, const void *buffer, size_t size)
 {
-	if (size != SC88_SRAM_SIZE)
+	sc88_t *b = board;
+	if (size != b->sram_size)
 		return false;
-	memcpy(((sc88_t *)board)->sram, buffer, SC88_SRAM_SIZE);
+	memcpy(b->sram, buffer, b->sram_size);
 	return true;
 }
 
@@ -678,16 +719,16 @@ static void ops_state_register(void *board, state_registry_t *reg)
 	state_flags(reg, b->has_lsp ? 1 : 0);
 
 	state_chunk(reg, "BRD ");
-	state_var(reg, b->cpu_half_cycles);
-	state_bool(reg, b->xp_int);
-	state_bool(reg, b->mute);
-	state_bool(reg, b->lsp_mute);
-	state_var(reg, b->lsp_falls);
-	state_var(reg, b->computer_switch);
-	state_var(reg, b->frame);
+	state_var(reg, 1, b->cpu_half_cycles);
+	state_bool(reg, 2, b->xp_int);
+	state_bool(reg, 3, b->mute);
+	state_bool(reg, 4, b->lsp_mute);
+	state_var(reg, 5, b->lsp_falls);
+	state_var(reg, 6, b->computer_switch);
+	state_var(reg, 7, b->frame);
 
 	state_chunk(reg, "SRAM");
-	state_array(reg, b->sram);
+	state_block(reg, 1, b->sram, b->sram_size);
 
 	state_chunk(reg, "CPU ");
 	h8500_state(&b->cpu, reg);
@@ -702,20 +743,26 @@ static void ops_state_register(void *board, state_registry_t *reg)
 	}
 
 	state_chunk(reg, "GA  ");
-	state_array(reg, b->ga.regs);
-	state_var(reg, b->ga.int_pending);
-	state_var(reg, b->ga.int_mask);
-	state_var(reg, b->ga.leds);
-	state_array(reg, b->ga.lcd_fifo);
-	state_var(reg, b->ga.lcd_fifo_count);
-	state_bool(reg, b->ga.lcd_command_pending);
-	state_var(reg, b->ga.lcd_busy_frames);
+	state_array(reg, 1, b->ga.regs);
+	state_var(reg, 2, b->ga.int_pending);
+	state_var(reg, 3, b->ga.int_mask);
+	state_var(reg, 4, b->ga.leds);
+	state_array(reg, 5, b->ga.lcd_fifo);
+	state_var(reg, 6, b->ga.lcd_fifo_count);
+	state_bool(reg, 7, b->ga.lcd_command_pending);
+	state_var(reg, 8, b->ga.lcd_busy_frames);
 
 	state_chunk(reg, "LCD ");
 	lcd_state(&b->lcd, reg);
 
+	if (b->ga.glass)
+	{
+		state_chunk(reg, "GLAS");
+		t6a04_state(&b->glass, reg);
+	}
+
 	state_chunk(reg, "SUB ");
-	sub_hle_state(&b->sub, reg);
+	sc88_hle_state(&b->sub, reg);
 
 	state_chunk(reg, "MIDI");
 	midi_queue_state(&b->midi, reg);
@@ -723,12 +770,183 @@ static void ops_state_register(void *board, state_registry_t *reg)
 	state_after_load(reg, state_restored, b);
 }
 
-const board_ops_t sc88_board_ops =
+/* ---------------------------------------------------------------- the SC-880's panel */
+
+/* a dial pulse held this long, and as long again between two: the firmware loses steps below about 50 ms */
+#define DIAL_PULSE_MS 60
+
+/* each detent a pulse on VALUE+ or VALUE-, held and then let go */
+static void dial_frame(sc88_t *b)
 {
-	ops_validate_roms, ops_init, ops_release, ops_reset, ops_run_frame, ops_idle, ops_frame, ops_rom_id, ops_sample_rate,
-	ops_output_count, ops_output,
-	ops_midi, ops_set_midi_out, ops_set_active_sensing,
-	ops_button, ops_set_computer_switch, ops_leds, ops_lcd, NULL, NULL,
-	ops_nvram_size, ops_nvram_get, ops_nvram_set,
-	ops_state_register,
+	const uint32_t pulse = xp_frame_rate(&b->xp) * DIAL_PULSE_MS / 1000;
+	if (b->dial_frames)
+	{
+		if (--b->dial_frames == pulse)
+		{
+			sc88_matrix_key(b, 0, 4, false);
+			sc88_matrix_key(b, 1, 4, false);
+		}
+		return;
+	}
+	if (!b->dial_steps)
+		return;
+	const bool up = b->dial_steps > 0;
+	b->dial_steps += up ? -1 : 1;
+	sc88_matrix_key(b, up ? 0 : 1, 4, true);
+	b->dial_frames = 2 * pulse;
+}
+
+static void ops_run_frame(void *board)
+{
+	sc88_t *b = board;
+	sc88_run_frame(b);
+	if (b->model != SC_MODEL_SC880)
+		return;
+	dial_frame(b);
+	if (b->glass.changed)
+	{
+		b->glass.changed = false;
+		b->generation++;
+	}
+}
+
+static void sc880_dial(void *b, int steps) { ((sc88_t *)b)->dial_steps += steps; }
+
+/* each key's strobe row and return bit.  The VALUE dial reaches it as two keys, a pulse on either a step, and VALUE+
+ * and VALUE- are INC and DEC here. */
+static const matrix_key_t SC880_KEYS[] = {
+	{ SCEMU_BUTTON_WRITE, MATRIX_KEY(0, 0) }, { SCEMU_BUTTON_ENTER, MATRIX_KEY(0, 1) },
+	{ SCEMU_BUTTON_INFO, MATRIX_KEY(0, 2) }, { SCEMU_BUTTON_EXIT, MATRIX_KEY(0, 3) },
+	{ SCEMU_BUTTON_INC, MATRIX_KEY(0, 4) }, { SCEMU_BUTTON_PREVIEW, MATRIX_KEY(0, 6) },
+	{ SCEMU_BUTTON_VALUE, MATRIX_KEY(0, 7) },
+	{ SCEMU_BUTTON_TONE, MATRIX_KEY(1, 0) }, { SCEMU_BUTTON_SYSTEM, MATRIX_KEY(1, 1) },
+	{ SCEMU_BUTTON_RHYTHM, MATRIX_KEY(1, 2) }, { SCEMU_BUTTON_UTILITY, MATRIX_KEY(1, 3) },
+	{ SCEMU_BUTTON_DEC, MATRIX_KEY(1, 4) },
+	{ SCEMU_BUTTON_PERFORM, MATRIX_KEY(2, 0) }, { SCEMU_BUTTON_EFFECTS, MATRIX_KEY(2, 1) },
+	{ SCEMU_BUTTON_EFFECTS_ON_OFF, MATRIX_KEY(2, 1) },
+	{ SCEMU_BUTTON_PATCH, MATRIX_KEY(2, 2) }, { SCEMU_BUTTON_EDIT, MATRIX_KEY(2, 3) },
+	{ SCEMU_BUTTON_CURSOR_RIGHT, MATRIX_KEY(2, 4) },
+	{ SCEMU_BUTTON_PART_LEFT, MATRIX_KEY(3, 0) }, { SCEMU_BUTTON_CURSOR_LEFT, MATRIX_KEY(3, 1) },
+	{ SCEMU_BUTTON_CURSOR_UP, MATRIX_KEY(3, 2) },
+	{ SCEMU_BUTTON_CURSOR_DOWN, MATRIX_KEY(3, 3) }, { SCEMU_BUTTON_PART_RIGHT, MATRIX_KEY(3, 4) },
 };
+
+static void sc880_button(void *b, scemu_button_t button, bool down)
+{
+	const int code = matrix_find(MATRIX_KEYS(SC880_KEYS), button);
+	if (code >= 0)
+		sc88_matrix_key(b, code >> 3, code & 7, down);
+}
+
+static const scemu_lcd_t *sc880_lcd(void *board)
+{
+	sc88_t *b = board;
+	b->graphic.display_on = b->glass.display_on;
+	return &b->graphic;
+}
+
+/* the glass: 34 lines of 17 bytes, the first two its digits' commons, the dots below them */
+#define GLASS_COLUMNS 17
+#define GLASS_DIGIT_LINES 2
+#define GLASS_LINES 34
+#define GLASS_DIGITS 25
+
+static bool sc880_bitmap(void *board, uint8_t *frame)
+{
+	const t6a04_t *g = &((const sc88_t *)board)->glass;
+	for (int line = GLASS_DIGIT_LINES; line < GLASS_LINES; line++)
+		for (int col = 0; col < GLASS_COLUMNS; col++)
+		{
+			const uint8_t dots = g->display_on ? t6a04_shown(g, line, col) : 0;
+			uint8_t *out = frame + (size_t)(line - GLASS_DIGIT_LINES) * GLASS_COLUMNS * 8 + col * 8;
+			for (int x = 0; x < 8; x++)
+				out[x] = dots & (0x80 >> x) ? 255 : 0;
+		}
+	return true;
+}
+
+static void sc880_bitmap_size(const void *b, int *width, int *height)
+{
+	(void)b;
+	*width = GLASS_COLUMNS * 8;
+	*height = GLASS_LINES - GLASS_DIGIT_LINES;
+}
+
+static uint32_t sc880_bitmap_generation(const void *b) { return ((const sc88_t *)b)->generation; }
+static scemu_display_kind_t sc880_display_kind(const void *b) { (void)b; return SCEMU_DISPLAY_GRAPHIC; }
+
+/* Two digit slots a byte column, the high nibble first, its four columns segments a g c b on line 0 and f e d and the
+ * eighth on line 1; byte columns 0, 4, 8 and 12 and the last column's low half reach no digit (inferred: every digit
+ * seen lit fits it) */
+static int sc880_segments(const void *board, uint8_t *digits, int max)
+{
+	const t6a04_t *g = &((const sc88_t *)board)->glass;
+	int n = 0;
+	for (int col = 0; col < GLASS_COLUMNS; col++)
+	{
+		if (!(col & 3) && col != GLASS_COLUMNS - 1)
+			continue;
+		for (int half = 0; half < 2 && n < GLASS_DIGITS; half++)
+		{
+			const int shift = half ? 0 : 4;
+			const uint8_t c0 = g->display_on ? (uint8_t)(t6a04_shown(g, 0, col) >> shift) : 0;
+			const uint8_t c1 = g->display_on ? (uint8_t)(t6a04_shown(g, 1, col) >> shift) : 0;
+			const uint8_t d = (uint8_t)(((c0 >> 3) & 1) | ((c0 & 1) << 1) | (((c0 >> 1) & 1) << 2) | (((c1 >> 1) & 1) << 3)
+				| (((c1 >> 2) & 1) << 4) | (((c1 >> 3) & 1) << 5) | (((c0 >> 2) & 1) << 6) | ((c1 & 1) << 7));
+			if (n < max)
+				digits[n] = d;
+			n++;
+		}
+	}
+	return n;
+}
+
+/* the CPU's mapped memory (the program ROM and the SRAM), a byte an address; no wave space */
+static void ops_read(void *board, scemu_space_t space, uint32_t address, uint8_t *buffer, size_t count, int width)
+{
+	(void)width;
+	sc88_t *b = board;
+	if (space != SCEMU_SPACE_PROGRAM)
+		return;
+	for (size_t n = 0; n < count; n++)
+	{
+		const uint32_t a = address + (uint32_t)n;
+		for (int r = 0; r < b->cpu.region_count; r++)
+		{
+			const h8500_region_t *g = &b->cpu.regions[r];
+			if (a >= g->base && a - g->base < g->size)
+			{
+				buffer[n] = g->data[a - g->base];
+				break;
+			}
+		}
+	}
+}
+
+/* ---------------------------------------------------------------- the models */
+
+#define SC88_OPS(name, model, ...)                                                                                     \
+	static const char *name##_ops_validate(const scemu_roms_t *roms) { return sc88_validate_roms(model, roms); }          \
+	static bool name##_ops_init(void *b, const scemu_roms_t *roms, const scemu_config_t *config)                          \
+	{                                                                                                                 \
+		return sc88_init(b, model, roms, config);                                                                     \
+	}                                                                                                                 \
+	const scemu_board_ops_t name##_board_ops = {                                                                      \
+		.validate_roms = name##_ops_validate, .init = name##_ops_init, .release = ops_release, .reset = ops_reset,           \
+		.run_frame = ops_run_frame, .idle = ops_idle, .frame = ops_frame, .rom_id = ops_rom_id,                       \
+		.sample_rate = ops_sample_rate, .output_count = ops_output_count, .output = ops_output, .midi = ops_midi,     \
+		.set_midi_out = ops_set_midi_out, .set_active_sensing = ops_set_active_sensing, .leds = ops_leds,             \
+		.set_computer_switch = ops_set_computer_switch, .lcd_ack = ops_lcd_ack, .nvram_size = ops_nvram_size,         \
+		.nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set, .state_register = ops_state_register,                  \
+		.read = ops_read, __VA_ARGS__                                                                                 \
+	};
+
+#define CANVAS .button = ops_button, .lcd = ops_lcd, .display_kind = ops_display_kind
+
+SC88_OPS(sc88, SC_MODEL_SC88, CANVAS)
+SC88_OPS(sc88vl, SC_MODEL_SC88VL, CANVAS)
+SC88_OPS(sc88pro, SC_MODEL_SC88PRO, CANVAS)
+SC88_OPS(vegspro, SC_MODEL_VEGSPRO, CANVAS)
+SC88_OPS(sc880, SC_MODEL_SC880, .button = sc880_button, .lcd = sc880_lcd, .display_kind = sc880_display_kind,
+	.bitmap = sc880_bitmap, .bitmap_size = sc880_bitmap_size, .bitmap_generation = sc880_bitmap_generation,
+	.segments = sc880_segments, .dial = sc880_dial)

@@ -4,13 +4,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "scemu.h"
+#include "board/sc.h"
 #include "cpu/h8500.h"
 #include "dsp/gp.h"
+#include "core/bus.h"
 #include "periph/lcd.h"
-#include "board/sub55_hle.h"
-#include "midi_queue.h"
-#include "jit.h"
+#include "periph/sc55_hle.h"
+#include "core/midi_queue.h"
+#include "core/jit.h"
 
 /* The SC-55mkII board.  One DAC word pair is the unit of time: the GP-4's own
  * frame is 725 of its clocks and leaves two pairs behind, so a frame here is
@@ -47,24 +48,26 @@ typedef enum sc55mk2_factory
 
 typedef struct sc55mk2
 {
-	scemu_model_t model;
+	sc_model_t model;
 	jit_alloc_t jit;
 	uint64_t rom_id;
 
 	uint8_t *internal_rom;
 	uint8_t *program_rom;
-	uint8_t *wave_rom;
+	const uint8_t *wave_rom;
+	uint8_t *wave_owned;
 	size_t wave_rom_size;
 	uint8_t sram[SC55MK2_SRAM_SIZE];
 
 	h8500_t cpu;
 	uint32_t cpu_quarter_cycles;
+	space_t wave_space;              /* the wave ROMs' bus as the board answers it */
 	gp_t gp;
 	int gp_pair;
 
 	lcd_t lcd;
 	bool lcd_powered;      /* the controller's own display-on bit, before the unit's rail */
-	sub55_hle_t sub;
+	sc55_hle_t sub;
 
 	/* the GP-4's second register file at 0E400-0E407 */
 	uint8_t sys_control;   /* 0E401: bit 0 the LCD rail, 1 the analog mute, 4-2 the mux */
@@ -74,6 +77,7 @@ typedef struct sc55mk2
 	uint64_t gp_written;   /* the frame of the last write to 0E000-0E03F */
 	sc55mk2_factory_t factory;
 	uint32_t factory_frames;
+	bool factory_on_request;  /* the factory setup only by sc55mk2_factory_start, not by a reset on a blank SRAM */
 	scemu_computer_switch_t computer_switch;
 
 	uint64_t frame;
@@ -82,14 +86,16 @@ typedef struct sc55mk2
 	void *midi_out_user;
 } sc55mk2_t;
 
-const char *sc55mk2_validate_roms(scemu_model_t model, const scemu_roms_t *roms);
-bool sc55mk2_init(sc55mk2_t *b, scemu_model_t model, const scemu_roms_t *roms, const scemu_config_t *config);
+const char *sc55mk2_validate_roms(sc_model_t model, const scemu_roms_t *roms);
+bool sc55mk2_init(sc55mk2_t *b, sc_model_t model, const scemu_roms_t *roms, const scemu_config_t *config);
 void sc55mk2_release(sc55mk2_t *b);
 void sc55mk2_reset(sc55mk2_t *b);
+/* the panel's factory setup, from a reset just made: INSTRUMENT < and > held, then ALL at the prompt; the machine is
+ * idle again once the setup is over */
+void sc55mk2_factory_start(sc55mk2_t *b);
 void sc55mk2_run_frame(sc55mk2_t *b);
 bool sc55mk2_idle(const sc55mk2_t *b);
 void sc55mk2_button(sc55mk2_t *b, scemu_button_t button, bool down);
 
-void sc55mk2_queue_midi(sc55mk2_t *b, int port, uint8_t byte, uint32_t frame_offset);
 
 #endif

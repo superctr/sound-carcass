@@ -1,11 +1,13 @@
 #include <stdlib.h>
 #include <string.h>
-#include "scemu_internal.h"
-#include "board/wave_rom.h"
+#include "board/sc55mk2.h"
+#include "board/sc55.h"
+#include "scemu/scemu_internal.h"
+#include "board/wave.h"
 
-const char *sc55mk2_validate_roms(scemu_model_t model, const scemu_roms_t *roms)
+const char *sc55mk2_validate_roms(sc_model_t model, const scemu_roms_t *roms)
 {
-	if (model != SCEMU_MODEL_SC55MK2)
+	if (model != SC_MODEL_SC55MK2)
 		return "unknown model";
 	if (!roms || !roms->program_rom)
 		return "no program ROM";
@@ -15,7 +17,7 @@ const char *sc55mk2_validate_roms(scemu_model_t model, const scemu_roms_t *roms)
 		return "no internal ROM";
 	if (roms->boot_rom_size != SC55MK2_INTERNAL_ROM_SIZE)
 		return "internal ROM has the wrong size";
-	return wave_rom_validate(model, roms);
+	return wave_set_check(&WAVE_SET_SC55MK2, roms);
 }
 
 /* ---------------------------------------------------------------- wiring */
@@ -40,7 +42,7 @@ static void sub_midi_out(void *user, uint8_t byte)
 {
 	sc55mk2_t *b = user;
 	if (b->midi_out)
-		b->midi_out(SCEMU_MIDI_IN_A, &byte, 1, b->midi_out_user);
+		b->midi_out(SC_MIDI_IN_A, &byte, 1, b->midi_out_user);
 }
 
 /* ---------------------------------------------------------------- the GP-4's system registers */
@@ -149,7 +151,7 @@ static uint8_t bus_read8(void *user, uint32_t address)
 	case DEV_SRAM:   return b->sram[offset];
 	case DEV_GP:     return gp_read(&b->gp, (uint8_t)offset);
 	case DEV_SYSREG: return sysreg_r(b, offset);
-	case DEV_SUB:    return sub55_hle_read(&b->sub, offset);
+	case DEV_SUB:    return sc55_hle_read(&b->sub, offset);
 	default:         return 0;
 	}
 }
@@ -163,7 +165,7 @@ static void bus_write8(void *user, uint32_t address, uint8_t data)
 	case DEV_SRAM:   b->sram[offset] = data; break;
 	case DEV_GP:     gp_write(&b->gp, (uint8_t)offset, data); b->gp_written = b->frame; break;
 	case DEV_SYSREG: sysreg_w(b, offset, data); break;
-	case DEV_SUB:    sub55_hle_write(&b->sub, offset, data); break;
+	case DEV_SUB:    sc55_hle_write(&b->sub, offset, data); break;
 	default: break;
 	}
 }
@@ -185,14 +187,6 @@ static uint8_t bus_read_port(void *user, int port)
 	return port == H8500_PORT9 ? 0x02 : 0xff;
 }
 
-static void bus_write_port(void *user, int port, uint8_t data, uint8_t ddr)
-{
-	(void)user;
-	(void)port;
-	(void)data;
-	(void)ddr;
-}
-
 /* the four positions of the rear selector as the resistor ladder presents them */
 static const uint8_t COMPUTER_LADDER[4] = { 3, 1, 2, 0 };
 
@@ -209,42 +203,18 @@ static uint16_t bus_read_adc(void *user, int channel)
 	}
 }
 
-static void bus_sci_tx(void *user, int channel, uint8_t byte)
-{
-	(void)user;
-	(void)channel;
-	(void)byte;
-}
-
 /* ---------------------------------------------------------------- lifetime */
 
-static uint64_t hash_add(uint64_t h, const void *data, size_t size)
-{
-	const uint8_t *p = data;
-	for (size_t n = 0; n + 8 <= size; n += 8)
-	{
-		uint64_t v;
-		memcpy(&v, p + n, 8);
-		h = (h ^ v) * 0x100000001b3ull;
-	}
-	for (size_t n = size & ~(size_t)7; n < size; n++)
-		h = (h ^ p[n]) * 0x100000001b3ull;
-	return h ^ (uint64_t)size;
-}
-
-bool sc55mk2_init(sc55mk2_t *b, scemu_model_t model, const scemu_roms_t *roms, const scemu_config_t *config)
+bool sc55mk2_init(sc55mk2_t *b, sc_model_t model, const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	memset(b, 0, sizeof(*b));
 	b->model = model;
 	midi_queue_init(&b->midi, SC55MK2_MIDI_PORTS, SC55MK2_SAMPLE_RATE);
 	jit_alloc_init(&b->jit, config);
 
-	uint64_t id = 0xcbf29ce484222325ull;
-	id = hash_add(id, roms->boot_rom, roms->boot_rom_size);
-	id = hash_add(id, roms->program_rom, roms->program_rom_size);
-	for (int n = 0; n < roms->wave_rom_count; n++)
-		id = hash_add(id, roms->wave_rom[n], roms->wave_rom_size[n]);
-	b->rom_id = id;
+	uint64_t id = WAVE_ID_SEED;
+	id = wave_hash_add(id, roms->boot_rom, roms->boot_rom_size);
+	id = wave_hash_add(id, roms->program_rom, roms->program_rom_size);
 
 	b->internal_rom = malloc(SC55MK2_INTERNAL_ROM_SIZE);
 	b->program_rom = malloc(SC55MK2_PROGRAM_ROM_SIZE);
@@ -253,15 +223,16 @@ bool sc55mk2_init(sc55mk2_t *b, scemu_model_t model, const scemu_roms_t *roms, c
 	memcpy(b->internal_rom, roms->boot_rom, SC55MK2_INTERNAL_ROM_SIZE);
 	memcpy(b->program_rom, roms->program_rom, SC55MK2_PROGRAM_ROM_SIZE);
 
-	b->wave_rom_size = wave_rom_size(model);
-	b->wave_rom = malloc(b->wave_rom_size);
-	if (!b->wave_rom || !wave_rom_build(model, roms, b->wave_rom, b->wave_rom_size))
+	const wave_set_t *wave = &WAVE_SET_SC55MK2;
+	b->wave_rom_size = wave->size;
+	if (!(b->wave_rom = wave_set_take(wave, roms, &b->wave_owned)))
 		return false;
+	b->rom_id = wave_hash_add(id, b->wave_rom, b->wave_rom_size);
 
 	h8500_bus_t bus =
 	{
 		bus_read8, bus_write8, bus_read16, bus_write16,
-		bus_read_port, bus_write_port, bus_read_adc, bus_sci_tx, b
+		bus_read_port, NULL, bus_read_adc, NULL, b
 	};
 	h8500_init_model(&b->cpu, &bus, H8500_H8532);
 	h8500_map(&b->cpu, 0x00000, SC55MK2_INTERNAL_ROM_SIZE, b->internal_rom, false);
@@ -273,25 +244,28 @@ bool sc55mk2_init(sc55mk2_t *b, scemu_model_t model, const scemu_roms_t *roms, c
 	h8500_map(&b->cpu, 0xe0000, 0x20000, b->program_rom + 0x60000, false);
 #ifdef SCEMU_H8500_JIT
 	h8500_jit_attach(&b->cpu, &b->jit);
-	if (config->h8500_interpreter || (getenv("SCEMU_H8500_JIT") && !atoi(getenv("SCEMU_H8500_JIT"))))
+	if (config->sh2_interpreter || (getenv("SCEMU_H8500_JIT") && !atoi(getenv("SCEMU_H8500_JIT"))))
 		b->cpu.jit_enabled = false;
 #endif
 
 	gp_link_t link = { gp_irq, b };
-	gp_init(&b->gp, &link, true, b->wave_rom, b->wave_rom_size);
+	space_init(&b->wave_space, 8, space_pulled_up, b);
+	space_map_memory(&b->wave_space, 0, (uint32_t)b->wave_rom_size, (void *)b->wave_rom, 0, false);
+	gp_init(&b->gp, &link, true, &b->wave_space.bus);
 
 	lcd_init(&b->lcd);
-	sub55_hle_init(&b->sub, SC55MK2_SAMPLE_RATE, sub_attention, sub_midi_out, b);
+	sc55_hle_init(&b->sub, SC55MK2_SAMPLE_RATE, sub_attention, sub_midi_out, b);
 	return true;
 }
 
 void sc55mk2_release(sc55mk2_t *b)
 {
 	h8500_jit_detach(&b->cpu);
-	free(b->wave_rom);
+	free(b->wave_owned);
 	free(b->program_rom);
 	free(b->internal_rom);
 	b->wave_rom = NULL;
+	b->wave_owned = NULL;
 	b->program_rom = NULL;
 	b->internal_rom = NULL;
 }
@@ -317,19 +291,23 @@ void sc55mk2_reset(sc55mk2_t *b)
 	midi_queue_reset(&b->midi);
 	gp_reset(&b->gp);
 	lcd_reset(&b->lcd);
-	sub55_hle_reset(&b->sub);
+	sc55_hle_reset(&b->sub);
 	h8500_reset(&b->cpu);
 
 	/* a machine whose battery SRAM has never been written runs the panel's own factory
-	   setup: INSTRUMENT < and > held from the reset, then ALL at the prompt */
+	   setup, unless its host asks for it itself */
 	b->factory = SC55MK2_FACTORY_NONE;
 	b->factory_frames = 0;
-	if (sram_blank(b))
-	{
-		b->factory = SC55MK2_FACTORY_PROMPT;
-		sc55mk2_button(b, SCEMU_BUTTON_INSTRUMENT_LEFT, true);
-		sc55mk2_button(b, SCEMU_BUTTON_INSTRUMENT_RIGHT, true);
-	}
+	if (!b->factory_on_request && sram_blank(b))
+		sc55mk2_factory_start(b);
+}
+
+void sc55mk2_factory_start(sc55mk2_t *b)
+{
+	b->factory = SC55MK2_FACTORY_PROMPT;
+	b->factory_frames = 0;
+	sc55mk2_button(b, SCEMU_BUTTON_INSTRUMENT_LEFT, true);
+	sc55mk2_button(b, SCEMU_BUTTON_INSTRUMENT_RIGHT, true);
 }
 
 /* ---------------------------------------------------------------- the frame */
@@ -340,10 +318,10 @@ static bool midi_take(void *user, int port, uint8_t byte)
 {
 	sc55mk2_t *b = user;
 	const int source = (port == 0 && b->computer_switch != SCEMU_COMPUTER_MIDI)
-		? SUB55_COMPUTER : (port == 0 ? SUB55_MIDI1 : SUB55_MIDI2);
-	if (!sub55_hle_ready(&b->sub, source))
+		? SC55_HLE_COMPUTER : (port == 0 ? SC55_HLE_MIDI1 : SC55_HLE_MIDI2);
+	if (!sc55_hle_ready(&b->sub, source))
 		return false;
-	sub55_hle_midi_byte(&b->sub, source, byte);
+	sc55_hle_midi_byte(&b->sub, source, byte);
 	return true;
 }
 
@@ -416,6 +394,7 @@ static void factory_step(sc55mk2_t *b)
 void sc55mk2_run_frame(sc55mk2_t *b)
 {
 	midi_queue_deliver(&b->midi, (uint32_t)b->frame, midi_take, b);
+	lcd_advance(&b->lcd, 1000000000u / SC55MK2_SAMPLE_RATE);
 
 	b->cpu_quarter_cycles += SC55MK2_H8_QUARTER_CYCLES_PER_FRAME;
 	int cycles = (int)(b->cpu_quarter_cycles >> 2);
@@ -424,7 +403,7 @@ void sc55mk2_run_frame(sc55mk2_t *b)
 	if (ran > cycles)
 		b->cpu_quarter_cycles -= (uint32_t)(ran - cycles) * 4;
 
-	sub55_hle_frame(&b->sub);
+	sc55_hle_frame(&b->sub);
 
 	b->gp_pair ^= 1;
 	if (b->gp_pair == 0)
@@ -436,49 +415,25 @@ void sc55mk2_run_frame(sc55mk2_t *b)
 		factory_step(b);
 }
 
-void sc55mk2_queue_midi(sc55mk2_t *b, int port, uint8_t byte, uint32_t frame_offset)
-{
-	midi_queue_push(&b->midi, port, byte, (uint32_t)b->frame + frame_offset);
-}
-
-/* Matrix position of each key this panel has: strobe row and return bit, with
-   bit 8 marking the positions it has at all. */
-#define KEY(row, bit) (0x100u | ((row) << 4) | (bit))
-
-static const uint16_t BUTTON_POS[SCEMU_BUTTON_COUNT] =
-{
-	[SCEMU_BUTTON_ALL] = KEY(0, 6),
-	[SCEMU_BUTTON_MUTE] = KEY(0, 5),
-	[SCEMU_BUTTON_PART_LEFT] = KEY(2, 6),
-	[SCEMU_BUTTON_PART_RIGHT] = KEY(1, 6),
-	[SCEMU_BUTTON_INSTRUMENT_LEFT] = KEY(0, 3),
-	[SCEMU_BUTTON_INSTRUMENT_RIGHT] = KEY(0, 4),
-	[SCEMU_BUTTON_LEVEL_LEFT] = KEY(2, 4),
-	[SCEMU_BUTTON_LEVEL_RIGHT] = KEY(2, 5),
-	[SCEMU_BUTTON_PAN_LEFT] = KEY(1, 4),
-	[SCEMU_BUTTON_PAN_RIGHT] = KEY(1, 5),
-	[SCEMU_BUTTON_REVERB_LEFT] = KEY(2, 2),
-	[SCEMU_BUTTON_REVERB_RIGHT] = KEY(2, 3),
-	[SCEMU_BUTTON_CHORUS_LEFT] = KEY(1, 2),
-	[SCEMU_BUTTON_CHORUS_RIGHT] = KEY(1, 3),
-	[SCEMU_BUTTON_KEY_SHIFT_LEFT] = KEY(2, 0),
-	[SCEMU_BUTTON_KEY_SHIFT_RIGHT] = KEY(2, 1),
-	[SCEMU_BUTTON_MIDI_CH_LEFT] = KEY(1, 0),
-	[SCEMU_BUTTON_MIDI_CH_RIGHT] = KEY(1, 1),
-	[SCEMU_BUTTON_POWER] = KEY(0, 0),
-};
 
 void sc55mk2_button(sc55mk2_t *b, scemu_button_t button, bool down)
 {
-	if (button < 0 || button >= SCEMU_BUTTON_COUNT || !BUTTON_POS[button])
-		return;
-	sub55_hle_set_key(&b->sub, (BUTTON_POS[button] >> 4) & 3, BUTTON_POS[button] & 7, down);
+	const int code = matrix_find(SC55_PANEL, SC55_PANEL_KEYS, button);
+	if (code >= 0)
+		sc55_hle_set_key(&b->sub, code >> 3, code & 7, down);
 }
 
 /* ---------------------------------------------------------------- the board as the API sees it */
 
-static const char *ops_validate_roms(scemu_model_t model, const scemu_roms_t *roms) { return sc55mk2_validate_roms(model, roms); }
-static bool ops_init(void *b, scemu_model_t model, const scemu_roms_t *roms, const scemu_config_t *config) { return sc55mk2_init(b, model, roms, config); }
+static const char *ops_validate_roms(const scemu_roms_t *roms) { return sc55mk2_validate_roms(SC_MODEL_SC55MK2, roms); }
+static bool ops_init(void *board, const scemu_roms_t *roms, const scemu_config_t *config)
+{
+	sc55mk2_t *b = board;
+	if (!sc55mk2_init(b, SC_MODEL_SC55MK2, roms, config))
+		return false;
+	b->factory_on_request = true;
+	return true;
+}
 static void ops_release(void *b) { sc55mk2_release(b); }
 static void ops_reset(void *b) { sc55mk2_reset(b); }
 static void ops_run_frame(void *b) { sc55mk2_run_frame(b); }
@@ -511,19 +466,22 @@ static void ops_set_active_sensing(void *board, bool on)
 {
 	((sc55mk2_t *)board)->sub.sense_out_on = on;
 }
-static void ops_button(void *b, scemu_button_t button, bool down) { sc55mk2_button(b, button, down); }
+static void ops_button(void *b, scemu_button_t button, bool down) { sc55mk2_button(b, sc_button(button), down); }
 static void ops_set_computer_switch(void *b, scemu_computer_switch_t sw) { ((sc55mk2_t *)b)->computer_switch = sw; }
 
 static uint32_t ops_leds(const void *board)
 {
 	const sc55mk2_t *b = board;
-	const uint8_t lamps = sub55_hle_leds(&b->sub);
-	return (uint32_t)((((lamps >> 0) & 1u) << SCEMU_LED_ALL)
-		| (((lamps >> 1) & 1u) << SCEMU_LED_MUTE)
-		| (((lamps >> 2) & 1u) << SCEMU_LED_STANDBY));
+	const uint8_t lamps = sc55_hle_leds(&b->sub);
+	return (uint32_t)((((lamps >> 0) & 1u) << SCEMU_SC_LED_ALL)
+		| (((lamps >> 1) & 1u) << SCEMU_SC_LED_MUTE)
+		| (((lamps >> 2) & 1u) << SCEMU_SC_LED_STANDBY));
 }
 
-static scemu_lcd_t *ops_lcd(void *b) { return &((sc55mk2_t *)b)->lcd.out; }
+static const scemu_lcd_t *ops_lcd(void *b) { return &((sc55mk2_t *)b)->lcd.out; }
+static void ops_lcd_ack(void *b) { ((sc55mk2_t *)b)->lcd.out.changed = false; }
+static scemu_display_kind_t ops_display_kind(const void *b) { (void)b; return SCEMU_DISPLAY_CANVAS; }
+static void ops_power_cycled(void *b) { sc55mk2_factory_start(b); }
 
 static size_t ops_nvram_size(const void *b) { (void)b; return SC55MK2_SRAM_SIZE; }
 static size_t ops_nvram_get(const void *board, void *buffer, size_t size)
@@ -558,20 +516,20 @@ static void ops_state_register(void *board, state_registry_t *reg)
 	sc55mk2_t *b = board;
 
 	state_chunk(reg, "BRD3");
-	state_var(reg, b->cpu_quarter_cycles);
-	state_var(reg, b->gp_pair);
-	state_var(reg, b->sys_control);
-	state_var(reg, b->int_enable);
-	state_var(reg, b->int_trigger);
-	state_bool(reg, b->lcd_powered);
-	state_var(reg, b->factory);
-	state_var(reg, b->factory_frames);
-	state_var(reg, b->gp_written);
-	state_var(reg, b->computer_switch);
-	state_var(reg, b->frame);
+	state_var(reg, 1, b->cpu_quarter_cycles);
+	state_var(reg, 2, b->gp_pair);
+	state_var(reg, 3, b->sys_control);
+	state_var(reg, 4, b->int_enable);
+	state_var(reg, 5, b->int_trigger);
+	state_bool(reg, 6, b->lcd_powered);
+	state_var(reg, 7, b->factory);
+	state_var(reg, 8, b->factory_frames);
+	state_var(reg, 9, b->gp_written);
+	state_var(reg, 10, b->computer_switch);
+	state_var(reg, 11, b->frame);
 
 	state_chunk(reg, "SRAM");
-	state_array(reg, b->sram);
+	state_array(reg, 1, b->sram);
 
 	state_chunk(reg, "CPU ");
 	h8500_state(&b->cpu, reg);
@@ -583,7 +541,7 @@ static void ops_state_register(void *board, state_registry_t *reg)
 	lcd_state(&b->lcd, reg);
 
 	state_chunk(reg, "SUB3");
-	sub55_hle_state(&b->sub, reg);
+	sc55_hle_state(&b->sub, reg);
 
 	state_chunk(reg, "MIDI");
 	midi_queue_state(&b->midi, reg);
@@ -591,12 +549,14 @@ static void ops_state_register(void *board, state_registry_t *reg)
 	state_after_load(reg, state_restored, b);
 }
 
-const board_ops_t sc55mk2_board_ops =
+const scemu_board_ops_t sc55mk2_board_ops =
 {
-	ops_validate_roms, ops_init, ops_release, ops_reset, ops_run_frame, ops_idle, ops_frame, ops_rom_id, ops_sample_rate,
-	ops_output_count, ops_output,
-	ops_midi, ops_set_midi_out, ops_set_active_sensing,
-	ops_button, ops_set_computer_switch, ops_leds, ops_lcd, NULL, NULL,
-	ops_nvram_size, ops_nvram_get, ops_nvram_set,
-	ops_state_register,
+	.validate_roms = ops_validate_roms, .init = ops_init, .release = ops_release, .reset = ops_reset,
+	.run_frame = ops_run_frame, .idle = ops_idle, .frame = ops_frame, .rom_id = ops_rom_id, .sample_rate = ops_sample_rate,
+	.output_count = ops_output_count, .output = ops_output, .midi = ops_midi, .set_midi_out = ops_set_midi_out,
+	.button = ops_button, .leds = ops_leds, .set_computer_switch = ops_set_computer_switch,
+	.nvram_size = ops_nvram_size, .nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set,
+	.state_register = ops_state_register,
+	.lcd = ops_lcd, .lcd_ack = ops_lcd_ack, .display_kind = ops_display_kind,
+	.set_active_sensing = ops_set_active_sensing, .power_cycled = ops_power_cycled,
 };

@@ -4,14 +4,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "scemu.h"
+#include "board/sc.h"
 #include "cpu/sh2.h"
 #include "dsp/xp.h"
+#include "core/bus.h"
 #include "dsp/lsp.h"
 #include "periph/flash.h"
 #include "periph/uipc.h"
-#include "midi_queue.h"
-#include "jit.h"
+#include "core/midi_queue.h"
+#include "core/jit.h"
 
 /* The SC-8820 board: the SC-8850's SH-2 and flash with one XP, which clocks
  * the LSP on its port B, no gate array and no display.  One frame of the
@@ -56,12 +57,14 @@ typedef struct sc8820
 
 	uint8_t *boot_rom;
 	uint8_t *program_rom;
-	uint8_t *wave_rom;
+	const uint8_t *wave_rom;
+	uint8_t *wave_owned;
 	size_t wave_rom_size;
 	uint8_t dram[SC8820_DRAM_SIZE];
 
 	sh2_t cpu;
 	uint32_t cpu_overshoot;
+	space_t wave_space;              /* the wave ROMs' bus as the board answers it */
 	xp_t xp;
 	lsp_t lsp;
 	flash_t flash;
@@ -79,14 +82,13 @@ typedef struct sc8820
 	void *midi_out_user;
 } sc8820_t;
 
-const char *sc8820_validate_roms(scemu_model_t model, const scemu_roms_t *roms);
-bool sc8820_init(sc8820_t *b, scemu_model_t model, const scemu_roms_t *roms, const scemu_config_t *config);
+const char *sc8820_validate_roms(sc_model_t model, const scemu_roms_t *roms);
+bool sc8820_init(sc8820_t *b, sc_model_t model, const scemu_roms_t *roms, const scemu_config_t *config);
 void sc8820_release(sc8820_t *b);
 void sc8820_reset(sc8820_t *b);
 void sc8820_run_frame(sc8820_t *b);
 bool sc8820_idle(const sc8820_t *b);
 
-void sc8820_queue_midi(sc8820_t *b, int port, uint8_t byte, uint32_t frame_offset);
 void sc8820_deliver_midi(sc8820_t *b);
 void sc8820_button(sc8820_t *b, scemu_button_t button, bool down);
 

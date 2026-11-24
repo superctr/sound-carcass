@@ -4,13 +4,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "scemu.h"
+#include "board/sc.h"
+#include "board/matrix.h"
 #include "cpu/h8500.h"
 #include "dsp/gp.h"
+#include "core/bus.h"
 #include "periph/lcd.h"
 #include "periph/i8251.h"
-#include "midi_queue.h"
-#include "jit.h"
+#include "core/midi_queue.h"
+#include "core/jit.h"
 
 /* The SC-55 board.  One DAC word pair is the unit of time, as on the SC-55mkII: the GP-2's
  * own frame is 625 of its 20 MHz clocks and leaves two pairs behind, so a frame here is half
@@ -38,18 +40,20 @@
 
 typedef struct sc55
 {
-	scemu_model_t model;
+	sc_model_t model;
 	jit_alloc_t jit;
 	uint64_t rom_id;
 
 	uint8_t *internal_rom;
 	uint8_t *program_rom;
-	uint8_t *wave_rom;
+	const uint8_t *wave_rom;
+	uint8_t *wave_owned;
 	size_t wave_rom_size;
 	uint8_t sram[SC55_SRAM_SIZE];
 
 	h8500_t cpu;
 	uint32_t cpu_quarter_cycles;
+	space_t wave_space;              /* the wave ROMs' bus as the board answers it */
 	gp_t gp;
 	int gp_pair;
 
@@ -73,14 +77,16 @@ typedef struct sc55
 	void *midi_out_user;
 } sc55_t;
 
-const char *sc55_validate_roms(scemu_model_t model, const scemu_roms_t *roms);
-bool sc55_init(sc55_t *b, scemu_model_t model, const scemu_roms_t *roms, const scemu_config_t *config);
+const char *sc55_validate_roms(sc_model_t model, const scemu_roms_t *roms);
+extern const matrix_key_t SC55_PANEL[];
+extern const size_t SC55_PANEL_KEYS;
+
+bool sc55_init(sc55_t *b, sc_model_t model, const scemu_roms_t *roms, const scemu_config_t *config);
 void sc55_release(sc55_t *b);
 void sc55_reset(sc55_t *b);
 void sc55_run_frame(sc55_t *b);
 bool sc55_idle(const sc55_t *b);
 void sc55_button(sc55_t *b, scemu_button_t button, bool down);
 
-void sc55_queue_midi(sc55_t *b, int port, uint8_t byte, uint32_t frame_offset);
 
 #endif
