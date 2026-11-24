@@ -1,5 +1,6 @@
 #include <string.h>
-#include "midi_map.h"
+#include "scemu/midi_map.h"
+#include "core/midi.h"
 
 void midi_map_reset(midi_map_t *f, uint8_t map)
 {
@@ -121,7 +122,7 @@ size_t midi_map_filter(midi_map_t *f, int port, uint8_t byte, uint8_t *out)
 		}
 		p->status = byte;
 		p->have = 0;
-		p->need = ((byte & 0xf0) == 0xc0 || (byte & 0xf0) == 0xd0) ? 1 : 2;
+		p->need = (uint8_t)(midi_message_length(byte) - 1);
 		return 0;
 	}
 
