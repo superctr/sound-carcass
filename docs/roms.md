@@ -1,7 +1,7 @@
 # ROM images
 
-scemu needs the control ROM and the wave ROMs of the machine it emulates, as plain dumps of the chips.
-You need your own; none are shipped.
+scemu needs the ROMs of the machine it emulates, as plain dumps of the chips: its program, its wave ROMs and,
+where it has them, its CPU's own ROM and the SC-8850's tone flash.  You need your own; none are shipped.
 
 ## How they are found
 
@@ -9,21 +9,30 @@ Images are recognised by their contents — the CRC32 and the size of the dump �
 matter**, neither the file's nor a zip entry's.  A MAME ROM collection is found as it stands, and so is
 a folder of files called anything at all.  The places looked at, in order:
 
-1. the path given to `--rom`, a zip or a directory;
-2. the directory the program is in;
-3. `~/.mame/roms`.
+1. the ROM sets' folder in the settings (the MACHINE page's ROM SETS, `roms` in `settings.conf`), or a profile's
+   own;
+2. `~/.mame/roms` (under the user's folder on Windows).
 
-In each directory every `*.zip` and every loose file is examined, and so is one level of
-subdirectories, so an unpacked `sc88pro/` next to the zips is read too.  Zips are matched from their
+This holds for every model, the Sound Canvases and the others alike.  In each directory every `*.zip` and every
+loose file is examined, and so is one level of subdirectories, so an unpacked `sc88pro/` or `xv3080/` next to the
+zips is read too.  Zips are matched from their
 central directory alone; only the images actually used are unpacked.  A loose file is read only when
-its size is one of the sizes below.  The first place holding an image wins, so `--rom` overrides the
-rest and can supply an image the others lack.
+its size is one of the sizes below.  The first place holding an image wins, so the settings' folder overrides
+`~/.mame/roms` and can supply an image it lacks.
+
+scgui and the plugin remember where the set they played was found (`rom_found` in `settings.conf`, and in the
+plugin's project) and start from those files without looking through the folders, as long as each file still has the
+size and the time it had; otherwise the folders are looked through as above.  They are looked through in any case
+the first time the MACHINE page or the profiles' dialog is opened, and a machine started after that is made of
+what they hold then: an image added since (a newer program ROM, say) is taken once the page has been opened and the
+machine started again.
 
 A set may be spread over several places: the SC-88VL's own wave ROMs have never been dumped and it
 plays the SC-88's, so `sc88vl.zip` (the control ROM alone) and `sc88.zip` (the waves) together make a
 complete SC-88VL.
 
-Where several versions of a control ROM are there, the newest is taken.
+Where several versions of a program ROM are there, the newest is taken unless the profile names another (the
+MACHINE page's Program ROM version).
 
 ## Descrambled wave ROMs
 
@@ -43,23 +52,25 @@ Where both a machine's own chips and a descrambled file are there, the chips are
 | SC-88Pro | 20 MiB | `c5db4bad` |
 | SC-8820 | 24 MiB | `aacf3ad8` |
 | SC-8850 | 32 MiB | `35c212ee` |
+| XV-3080, XV-5080, Fantom | 32 MiB | `34e32c1a` |
+| SD-80, SD-90 | 32 MiB | `69b9d8fd` |
 
-The SC-55 and SC-55mkII files are their chips back to back, without the mirrors the boards make of them.
+The SC-55 and SC-55mkII files are their chips back to back, without the mirrors the boards make of them.  The XV
+file is also what Roland Cloud's XV plugins carry, and is MAME's `xv3080rom_ver001.bin`; the SC-8850 file is usually
+`sc8850_wave_unscrambled.bin` and the SD file `sd80wave.bin`.
 
-## Overrides
+## Files of your own
 
-A file can also be named as a machine's control ROM, as its CPU's internal ROM, or as its wave ROMs,
-and it is then taken whatever its CRC: a modified firmware, a CPU ROM of your own build, or a wave dump
-not in the table above.  Only the size is checked — the control ROM's and internal ROM's sizes are the
-ones in the tables below, and a wave file is descrambled and joined, of a size in the table above.
-The internal ROM is the SC-55's, the SC-55mkII's, the SC-8820's and the SC-8850's; the 88 family's
-CPU has none to name.  A control ROM is taken in the byte order of the newest dump listed.  A named
-file that is missing or of the wrong size stops that machine with the file's name in the message,
-rather than falling back on the images found.
+A file can stand in for one of a set's images whatever its CRC: a modified firmware, a CPU ROM of your own build, a
+wave dump not in the tables below.  Only its size is checked.  The roles are `program`, `cpu` (the CPU's internal
+ROM, on the machines that have one: the SC-55s, the SC-8820, the SC-8850, the JVs and the XVs), `wave1` and on (the
+wave chips, in the tables' order), `wave` (the whole wave set in one file: a Sound Canvas's, an XV's, a Fantom's or
+an SD's descrambled and joined, a JV's chips end to end) and `tone` (the SC-8850's tone flash).  A program ROM is taken in the byte order
+of the newest dump listed.  A file that is missing or of the wrong size stops that machine with its name in the
+message, rather than falling back on the images found.
 
-scplay and scgui take them as `--control`, `--internal` and `--wave` with `--model`; scgui and the
-plugin also read them from scgui's settings file, as `control_`, `internal_` and `wave_` followed by
-the system's name (`wave_sc88vl = "/home/me/roms/sc88vl-wave.bin"`).
+scgui and the plugin take them from the MACHINE page's ROM SETS, kept as `file_MODEL_ROLE` in `settings.conf`
+(`file_sc88vl_program = "/home/me/roms/sc88vl.bin"`) or as a profile's `file_ROLE`.
 
 ## SC-55
 
@@ -166,6 +177,110 @@ The USB controller's ROM is not dumped either and is not needed, as on the SC-88
 ## The sub-CPU
 
 The panel sub-CPU's internal 8 KiB ROM is not dumped on any of the 88-family machines and is not
-needed: its behaviour is emulated at a high level.  The SC-55mkII's own 4 KiB one is dumped, and is
-recognised where it is found, but it is not needed either, for the same reason.  The SC-8850 has no
+needed: its behaviour is emulated at a high level.  The SC-55mkII's own 4 KiB one is dumped, but it is not
+needed either, for the same reason.  The SC-8850 has no
 sub-CPU — its panel and display hang on the main CPU's own bus.
+
+## The XV-3080, XV-5080 and Fantom
+
+| image | size | CRC32 |
+|---|---|---|
+| XV-3080 program flash 1.11, IC1 | 2 MiB | `4d5b2473` |
+| XV-3080 CPU ROM, IC3 | 256 KiB | `b9f76b27` |
+| XV-5080 program flash 1.30, IC1 | 2 MiB | `598f5c14` |
+| XV-5080 program flash 1.28, IC1 | 2 MiB | `91da248e` |
+| XV-5080 CPU ROM, IC3 | 256 KiB | `f749a5bd` |
+| Fantom program flash 1.20, IC5 | 4 MiB | `318821c0` |
+| Fantom program flash 1.18, IC5 | 4 MiB | `f9fae390` |
+| wave ROM IC26 (the Fantom's IC48), the three machines' | 16 MiB | `528aad5b` |
+| wave ROM IC29 (the Fantom's IC51), the three machines' | 16 MiB | `17163f60` |
+
+These are MAME's `xv3080`, `xv5080` and `fantom` sets.  The three machines carry the same two wave ROM parts, wired as
+an SRX board is; the descrambled file above is the same set, as Roland Cloud's XV plugins carry it.
+
+## The JV-880 and JV-1080
+
+| image | size | CRC32 |
+|---|---|---|
+| JV-880 program ROM 1.01, IC17 | 256 KiB | `5f19c95f` |
+| JV-880 program ROM 1.00, IC17 | 256 KiB | `b266efe9` |
+| JV-880 CPU ROM, IC16 | 32 KiB | `b3d611b1` |
+| JV-880 wave ROM A, IC27 | 2 MiB | `1348c0dc` |
+| JV-880 wave ROM B, IC25 | 2 MiB | `d55fcf90` |
+| JV-1080 program ROM | 1 MiB | `0e26e075` |
+| JV-1080 CPU ROM, IC15 | 64 KiB | `609c8b8d` |
+| JV-1080 wave ROMs 1 to 4 | 2 MiB each | `f965d95f`, `78c3b1d8`, `edb5f1aa`, `4a877d28` |
+
+These are MAME's `jv880` and `jv1080` sets.
+
+## The SD-80 and SD-90
+
+| image | size | CRC32 |
+|---|---|---|
+| SD-80 program flash 1.01, IC3 | 2 MiB | `e0cfce2e` |
+| SD-90 program flash 1.03 | 3 MiB | `e44fb343` |
+| wave ROM IC28, the two machines' | 16 MiB | `bb778083` |
+| wave ROM IC29, the two machines' | 16 MiB | `dbbdc726` |
+
+These are MAME's `sd80` and `sd90` sets.  The wave ROMs are wired as an SRX board's, as the XVs' are; these two are
+the descrambled set put back through that wiring.
+
+## The SP-700
+
+| image | size | CRC32 |
+|---|---|---|
+| EPROM IC55 1.12 (the `program` role) | 128 KiB | `476eac70` |
+| EPROM IC54 1.12, with the boot block (the `cpu` role) | 256 KiB | `0b25f092` |
+
+These are MAME's `sp700` set.  The sampler has no wave ROM: it plays volumes loaded into its wave memory, 8 MB on the
+board and up to three 8 MB SIM-8 boards (`--simm A=8`, `B`, `C`; `simm_a` to `simm_c` in a profile), from an S-7xx
+CD-ROM at a SCSI ID (`--scsi 4=cd:IMAGE`).  Its 128 KiB flash is the system backup memory, its NVRAM.
+
+## The S-760
+
+| image | size | CRC32 |
+|---|---|---|
+| boot ROM IC15 1.0.1 (the `program` role) | 32 KiB | `ac9d8be1` |
+
+This is MAME's `s760` set.  The boot ROM loads the system from a floppy (or SCSI): system disk 2.24 as a 1.44 MB image
+in the floppy drive (`--floppy IMAGE`, `floppy` in a profile) boots as the machine does, in about 50 s.  Given as the
+system disk instead (`--system-disk IMAGE`, `system_disk` in a profile), it is taken at once when the boot ROM comes
+to its floppy loader, and the drive stays free for sound disks.  Wave memory is 2 MB on the board and two SIMM sockets
+of 8 or 16 MB (`--simm A=16`, `B`; `simm_a`, `simm_b`).  The OP-760-1 option board (`--option-board` on the command line; in a profile fitted
+unless `option_board = no`) brings the CRT, a second picture beside the LCD (`--video-every SECONDS --video-png PREFIX` saves it), and the
+EXT CTRL port for the mouse and the RC-100 remote (below); its digital input is not emulated yet.  The EEPROM is the NVRAM, 128 bytes as MAME keeps it; a
+fresh one has the setup menu's Controller set to Mouse+CRT with the board, as MAME's `s760` has it, and to Panel+LCD
+without.  With Mouse+CRT the system draws its pages on the CRT and the LCD only asks you to look there; MODE held at
+power-on opens the setup menu, where Panel+LCD puts the pages back on the LCD.
+
+## The S-770 and S-750
+
+| image | size | CRC32 |
+|---|---|---|
+| S-770 monitor ROM 1.12 (the `program` role) | 16 KiB | `ca5f8352` |
+| S-770 monitor ROM 1.00 | 16 KiB | `d1ed0a5b` |
+| S-750 monitor ROM 1.02 (two identical halves) | 32 KiB | `29d9ed2d` |
+| S-750 Turbo Kit ROM 1.50 | 16 KiB | `4f4dcaec` |
+
+These are MAME's `s770` (both BIOSes), `s750` and `s750turbo` sets.  The S-770 takes the newest monitor ROM found
+and the S-750 its stock 1.02; `program_version = 1.00` in a profile picks another.  The Turbo Kit ROM is the S-750's
+1.50, taken only by `program_version = 1.50`, and brings the kit's 16 MHz clock with it: the S-750 then runs as one
+with the kit fitted.  Both
+models boot SYS-772 system disk 2.25 (a 720 KB image) from the floppy drive in about 50 s, or at once as the system
+disk (`--system-disk IMAGE`, `system_disk`), as the S-760 does.  Wave memory is 2 MB on the board and an expansion of
+up to 14 MB on the S-770, 16 MB on the S-750, in steps of 2 (`--simm A=14`, `simm_a`).  The S-770 has a stereo pair,
+three pairs of individual outputs and a digital output, an analog and a digital input; the S-750 has no digital ones.
+Both draw their pages on the CRT (`--video-every SECONDS --video-png PREFIX` saves it) as well as on the LCD.  The
+EEPROM is the NVRAM, 128 bytes as MAME keeps it; a fresh one has the controller set to the mouse, as MAME's has it (F1,
+F2 or F3 held at power-on sets the panel, the mouse or the mouse and the RC-100); the panel works with every setting.
+
+## The mouse and the RC-100 (S-760, S-770, S-750)
+
+The EXT CTRL port (the S-760's on its OP-760-1) holds the MU-1 mouse at first, as MAME's does; `--ext-port
+none|mouse|rc100|rc100+mouse` (`ext_port` in a profile) unplugs it or puts the RC-100 remote there, alone or with the
+mouse in its own jack.  The firmware uses what its controller setting says: the S-760's Mouse+CRT or RC100+CRT, the
+S-770's mouse (F2) or mouse and RC-100 (F3).  `scemu-cli` drives them by time, beside `--press`: `--mouse SECONDS DX DY`
+moves the mouse by counts, `--click SECONDS left|right [HOLD]` clicks, `--pointer SECONDS X Y` puts the pointer on a
+dot of the CRT's 640 x 200 picture without the firmware's acceleration, `--remote SECONDS KEY [HOLD]` presses an RC-100
+key (`edit`, `menu`, `sub-menu`, `execute`, `f1`, `inc`, `0`, ... as the usage lists them) and `--remote-dial SECONDS
+STEPS` turns its dial.  With `--video-every` the CRT's line gives the pointer's place.

@@ -16,3 +16,21 @@
 [submodule "pugl"]
 	path = thirdparty/pugl
 	url = https://github.com/lv2/pugl
+[submodule "thirdparty/quickjs"]
+	path = thirdparty/quickjs
+	url = https://github.com/quickjs-ng/quickjs.git
+[submodule "thirdparty/nanovg"]
+	path = thirdparty/nanovg
+	url = https://github.com/memononen/nanovg
+[submodule "thirdparty/nfd"]
+	path = thirdparty/nfd
+	url = https://github.com/btzy/nativefiledialog-extended
+[submodule "thirdparty/quickdom"]
+	path = thirdparty/quickdom
+	url = https://github.com/superctr/quickdom.git
+[submodule "thirdparty/synthfs"]
+	path = thirdparty/synthfs
+	url = https://github.com/superctr/synthfs.git
+[submodule "thirdparty/rcm2smf"]
+	path = thirdparty/rcm2smf
+	url = https://github.com/shingo45endo/rcm2smf

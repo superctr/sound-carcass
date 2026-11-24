@@ -3,3 +3,5 @@ tags
 *.wav
 *.state
 thirdparty/vstsdk2.4/
+*.tar.gz
+*.7z

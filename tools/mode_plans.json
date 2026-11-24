@@ -1,0 +1,101 @@
+{
+	"sc880": {
+		"ranges": [["0xc00000", "0x40000"]],
+		"labels": { "T": "patch", "P": "performance" },
+		"noise": false,
+		"steps": [
+			["T", ["patch"]], ["P", ["perform"]], ["P", ["tone"]], ["P", ["rhythm"]], ["P", ["mfx"]], ["P", ["utility"]],
+			["P", ["exit"]], ["T", ["patch"]], ["T", ["tone"]], ["T", ["rhythm"]], ["T", ["system"]], ["T", ["exit"]],
+			["T", ["dt1:42:000000:5104"]], ["P", ["dt1:42:000000:6002"]], ["P", ["gs"]], ["T", ["patch"]], ["T", ["gs"]],
+			["P", ["dt1:42:000000:6005"]], ["T", ["dt1:42:000000:5014"]]
+		]
+	},
+	"jv880": {
+		"ranges": [["0x08000", "0x6000"], ["0xa0000", "0x20000"], ["0xc0000", "0x8000"]],
+		"labels": { "P": "performance", "T": "patch" },
+		"noise": true,
+		"steps": [
+			["P", ["dt1:46:00000000:00"]], ["T", ["perform"]], ["P", ["perform"]], ["T", ["perform"]], ["T", ["system"]], ["T", ["edit"]],
+			["P", ["rhythm"]], ["P", ["utility"]], ["P", ["tone-select"]], ["T", ["dt1:46:00000000:01"]], ["T", ["system"]],
+			["P", ["dt1:46:00000000:00"]], ["T", ["dt1:46:00000000:01"]]
+		]
+	},
+	"jv1080": {
+		"ranges": [["0x01000000", "0x20000"], ["0x02380000", "0x10000"]],
+		"labels": { "P": "performance", "Q": "performance", "T": "patch", "R": "rhythm", "G": "gm" },
+		"variants": [["--board", "srjv80:A={roms}/roland_srjv80/srjv8004/sr-jv80-04.ic1", "--board", "srjv80:B={roms}/roland_srjv80/srjv8008/sr-jv80-08.ic1"]],
+		"noise": true,
+		"steps": [
+			["P", ["perform"]], ["R", ["rhythm"]], ["T", ["patch"]], ["P", ["perform"]], ["G", ["shift+perform"]], ["P", ["perform"]],
+			["R", ["rhythm"]], ["R", ["system"]], ["R", ["exit"]], ["T", ["patch"]], ["T", ["utility"]], ["T", ["exit"]],
+			["P", ["perform"]], ["P", ["effects"]], ["P", ["exit"]], ["Q", ["perform+patch"]], ["P", ["exit"]], ["T", ["patch"]], ["Q", ["perform+patch"]]
+		]
+	},
+	"xv3080": {
+		"ranges": [["0x01000000", "0x200000"], ["0x800000", "0x40000"]],
+		"labels": { "T": "patch", "P": "performance", "Q": "performance", "R": "rhythm", "G": "gm" },
+		"variants": [["--press", "1", "system", "--press", "2", "exit", "--press", "3", "utility", "--press", "4", "exit", "--press", "5", "effects", "--press", "6", "exit", "--press", "7", "perform", "--press", "8", "rhythm"], ["--board", "srjv80:A={roms}/roland_srjv80/srjv8004/sr-jv80-04.ic1", "--board", "srjv80:B={roms}/roland_srjv80/srjv8005/sr-jv80-05.ic1", "--board", "srx:E={roms}/roland_srx/srx04/srx-04.ic1"]],
+		"noise": true,
+		"steps": [
+			["T", ["patch"]], ["T", ["system"]], ["T", ["exit"]], ["T", ["utility"]], ["T", ["exit"]], ["P", ["perform"]],
+			["P", ["effects"]], ["P", ["exit"]], ["P", ["system"]], ["R", ["rhythm"]], ["R", ["utility"]], ["R", ["exit"]],
+			["R", ["effects"]], ["G", ["gm"]], ["G", ["exit"]], ["T", ["patch"]], ["P", ["perform"]],
+			["P", ["cc:0:0:86", "cc:0:32:64", "pc:0:0"]], ["Q", ["perform+patch"]], ["P", ["perform"]], ["P", ["cc:0:0:87", "cc:0:32:64", "pc:0:0"]], ["Q", ["perform+patch"]], ["T", ["patch"]]
+		]
+	},
+	"xv5080": {
+		"ranges": [["0x01000000", "0x400000"], ["0x800000", "0x40000"]],
+		"labels": { "T": "patch", "P": "performance", "Q": "performance", "R": "rhythm", "G": "gm" },
+		"variants": [["--press", "1", "system", "--press", "2", "exit", "--press", "3", "effects", "--press", "4", "exit", "--press", "5", "part-select", "--press", "6", "exit", "--press", "7", "perform", "--press", "8", "rhythm"], ["--board", "srjv80:A={roms}/roland_srjv80/srjv8004/sr-jv80-04.ic1", "--board", "srjv80:B={roms}/roland_srjv80/srjv8005/sr-jv80-05.ic1", "--board", "srx:E={roms}/roland_srx/srx04/srx-04.ic1"]],
+		"noise": true,
+		"steps": [
+			["T", ["patch"]], ["R", ["rhythm"]], ["R", ["system"]], ["R", ["exit"]], ["G", ["gm"]], ["G", ["effects"]],
+			["G", ["exit"]], ["P", ["perform"]], ["P", ["part-select"]], ["P", ["exit"]], ["T", ["patch"]], ["T", ["system"]],
+			["R", ["rhythm"]], ["P", ["perform"]], ["G", ["gm"]], ["T", ["patch"]], ["P", ["perform"]],
+			["P", ["cc:0:0:86", "cc:0:32:64", "pc:0:0"]], ["Q", ["perform+patch"]], ["P", ["perform"]], ["P", ["cc:0:0:87", "cc:0:32:64", "pc:0:0"]], ["Q", ["perform+patch"]], ["T", ["patch"]]
+		]
+	},
+	"fantom": {
+		"ranges": [["0x0c000000", "0x1000000"]],
+		"labels": { "P": "performance", "Q": "performance", "T": "patch", "M": "multitimbre", "N": "multitimbre", "G": "multitimbre", "R": "rhythm" },
+		"first": 40,
+		"variants": [["--press", "35", "menu", "--press", "36", "exit", "--press", "37", "list", "--press", "38", "exit"]],
+		"noise": true,
+		"steps": [
+			["P", ["dt1:0010:01000000:00"]], ["T", ["mode", "up", "up", "favorite-8"]], ["T", ["menu"]], ["T", ["exit"]],
+			["R", ["dt1:0010:01000007:564700"]], ["R", ["menu"]], ["R", ["exit"]], ["T", ["dt1:0010:01000007:574700"]],
+			["M", ["mode", "down", "favorite-8"]], ["M", ["list"]], ["M", ["exit"]], ["P", ["mode", "down", "favorite-8"]],
+			["P", ["menu"]], ["P", ["exit"]], ["M", ["mode", "up", "favorite-8"]], ["G", ["gm2"]],
+			["T", ["mode", "up", "favorite-8"]], ["R", ["dt1:0010:01000007:564701"]],
+			["P", ["dt1:0010:01000000:00"]], ["Q", ["menu", "up", "up", "up", "down", "favorite-8"]], ["P", ["exit"]], ["P", ["exit"]], ["P", ["cc:0:0:86", "cc:0:32:64", "pc:0:0"]],
+			["Q", ["menu", "up", "up", "up", "down", "favorite-8"]], ["P", ["exit"]], ["P", ["exit"]], ["M", ["mode", "up", "favorite-8"]], ["N", ["menu", "up", "up", "up", "down", "favorite-8"]], ["M", ["exit"]], ["M", ["exit"]],
+			["M", ["cc:0:0:86", "cc:0:32:64", "pc:0:0"]], ["N", ["menu", "up", "up", "up", "down", "favorite-8"]], ["M", ["exit"]], ["M", ["exit"]], ["G", ["gm1"]], ["G", ["gs"]]
+		]
+	},
+	"sd90": {
+		"ranges": [["0x08000000", "0x400000"]],
+		"labels": { "N": "multitimbre", "G": "gm", "S": "gm", "X": "gm" },
+		"noise": true,
+		"steps": [
+			["N", ["dt1:0048:00000000:00"]], ["N", ["cc:0:0:121", "cc:0:32:0", "pc:0:0", "cc:1:0:121", "cc:1:32:1", "pc:1:24"]], ["N", ["cc:9:0:120", "cc:9:32:0", "pc:9:0", "cc:2:0:121", "pc:2:40"]], ["N", ["dt1:0048:10002000:0500", "dt1:0048:10002A1B:01"]],
+			["N", ["dt1:0048:10002300:0201", "dt1:0048:10002F07:2010"]], ["N", ["dt1:0048:10002000:0001", "dt1:0048:10002A1B:00", "dt1:0048:10002507:7F00"]],
+			["G", ["gm2"]], ["N", ["dt1:0048:00000000:00"]], ["S", ["gs"]],
+			["S", ["system"]], ["S", ["exit"]], ["N", ["dt1:0048:00000000:00"]], ["N", ["effects"]], ["N", ["exit"]],
+			["X", ["xg"]], ["X", ["inst"]], ["X", ["exit"]], ["G", ["gm2"]], ["S", ["gs"]], ["X", ["xg"]],
+			["N", ["dt1:0048:00000000:00"]], ["N", ["system"]], ["N", ["exit"]], ["G", ["gm1"]], ["N", ["dt1:0048:00000000:00"]]
+		]
+	},
+	"sd80": {
+		"ranges": [["0x08000000", "0x400000"]],
+		"labels": { "N": "multitimbre", "G": "gm", "S": "gm", "X": "gm" },
+		"noise": true,
+		"steps": [
+			["N", ["dt1:0048:00000000:00"]], ["N", ["cc:0:0:121", "cc:0:32:0", "pc:0:0", "cc:1:0:121", "cc:1:32:1", "pc:1:24"]], ["N", ["cc:9:0:120", "cc:9:32:0", "pc:9:0", "cc:2:0:121", "pc:2:40"]], ["N", ["dt1:0048:10002000:0500", "dt1:0048:10002A1B:01"]],
+			["N", ["dt1:0048:10002300:0201", "dt1:0048:10002F07:2010"]], ["N", ["dt1:0048:10002000:0001", "dt1:0048:10002A1B:00", "dt1:0048:10002507:7F00"]],
+			["G", ["gm2"]], ["N", ["dt1:0048:00000000:00"]], ["S", ["gs"]],
+			["S", ["system"]], ["S", ["system"]], ["N", ["dt1:0048:00000000:00"]], ["N", ["effects"]], ["N", ["effects"]],
+			["X", ["xg"]], ["X", ["inst"]], ["X", ["inst"]], ["G", ["gm2"]], ["S", ["gs"]], ["X", ["xg"]],
+			["N", ["dt1:0048:00000000:00"]], ["G", ["gm1"]], ["N", ["dt1:0048:00000000:00"]]
+		]
+	}
+}

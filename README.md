@@ -1,59 +1,71 @@
 # scemu aka SoundCarcass
 
-An emulator of the Roland Sound Canvas SC-55, SC-55mkII, SC-88, SC-88VL, SC-88Pro, SC-8850 and SC-8820 as a C library,
-with headless/TUI/GUI players and an audio plugin.
+An emulator of various samplers and sample playback synthesizer modules from the 90s and early 2000s.
+
+Available as a C library, with a desktop player, a command-line renderer and an audio plugin.
 
 Clean-room, BSD-3.  You need your own ROM images: see `docs/roms.md`.
+
+## Emulated targets
+
+scemu can emulate the following targets:
+
+- **SC-55**, including **SC-55mkII**
+- **SC-88**, including **SC-88VL**
+- **SC-88Pro**, including **SC-880**, VE-GSPro
+- **SC-8850**
+- **SC-8820**
+- **SD-80**
+- **SD-90**
+- **S-770**, including **S-750**
+- **S-760**
+- **SP-700**
+- **JV-880**
+- **JV-1080**
+- **XV-3080**
+- **XV-5080**
+- **Fantom** (FA-76)
+
+## Features
+
+A desktop player and CLAP plugin featuring the following:
+
+- Layouts drawn from the real front panels.
+    - Additional layouts with `SB-55` MIDI player and `RC-100` controllers.
+	- Compact panels available for some targets
+- A fully featured editor and librarian for all emulated targets:
+	- Patch editor
+	- Rhythm set editor
+	- Performance editor
+	- GM part editor
+	- Multitimbral editor
+	- HDD, memory card, expansion, sample CD and floppy management
+	- SysEx import/export
+- Configurable profiles for each synth featuring:
+	- All wave expansion boards can be populated (SR-JV80, SRX)
+	- SIMM memory expansion
+	- SCSI devices (CD-ROM, hard disk drives)
+	- Floppy disk images
+	- Memory card images
+	- Hard disk images in VHD format
+	- CD-ROM images in ISO and BIN/CUE format
+- Sampling and audio effects:
+	- Sampling from sound card or CDDA output (S-700 series only)
+	- Audio effects from sound card or CDDA output (SD-90 only)
+- MIDI player supporting Standard MIDI Files and Recomposer formats
+- Savestates
 
 ## Building
 
 ```
-git submodule update --init
+git submodule update --init --recursive
 cmake -S . -B build
 cmake --build build
 ```
 
-Options: `-DSCEMU_BUILD_TOOLS=OFF` builds the library alone; `-DSCEMU_EXTERNAL_EXEC_ALLOCATOR=ON` leaves
-executable memory to the integrator (see `scemu_config` in `src/scemu.h`).
+For build options, library usage and tool usage see `docs/advanced.md`.
 
-The CLAP plugin (`scemu.clap`) is built with the tools. A VST2 build, `scemu.so`, needs your own copy of the VST 2.4
-SDK: unpack it to `thirdparty/vstsdk2.4/` or pass `-DVST2_SDK=<path>`; without it the VST2 plugin is skipped
-(`docs/plugin.md`).
-
-## Using the library
-
-`src/scemu.h` is the whole interface.  Create an instance from the ROM images, boot it, feed it MIDI bytes
-and render frames at the machine's own rate — 32 kHz, the SC-55mkII's own 66206 Hz and the SC-55's
-64000 Hz, which `scemu_sample_rate` reports:
-
-```c
-scemu_t *m = scemu_create(SCEMU_MODEL_SC88PRO, &roms, NULL);
-scemu_boot(m);
-scemu_midi_write(m, SCEMU_MIDI_IN_A, bytes, count, 0);
-int32_t *const out[2] = { output1, output2 };
-scemu_render(m, out, frames);
-```
-
-Panel buttons, LEDs and the LCD's memory are exposed for a front end; the machine state, including the
-battery-backed settings memory, can be saved and restored.
-
-## Tools
-
-`scemu-cli <sc88|sc88vl|sc88pro|vegspro|sc8850|sc8820|sc55mk2|sc55> <romdir> <out.wav> [--midi file.mid] [--seconds N] [--state boot.state] [--computer midi|pc1|pc2|usb]
-...` boots the machine (or loads a saved state, saving one after the boot when the file is not there) and
-renders a song to a WAV file. This tool is mainly used for debugging.
-
-`scplay song.mid` plays a Standard MIDI File to the speakers with the front panel drawn in the terminal.
-See [docs/scplay.md](docs/scplay.md).
-
-`scgui` is the same player as a desktop window: the front panel drawn from `src/gui/`'s artwork, its
-buttons under the mouse, the volume knob and the SC-8850's value dial under the wheel, a playlist in a
-second window.  It needs GTK 4 besides zlib.  See [docs/scgui.md](docs/scgui.md).
-
-`scemu.clap` is the emulator as a CLAP instrument, one per model, for a DAW: the machine's outputs as
-two stereo ports, its MIDI INs and OUT as note ports, the volume, the map, the MIDI speed and the
-headroom as parameters, the whole machine as the state, and the front panel as its window.  It needs
-OpenGL and, on Linux, X11.  See [docs/plugin.md](docs/plugin.md).
+The player and the plugin draw with OpenGL, in an X11 window on Linux; the player's file dialogs need D-Bus.
 
 ## Credits
 
@@ -61,12 +73,14 @@ Created by superctr 2026.
 
 Thanks to:
 
-- [giulioz](https://theusualsuspects.io/) for reverse engineering the XP and LSP chips.
+- [giulioz](https://theusualsuspects.io/) for reverse engineering the XP and LSP chips, and for help with the XV, SP, MEQ and TVF chips.
 - [nukeykt](https://github.com/nukeykt/) for reverse engineering the GP (SC-55 sound chip)
 - [kode54](https://github.com/TabulaSonora) for reverse engineering Sound Canvas VA and its synth engine which was used as a reference for the initial XP implementation.
+- R. Belmont, AJR, Olivier Galibert, Juergen Buchmueller and David Haywood for MAME's H8/500, SH-2 and MCS-96 cores, the oracles the H8/500, SH-2 and 80C196KB cores were fuzz-tested against.
+- Jesus Ramos for MAME's SH7709S, whose cycle counts the SH-3 core takes.
 
 ### Disclaimers
 
 This project is not affiliated with Roland Corporation.
 
-AI disclosure: Claude Opus 5, Claude Fable 5 and 5.1 were used in this project.
+AI disclosure: Anthropic's Claude models were used in this project.
