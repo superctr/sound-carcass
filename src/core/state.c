@@ -1,6 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
-#include "state.h"
+#include "core/state.h"
 
 /* ---------------------------------------------------------------- one item */
 
@@ -69,6 +69,16 @@ static void get_item(state_reader_t *r, const state_item_t *it)
 
 /* ---------------------------------------------------------------- the whole */
 
+static void patch32(uint8_t *out, size_t at, uint32_t v)
+{
+	if (!out)
+		return;
+	out[at] = (uint8_t)v;
+	out[at + 1] = (uint8_t)(v >> 8);
+	out[at + 2] = (uint8_t)(v >> 16);
+	out[at + 3] = (uint8_t)(v >> 24);
+}
+
 static size_t write_state(const state_registry_t *reg, uint8_t *out)
 {
 	state_writer_t w = { out, 0 };
@@ -87,15 +97,15 @@ static size_t write_state(const state_registry_t *reg, uint8_t *out)
 		put32(&w, 0);
 		const size_t start = w.size;
 		for (uint32_t k = 0; k < c->count; k++)
-			put_item(&w, &reg->items[c->first + k]);
-		if (out)
 		{
-			const uint32_t size = (uint32_t)(w.size - start);
-			out[size_at] = (uint8_t)size;
-			out[size_at + 1] = (uint8_t)(size >> 8);
-			out[size_at + 2] = (uint8_t)(size >> 16);
-			out[size_at + 3] = (uint8_t)(size >> 24);
+			const state_item_t *it = &reg->items[c->first + k];
+			put16(&w, it->id);
+			const size_t item_at = w.size;
+			put32(&w, 0);
+			put_item(&w, it);
+			patch32(out, item_at, (uint32_t)(w.size - item_at - 4));
 		}
+		patch32(out, size_at, (uint32_t)(w.size - start));
 	}
 	return w.size;
 }
@@ -128,6 +138,62 @@ static bool get_header(state_reader_t *r, uint32_t *model, uint32_t *flags, uint
 	return r->ok && memcmp(magic, STATE_MAGIC, 8) == 0;
 }
 
+static void clear_item(const state_item_t *it)
+{
+	uint8_t *p = it->p;
+	for (uint32_t n = 0; n < it->count; n++, p += it->stride)
+		memset(p, 0, it->elem);
+}
+
+/* a chunk's items, each found by its number: all of the registered ones, once each, at their sizes.  What the
+   machine registers as a hint is one whatever the stream wrote it as: taken at its size, skipped at another,
+   cleared where the stream has not got it.  A number the machine does not know is skipped where the stream
+   wrote it as a hint */
+static bool read_items(const state_registry_t *reg, const state_chunk_t *c, state_reader_t *body)
+{
+	uint8_t seen[STATE_MAX_ITEMS / 8] = { 0 };
+	uint32_t next = 0;
+	while (body->at < body->size)
+	{
+		const uint16_t id = get16(body);
+		const uint32_t len = get32(body);
+		if (!body->ok || len > body->size - body->at)
+			return false;
+		uint32_t k = next;
+		for (uint32_t n = 0; n < c->count && ((reg->items[c->first + k].id ^ id) & 0x7fff); n++)
+			k = k + 1 < c->count ? k + 1 : 0;
+		const state_item_t *it = &reg->items[c->first + (c->count ? k : 0)];
+		const bool known = c->count && !((it->id ^ id) & 0x7fff);
+		if (known ? (it->id & 0x8000) && len != (size_t)it->elem * it->count : (id & 0x8000) != 0)
+		{
+			body->at += len;
+			continue;
+		}
+		if (!known)
+			return false;
+		if (seen[k >> 3] & (1u << (k & 7)))
+			return false;
+		seen[k >> 3] |= (uint8_t)(1u << (k & 7));
+		if (it->kind != STATE_CUSTOM && len != (size_t)it->elem * it->count)
+			return false;
+		state_reader_t item = { body->p + body->at, len, 0, true };
+		get_item(&item, it);
+		if (!item.ok || item.at != item.size)
+			return false;
+		body->at += len;
+		next = k + 1 < c->count ? k + 1 : 0;
+	}
+	for (uint32_t k = 0; k < c->count; k++)
+	{
+		if (seen[k >> 3] & (1u << (k & 7)))
+			continue;
+		if (!(reg->items[c->first + k].id & 0x8000))
+			return false;
+		clear_item(&reg->items[c->first + k]);
+	}
+	return true;
+}
+
 /* the chunks the registry knows, read into the machine; a chunk it does not know is skipped */
 static bool read_chunks(state_registry_t *reg, const void *buffer, size_t size)
 {
@@ -137,7 +203,7 @@ static bool read_chunks(state_registry_t *reg, const void *buffer, size_t size)
 	if (!get_header(&r, &model, &flags, &rom_id, &frame, &chunk_count))
 		return false;
 
-	uint32_t seen = 0;
+	uint64_t seen = 0;
 	for (uint32_t n = 0; n < chunk_count; n++)
 	{
 		const uint32_t tag = get32(&r);
@@ -148,17 +214,17 @@ static bool read_chunks(state_registry_t *reg, const void *buffer, size_t size)
 		{
 			if (reg->chunks[k].tag != tag)
 				continue;
-			state_reader_t body = { r.p + r.at, len, 0, true };
-			const state_chunk_t *c = &reg->chunks[k];
-			for (uint32_t i = 0; i < c->count; i++)
-				get_item(&body, &reg->items[c->first + i]);
-			if (!body.ok || body.at != body.size)
+			if (seen & (1ull << k))
 				return false;
-			seen |= 1u << k;
+			state_reader_t body = { r.p + r.at, len, 0, true };
+			if (!read_items(reg, &reg->chunks[k], &body))
+				return false;
+			seen |= 1ull << k;
+			break;
 		}
 		r.at += len;
 	}
-	const uint32_t need = reg->chunk_count == 32 ? ~0u : (1u << reg->chunk_count) - 1;
+	const uint64_t need = reg->chunk_count == 64 ? ~0ull : (1ull << reg->chunk_count) - 1;
 	if ((seen & need) != need)
 		return false;
 
@@ -193,15 +259,15 @@ bool state_load(state_registry_t *reg, const void *buffer, size_t size)
 	return ok;
 }
 
-bool state_info(const void *buffer, size_t size, scemu_model_t *model, uint64_t *rom_id, uint64_t *frame)
+bool state_peek(const void *buffer, size_t size, uint32_t *model, uint64_t *rom_id, uint64_t *frame)
 {
 	state_reader_t r = { buffer, size, 0, true };
 	uint32_t m, flags, chunk_count;
 	uint64_t id, at;
-	if (!get_header(&r, &m, &flags, &id, &at, &chunk_count) || m >= SCEMU_MODEL_COUNT)
+	if (!get_header(&r, &m, &flags, &id, &at, &chunk_count))
 		return false;
 	if (model)
-		*model = (scemu_model_t)m;
+		*model = m;
 	if (rom_id)
 		*rom_id = id;
 	if (frame)

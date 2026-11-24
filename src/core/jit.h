@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include "scemu.h"
+#include "scemu/scemu.h"
 #include "sljitLir.h"
 
 /* A compiled DSP program.  Two live per DSP: the one running and the one

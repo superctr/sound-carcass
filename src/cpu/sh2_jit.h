@@ -17,11 +17,13 @@ void sh2_mem_write32(sh2_t *cpu, uint32_t addr, uint32_t data);
  * slot; the next call runs the slot and lands on cpu->delay_target.  No
  * interrupt may be taken while cpu->delay is set. */
 int sh2_exec_one(sh2_t *cpu);
+bool sh2_irq_disabling(uint16_t op);
 
 void sh2_peripherals_tick(sh2_t *cpu, uint32_t cycles);
 uint32_t sh2_tick_horizon(sh2_t *cpu);
 
 int sh2_irq_select(sh2_t *cpu, int *out_level);
+bool sh2_idle_spin(sh2_t *cpu);
 void sh2_take_interrupt(sh2_t *cpu, int vector, int level);
 void sh2_exception(sh2_t *cpu, int vector, uint32_t ret_pc, int level);
 int sh2_vector_level(const sh2_t *cpu, int vector);

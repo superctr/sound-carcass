@@ -6,7 +6,8 @@
 #include <stddef.h>
 
 /*
- * Hitachi SH-2 of the SH7010 group (SH7016/SH7017): 32-bit addresses,
+ * Hitachi SH-2 of the SH7010 group (SH7016/SH7017), the SH7042 of the
+ * SH7040 series, or the SH7034 of the SH7030 series, an SH-1 (sh2_set_model): 32-bit addresses,
  * big-endian, with the on-chip peripherals the SC-8850 uses — the interrupt
  * controller, the two serial ports, the multifunction timer, the watchdog,
  * the DMA controller, the mid-speed A/D converter, the I/O ports, the bus
@@ -19,6 +20,10 @@
  * back.
  */
 
+#include "cpu/sh7042.h"
+#include "cpu/sh7034.h"
+#include "cpu/sh7709.h"
+
 typedef struct sh2_bus
 {
 	uint8_t (*read8)(void *user, uint32_t address);
@@ -28,11 +33,12 @@ typedef struct sh2_bus
 	void (*write16)(void *user, uint32_t address, uint16_t data);
 	void (*write32)(void *user, uint32_t address, uint32_t data);
 
-	/* pins of a port, and the data/direction pair after a write */
+	/* pins of a port, and the data/direction pair after a write; the SH7042's
+	 * ports B, C, E and F come through here as SH2_PORT_B, _C, _E and _F */
 	uint16_t (*read_port)(void *user, int port);
 	void (*write_port)(void *user, int port, uint16_t data, uint16_t ior);
 
-	/* a 10-bit conversion result for AN0-AN3 */
+	/* a 10-bit conversion result for AN0-AN3, or AN0-AN7 on the SH7042 */
 	uint16_t (*read_adc)(void *user, int channel);
 
 	/* a byte leaves a serial transmitter, after its bit time */
@@ -40,6 +46,27 @@ typedef struct sh2_bus
 
 	void *user;
 } sh2_bus_t;
+
+/* What the SH7042 reaches the board by beyond sh2_bus_t, set with
+ * sh2_set_bus_ext; the callbacks take sh2_bus_t's user. */
+typedef struct sh2_bus_ext
+{
+	/* the 32-bit ports A and D: the pins, and the data/direction pair after a
+	 * write; on the SH7709 every port, SH7709_PORT_A to _SC, as the pins and
+	 * the data/control register pair (sh7709.h) */
+	uint32_t (*read_port32)(void *user, int port);
+	void (*write_port32)(void *user, int port, uint32_t data, uint32_t ior);
+
+	/* single address transfers: the device behind DACK on the transfer's one
+	 * side; width is 1, 2 or 4 bytes */
+	uint32_t (*dma_device_read)(void *user, int channel, int width);
+	void (*dma_device_write)(void *user, int channel, int width, uint32_t data);
+
+	/* the SH7709: DACK before the access it marks in a dual address
+	 * transfer, and a serial channel's TxD level as it changes (sh7709.h) */
+	void (*dma_dack)(void *user, int channel);
+	void (*sci_txd)(void *user, int channel, bool level);
+} sh2_bus_ext_t;
 
 /* Memory the core may touch directly, bypassing the bus callbacks. */
 #define SH2_MAX_REGIONS 8
@@ -65,7 +92,18 @@ enum
 	SH2_PORT_A = 0,
 	SH2_PORT_B,
 	SH2_PORT_E,
-	SH2_PORT_F
+	SH2_PORT_F,
+	SH2_PORT_C,
+	SH2_PORT_D
+};
+
+enum
+{
+	SH2_MODEL_SH7016 = 0,
+	SH2_MODEL_SH7042,
+	SH2_MODEL_SH7042A,
+	SH2_MODEL_SH7034,
+	SH2_MODEL_SH7709
 };
 
 enum
@@ -73,6 +111,8 @@ enum
 	SH2_SCI0 = 0,
 	SH2_SCI1 = 1
 };
+
+#define SH2_CODE_SHIFT 8
 
 #define SH2_IO_BASE 0xffff8000u
 #define SH2_IO_END  0xffff8800u
@@ -113,6 +153,9 @@ typedef struct sh2_dma_channel
 typedef struct sh2
 {
 	sh2_bus_t bus;
+	sh2_bus_ext_t ext;
+	uint8_t model;
+	uint32_t amask;
 	sh2_region_t regions[SH2_MAX_REGIONS];
 	int region_count;
 
@@ -122,6 +165,9 @@ typedef struct sh2
 	uint32_t delay_target;
 	bool delay;
 	bool sleeping;
+	bool irq_hold;
+	bool hold_enable;
+	uint8_t int_cycles;
 
 	/* interrupt controller */
 	uint16_t ipr[8];
@@ -164,6 +210,15 @@ typedef struct sh2
 
 	uint8_t ram[SH2_RAM_SIZE];
 
+	/* the SH7042's peripherals, in use when model is not SH2_MODEL_SH7016 */
+	sh7042_t x;
+
+	/* the SH7034's peripherals, in use when model is SH2_MODEL_SH7034 */
+	sh7034_t y;
+
+	/* the SH7709's CPU additions and peripherals, in use when model is SH2_MODEL_SH7709 */
+	sh7709_t z;
+
 	/* time */
 	uint64_t cycles;
 
@@ -174,10 +229,48 @@ typedef struct sh2
 	uint32_t jit_pending;
 	uint32_t jit_limit;
 	uint64_t jit_deadline;
+	/* inside a translated access to memory: cycles already counts jit_pending,
+	 * which the peripherals have not seen; a pin changed there: the limit is
+	 * computed again */
+	bool jit_ahead;
+	bool jit_resync;
+
+	/* one byte per 1 << SH2_CODE_SHIFT bytes of the address space, set where
+	 * translated code or a constant folded into it was read from writable
+	 * memory; a write there sets code_dirty */
+	uint8_t *code_map;
+	bool code_dirty;
+
+	/* what the SH7042's timer code derives from its registers, kept to be
+	 * checked against them rather than computed again */
+	sh7042_memo_t xm;
 } sh2_t;
 
 void sh2_init(sh2_t *cpu, const sh2_bus_t *bus);
+
+/* Which chip the core is: SH2_MODEL_SH7016 (the default), SH2_MODEL_SH7042 (the
+ * high-speed A/D converter), SH2_MODEL_SH7042A (the A mask, with two
+ * mid-speed converters) or SH2_MODEL_SH7034 (the SH-1 with the integrated
+ * timer pulse unit, whose 28-bit address space leaves A27 undecoded: the
+ * registers answer at 05FFFE00, the 4 kB of RAM at 07FFF000, and the board
+ * maps the mask ROM, a read-only region, at 0) or SH2_MODEL_SH7709 (the
+ * SH-3, sh7709.h).  Called after sh2_init and
+ * before sh2_reset and any sh2_map. */
+void sh2_set_model(sh2_t *cpu, int model);
+void sh2_set_bus_ext(sh2_t *cpu, const sh2_bus_ext_t *ext);
+
+/* The cycles taking an interrupt costs: 8 by default, 10 on the SH7034, where the manual
+ * gives 10 to 11 with one-state stack and vector accesses.  MAME's cores take no time. */
+void sh2_set_interrupt_cycles(sh2_t *cpu, int cycles);
+
+/* The DREQ0 and DREQ1 pins of the SH7042's, SH7034's and SH7709's DMAC, true while the request is
+ * asserted: a request is its assertion (low level) or its falling edge as
+ * the channel's DS bit says. */
+void sh2_set_dreq(sh2_t *cpu, int channel, bool state);
 void sh2_map(sh2_t *cpu, uint32_t base, uint32_t size, uint8_t *data, bool writable);
+/* the regions over data (every region for NULL) reached through the bus instead, or directly again; true when one
+ * changed */
+bool sh2_bypass(sh2_t *cpu, const uint8_t *data, bool bypass);
 void sh2_reset(sh2_t *cpu);
 
 /* Execute one instruction — a delayed branch and its slot count as one, since
@@ -202,14 +295,18 @@ void sh2_io_write(sh2_t *cpu, uint32_t address, int width, uint32_t data);
 
 /* The dynamic translator: attached to a core after its regions are mapped,
  * it takes over sh2_run while jit_enabled is set.  Translated code is taken
- * from the read-only regions only and cached for the life of the
- * attachment, so remapping a region means flushing or attaching again.  On a
+ * from the mapped regions, writable ones included: a write to memory that
+ * translated code was read from, by the core or through sh2_jit_written,
+ * drops the blocks built from writable memory before they run again.
+ * Remapping a region means flushing or attaching again.  On a
  * host sljit cannot generate 64-bit code for, attaching fails and the
  * interpreter stays. */
 struct jit_alloc;
 bool sh2_jit_attach(sh2_t *cpu, struct jit_alloc *alloc);
 void sh2_jit_detach(sh2_t *cpu);
 void sh2_jit_flush(sh2_t *cpu);
+/* the board has written size bytes at address behind the core's back */
+void sh2_jit_written(sh2_t *cpu, uint32_t address, uint32_t size);
 void sh2_jit_remap(sh2_t *cpu);
 size_t sh2_jit_code_size(const sh2_t *cpu);
 size_t sh2_jit_block_count(const sh2_t *cpu);

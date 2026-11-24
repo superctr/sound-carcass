@@ -1,12 +1,17 @@
 #include <string.h>
-#include "midi_queue.h"
-#include "state.h"
+#include "core/midi_queue.h"
+#include "core/state.h"
 
 void midi_queue_init(midi_queue_t *q, int ports, uint32_t rate)
 {
 	memset(q, 0, sizeof(*q));
 	q->ports = ports;
 	q->baud = MIDI_QUEUE_DEFAULT_BAUD;
+	q->byte_units = 10 * rate;
+}
+
+void midi_queue_set_rate(midi_queue_t *q, uint32_t rate)
+{
 	q->byte_units = 10 * rate;
 }
 
@@ -32,13 +37,24 @@ void midi_queue_push(midi_queue_t *q, int port, uint8_t byte, uint32_t frame)
 	q->count[port]++;
 }
 
+uint32_t midi_queue_room(const midi_queue_t *q, int port)
+{
+	return MIDI_QUEUE_SIZE - q->count[port & (q->ports - 1)];
+}
+
+bool midi_queue_empty(const midi_queue_t *q, int port)
+{
+	return !q->count[port & (q->ports - 1)];
+}
+
 void midi_queue_deliver(midi_queue_t *q, uint32_t frame, midi_queue_take_fn take, void *user)
 {
+	const bool paced = q->baud && !q->unpaced;
 	for (int port = 0; port < q->ports; port++)
 	{
-		if (q->credit[port] < q->byte_units)
+		if (paced && q->credit[port] < q->byte_units)
 			q->credit[port] += q->baud;
-		while (q->count[port] && (!q->baud || q->credit[port] >= q->byte_units))
+		while (q->count[port] && (!paced || q->credit[port] >= q->byte_units))
 		{
 			const midi_queue_event_t *e = &q->events[port][q->head[port]];
 			if (e->frame > frame)
@@ -47,7 +63,7 @@ void midi_queue_deliver(midi_queue_t *q, uint32_t frame, midi_queue_take_fn take
 				break;
 			q->head[port] = (q->head[port] + 1) % MIDI_QUEUE_SIZE;
 			q->count[port]--;
-			if (q->baud)
+			if (paced)
 				q->credit[port] -= q->byte_units;
 		}
 	}
@@ -96,6 +112,6 @@ static void get_events(state_reader_t *r, void *user)
 
 void midi_queue_state(midi_queue_t *q, state_registry_t *reg)
 {
-	state_custom(reg, put_events, get_events, q);
-	state_var(reg, q->drops);
+	state_custom(reg, 1, put_events, get_events, q);
+	state_var(reg, STATE_HINT(2), q->drops);
 }

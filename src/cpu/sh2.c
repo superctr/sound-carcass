@@ -1,7 +1,8 @@
 #include <string.h>
 #include "cpu/sh2.h"
-#include "state.h"
+#include "core/state.h"
 #include "cpu/sh2_jit.h"
+#include "cpu/sh2_priv.h"
 
 #define SR_T 0x00000001u
 #define SR_S 0x00000002u
@@ -88,9 +89,126 @@ static int region_find(sh2_t *cpu, uint32_t addr, uint32_t len, uint8_t **ptr)
 	return 0;
 }
 
+static inline void code_write(sh2_t *cpu, uint32_t addr)
+{
+	if (cpu->code_map && cpu->code_map[addr >> SH2_CODE_SHIFT])
+		cpu->code_dirty = true;
+}
+
+/* the SH7709: P4 and area 1 hold the on-chip registers, everything else folds to 29 bits */
+#define SH3_ONCHIP(a) ((a) >= 0xe0000000u || ((a) & 0x1c000000u) == 0x04000000u)
+
+static uint8_t sh3_read8(sh2_t *cpu, uint32_t addr)
+{
+	uint8_t *p;
+	if (SH3_ONCHIP(addr))
+		return (uint8_t)sh7709_io_read(cpu, addr, 1);
+	addr &= 0x1fffffffu;
+	if (region_find(cpu, addr, 1, &p))
+		return *p;
+	return cpu->bus.read8 ? cpu->bus.read8(cpu->bus.user, addr) : 0;
+}
+
+static uint16_t sh3_read16(sh2_t *cpu, uint32_t addr)
+{
+	uint8_t *p;
+	addr &= ~1u;
+	if (SH3_ONCHIP(addr))
+		return (uint16_t)sh7709_io_read(cpu, addr, 2);
+	addr &= 0x1fffffffu;
+	if (region_find(cpu, addr, 2, &p))
+		return (uint16_t)((p[0] << 8) | p[1]);
+	return cpu->bus.read16 ? cpu->bus.read16(cpu->bus.user, addr) : 0;
+}
+
+static uint32_t sh3_read32(sh2_t *cpu, uint32_t addr)
+{
+	uint8_t *p;
+	addr &= ~3u;
+	if (SH3_ONCHIP(addr))
+		return sh7709_io_read(cpu, addr, 4);
+	addr &= 0x1fffffffu;
+	if (region_find(cpu, addr, 4, &p))
+		return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+	if (cpu->bus.read32)
+		return cpu->bus.read32(cpu->bus.user, addr);
+	return ((uint32_t)sh3_read16(cpu, addr) << 16) | sh3_read16(cpu, addr + 2);
+}
+
+static void sh3_write8(sh2_t *cpu, uint32_t addr, uint8_t data)
+{
+	uint8_t *p;
+	if (SH3_ONCHIP(addr))
+	{
+		sh7709_io_write(cpu, addr, 1, data);
+		return;
+	}
+	addr &= 0x1fffffffu;
+	if (region_find(cpu, addr, 1, &p) == 1)
+	{
+		code_write(cpu, addr);
+		*p = data;
+		return;
+	}
+	if (cpu->bus.write8)
+		cpu->bus.write8(cpu->bus.user, addr, data);
+}
+
+static void sh3_write16(sh2_t *cpu, uint32_t addr, uint16_t data)
+{
+	uint8_t *p;
+	addr &= ~1u;
+	if (SH3_ONCHIP(addr))
+	{
+		sh7709_io_write(cpu, addr, 2, data);
+		return;
+	}
+	addr &= 0x1fffffffu;
+	if (region_find(cpu, addr, 2, &p) == 1)
+	{
+		code_write(cpu, addr);
+		p[0] = (uint8_t)(data >> 8);
+		p[1] = (uint8_t)data;
+		return;
+	}
+	if (cpu->bus.write16)
+		cpu->bus.write16(cpu->bus.user, addr, data);
+}
+
+static void sh3_write32(sh2_t *cpu, uint32_t addr, uint32_t data)
+{
+	uint8_t *p;
+	addr &= ~3u;
+	if (SH3_ONCHIP(addr))
+	{
+		sh7709_io_write(cpu, addr, 4, data);
+		return;
+	}
+	addr &= 0x1fffffffu;
+	if (region_find(cpu, addr, 4, &p) == 1)
+	{
+		code_write(cpu, addr);
+		p[0] = (uint8_t)(data >> 24); p[1] = (uint8_t)(data >> 16);
+		p[2] = (uint8_t)(data >> 8); p[3] = (uint8_t)data;
+		return;
+	}
+	if (cpu->bus.write32)
+	{
+		cpu->bus.write32(cpu->bus.user, addr, data);
+		return;
+	}
+	sh3_write16(cpu, addr, (uint16_t)(data >> 16));
+	sh3_write16(cpu, addr + 2, (uint16_t)data);
+}
+
 uint8_t sh2_mem_read8(sh2_t *cpu, uint32_t addr)
 {
 	uint8_t *p;
+	if (cpu->model == SH2_MODEL_SH7709)
+		return sh3_read8(cpu, addr);
+	addr &= cpu->amask;
+	if (addr - SH7034_IO_BASE < SH7034_IO_SIZE && cpu->model == SH2_MODEL_SH7034)
+		return (uint8_t)sh7034_io_read(cpu, addr - SH7034_IO_BASE, 1);
 	if (addr >= SH2_IO_BASE)
 	{
 		if (addr < SH2_IO_END)
@@ -107,7 +225,11 @@ uint8_t sh2_mem_read8(sh2_t *cpu, uint32_t addr)
 uint16_t sh2_mem_read16(sh2_t *cpu, uint32_t addr)
 {
 	uint8_t *p;
-	addr &= ~1u;
+	if (cpu->model == SH2_MODEL_SH7709)
+		return sh3_read16(cpu, addr);
+	addr &= ~1u & cpu->amask;
+	if (addr - SH7034_IO_BASE < SH7034_IO_SIZE && cpu->model == SH2_MODEL_SH7034)
+		return (uint16_t)sh7034_io_read(cpu, addr - SH7034_IO_BASE, 2);
 	if (addr >= SH2_IO_BASE)
 	{
 		if (addr < SH2_IO_END)
@@ -127,7 +249,11 @@ uint16_t sh2_mem_read16(sh2_t *cpu, uint32_t addr)
 uint32_t sh2_mem_read32(sh2_t *cpu, uint32_t addr)
 {
 	uint8_t *p;
-	addr &= ~3u;
+	if (cpu->model == SH2_MODEL_SH7709)
+		return sh3_read32(cpu, addr);
+	addr &= ~3u & cpu->amask;
+	if (addr - SH7034_IO_BASE < SH7034_IO_SIZE && cpu->model == SH2_MODEL_SH7034)
+		return sh7034_io_read(cpu, addr - SH7034_IO_BASE, 4);
 	if (addr >= SH2_IO_BASE)
 	{
 		if (addr < SH2_IO_END)
@@ -150,6 +276,17 @@ uint32_t sh2_mem_read32(sh2_t *cpu, uint32_t addr)
 void sh2_mem_write8(sh2_t *cpu, uint32_t addr, uint8_t data)
 {
 	uint8_t *p;
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh3_write8(cpu, addr, data);
+		return;
+	}
+	addr &= cpu->amask;
+	if (addr - SH7034_IO_BASE < SH7034_IO_SIZE && cpu->model == SH2_MODEL_SH7034)
+	{
+		sh7034_io_write(cpu, addr - SH7034_IO_BASE, 1, data);
+		return;
+	}
 	if (addr >= SH2_IO_BASE)
 	{
 		if (addr < SH2_IO_END)
@@ -160,7 +297,7 @@ void sh2_mem_write8(sh2_t *cpu, uint32_t addr, uint8_t data)
 	}
 	switch (region_find(cpu, addr, 1, &p))
 	{
-	case 1: *p = data; return;
+	case 1: code_write(cpu, addr); *p = data; return;
 	case 2: break;
 	default: break;
 	}
@@ -171,7 +308,17 @@ void sh2_mem_write8(sh2_t *cpu, uint32_t addr, uint8_t data)
 void sh2_mem_write16(sh2_t *cpu, uint32_t addr, uint16_t data)
 {
 	uint8_t *p;
-	addr &= ~1u;
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh3_write16(cpu, addr, data);
+		return;
+	}
+	addr &= ~1u & cpu->amask;
+	if (addr - SH7034_IO_BASE < SH7034_IO_SIZE && cpu->model == SH2_MODEL_SH7034)
+	{
+		sh7034_io_write(cpu, addr - SH7034_IO_BASE, 2, data);
+		return;
+	}
 	if (addr >= SH2_IO_BASE)
 	{
 		if (addr < SH2_IO_END)
@@ -186,7 +333,7 @@ void sh2_mem_write16(sh2_t *cpu, uint32_t addr, uint16_t data)
 	}
 	switch (region_find(cpu, addr, 2, &p))
 	{
-	case 1: p[0] = (uint8_t)(data >> 8); p[1] = (uint8_t)data; return;
+	case 1: code_write(cpu, addr); p[0] = (uint8_t)(data >> 8); p[1] = (uint8_t)data; return;
 	case 2: break;
 	default: break;
 	}
@@ -197,7 +344,17 @@ void sh2_mem_write16(sh2_t *cpu, uint32_t addr, uint16_t data)
 void sh2_mem_write32(sh2_t *cpu, uint32_t addr, uint32_t data)
 {
 	uint8_t *p;
-	addr &= ~3u;
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh3_write32(cpu, addr, data);
+		return;
+	}
+	addr &= ~3u & cpu->amask;
+	if (addr - SH7034_IO_BASE < SH7034_IO_SIZE && cpu->model == SH2_MODEL_SH7034)
+	{
+		sh7034_io_write(cpu, addr - SH7034_IO_BASE, 4, data);
+		return;
+	}
 	if (addr >= SH2_IO_BASE)
 	{
 		if (addr < SH2_IO_END)
@@ -215,6 +372,7 @@ void sh2_mem_write32(sh2_t *cpu, uint32_t addr, uint32_t data)
 	switch (region_find(cpu, addr, 4, &p))
 	{
 	case 1:
+		code_write(cpu, addr);
 		p[0] = (uint8_t)(data >> 24); p[1] = (uint8_t)(data >> 16);
 		p[2] = (uint8_t)(data >> 8); p[3] = (uint8_t)data;
 		return;
@@ -236,6 +394,12 @@ void sh2_mem_write32(sh2_t *cpu, uint32_t addr, uint32_t data)
 
 int sh2_vector_level(const sh2_t *cpu, int vector)
 {
+	if (cpu->model == SH2_MODEL_SH7034)
+		return sh7034_vector_level(cpu, vector);
+	if (cpu->model == SH2_MODEL_SH7709)
+		return 0;
+	if (cpu->model)
+		return sh7042_vector_level(cpu, vector);
 	switch (vector)
 	{
 	case VEC_NMI: return 16;
@@ -263,33 +427,35 @@ int sh2_vector_level(const sh2_t *cpu, int vector)
 	}
 }
 
-static void intc_clear(sh2_t *cpu, int vector)
+void sh2_intc_clear(sh2_t *cpu, int vector)
 {
 	cpu->pending[vector >> 5] &= ~(1u << (vector & 31));
 }
 
-static void intc_raise(sh2_t *cpu, int vector)
+void sh2_intc_raise(sh2_t *cpu, int vector)
 {
-	if (dma_activate(cpu, vector))
+	if (cpu->model == SH2_MODEL_SH7034 ? sh7034_dma_activate(cpu, vector)
+		: cpu->model == SH2_MODEL_SH7709 ? 0
+		: cpu->model ? sh7042_dma_activate(cpu, vector) : dma_activate(cpu, vector))
 	{
-		intc_clear(cpu, vector);
+		sh2_intc_clear(cpu, vector);
 		return;
 	}
 	cpu->pending[vector >> 5] |= 1u << (vector & 31);
 }
 
-static void intc_set(sh2_t *cpu, int vector, bool state)
+void sh2_intc_set(sh2_t *cpu, int vector, bool state)
 {
 	if (state)
-		intc_raise(cpu, vector);
+		sh2_intc_raise(cpu, vector);
 	else
-		intc_clear(cpu, vector);
+		sh2_intc_clear(cpu, vector);
 }
 
-static void irq_pins_update(sh2_t *cpu)
+void sh2_irq_pins_update(sh2_t *cpu)
 {
 	uint32_t bits = 0;
-	if (cpu->isr & 0xf3u)
+	if (cpu->isr & (cpu->model ? 0xffu : 0xf3u))
 	{
 		int i;
 		for (i = 0; i < 8; i++)
@@ -305,7 +471,9 @@ int sh2_irq_select(sh2_t *cpu, int *out_level)
 	int best = -1, best_level = -1;
 	int i, j;
 
-	irq_pins_update(cpu);
+	if (cpu->model == SH2_MODEL_SH7709)
+		return sh7709_irq_select(cpu, out_level);
+	sh2_irq_pins_update(cpu);
 	if (cpu->nmi_pending)
 	{
 		*out_level = 16;
@@ -362,11 +530,17 @@ void sh2_exception(sh2_t *cpu, int vector, uint32_t ret_pc, int level)
 
 void sh2_take_interrupt(sh2_t *cpu, int vector, int level)
 {
+	cpu->irq_hold = false;
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh7709_take_interrupt(cpu, vector, level);
+		return;
+	}
 	if (vector == VEC_NMI)
 		cpu->nmi_pending = false;
 	else
 	{
-		intc_clear(cpu, vector);
+		sh2_intc_clear(cpu, vector);
 		if (vector >= 64 && vector < 72)
 		{
 			const int line = vector - 64;
@@ -377,15 +551,49 @@ void sh2_take_interrupt(sh2_t *cpu, int vector, int level)
 	sh2_exception(cpu, vector, cpu->pc, level);
 }
 
+/* a pin changes while translated code holds cycles the peripherals have not seen */
+static void jit_sync(sh2_t *cpu)
+{
+	const uint32_t p = cpu->jit_pending;
+	if (p)
+	{
+		cpu->jit_pending = 0;
+		if (!cpu->jit_ahead)
+			cpu->cycles += p;
+		sh2_peripherals_tick(cpu, p);
+	}
+	cpu->jit_resync = true;
+}
+
+void sh2_pin_sync(sh2_t *cpu)
+{
+	jit_sync(cpu);
+}
+
 void sh2_set_irq(sh2_t *cpu, int line, bool state)
 {
+	jit_sync(cpu);
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		if (line == SH2_NMI)
+			sh7709_nmi_changed(cpu, state);
+		else if (line >= 0 && line < 6)
+			sh7709_irq_changed(cpu, line, state);
+		return;
+	}
 	if (line == SH2_NMI)
 	{
 		if (cpu->nmi_line == state)
 			return;
 		cpu->nmi_line = state;
 		if (state)
+		{
 			cpu->nmi_pending = true;
+			if (cpu->model == SH2_MODEL_SH7034)
+				sh7034_nmi(cpu);
+			else if (cpu->model)
+				sh7042_nmi(cpu);
+		}
 		return;
 	}
 	if (line < 0 || line > 7)
@@ -410,7 +618,7 @@ void sh2_set_irq(sh2_t *cpu, int line, bool state)
 			else
 				cpu->isr &= (uint16_t)~(1u << (7 - line));
 		}
-		irq_pins_update(cpu);
+		sh2_irq_pins_update(cpu);
 	}
 }
 
@@ -473,7 +681,7 @@ static void sci_int(sh2_t *cpu, int ch, int which, bool state)
 	if (!state && !*flag)
 		return;
 	*flag = state;
-	intc_set(cpu, sci_vector[ch][which], state);
+	sh2_intc_set(cpu, cpu->model == SH2_MODEL_SH7034 ? 100 + 4 * ch + which : sci_vector[ch][which], state);
 }
 
 static void sci_ints(sh2_t *cpu, int ch)
@@ -497,7 +705,7 @@ static void sci_tx_start(sh2_t *cpu, int ch)
 	sci_ints(cpu, ch);
 }
 
-static void sci_update(sh2_t *cpu, int ch, uint32_t cycles)
+void sh2_sci_update(sh2_t *cpu, int ch, uint32_t cycles)
 {
 	sh2_sci_t *s = &cpu->sci[ch];
 
@@ -541,9 +749,31 @@ static void sci_update(sh2_t *cpu, int ch, uint32_t cycles)
 	}
 }
 
+void sh2_sci_dma_ack(sh2_t *cpu, int ch, bool receive)
+{
+	sh2_sci_t *s = &cpu->sci[ch];
+	if (receive)
+	{
+		s->ssr &= (uint8_t)~SSR_RDRF;
+		s->ssr_read &= s->ssr;
+	}
+	else if (s->ssr & SSR_TDRE)
+	{
+		s->ssr &= (uint8_t)~(SSR_TDRE | SSR_TEND);
+		sci_tx_start(cpu, ch);
+	}
+	sci_ints(cpu, ch);
+}
+
 void sh2_sci_rx(sh2_t *cpu, int channel, uint8_t byte)
 {
 	int ch = channel & 1;
+	jit_sync(cpu);
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh7709_sci_rx(cpu, channel, byte);
+		return;
+	}
 	cpu->sci[ch].rx_byte = byte;
 	cpu->sci[ch].rx_pending = true;
 }
@@ -585,7 +815,7 @@ static void mtu_flag(sh2_t *cpu, int n, int i)
 		return;
 	ch->tsr |= (uint8_t)(1u << i);
 	if ((ch->tier & (1u << i)) && mtu_vector[n][i] >= 0)
-		intc_raise(cpu, mtu_vector[n][i]);
+		sh2_intc_raise(cpu, mtu_vector[n][i]);
 }
 
 static void mtu_step(sh2_t *cpu, int n)
@@ -610,9 +840,26 @@ static void mtu_step(sh2_t *cpu, int n)
 		{
 			ch->tsr |= 0x10;
 			if ((ch->tier & 0x10) && mtu_vector[n][4] >= 0)
-				intc_raise(cpu, mtu_vector[n][4]);
+				sh2_intc_raise(cpu, mtu_vector[n][4]);
 		}
 	}
+}
+
+static uint32_t mtu_steps_to_event(const sh2_mtu_channel_t *ch, int n)
+{
+	uint32_t best = (uint16_t)(0 - ch->tcnt), d;
+	int i;
+	if (!best)
+		best = 0x10000;
+	for (i = 0; i < mtu_tgr_count(n); i++)
+	{
+		d = (uint16_t)(ch->tgr[i] - ch->tcnt);
+		if (!d)
+			d = 0x10000;
+		if (d < best)
+			best = d;
+	}
+	return best;
 }
 
 static void mtu_update(sh2_t *cpu, int n, uint32_t cycles)
@@ -629,8 +876,28 @@ static void mtu_update(sh2_t *cpu, int n, uint32_t cycles)
 	ch->prescale += cycles;
 	steps = ch->prescale >> shift;
 	ch->prescale &= (1u << shift) - 1;
-	while (steps--)
+	while (steps)
+	{
+		const uint32_t d = mtu_steps_to_event(ch, n);
+		if (steps < d)
+		{
+			ch->tcnt = (uint16_t)(ch->tcnt + steps);
+			return;
+		}
+		ch->tcnt = (uint16_t)(ch->tcnt + (d - 1));
 		mtu_step(cpu, n);
+		steps -= d;
+	}
+}
+
+static bool mtu_quiet(const sh2_t *cpu, int n)
+{
+	uint8_t raises = (uint8_t)(cpu->mtu[n].tier & ~cpu->mtu[n].tsr);
+	int i;
+	for (i = 0; i < 6; i++)
+		if (((raises >> i) & 1) && mtu_vector[n][i] >= 0)
+			return false;
+	return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -649,10 +916,10 @@ static void wdt_interrupt(sh2_t *cpu)
 	if (state == cpu->wdt_int)
 		return;
 	cpu->wdt_int = state;
-	intc_set(cpu, 152, state);
+	sh2_intc_set(cpu, cpu->model == SH2_MODEL_SH7034 ? 112 : 152, state);
 }
 
-static void wdt_update(sh2_t *cpu, uint32_t cycles)
+void sh2_wdt_update(sh2_t *cpu, uint32_t cycles)
 {
 	int shift;
 	uint32_t steps;
@@ -687,7 +954,7 @@ static void adc_interrupt(sh2_t *cpu)
 	if (state == cpu->adc_int)
 		return;
 	cpu->adc_int = state;
-	intc_set(cpu, 136, state);
+	sh2_intc_set(cpu, 136, state);
 }
 
 static uint32_t adc_conv_cycles(const sh2_t *cpu)
@@ -872,7 +1139,7 @@ static void dma_transfer(sh2_t *cpu, int n)
 		if (d->chcr & CHCR_IE)
 		{
 			d->int_te = true;
-			intc_raise(cpu, dma_vector[n]);
+			sh2_intc_raise(cpu, dma_vector[n]);
 		}
 		return;
 	}
@@ -911,15 +1178,30 @@ void sh2_peripherals_tick(sh2_t *cpu, uint32_t cycles)
 {
 	if (!cycles)
 		return;
+	if (cpu->model == SH2_MODEL_SH7034)
+	{
+		sh7034_tick(cpu, cycles);
+		return;
+	}
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh7709_tick(cpu, cycles);
+		return;
+	}
+	if (cpu->model)
+	{
+		sh7042_tick(cpu, cycles);
+		return;
+	}
 	if (cpu->mtu[0].active) mtu_update(cpu, 0, cycles);
 	if (cpu->mtu[1].active) mtu_update(cpu, 1, cycles);
 	if (cpu->mtu[2].active) mtu_update(cpu, 2, cycles);
-	if (cpu->wtcsr & 0x20) wdt_update(cpu, cycles);
+	if (cpu->wtcsr & 0x20) sh2_wdt_update(cpu, cycles);
 	if (cpu->adc_timer) adc_update(cpu, cycles);
 	if (cpu->dma[0].active) dma_update(cpu, 0, cycles);
 	if (cpu->dma[1].active) dma_update(cpu, 1, cycles);
-	if (cpu->sci[0].tx_busy || cpu->sci[0].rx_pending) sci_update(cpu, 0, cycles);
-	if (cpu->sci[1].tx_busy || cpu->sci[1].rx_pending) sci_update(cpu, 1, cycles);
+	if (cpu->sci[0].tx_busy || cpu->sci[0].rx_pending) sh2_sci_update(cpu, 0, cycles);
+	if (cpu->sci[1].tx_busy || cpu->sci[1].rx_pending) sh2_sci_update(cpu, 1, cycles);
 }
 
 static uint32_t mtu_horizon(sh2_t *cpu, int n)
@@ -929,7 +1211,7 @@ static uint32_t mtu_horizon(sh2_t *cpu, int n)
 	int clear, count, i;
 	uint32_t best, d;
 
-	if (!ch->active || shift < 0)
+	if (!ch->active || shift < 0 || mtu_quiet(cpu, n))
 		return UINT32_MAX;
 	clear = mtu_clear_source(cpu, n);
 	count = mtu_tgr_count(n);
@@ -950,14 +1232,14 @@ static uint32_t mtu_horizon(sh2_t *cpu, int n)
 	return (best << shift) - ch->prescale;
 }
 
-static uint32_t wdt_horizon(sh2_t *cpu)
+uint32_t sh2_wdt_horizon(sh2_t *cpu)
 {
 	if (!(cpu->wtcsr & 0x20))
 		return UINT32_MAX;
 	return ((256u - cpu->wtcnt) << wdt_shift(cpu)) - cpu->wdt_prescale;
 }
 
-static uint32_t sci_horizon(sh2_t *cpu, int ch)
+uint32_t sh2_sci_horizon(sh2_t *cpu, int ch)
 {
 	sh2_sci_t *s = &cpu->sci[ch];
 	if (s->rx_pending && (s->scr & SCR_RE))
@@ -969,15 +1251,22 @@ static uint32_t sci_horizon(sh2_t *cpu, int ch)
 
 uint32_t sh2_tick_horizon(sh2_t *cpu)
 {
-	uint32_t h = mtu_horizon(cpu, 0), d;
+	uint32_t h, d;
+	if (cpu->model == SH2_MODEL_SH7034)
+		return sh7034_horizon(cpu);
+	if (cpu->model == SH2_MODEL_SH7709)
+		return sh7709_horizon(cpu);
+	if (cpu->model)
+		return sh7042_horizon(cpu);
+	h = mtu_horizon(cpu, 0);
 	d = mtu_horizon(cpu, 1); if (d < h) h = d;
 	d = mtu_horizon(cpu, 2); if (d < h) h = d;
-	d = wdt_horizon(cpu); if (d < h) h = d;
+	d = sh2_wdt_horizon(cpu); if (d < h) h = d;
 	d = cpu->adc_timer ? cpu->adc_timer : UINT32_MAX; if (d < h) h = d;
 	d = (cpu->dma[0].active && cpu->dma[0].timer) ? cpu->dma[0].timer : UINT32_MAX; if (d < h) h = d;
 	d = (cpu->dma[1].active && cpu->dma[1].timer) ? cpu->dma[1].timer : UINT32_MAX; if (d < h) h = d;
-	d = sci_horizon(cpu, 0); if (d < h) h = d;
-	d = sci_horizon(cpu, 1); if (d < h) h = d;
+	d = sh2_sci_horizon(cpu, 0); if (d < h) h = d;
+	d = sh2_sci_horizon(cpu, 1); if (d < h) h = d;
 	return h ? h : 1;
 }
 
@@ -1002,7 +1291,7 @@ static int mtu_decode(uint32_t off, int *reg)
 	return -1;
 }
 
-static uint8_t sci_read(sh2_t *cpu, int ch, int reg)
+uint8_t sh2_sci_read(sh2_t *cpu, int ch, int reg)
 {
 	sh2_sci_t *s = &cpu->sci[ch];
 	switch (reg)
@@ -1016,7 +1305,7 @@ static uint8_t sci_read(sh2_t *cpu, int ch, int reg)
 	}
 }
 
-static void sci_write(sh2_t *cpu, int ch, int reg, uint8_t data)
+void sh2_sci_write(sh2_t *cpu, int ch, int reg, uint8_t data)
 {
 	sh2_sci_t *s = &cpu->sci[ch];
 	switch (reg)
@@ -1052,7 +1341,7 @@ static void sci_write(sh2_t *cpu, int ch, int reg, uint8_t data)
 	}
 }
 
-static void wdt_write16(sh2_t *cpu, uint16_t data)
+void sh2_wdt_write16(sh2_t *cpu, uint16_t data)
 {
 	if ((data >> 8) == 0x5a)
 	{
@@ -1071,12 +1360,20 @@ static void wdt_write16(sh2_t *cpu, uint16_t data)
 	}
 }
 
+void sh2_wdt_reset_write16(sh2_t *cpu, uint16_t data)
+{
+	if ((data >> 8) == 0x5a)
+		cpu->rstcsr &= (uint8_t)~0x80;
+	else if ((data >> 8) == 0xa5)
+		cpu->rstcsr = (uint8_t)((data & 0x40) | 0x1f);
+}
+
 static int io_reg8(sh2_t *cpu, uint32_t off, uint8_t *out)
 {
 	int reg, n;
 
-	if (off - IO_SCI0 < 6) { *out = sci_read(cpu, 0, (int)(off - IO_SCI0)); return 1; }
-	if (off - IO_SCI1 < 6) { *out = sci_read(cpu, 1, (int)(off - IO_SCI1)); return 1; }
+	if (off - IO_SCI0 < 6) { *out = sh2_sci_read(cpu, 0, (int)(off - IO_SCI0)); return 1; }
+	if (off - IO_SCI1 < 6) { *out = sh2_sci_read(cpu, 1, (int)(off - IO_SCI1)); return 1; }
 	if (off == IO_TSTR)
 	{
 		*out = (uint8_t)(cpu->mtu[0].active | (cpu->mtu[1].active << 1) | (cpu->mtu[2].active << 2));
@@ -1117,8 +1414,8 @@ static int io_wreg8(sh2_t *cpu, uint32_t off, uint8_t data)
 {
 	int reg, n;
 
-	if (off - IO_SCI0 < 6) { sci_write(cpu, 0, (int)(off - IO_SCI0), data); return 1; }
-	if (off - IO_SCI1 < 6) { sci_write(cpu, 1, (int)(off - IO_SCI1), data); return 1; }
+	if (off - IO_SCI0 < 6) { sh2_sci_write(cpu, 0, (int)(off - IO_SCI0), data); return 1; }
+	if (off - IO_SCI1 < 6) { sh2_sci_write(cpu, 1, (int)(off - IO_SCI1), data); return 1; }
 	if (off == IO_TSTR)
 	{
 		cpu->mtu[0].active = (data & 1) != 0;
@@ -1258,12 +1555,12 @@ static int io_wreg16(sh2_t *cpu, uint32_t off, uint16_t data)
 
 	switch (off)
 	{
-	case IO_ICR: cpu->icr = data; irq_pins_update(cpu); return 1;
+	case IO_ICR: cpu->icr = data; sh2_irq_pins_update(cpu); return 1;
 	case IO_ISR:
 	{
 		uint16_t old = cpu->isr;
 		cpu->isr = (uint16_t)((old & ~cpu->icr) | (old & data & cpu->icr));
-		irq_pins_update(cpu);
+		sh2_irq_pins_update(cpu);
 		return 1;
 	}
 	case IO_PADRL: cpu->padr = (uint16_t)(data & 0x83ff); port_update(cpu, SH2_PORT_A, cpu->padr, cpu->paior); return 1;
@@ -1278,13 +1575,8 @@ static int io_wreg16(sh2_t *cpu, uint32_t off, uint16_t data)
 	case IO_PEIOR: cpu->peior = data; port_update(cpu, SH2_PORT_E, cpu->pedr, cpu->peior); return 1;
 	case IO_PECR1: cpu->pecr1 = (uint16_t)(data & 0xf000); return 1;
 	case IO_PECR2: cpu->pecr2 = (uint16_t)(data & 0x55ff); return 1;
-	case IO_WDT: wdt_write16(cpu, data); return 1;
-	case IO_RSTCSR:
-		if ((data >> 8) == 0x5a)
-			cpu->rstcsr &= (uint8_t)~0x80;
-		else if ((data >> 8) == 0xa5)
-			cpu->rstcsr = (uint8_t)((data & 0x40) | 0x1f);
-		return 1;
+	case IO_WDT: sh2_wdt_write16(cpu, data); return 1;
+	case IO_RSTCSR: sh2_wdt_reset_write16(cpu, data); return 1;
 	case IO_BSC + 0: cpu->bcr1 = data; return 1;
 	case IO_BSC + 2: cpu->bcr2 = data; return 1;
 	case IO_BSC + 4: cpu->wcr1 = data; return 1;
@@ -1431,8 +1723,17 @@ static void io_write32(sh2_t *cpu, uint32_t off, uint32_t data)
 uint32_t sh2_io_read(sh2_t *cpu, uint32_t address, int width)
 {
 	uint32_t off = address - SH2_IO_BASE;
+	if (cpu->model == SH2_MODEL_SH7709)
+		return sh7709_io_read(cpu, address, width);
+	if (cpu->model == SH2_MODEL_SH7034)
+	{
+		off = (address & cpu->amask) - SH7034_IO_BASE;
+		return off < SH7034_IO_SIZE ? sh7034_io_read(cpu, off, width) : 0;
+	}
 	if (off >= 0x800)
 		return 0;
+	if (cpu->model)
+		return sh7042_io_read(cpu, off, width);
 	switch (width)
 	{
 	case 1: return io_read8(cpu, off);
@@ -1444,8 +1745,25 @@ uint32_t sh2_io_read(sh2_t *cpu, uint32_t address, int width)
 void sh2_io_write(sh2_t *cpu, uint32_t address, int width, uint32_t data)
 {
 	uint32_t off = address - SH2_IO_BASE;
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh7709_io_write(cpu, address, width, data);
+		return;
+	}
+	if (cpu->model == SH2_MODEL_SH7034)
+	{
+		off = (address & cpu->amask) - SH7034_IO_BASE;
+		if (off < SH7034_IO_SIZE)
+			sh7034_io_write(cpu, off, width, data);
+		return;
+	}
 	if (off >= 0x800)
 		return;
+	if (cpu->model)
+	{
+		sh7042_io_write(cpu, off, width, data);
+		return;
+	}
 	switch (width)
 	{
 	case 1: io_write8(cpu, off, (uint8_t)data); break;
@@ -1466,6 +1784,11 @@ static void branch(sh2_t *cpu, uint32_t target)
 
 static int illegal(sh2_t *cpu)
 {
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh7709_exception(cpu, 0x180, cpu->pc - 2);
+		return 5;
+	}
 	cpu->r[15] -= 4;
 	sh2_mem_write32(cpu, cpu->r[15], cpu->sr);
 	cpu->r[15] -= 4;
@@ -1729,6 +2052,109 @@ static int exec_0100(sh2_t *cpu, uint16_t op)
 	}
 }
 
+/* the SH-3's own in the 0000 and 0100 groups; the rest is the SH-2's */
+static int exec_sh3_0000(sh2_t *cpu, uint16_t op)
+{
+	const int n = (op >> 8) & 15;
+	const int m = (op >> 4) & 15;
+	switch (op & 15)
+	{
+	case 2:
+		if (m < 3) return exec_0000(cpu, op);
+		if (m == 3) { cpu->r[n] = cpu->z.ssr; return 1; }
+		if (m == 4) { cpu->r[n] = cpu->z.spc; return 1; }
+		if (m >= 8) { cpu->r[n] = cpu->z.bank[m & 7]; return 1; }
+		return illegal(cpu);
+	case 3:
+		if (m == 0 || m == 2) return exec_0000(cpu, op);
+		if (m == 8) return 1;
+		return illegal(cpu);
+	case 8:
+		if (m < 3) return exec_0000(cpu, op);
+		if (m == 3) return 1;
+		if (m == 4) { cpu->sr &= ~SR_S; return 1; }
+		if (m == 5) { cpu->sr |= SR_S; return 1; }
+		return illegal(cpu);
+	case 9: case 10:
+		if (m < 3) return exec_0000(cpu, op);
+		return illegal(cpu);
+	case 11:
+		if (m < 2) return exec_0000(cpu, op);
+		if (m == 2 && n == 0)
+		{
+			branch(cpu, cpu->z.spc);
+			sh7709_set_sr(cpu, cpu->z.ssr);
+			return 2;
+		}
+		return illegal(cpu);
+	default:
+		return exec_0000(cpu, op);
+	}
+}
+
+static int exec_sh3_0100(sh2_t *cpu, uint16_t op)
+{
+	const int n = (op >> 8) & 15;
+	const int m = (op >> 4) & 15;
+	uint32_t v;
+	switch (op & 15)
+	{
+	case 12:
+	{
+		const uint32_t s = cpu->r[m];
+		if (!(s & 0x80000000u))
+			cpu->r[n] <<= s & 31;
+		else if (!(s & 31))
+			cpu->r[n] = (cpu->r[n] & 0x80000000u) ? 0xffffffffu : 0;
+		else
+			cpu->r[n] = (uint32_t)((int32_t)cpu->r[n] >> ((~s & 31) + 1));
+		return 1;
+	}
+	case 13:
+	{
+		const uint32_t s = cpu->r[m];
+		if (!(s & 0x80000000u))
+			cpu->r[n] <<= s & 31;
+		else if (!(s & 31))
+			cpu->r[n] = 0;
+		else
+			cpu->r[n] >>= (~s & 31) + 1;
+		return 1;
+	}
+	case 15:
+		return exec_0100(cpu, op);
+	case 3:
+		if (m < 3) return exec_0100(cpu, op);
+		if (m == 3) { cpu->r[n] -= 4; sh2_mem_write32(cpu, cpu->r[n], cpu->z.ssr); return 1; }
+		if (m == 4) { cpu->r[n] -= 4; sh2_mem_write32(cpu, cpu->r[n], cpu->z.spc); return 1; }
+		if (m >= 8) { cpu->r[n] -= 4; sh2_mem_write32(cpu, cpu->r[n], cpu->z.bank[m & 7]); return 2; }
+		return illegal(cpu);
+	case 7:
+		if (m == 0)
+		{
+			v = sh2_mem_read32(cpu, cpu->r[n]);
+			sh7709_set_sr(cpu, v);
+			cpu->r[n] += 4;
+			return 3;
+		}
+		if (m < 3) return exec_0100(cpu, op);
+		if (m == 3) { cpu->z.ssr = sh2_mem_read32(cpu, cpu->r[n]); cpu->r[n] += 4; return 1; }
+		if (m == 4) { cpu->z.spc = sh2_mem_read32(cpu, cpu->r[n]); cpu->r[n] += 4; return 1; }
+		if (m >= 8) { cpu->z.bank[m & 7] = sh2_mem_read32(cpu, cpu->r[n]); cpu->r[n] += 4; return 1; }
+		return illegal(cpu);
+	case 14:
+		if (m == 0) { sh7709_set_sr(cpu, cpu->r[n]); return 1; }
+		if (m < 3) return exec_0100(cpu, op);
+		if (m == 3) { cpu->z.ssr = cpu->r[n]; return 1; }
+		if (m == 4) { cpu->z.spc = cpu->r[n]; return 1; }
+		if (m >= 8) { cpu->z.bank[m & 7] = cpu->r[n]; return 1; }
+		return illegal(cpu);
+	default:
+		if (m < 3) return exec_0100(cpu, op);
+		return illegal(cpu);
+	}
+}
+
 static int exec_one_op(sh2_t *cpu, uint16_t op)
 {
 	int n = (op >> 8) & 15;
@@ -1737,7 +2163,7 @@ static int exec_one_op(sh2_t *cpu, uint16_t op)
 
 	switch (op >> 12)
 	{
-	case 0x0: return exec_0000(cpu, op);
+	case 0x0: return cpu->model == SH2_MODEL_SH7709 ? exec_sh3_0000(cpu, op) : exec_0000(cpu, op);
 
 	case 0x1:
 		sh2_mem_write32(cpu, cpu->r[n] + (uint32_t)(op & 15) * 4, cpu->r[m]);
@@ -1830,7 +2256,7 @@ static int exec_one_op(sh2_t *cpu, uint16_t op)
 		default: return illegal(cpu);
 		}
 
-	case 0x4: return exec_0100(cpu, op);
+	case 0x4: return cpu->model == SH2_MODEL_SH7709 ? exec_sh3_0100(cpu, op) : exec_0100(cpu, op);
 
 	case 0x5:
 		cpu->r[n] = sh2_mem_read32(cpu, cpu->r[m] + (uint32_t)(op & 15) * 4);
@@ -1922,6 +2348,12 @@ static int exec_one_op(sh2_t *cpu, uint16_t op)
 		case 1: sh2_mem_write16(cpu, cpu->gbr + (uint32_t)(op & 0xff) * 2, (uint16_t)cpu->r[0]); return 1;
 		case 2: sh2_mem_write32(cpu, cpu->gbr + (uint32_t)(op & 0xff) * 4, cpu->r[0]); return 1;
 		case 3:
+			if (cpu->model == SH2_MODEL_SH7709)
+			{
+				cpu->z.tra = (uint32_t)(op & 0xff) << 2;
+				sh7709_exception(cpu, 0x160, cpu->pc);
+				return 8;
+			}
 			cpu->r[15] -= 4;
 			sh2_mem_write32(cpu, cpu->r[15], cpu->sr);
 			cpu->r[15] -= 4;
@@ -1967,9 +2399,22 @@ static int exec_one_op(sh2_t *cpu, uint16_t op)
 	}
 }
 
+bool sh2_irq_disabling(uint16_t op)
+{
+	switch (op & 0xf0cf)
+	{
+	case 0x400e: case 0x4007: case 0x0002: case 0x4003:
+	case 0x400a: case 0x4006: case 0x000a: case 0x4002:
+		return true;
+	default:
+		return false;
+	}
+}
+
 int sh2_exec_one(sh2_t *cpu)
 {
 	uint16_t op = sh2_mem_read16(cpu, cpu->pc);
+	cpu->irq_hold = cpu->hold_enable && sh2_irq_disabling(op);
 	if (cpu->delay)
 	{
 		cpu->pc = cpu->delay_target;
@@ -1988,6 +2433,54 @@ void sh2_init(sh2_t *cpu, const sh2_bus_t *bus)
 {
 	memset(cpu, 0, sizeof(*cpu));
 	cpu->bus = *bus;
+	cpu->amask = 0xffffffffu;
+	cpu->int_cycles = 8;
+}
+
+void sh2_set_model(sh2_t *cpu, int model)
+{
+	cpu->model = (uint8_t)model;
+	cpu->amask = model == SH2_MODEL_SH7034 ? SH7034_ADDRESS_MASK : model == SH2_MODEL_SH7709 ? 0x1fffffffu : 0xffffffffu;
+	cpu->hold_enable = model == SH2_MODEL_SH7034;
+	cpu->int_cycles = model == SH2_MODEL_SH7034 ? 10 : 8;
+	if (model == SH2_MODEL_SH7034)
+		sh2_map(cpu, SH7034_RAM_BASE, SH2_RAM_SIZE, cpu->ram, true);
+}
+
+void sh2_set_bus_ext(sh2_t *cpu, const sh2_bus_ext_t *ext)
+{
+	cpu->ext = *ext;
+}
+
+void sh2_set_interrupt_cycles(sh2_t *cpu, int cycles)
+{
+	cpu->int_cycles = (uint8_t)cycles;
+}
+
+void sh2_set_dreq(sh2_t *cpu, int channel, bool state)
+{
+	if (!cpu->model || channel < 0 || channel > 1)
+		return;
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh7709_dreq(cpu, channel, !state);
+		return;
+	}
+	jit_sync(cpu);
+	if (cpu->model == SH2_MODEL_SH7034)
+	{
+		sh7034_dma_t *d = &cpu->y.dma[channel];
+		const bool was = d->dreq;
+		d->dreq = state;
+		sh7034_dreq_changed(cpu, channel, was, state);
+		return;
+	}
+	{
+		sh7042_dma_t *d = &cpu->x.dma[channel];
+		const bool was = d->dreq;
+		d->dreq = state;
+		sh7042_dreq_changed(cpu, channel, was, state);
+	}
 }
 
 void sh2_map(sh2_t *cpu, uint32_t base, uint32_t size, uint8_t *data, bool writable)
@@ -2002,6 +2495,21 @@ void sh2_map(sh2_t *cpu, uint32_t base, uint32_t size, uint8_t *data, bool writa
 	r->writable = writable;
 }
 
+bool sh2_bypass(sh2_t *cpu, const uint8_t *data, bool bypass)
+{
+	bool changed = false;
+	for (int n = 0; n < cpu->region_count; n++)
+	{
+		sh2_region_t *r = &cpu->regions[n];
+		if ((!data || r->data == data) && r->bypass != bypass)
+		{
+			r->bypass = bypass;
+			changed = true;
+		}
+	}
+	return changed;
+}
+
 void sh2_reset(sh2_t *cpu)
 {
 	int i;
@@ -2012,6 +2520,7 @@ void sh2_reset(sh2_t *cpu)
 	cpu->delay = false;
 	cpu->delay_target = 0;
 	cpu->sleeping = false;
+	cpu->irq_hold = false;
 
 	memset(cpu->ipr, 0, sizeof(cpu->ipr));
 	cpu->icr = cpu->isr = 0;
@@ -2063,8 +2572,21 @@ void sh2_reset(sh2_t *cpu)
 	memset(cpu->ram, 0, sizeof(cpu->ram));
 	cpu->cycles = 0;
 
-	for (i = 0; i < 3; i++)
-		port_update(cpu, i, 0, 0);
+	if (cpu->model == SH2_MODEL_SH7709)
+	{
+		sh7709_reset(cpu);
+		cpu->sr = 0x700000f0u;
+		cpu->pc = 0xa0000000u;
+		cpu->r[15] = sh2_mem_read32(cpu, 4);
+		return;
+	}
+	if (cpu->model == SH2_MODEL_SH7034)
+		sh7034_reset(cpu);
+	else if (cpu->model)
+		sh7042_reset(cpu);
+	else
+		for (i = 0; i < 3; i++)
+			port_update(cpu, i, 0, 0);
 
 	cpu->pc = sh2_mem_read32(cpu, 0);
 	cpu->r[15] = sh2_mem_read32(cpu, 4);
@@ -2074,14 +2596,14 @@ int sh2_step(sh2_t *cpu)
 {
 	int cycles;
 
-	if (!cpu->delay)
+	if (!cpu->delay && !cpu->irq_hold)
 	{
 		int level;
 		int vector = sh2_irq_select(cpu, &level);
 		if (vector >= 0)
 		{
 			sh2_take_interrupt(cpu, vector, level);
-			cycles = 8;
+			cycles = cpu->int_cycles;
 			cpu->cycles += (uint64_t)cycles;
 			sh2_peripherals_tick(cpu, (uint32_t)cycles);
 			return cycles;
@@ -2105,13 +2627,37 @@ int sh2_step(sh2_t *cpu)
 	return cycles;
 }
 
+bool sh2_idle_spin(sh2_t *cpu)
+{
+	uint8_t *p;
+	int level;
+	if (cpu->delay || cpu->sleeping || (cpu->pc & 1))
+		return false;
+	if (!region_find(cpu, cpu->pc & cpu->amask, 4, &p) || p[0] != 0xaf || p[1] != 0xfe || p[2] != 0x00 || p[3] != 0x09)
+		return false;
+	return sh2_irq_select(cpu, &level) < 0;
+}
+
 int sh2_run(sh2_t *cpu, int cycles)
 {
 	int ran = 0;
 	if (cpu->jit && cpu->jit_enabled)
 		return sh2_jit_run(cpu, cycles);
 	while (ran < cycles)
+	{
+		if (sh2_idle_spin(cpu))
+		{
+			uint32_t n = sh2_tick_horizon(cpu);
+			if (n > (uint32_t)(cycles - ran))
+				n = (uint32_t)(cycles - ran);
+			n = (n + 2) / 3 * 3;
+			cpu->cycles += n;
+			sh2_peripherals_tick(cpu, n);
+			ran += (int)n;
+			continue;
+		}
 		ran += sh2_step(cpu);
+	}
 	return ran;
 }
 
@@ -2120,112 +2666,129 @@ int sh2_run(sh2_t *cpu, int cycles)
 static bool state_restored(void *user)
 {
 	sh2_t *cpu = user;
+	cpu->xm.gen++;
 	cpu->irq_ready = false;
 	cpu->jit_pending = 0;
 	cpu->jit_limit = 0;
 	cpu->jit_deadline = 0;
+	sh2_jit_flush(cpu);
 	return true;
 }
 
 void sh2_state(sh2_t *cpu, state_registry_t *reg)
 {
-	state_array(reg, cpu->r);
-	state_var(reg, cpu->sr);
-	state_var(reg, cpu->gbr);
-	state_var(reg, cpu->vbr);
-	state_var(reg, cpu->mach);
-	state_var(reg, cpu->macl);
-	state_var(reg, cpu->pr);
-	state_var(reg, cpu->pc);
-	state_var(reg, cpu->delay_target);
-	state_bool(reg, cpu->delay);
-	state_bool(reg, cpu->sleeping);
+	state_array(reg, 1, cpu->r);
+	state_var(reg, 2, cpu->sr);
+	state_var(reg, 3, cpu->gbr);
+	state_var(reg, 4, cpu->vbr);
+	state_var(reg, 5, cpu->mach);
+	state_var(reg, 6, cpu->macl);
+	state_var(reg, 7, cpu->pr);
+	state_var(reg, 8, cpu->pc);
+	state_var(reg, 9, cpu->delay_target);
+	state_bool(reg, 10, cpu->delay);
+	state_bool(reg, 11, cpu->sleeping);
 
-	state_array(reg, cpu->ipr);
-	state_var(reg, cpu->icr);
-	state_var(reg, cpu->isr);
-	state_array(reg, cpu->pending);
-	state_var(reg, cpu->irq_line);
-	state_bool(reg, cpu->nmi_line);
-	state_bool(reg, cpu->nmi_pending);
+	state_array(reg, 12, cpu->ipr);
+	state_var(reg, 13, cpu->icr);
+	state_var(reg, 14, cpu->isr);
+	state_array(reg, 15, cpu->pending);
+	state_var(reg, 16, cpu->irq_line);
+	state_bool(reg, 17, cpu->nmi_line);
+	state_bool(reg, 18, cpu->nmi_pending);
 
-	state_field(reg, cpu->sci, 2, smr);
-	state_field(reg, cpu->sci, 2, brr);
-	state_field(reg, cpu->sci, 2, scr);
-	state_field(reg, cpu->sci, 2, tdr);
-	state_field(reg, cpu->sci, 2, ssr);
-	state_field(reg, cpu->sci, 2, ssr_read);
-	state_field(reg, cpu->sci, 2, rdr);
-	state_field(reg, cpu->sci, 2, tx_shift);
-	state_field(reg, cpu->sci, 2, tx_timer);
-	state_bool_field(reg, cpu->sci, 2, tx_busy);
-	state_field(reg, cpu->sci, 2, rx_byte);
-	state_bool_field(reg, cpu->sci, 2, rx_pending);
-	state_bool_field(reg, cpu->sci, 2, int_rxi);
-	state_bool_field(reg, cpu->sci, 2, int_txi);
-	state_bool_field(reg, cpu->sci, 2, int_tei);
-	state_bool_field(reg, cpu->sci, 2, int_eri);
+	state_field(reg, 19, cpu->sci, 2, smr);
+	state_field(reg, 20, cpu->sci, 2, brr);
+	state_field(reg, 21, cpu->sci, 2, scr);
+	state_field(reg, 22, cpu->sci, 2, tdr);
+	state_field(reg, 23, cpu->sci, 2, ssr);
+	state_field(reg, 24, cpu->sci, 2, ssr_read);
+	state_field(reg, 25, cpu->sci, 2, rdr);
+	state_field(reg, 26, cpu->sci, 2, tx_shift);
+	state_field(reg, 27, cpu->sci, 2, tx_timer);
+	state_bool_field(reg, 28, cpu->sci, 2, tx_busy);
+	state_field(reg, 29, cpu->sci, 2, rx_byte);
+	state_bool_field(reg, 30, cpu->sci, 2, rx_pending);
+	state_bool_field(reg, 31, cpu->sci, 2, int_rxi);
+	state_bool_field(reg, 32, cpu->sci, 2, int_txi);
+	state_bool_field(reg, 33, cpu->sci, 2, int_tei);
+	state_bool_field(reg, 34, cpu->sci, 2, int_eri);
 
-	state_field(reg, cpu->mtu, 3, tcr);
-	state_field(reg, cpu->mtu, 3, tmdr);
-	state_field(reg, cpu->mtu, 3, tiorh);
-	state_field(reg, cpu->mtu, 3, tiorl);
-	state_field(reg, cpu->mtu, 3, tier);
-	state_field(reg, cpu->mtu, 3, tsr);
-	state_field(reg, cpu->mtu, 3, tcnt);
-	for (int n = 0; n < 4; n++)
-		state_field(reg, cpu->mtu, 3, tgr[n]);
-	state_field(reg, cpu->mtu, 3, prescale);
-	state_bool_field(reg, cpu->mtu, 3, active);
-	state_var(reg, cpu->tsyr);
+	if (!cpu->model)
+	{
+		state_field(reg, 35, cpu->mtu, 3, tcr);
+		state_field(reg, 36, cpu->mtu, 3, tmdr);
+		state_field(reg, 37, cpu->mtu, 3, tiorh);
+		state_field(reg, 38, cpu->mtu, 3, tiorl);
+		state_field(reg, 39, cpu->mtu, 3, tier);
+		state_field(reg, 40, cpu->mtu, 3, tsr);
+		state_field(reg, 41, cpu->mtu, 3, tcnt);
+		for (int n = 0; n < 4; n++)
+			state_field(reg, 1000 + n, cpu->mtu, 3, tgr[n]);
+		state_field(reg, 43, cpu->mtu, 3, prescale);
+		state_bool_field(reg, 44, cpu->mtu, 3, active);
+		state_var(reg, 45, cpu->tsyr);
+	}
 
-	state_var(reg, cpu->wtcsr);
-	state_var(reg, cpu->wtcnt);
-	state_var(reg, cpu->rstcsr);
-	state_var(reg, cpu->wdt_prescale);
-	state_bool(reg, cpu->wdt_int);
+	state_var(reg, 46, cpu->wtcsr);
+	state_var(reg, 47, cpu->wtcnt);
+	state_var(reg, 48, cpu->rstcsr);
+	state_var(reg, 49, cpu->wdt_prescale);
+	state_bool(reg, 50, cpu->wdt_int);
 
-	state_array(reg, cpu->addr_);
-	state_var(reg, cpu->adcsr);
-	state_var(reg, cpu->adcr);
-	state_var(reg, cpu->adc_timer);
-	state_bool(reg, cpu->adc_int);
+	if (!cpu->model)
+	{
+		state_array(reg, 51, cpu->addr_);
+		state_var(reg, 52, cpu->adcsr);
+		state_var(reg, 53, cpu->adcr);
+		state_var(reg, 54, cpu->adc_timer);
+		state_bool(reg, 55, cpu->adc_int);
 
-	state_field(reg, cpu->dma, 2, sar);
-	state_field(reg, cpu->dma, 2, dar);
-	state_field(reg, cpu->dma, 2, chcr);
-	state_field(reg, cpu->dma, 2, dmatcr);
-	state_field(reg, cpu->dma, 2, count);
-	state_field(reg, cpu->dma, 2, timer);
-	state_bool_field(reg, cpu->dma, 2, active);
-	state_bool_field(reg, cpu->dma, 2, int_te);
-	state_var(reg, cpu->dmaor);
+		state_field(reg, 56, cpu->dma, 2, sar);
+		state_field(reg, 57, cpu->dma, 2, dar);
+		state_field(reg, 58, cpu->dma, 2, chcr);
+		state_field(reg, 59, cpu->dma, 2, dmatcr);
+		state_field(reg, 60, cpu->dma, 2, count);
+		state_field(reg, 61, cpu->dma, 2, timer);
+		state_bool_field(reg, 62, cpu->dma, 2, active);
+		state_bool_field(reg, 63, cpu->dma, 2, int_te);
+		state_var(reg, 64, cpu->dmaor);
 
-	state_var(reg, cpu->padr);
-	state_var(reg, cpu->paior);
-	state_var(reg, cpu->pacr1);
-	state_var(reg, cpu->pacr2);
-	state_var(reg, cpu->pbdr);
-	state_var(reg, cpu->pbior);
-	state_var(reg, cpu->pbcr1);
-	state_var(reg, cpu->pbcr2);
-	state_var(reg, cpu->pedr);
-	state_var(reg, cpu->peior);
-	state_var(reg, cpu->pecr1);
-	state_var(reg, cpu->pecr2);
-	state_array(reg, cpu->port_out);
+		state_var(reg, 65, cpu->padr);
+		state_var(reg, 66, cpu->paior);
+		state_var(reg, 67, cpu->pacr1);
+		state_var(reg, 68, cpu->pacr2);
+		state_var(reg, 69, cpu->pbdr);
+		state_var(reg, 70, cpu->pbior);
+		state_var(reg, 71, cpu->pbcr1);
+		state_var(reg, 72, cpu->pbcr2);
+		state_var(reg, 73, cpu->pedr);
+		state_var(reg, 74, cpu->peior);
+		state_var(reg, 75, cpu->pecr1);
+		state_var(reg, 76, cpu->pecr2);
+		state_array(reg, 77, cpu->port_out);
 
-	state_var(reg, cpu->bcr1);
-	state_var(reg, cpu->bcr2);
-	state_var(reg, cpu->wcr1);
-	state_var(reg, cpu->wcr2);
-	state_var(reg, cpu->dcr);
-	state_var(reg, cpu->rtcsr);
-	state_var(reg, cpu->rtcnt);
-	state_var(reg, cpu->rtcor);
-	state_var(reg, cpu->ccr);
+		state_var(reg, 78, cpu->bcr1);
+		state_var(reg, 79, cpu->bcr2);
+		state_var(reg, 80, cpu->wcr1);
+		state_var(reg, 81, cpu->wcr2);
+		state_var(reg, 82, cpu->dcr);
+		state_var(reg, 83, cpu->rtcsr);
+		state_var(reg, 84, cpu->rtcnt);
+		state_var(reg, 85, cpu->rtcor);
+		state_var(reg, 86, cpu->ccr);
+	}
+	else if (cpu->model == SH2_MODEL_SH7034)
+	{
+		state_bool(reg, 87, cpu->irq_hold);
+		sh7034_state(cpu, reg);
+	}
+	else if (cpu->model == SH2_MODEL_SH7709)
+		sh7709_state(cpu, reg);
+	else
+		sh7042_state(cpu, reg);
 
-	state_array(reg, cpu->ram);
-	state_var(reg, cpu->cycles);
+	state_array(reg, 88, cpu->ram);
+	state_var(reg, 89, cpu->cycles);
 	state_after_load(reg, state_restored, cpu);
 }

@@ -26,6 +26,7 @@ typedef struct midi_queue
 	uint32_t credit[MIDI_QUEUE_PORTS];
 	uint32_t baud;
 	uint32_t byte_units;   /* ten bits at the board's frame rate */
+	bool unpaced;          /* the board's, each frame: a link such as USB, as fast as the board takes the bytes */
 	uint32_t drops;
 } midi_queue_t;
 
@@ -33,8 +34,12 @@ typedef struct midi_queue
 typedef bool (*midi_queue_take_fn)(void *user, int port, uint8_t byte);
 
 void midi_queue_init(midi_queue_t *q, int ports, uint32_t rate);
+void midi_queue_set_rate(midi_queue_t *q, uint32_t rate);
 void midi_queue_reset(midi_queue_t *q);
 void midi_queue_push(midi_queue_t *q, int port, uint8_t byte, uint32_t frame);
+/* the bytes a port can still take, and whether it holds none */
+uint32_t midi_queue_room(const midi_queue_t *q, int port);
+bool midi_queue_empty(const midi_queue_t *q, int port);
 void midi_queue_deliver(midi_queue_t *q, uint32_t frame, midi_queue_take_fn take, void *user);
 
 struct state_registry;

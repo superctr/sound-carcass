@@ -1,4 +1,4 @@
-#include "jit.h"
+#include "core/jit.h"
 
 void jit_alloc_init(jit_alloc_t *a, const scemu_config_t *config)
 {

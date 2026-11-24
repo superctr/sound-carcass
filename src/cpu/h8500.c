@@ -1,7 +1,7 @@
 #include <string.h>
 #include "cpu/h8500.h"
 #include "cpu/h8500_jit.h"
-#include "state.h"
+#include "core/state.h"
 
 #define FLAG_C 0x0001u
 #define FLAG_V 0x0002u
@@ -3200,39 +3200,39 @@ static bool state_restored(void *user)
 
 void h8500_state(h8500_t *cpu, state_registry_t *reg)
 {
-	state_var(reg, cpu->pc);
-	state_var(reg, cpu->sr);
-	state_var(reg, cpu->cp);
-	state_var(reg, cpu->dp);
-	state_var(reg, cpu->ep);
-	state_var(reg, cpu->tp);
-	state_var(reg, cpu->br);
-	state_array(reg, cpu->r);
-	state_bool(reg, cpu->sleeping);
-	state_var(reg, cpu->irq_lines);
-	state_var(reg, cpu->irq_req);
-	state_array(reg, cpu->irq_pend);
-	state_bool(reg, cpu->no_irq);
-	state_array(reg, cpu->io);
-	state_block(reg, cpu->frt_count, (size_t)cpu->var->frt_count);
-	state_block(reg, cpu->frt_prescale, (size_t)cpu->var->frt_count);
+	state_var(reg, 1, cpu->pc);
+	state_var(reg, 2, cpu->sr);
+	state_var(reg, 3, cpu->cp);
+	state_var(reg, 4, cpu->dp);
+	state_var(reg, 5, cpu->ep);
+	state_var(reg, 6, cpu->tp);
+	state_var(reg, 7, cpu->br);
+	state_array(reg, 8, cpu->r);
+	state_bool(reg, 9, cpu->sleeping);
+	state_var(reg, 10, cpu->irq_lines);
+	state_var(reg, 11, cpu->irq_req);
+	state_array(reg, 12, cpu->irq_pend);
+	state_bool(reg, 13, cpu->no_irq);
+	state_array(reg, 14, cpu->io);
+	state_block(reg, 15, cpu->frt_count, (size_t)cpu->var->frt_count);
+	state_block(reg, 16, cpu->frt_prescale, (size_t)cpu->var->frt_count);
 	if (cpu->var->frt_temp)
-		state_block(reg, cpu->frt_temp, (size_t)cpu->var->frt_count);
-	state_var(reg, cpu->tmr_count);
-	state_var(reg, cpu->tmr_prescale);
-	state_var(reg, cpu->wdt_prescale);
-	state_var(reg, cpu->adc_busy);
-	state_var(reg, cpu->adc_channel);
-	state_field(reg, cpu->sci, 2, rx_byte);
-	state_bool_field(reg, cpu->sci, 2, rx_pending);
-	state_field(reg, cpu->sci, 2, tx_timer);
-	state_field(reg, cpu->sci, 2, tx_shift);
-	state_field(reg, cpu->sci, 2, ssr_read);
-	state_bool_field(reg, cpu->sci, 2, tx_busy);
-	state_bool_field(reg, cpu->sci, 2, tdr_new);
-	state_block(reg, cpu->port_out, (size_t)cpu->var->port_count + 1);
+		state_block(reg, 17, cpu->frt_temp, (size_t)cpu->var->frt_count);
+	state_var(reg, 18, cpu->tmr_count);
+	state_var(reg, 19, cpu->tmr_prescale);
+	state_var(reg, 20, cpu->wdt_prescale);
+	state_var(reg, 21, cpu->adc_busy);
+	state_var(reg, 22, cpu->adc_channel);
+	state_field(reg, 23, cpu->sci, 2, rx_byte);
+	state_bool_field(reg, 24, cpu->sci, 2, rx_pending);
+	state_field(reg, 25, cpu->sci, 2, tx_timer);
+	state_field(reg, 26, cpu->sci, 2, tx_shift);
+	state_field(reg, 27, cpu->sci, 2, ssr_read);
+	state_bool_field(reg, 28, cpu->sci, 2, tx_busy);
+	state_bool_field(reg, 29, cpu->sci, 2, tdr_new);
+	state_block(reg, 30, cpu->port_out, (size_t)cpu->var->port_count + 1);
 	if (cpu->var->ram_size)
-		state_block(reg, cpu->iram, cpu->var->ram_size);
-	state_var(reg, cpu->cycles);
+		state_block(reg, 31, cpu->iram, cpu->var->ram_size);
+	state_var(reg, 32, cpu->cycles);
 	state_after_load(reg, state_restored, cpu);
 }

@@ -2,7 +2,7 @@
 #include <string.h>
 #include <stddef.h>
 #include "cpu/h8500_jit.h"
-#include "jit.h"
+#include "core/jit.h"
 
 #if SLJIT_64BIT_ARCHITECTURE
 

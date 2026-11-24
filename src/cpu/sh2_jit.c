@@ -2,7 +2,7 @@
 #include <string.h>
 #include <stddef.h>
 #include "cpu/sh2_jit.h"
-#include "jit.h"
+#include "core/jit.h"
 
 #if SLJIT_64BIT_ARCHITECTURE
 
@@ -27,8 +27,11 @@ typedef sljit_sw (SLJIT_FUNC *block_fn)(sh2_t *cpu, sljit_sw pending, sljit_sw l
 typedef struct slot
 {
 	void *target;
+	struct slot *next;
 	uint32_t key;
 } slot_t;
+
+#define SLOT_HEADS 65536u
 
 typedef struct slot_chunk
 {
@@ -37,9 +40,19 @@ typedef struct slot_chunk
 	uint32_t used;
 } slot_chunk_t;
 
+/* the bodies indirect branches go to, by target address */
+#define IND_SIZE 4096u
+
+typedef struct ind
+{
+	uint32_t key;
+	void *body;
+} ind_t;
+
 typedef struct block
 {
 	uint32_t key;
+	bool ram;
 	block_fn fn;
 	void *body;
 	void *code;
@@ -54,15 +67,25 @@ struct sh2_jit
 	uint32_t count;
 	size_t code_size;
 	slot_chunk_t *chunks;
+	slot_t **heads;
 	void *exit_code;
 	void *exit_body;
+	ind_t *ind;
 	uint8_t **rd;
 	uint8_t **wr;
+	uint8_t *map;
+	uint8_t *map_page;
+	uint32_t *map_list;
+	uint32_t map_pages;
+	bool ram_code;
+	bool translating_ram;
 	uint32_t limit_base;
 	uint64_t stat_blocks_run;
 	uint64_t stat_fallbacks;
 	uint64_t stat_interrupts;
 	uint64_t stat_flushes;
+	uint64_t stat_drops;
+	uint64_t stat_dropped;
 };
 
 #define KEY_NONE 0xffffffffu
@@ -75,7 +98,7 @@ static bool irq_waiting(const sh2_t *cpu)
 {
 	return cpu->nmi_pending
 		|| (cpu->pending[0] | cpu->pending[1] | cpu->pending[2] | cpu->pending[3] | cpu->pending[4]) != 0
-		|| (cpu->isr & 0xf3u) != 0;
+		|| (cpu->isr & (cpu->model ? 0xffu : 0xf3u)) != 0;
 }
 
 static void recompute(sh2_t *cpu)
@@ -83,6 +106,7 @@ static void recompute(sh2_t *cpu)
 	int level;
 	uint32_t h = sh2_tick_horizon(cpu);
 	uint64_t left = cpu->jit_deadline > cpu->cycles ? cpu->jit_deadline - cpu->cycles : 0;
+	cpu->jit_resync = false;
 	cpu->irq_ready = irq_waiting(cpu) && sh2_irq_select(cpu, &level) >= 0;
 	if (left < h)
 		h = (uint32_t)left;
@@ -161,6 +185,8 @@ static bool grow(struct sh2_jit *j)
 }
 
 static block_t *translate(sh2_t *cpu, uint32_t key);
+static void drop_ram(sh2_t *cpu);
+static bool ram_key(const sh2_t *cpu, uint32_t key);
 
 int sh2_jit_run(sh2_t *cpu, int cycles)
 {
@@ -173,6 +199,8 @@ int sh2_jit_run(sh2_t *cpu, int cycles)
 
 	for (;;)
 	{
+		if (cpu->cycles + cpu->jit_pending >= cpu->jit_deadline)
+			break;
 		if (cpu->jit_pending >= j->limit_base)
 		{
 			flush(cpu);
@@ -180,8 +208,6 @@ int sh2_jit_run(sh2_t *cpu, int cycles)
 		}
 		else
 			quick_irq(cpu);
-		if (cpu->cycles + cpu->jit_pending >= cpu->jit_deadline)
-			break;
 
 		if (cpu->delay)
 		{
@@ -189,13 +215,13 @@ int sh2_jit_run(sh2_t *cpu, int cycles)
 			continue;
 		}
 
-		if (cpu->irq_ready)
+		if (cpu->irq_ready && !cpu->irq_hold)
 		{
 			int level;
 			int vector = sh2_irq_select(cpu, &level);
 			flush(cpu);
 			sh2_take_interrupt(cpu, vector, level);
-			cpu->jit_pending = 8;
+			cpu->jit_pending = cpu->int_cycles;
 			recompute(cpu);
 			j->stat_interrupts++;
 			continue;
@@ -212,11 +238,42 @@ int sh2_jit_run(sh2_t *cpu, int cycles)
 			block_t *b;
 			if (j->count >= CACHE_BLOCK_MAX || j->code_size >= CACHE_CODE_MAX)
 				sh2_jit_flush(cpu);
+			if (cpu->code_dirty)
+			{
+				drop_ram(cpu);
+				quick_irq(cpu);
+			}
 			b = lookup(j, cpu->pc);
 			if (b->key == KEY_NONE)
-				b = translate(cpu, cpu->pc);
-			if (b && b->fn)
 			{
+				if (!j->ram_code && ram_key(cpu, cpu->pc))
+				{
+					sh2_jit_flush(cpu);
+					j->ram_code = true;
+				}
+				b = translate(cpu, cpu->pc);
+			}
+			if (cpu->irq_hold)
+			{
+				if (b && b->fn)
+				{
+					cpu->irq_hold = false;
+					cpu->jit_pending = (uint32_t)b->fn(cpu, (sljit_sw)cpu->jit_pending, (sljit_sw)cpu->jit_limit);
+					j->stat_blocks_run++;
+				}
+				else
+					fallback(cpu);
+			}
+			else if (b && !b->fn && sh2_idle_spin(cpu))
+			{
+				uint32_t n = cpu->jit_limit > cpu->jit_pending ? cpu->jit_limit - cpu->jit_pending : 1;
+				cpu->jit_pending += (n + 2) / 3 * 3;
+			}
+			else if (b && b->fn)
+			{
+				ind_t *in = &j->ind[(cpu->pc >> 1) & (IND_SIZE - 1)];
+				in->key = cpu->pc;
+				in->body = b->body;
 				cpu->jit_pending = (uint32_t)b->fn(cpu, (sljit_sw)cpu->jit_pending, (sljit_sw)cpu->jit_limit);
 				j->stat_blocks_run++;
 			}
@@ -225,7 +282,7 @@ int sh2_jit_run(sh2_t *cpu, int cycles)
 		}
 	}
 
-	flush(cpu);
+	tick_now(cpu);
 	return (int)(cpu->cycles - start);
 }
 
@@ -233,9 +290,55 @@ int sh2_jit_run(sh2_t *cpu, int cycles)
 /* helpers the translated code calls                                  */
 /* ------------------------------------------------------------------ */
 
+/* a write the core made to memory that holds translated code ends the block at the next boundary */
+static void settle(sh2_t *cpu)
+{
+	recompute(cpu);
+	if (cpu->code_dirty)
+		cpu->jit_limit = 0;
+}
+
+/* the on-chip registers see the peripherals brought up to date; memory and the
+ * board's devices are reached with the cycles still held, since nothing the
+ * peripherals do before the next event can be seen there, and a pin the board
+ * changes during the access brings them up to date first */
+static bool io_addr(const sh2_t *cpu, uint32_t addr)
+{
+	if (cpu->model == SH2_MODEL_SH7709)
+		return addr >= 0xe0000000u || (addr & 0x1c000000u) == 0x04000000u;
+	addr &= cpu->amask;
+	if (cpu->model == SH2_MODEL_SH7034 && addr - SH7034_IO_BASE < SH7034_IO_SIZE)
+		return true;
+	return addr >= SH2_IO_BASE;
+}
+
+static uint32_t before_access(sh2_t *cpu)
+{
+	const uint32_t p = cpu->jit_pending;
+	cpu->cycles += p;
+	cpu->jit_ahead = true;
+	return p;
+}
+
+static void after_access(sh2_t *cpu, uint32_t p)
+{
+	cpu->jit_ahead = false;
+	if (cpu->jit_pending)
+		cpu->cycles -= p;
+	if (cpu->jit_resync)
+		recompute(cpu);
+}
+
 static sljit_sw SLJIT_FUNC hread8(sh2_t *cpu, sljit_sw addr)
 {
 	uint8_t v;
+	if (!io_addr(cpu, (uint32_t)addr))
+	{
+		const uint32_t p = before_access(cpu);
+		v = sh2_mem_read8(cpu, (uint32_t)addr);
+		after_access(cpu, p);
+		return v;
+	}
 	tick_now(cpu);
 	v = sh2_mem_read8(cpu, (uint32_t)addr);
 	recompute(cpu);
@@ -245,6 +348,13 @@ static sljit_sw SLJIT_FUNC hread8(sh2_t *cpu, sljit_sw addr)
 static sljit_sw SLJIT_FUNC hread16(sh2_t *cpu, sljit_sw addr)
 {
 	uint16_t v;
+	if (!io_addr(cpu, (uint32_t)addr))
+	{
+		const uint32_t p = before_access(cpu);
+		v = sh2_mem_read16(cpu, (uint32_t)addr);
+		after_access(cpu, p);
+		return v;
+	}
 	tick_now(cpu);
 	v = sh2_mem_read16(cpu, (uint32_t)addr);
 	recompute(cpu);
@@ -254,6 +364,13 @@ static sljit_sw SLJIT_FUNC hread16(sh2_t *cpu, sljit_sw addr)
 static sljit_sw SLJIT_FUNC hread32(sh2_t *cpu, sljit_sw addr)
 {
 	uint32_t v;
+	if (!io_addr(cpu, (uint32_t)addr))
+	{
+		const uint32_t p = before_access(cpu);
+		v = sh2_mem_read32(cpu, (uint32_t)addr);
+		after_access(cpu, p);
+		return v;
+	}
 	tick_now(cpu);
 	v = sh2_mem_read32(cpu, (uint32_t)addr);
 	recompute(cpu);
@@ -262,23 +379,50 @@ static sljit_sw SLJIT_FUNC hread32(sh2_t *cpu, sljit_sw addr)
 
 static void SLJIT_FUNC hwrite8(sh2_t *cpu, sljit_sw addr, sljit_sw data)
 {
+	if (!io_addr(cpu, (uint32_t)addr))
+	{
+		const uint32_t p = before_access(cpu);
+		sh2_mem_write8(cpu, (uint32_t)addr, (uint8_t)data);
+		after_access(cpu, p);
+		if (cpu->code_dirty)
+			cpu->jit_limit = 0;
+		return;
+	}
 	tick_now(cpu);
 	sh2_mem_write8(cpu, (uint32_t)addr, (uint8_t)data);
-	recompute(cpu);
+	settle(cpu);
 }
 
 static void SLJIT_FUNC hwrite16(sh2_t *cpu, sljit_sw addr, sljit_sw data)
 {
+	if (!io_addr(cpu, (uint32_t)addr))
+	{
+		const uint32_t p = before_access(cpu);
+		sh2_mem_write16(cpu, (uint32_t)addr, (uint16_t)data);
+		after_access(cpu, p);
+		if (cpu->code_dirty)
+			cpu->jit_limit = 0;
+		return;
+	}
 	tick_now(cpu);
 	sh2_mem_write16(cpu, (uint32_t)addr, (uint16_t)data);
-	recompute(cpu);
+	settle(cpu);
 }
 
 static void SLJIT_FUNC hwrite32(sh2_t *cpu, sljit_sw addr, sljit_sw data)
 {
+	if (!io_addr(cpu, (uint32_t)addr))
+	{
+		const uint32_t p = before_access(cpu);
+		sh2_mem_write32(cpu, (uint32_t)addr, (uint32_t)data);
+		after_access(cpu, p);
+		if (cpu->code_dirty)
+			cpu->jit_limit = 0;
+		return;
+	}
 	tick_now(cpu);
 	sh2_mem_write32(cpu, (uint32_t)addr, (uint32_t)data);
-	recompute(cpu);
+	settle(cpu);
 }
 
 static void SLJIT_FUNC hfallback(sh2_t *cpu)
@@ -308,6 +452,7 @@ static void SLJIT_FUNC hdiv1(sh2_t *cpu, sljit_sw m, sljit_sw n)
 static const sh2_region_t *region_of(const sh2_t *cpu, uint32_t addr, uint32_t len)
 {
 	int i;
+	addr &= cpu->amask;
 	if (addr >= SH2_IO_BASE)
 		return NULL;
 	for (i = 0; i < cpu->region_count; i++)
@@ -320,14 +465,51 @@ static const sh2_region_t *region_of(const sh2_t *cpu, uint32_t addr, uint32_t l
 	return NULL;
 }
 
+static bool ram_key(const sh2_t *cpu, uint32_t key)
+{
+	const sh2_region_t *r = region_of(cpu, key & ~1u & cpu->amask, 2);
+	return r && r->writable;
+}
+
+static void mark_code(const sh2_t *cpu, uint32_t addr)
+{
+	struct sh2_jit *j = cpu->jit;
+	uint32_t page = addr >> PAGE_SHIFT;
+	j->map[addr >> SH2_CODE_SHIFT] = 1;
+	if (!j->map_page[page])
+	{
+		j->map_page[page] = 1;
+		j->map_list[j->map_pages++] = page;
+	}
+}
+
+static void clear_marks(struct sh2_jit *j)
+{
+	uint32_t n;
+	for (n = 0; n < j->map_pages; n++)
+	{
+		uint32_t page = j->map_list[n];
+		memset(j->map + ((size_t)page << (PAGE_SHIFT - SH2_CODE_SHIFT)), 0, (size_t)1 << (PAGE_SHIFT - SH2_CODE_SHIFT));
+		j->map_page[page] = 0;
+	}
+	j->map_pages = 0;
+}
+
 static bool fetch_code(const sh2_t *cpu, uint32_t addr, uint16_t *out)
 {
 	const sh2_region_t *r;
 	const uint8_t *p;
-	addr &= ~1u;
+	addr &= ~1u & cpu->amask;
 	r = region_of(cpu, addr, 2);
-	if (!r || r->writable)
+	if (!r)
 		return false;
+	if (r->writable)
+	{
+		if (!cpu->jit->ram_code)
+			return false;
+		mark_code(cpu, addr);
+		cpu->jit->translating_ram = true;
+	}
 	p = r->data + (addr - r->base);
 	*out = (uint16_t)((p[0] << 8) | p[1]);
 	return true;
@@ -337,10 +519,16 @@ static bool fetch_const(const sh2_t *cpu, uint32_t addr, int width, uint32_t *ou
 {
 	const sh2_region_t *r;
 	const uint8_t *p;
-	addr &= ~(uint32_t)(width - 1);
+	addr &= ~(uint32_t)(width - 1) & cpu->amask;
 	r = region_of(cpu, addr, (uint32_t)width);
-	if (!r || r->writable)
+	if (!r)
 		return false;
+	if (r->writable)
+	{
+		if (!cpu->jit->translating_ram)
+			return false;
+		mark_code(cpu, addr);
+	}
 	p = r->data + (addr - r->base);
 	if (width == 2)
 		*out = (uint32_t)((p[0] << 8) | p[1]);
@@ -407,8 +595,8 @@ static int op_class(uint16_t op)
 	case 0x0:
 		switch (op & 0x3f)
 		{
-		case 0x03: case 0x23: case 0x0b: return CLS_BRANCH;
-		case 0x1b: case 0x2b: return CLS_NONE;
+		case 0x03: case 0x23: case 0x0b: case 0x2b: return CLS_BRANCH;
+		case 0x1b: return CLS_NONE;
 		default: return CLS_NORMAL;
 		}
 	case 0x4:
@@ -431,6 +619,70 @@ static int op_class(uint16_t op)
 	default:
 		return CLS_NORMAL;
 	}
+}
+
+/* the SH-3's own encodings in the 0000, 0100 and 1100 groups, which the SH-2's
+ * decoding reads otherwise */
+static bool sh3_own(uint16_t op)
+{
+	const int m = (op >> 4) & 15;
+	switch (op >> 12)
+	{
+	case 0x0:
+		switch (op & 15)
+		{
+		case 2: case 8: case 9: case 10: return m >= 3;
+		case 3: return m != 0 && m != 2;
+		case 11: return m >= 2;
+		default: return false;
+		}
+	case 0x4:
+		switch (op & 15)
+		{
+		case 12: case 13: return true;
+		case 15: return false;
+		case 7: case 14: return m == 0 || m >= 3;
+		default: return m >= 3;
+		}
+	case 0xc:
+		return ((op >> 8) & 15) == 3;
+	default:
+		return false;
+	}
+}
+
+/* of those, what is translated: the rest (RTE, the SR loads, TRAPA and the
+ * illegal ones) goes to the interpreter */
+static bool sh3_translated(uint16_t op)
+{
+	const int m = (op >> 4) & 15;
+	switch (op >> 12)
+	{
+	case 0x0:
+		switch (op & 15)
+		{
+		case 2: return m == 3 || m == 4 || m >= 8;
+		case 3: return m == 8;
+		case 8: return m >= 3 && m <= 5;
+		default: return false;
+		}
+	case 0x4:
+		switch (op & 15)
+		{
+		case 12: case 13: return true;
+		case 3: case 7: case 14: return m == 3 || m == 4 || m >= 8;
+		default: return false;
+		}
+	default:
+		return false;
+	}
+}
+
+static int cls_of(const sh2_t *cpu, uint16_t op)
+{
+	if (cpu->model == SH2_MODEL_SH7709 && sh3_own(op))
+		return sh3_translated(op) ? CLS_NORMAL : CLS_NONE;
+	return op_class(op);
 }
 
 /* the value cpu->pc carries while the instruction runs */
@@ -479,6 +731,15 @@ static int cycles_0100(uint16_t op)
 	}
 }
 
+static int op_cycles(uint16_t op);
+
+static int cyc_of(const sh2_t *cpu, uint16_t op)
+{
+	if (cpu->model == SH2_MODEL_SH7709 && sh3_own(op))
+		return (op & 0xf08f) == 0x4083 ? 2 : 1;
+	return op_cycles(op);
+}
+
 static int op_cycles(uint16_t op)
 {
 	switch (op >> 12)
@@ -514,6 +775,7 @@ typedef struct exit_site
 {
 	struct sljit_jump *jump;
 	uint32_t pc;
+	bool hold;
 } exit_site_t;
 
 typedef struct emitter
@@ -526,6 +788,7 @@ typedef struct emitter
 	struct sljit_jump *rets[BLOCK_MAX_INSNS * 4 + 8];
 	int ret_count;
 	bool failed;
+	bool hold;
 } emitter_t;
 
 static void op1(emitter_t *e, sljit_s32 op, sljit_s32 d, sljit_sw dw, sljit_s32 s, sljit_sw sw)
@@ -562,6 +825,7 @@ static void exit_to(emitter_t *e, struct sljit_jump *j, uint32_t pc)
 	}
 	e->exits[e->exit_count].jump = j;
 	e->exits[e->exit_count].pc = pc;
+	e->exits[e->exit_count].hold = false;
 	e->exit_count++;
 }
 
@@ -598,6 +862,15 @@ static void boundary(emitter_t *e, int cyc, uint32_t next)
 	exit_to(e, sljit_emit_cmp(e->c, SLJIT_SIG_GREATER_EQUAL, PENDING, 0, LIMIT, 0), next);
 }
 
+/* after an instruction that holds off interrupts for one more: a block that
+ * leaves here leaves the hold to the dispatcher */
+static void hold_boundary(emitter_t *e, int cyc, uint32_t next)
+{
+	boundary(e, cyc, next);
+	if (!e->failed)
+		e->exits[e->exit_count - 1].hold = true;
+}
+
 static slot_t *new_slot(struct sh2_jit *j, uint32_t key)
 {
 	slot_chunk_t *ch = j->chunks;
@@ -612,6 +885,8 @@ static slot_t *new_slot(struct sh2_jit *j, uint32_t key)
 	}
 	s = &ch->slots[ch->used++];
 	s->key = key;
+	s->next = j->heads[(key * 2654435761u) >> 16];
+	j->heads[(key * 2654435761u) >> 16] = s;
 	s->target = j->exit_body;
 	{
 		block_t *b = lookup(j, key);
@@ -639,6 +914,12 @@ static void chain(emitter_t *e, uint32_t pc)
 static void direct_exit(emitter_t *e, uint32_t pc, int cyc)
 {
 	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc);
+	if (e->hold)
+	{
+		op1(e, SLJIT_MOV_U8, CELL(irq_hold), SLJIT_IMM, 1);
+		emit_exit_now(e, pc);
+		return;
+	}
 	exit_to(e, sljit_emit_cmp(e->c, SLJIT_SIG_GREATER_EQUAL, PENDING, 0, LIMIT, 0), pc);
 	chain(e, pc);
 }
@@ -648,15 +929,44 @@ static void direct_exit(emitter_t *e, uint32_t pc, int cyc)
 static void hard_exit(emitter_t *e, uint32_t pc, int cyc)
 {
 	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc);
+	if (e->hold)
+		op1(e, SLJIT_MOV_U8, CELL(irq_hold), SLJIT_IMM, 1);
 	emit_exit_now(e, pc);
 }
 
-static void dyn_exit(emitter_t *e, int cyc)
+static void dyn_exit(emitter_t *e, int cyc, bool plain)
 {
 	op1(e, SLJIT_MOV_U32, SLJIT_R0, 0, CELL(delay_target));
 	op1(e, SLJIT_MOV_U32, CELL(pc), SLJIT_R0, 0);
 	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc);
-	emit_return(e);
+	if (e->hold || plain)
+	{
+		if (e->hold)
+			op1(e, SLJIT_MOV_U8, CELL(irq_hold), SLJIT_IMM, 1);
+		emit_return(e);
+		return;
+	}
+	if (e->ret_count + 2 > (int)(sizeof(e->rets) / sizeof(e->rets[0])))
+	{
+		e->failed = true;
+		return;
+	}
+	e->rets[e->ret_count++] = sljit_emit_cmp(e->c, SLJIT_SIG_GREATER_EQUAL, PENDING, 0, LIMIT, 0);
+	op2(e, SLJIT_LSHR, SLJIT_R1, 0, SLJIT_R0, 0, SLJIT_IMM, 1);
+	op2(e, SLJIT_AND, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, IND_SIZE - 1);
+	op2(e, SLJIT_SHL, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, 4);
+	movi(e, SLJIT_R2, (sljit_sw)(uintptr_t)e->j->ind);
+	op2(e, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R2, 0);
+	op1(e, SLJIT_MOV_U32, SLJIT_R2, 0, SLJIT_MEM1(SLJIT_R1), (sljit_sw)offsetof(ind_t, key));
+	e->rets[e->ret_count++] = sljit_emit_cmp(e->c, SLJIT_NOT_EQUAL, SLJIT_R2, 0, SLJIT_R0, 0);
+	sljit_emit_ijump(e->c, SLJIT_JUMP, SLJIT_MEM1(SLJIT_R1), (sljit_sw)offsetof(ind_t, body));
+}
+
+static void ind_clear(struct sh2_jit *j)
+{
+	uint32_t i;
+	for (i = 0; i < IND_SIZE; i++)
+		j->ind[i].key = KEY_NONE;
 }
 
 static void call_pre(emitter_t *e)
@@ -741,6 +1051,82 @@ static void mem_slow(emitter_t *e, void *fn, sljit_s32 dst, sljit_s32 src, bool 
 		movr(e, dst, SLJIT_R0);
 }
 
+static bool folds(const emitter_t *e)
+{
+	return e->cpu->amask != 0xffffffffu && e->cpu->model != SH2_MODEL_SH7709;
+}
+
+static bool sh3(const emitter_t *e)
+{
+	return e->cpu->model == SH2_MODEL_SH7709;
+}
+
+static sljit_sw onchip_base(const emitter_t *e)
+{
+	return folds(e) ? (sljit_sw)SH7034_RAM_BASE : (sljit_sw)SH2_IO_BASE;
+}
+
+/* the SH7709: P4 to the slow path as it is, the rest folded to 29 bits, where
+ * area 1's registers have no page and take the slow path too */
+static void mem_read_sh3(emitter_t *e, int width, sljit_s32 dst)
+{
+	struct sljit_jump *p4, *slow, *done;
+	void *fn = width == 1 ? (void *)hread8 : width == 2 ? (void *)hread16 : (void *)hread32;
+	sljit_s32 load = width == 1 ? SLJIT_MOV_U8 : width == 2 ? SLJIT_MOV_U16 : SLJIT_MOV_U32;
+	sljit_s32 rev = width == 2 ? SLJIT_REV_U16 : SLJIT_REV_U32;
+
+	p4 = sljit_emit_cmp(e->c, SLJIT_GREATER_EQUAL, ADDR, 0, SLJIT_IMM, (sljit_sw)0xe0000000u);
+	op2(e, SLJIT_AND, ADDR, 0, ADDR, 0, SLJIT_IMM, (sljit_sw)0x1fffffffu);
+	op2(e, SLJIT_LSHR, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, PAGE_SHIFT);
+	movi(e, SLJIT_R2, (sljit_sw)(uintptr_t)e->j->rd);
+	op1(e, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_MEM2(SLJIT_R2, SLJIT_R1), 3);
+	slow = sljit_emit_cmp(e->c, SLJIT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
+	op1(e, load, dst, 0, SLJIT_MEM2(SLJIT_R1, ADDR), 0);
+	if (width > 1)
+		op1(e, rev, dst, 0, dst, 0);
+	done = sljit_emit_jump(e->c, SLJIT_JUMP);
+	bind(e, p4);
+	bind(e, slow);
+	mem_slow(e, fn, dst, 0, false);
+	bind(e, done);
+}
+
+static void mem_write_sh3(emitter_t *e, int width, sljit_s32 src)
+{
+	struct sljit_jump *p4, *slow1, *slow3 = NULL, *done;
+	void *fn = width == 1 ? (void *)hwrite8 : width == 2 ? (void *)hwrite16 : (void *)hwrite32;
+	sljit_s32 store = width == 1 ? SLJIT_MOV_U8 : width == 2 ? SLJIT_MOV_U16 : SLJIT_MOV_U32;
+	sljit_s32 rev = width == 2 ? SLJIT_REV_U16 : SLJIT_REV_U32;
+
+	p4 = sljit_emit_cmp(e->c, SLJIT_GREATER_EQUAL, ADDR, 0, SLJIT_IMM, (sljit_sw)0xe0000000u);
+	op2(e, SLJIT_AND, ADDR, 0, ADDR, 0, SLJIT_IMM, (sljit_sw)0x1fffffffu);
+	op2(e, SLJIT_LSHR, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, PAGE_SHIFT);
+	movi(e, SLJIT_R2, (sljit_sw)(uintptr_t)e->j->wr);
+	op1(e, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_MEM2(SLJIT_R2, SLJIT_R1), 3);
+	slow1 = sljit_emit_cmp(e->c, SLJIT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
+	if (e->j->ram_code)
+	{
+		op2(e, SLJIT_LSHR, SLJIT_R2, 0, ADDR, 0, SLJIT_IMM, SH2_CODE_SHIFT);
+		movi(e, SLJIT_R0, (sljit_sw)(uintptr_t)e->j->map);
+		op1(e, SLJIT_MOV_U8, SLJIT_R0, 0, SLJIT_MEM2(SLJIT_R0, SLJIT_R2), 0);
+		slow3 = sljit_emit_cmp(e->c, SLJIT_NOT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
+	}
+	if (width > 1)
+	{
+		op1(e, rev, SLJIT_R3, 0, src, 0);
+		op1(e, store, SLJIT_MEM2(SLJIT_R1, ADDR), 0, SLJIT_R3, 0);
+	}
+	else
+		op1(e, store, SLJIT_MEM2(SLJIT_R1, ADDR), 0, src, 0);
+	done = sljit_emit_jump(e->c, SLJIT_JUMP);
+	bind(e, p4);
+	bind(e, slow1);
+	if (slow3)
+		bind(e, slow3);
+	mem_slow(e, fn, 0, src, true);
+	bind(e, done);
+}
+
 /* the value at ADDR into dst, zero extended; clobbers R0-R2 */
 static void mem_read(emitter_t *e, int width, sljit_s32 dst)
 {
@@ -751,7 +1137,14 @@ static void mem_read(emitter_t *e, int width, sljit_s32 dst)
 
 	if (width > 1)
 		op2(e, SLJIT_AND, ADDR, 0, ADDR, 0, SLJIT_IMM, ~(sljit_sw)(width - 1));
-	onchip = sljit_emit_cmp(e->c, SLJIT_GREATER_EQUAL, ADDR, 0, SLJIT_IMM, SH2_IO_BASE);
+	if (sh3(e))
+	{
+		mem_read_sh3(e, width, dst);
+		return;
+	}
+	if (folds(e))
+		op2(e, SLJIT_AND, ADDR, 0, ADDR, 0, SLJIT_IMM, (sljit_sw)SH7034_ADDRESS_MASK);
+	onchip = sljit_emit_cmp(e->c, SLJIT_GREATER_EQUAL, ADDR, 0, SLJIT_IMM, onchip_base(e));
 
 	op2(e, SLJIT_LSHR, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, PAGE_SHIFT);
 	movi(e, SLJIT_R2, (sljit_sw)(uintptr_t)e->j->rd);
@@ -763,7 +1156,7 @@ static void mem_read(emitter_t *e, int width, sljit_s32 dst)
 	done1 = sljit_emit_jump(e->c, SLJIT_JUMP);
 
 	bind(e, onchip);
-	slow2 = sljit_emit_cmp(e->c, SLJIT_LESS, ADDR, 0, SLJIT_IMM, SH2_RAM_BASE);
+	slow2 = folds(e) ? NULL : sljit_emit_cmp(e->c, SLJIT_LESS, ADDR, 0, SLJIT_IMM, SH2_RAM_BASE);
 	op2(e, SLJIT_AND, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, SH2_RAM_SIZE - 1);
 	op2(e, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)offsetof(sh2_t, ram));
 	op1(e, load, dst, 0, SLJIT_MEM2(CPU, SLJIT_R1), 0);
@@ -772,7 +1165,8 @@ static void mem_read(emitter_t *e, int width, sljit_s32 dst)
 	done2 = sljit_emit_jump(e->c, SLJIT_JUMP);
 
 	bind(e, slow1);
-	bind(e, slow2);
+	if (slow2)
+		bind(e, slow2);
 	mem_slow(e, fn, dst, 0, false);
 	bind(e, done1);
 	bind(e, done2);
@@ -781,19 +1175,33 @@ static void mem_read(emitter_t *e, int width, sljit_s32 dst)
 /* src to ADDR; src must not be R1, R2 or R3 */
 static void mem_write(emitter_t *e, int width, sljit_s32 src)
 {
-	struct sljit_jump *onchip, *slow1, *slow2, *done1, *done2;
+	struct sljit_jump *onchip, *slow1, *slow2, *slow3 = NULL, *done1, *done2;
 	void *fn = width == 1 ? (void *)hwrite8 : width == 2 ? (void *)hwrite16 : (void *)hwrite32;
 	sljit_s32 store = width == 1 ? SLJIT_MOV_U8 : width == 2 ? SLJIT_MOV_U16 : SLJIT_MOV_U32;
 	sljit_s32 rev = width == 2 ? SLJIT_REV_U16 : SLJIT_REV_U32;
 
 	if (width > 1)
 		op2(e, SLJIT_AND, ADDR, 0, ADDR, 0, SLJIT_IMM, ~(sljit_sw)(width - 1));
-	onchip = sljit_emit_cmp(e->c, SLJIT_GREATER_EQUAL, ADDR, 0, SLJIT_IMM, SH2_IO_BASE);
+	if (sh3(e))
+	{
+		mem_write_sh3(e, width, src);
+		return;
+	}
+	if (folds(e))
+		op2(e, SLJIT_AND, ADDR, 0, ADDR, 0, SLJIT_IMM, (sljit_sw)SH7034_ADDRESS_MASK);
+	onchip = sljit_emit_cmp(e->c, SLJIT_GREATER_EQUAL, ADDR, 0, SLJIT_IMM, onchip_base(e));
 
 	op2(e, SLJIT_LSHR, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, PAGE_SHIFT);
 	movi(e, SLJIT_R2, (sljit_sw)(uintptr_t)e->j->wr);
 	op1(e, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_MEM2(SLJIT_R2, SLJIT_R1), 3);
 	slow1 = sljit_emit_cmp(e->c, SLJIT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
+	if (e->j->ram_code)
+	{
+		op2(e, SLJIT_LSHR, SLJIT_R2, 0, ADDR, 0, SLJIT_IMM, SH2_CODE_SHIFT);
+		movi(e, SLJIT_R0, (sljit_sw)(uintptr_t)e->j->map);
+		op1(e, SLJIT_MOV_U8, SLJIT_R0, 0, SLJIT_MEM2(SLJIT_R0, SLJIT_R2), 0);
+		slow3 = sljit_emit_cmp(e->c, SLJIT_NOT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0);
+	}
 	if (width > 1)
 	{
 		op1(e, rev, SLJIT_R3, 0, src, 0);
@@ -804,7 +1212,7 @@ static void mem_write(emitter_t *e, int width, sljit_s32 src)
 	done1 = sljit_emit_jump(e->c, SLJIT_JUMP);
 
 	bind(e, onchip);
-	slow2 = sljit_emit_cmp(e->c, SLJIT_LESS, ADDR, 0, SLJIT_IMM, SH2_RAM_BASE);
+	slow2 = folds(e) ? NULL : sljit_emit_cmp(e->c, SLJIT_LESS, ADDR, 0, SLJIT_IMM, SH2_RAM_BASE);
 	op2(e, SLJIT_AND, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, SH2_RAM_SIZE - 1);
 	op2(e, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)offsetof(sh2_t, ram));
 	if (width > 1)
@@ -817,7 +1225,10 @@ static void mem_write(emitter_t *e, int width, sljit_s32 src)
 	done2 = sljit_emit_jump(e->c, SLJIT_JUMP);
 
 	bind(e, slow1);
-	bind(e, slow2);
+	if (slow2)
+		bind(e, slow2);
+	if (slow3)
+		bind(e, slow3);
 	mem_slow(e, fn, 0, src, true);
 	bind(e, done1);
 	bind(e, done2);
@@ -1182,10 +1593,110 @@ static bool emit_0100(emitter_t *e, uint16_t op)
 	}
 }
 
+#define ZCELL(field) SLJIT_MEM1(CPU), (sljit_sw)(offsetof(sh2_t, z) + offsetof(sh7709_t, field))
+
+/* the SH-3's own that sh3_translated takes */
+static bool emit_sh3(emitter_t *e, uint16_t op)
+{
+	const int n = (op >> 8) & 15;
+	const int m = (op >> 4) & 15;
+	const sljit_sw bank = (sljit_sw)(offsetof(sh2_t, z) + offsetof(sh7709_t, bank) + 4 * (m & 7));
+	sljit_s32 ctl = 0;
+	sljit_sw ctlw = 0;
+
+	if ((op >> 12) == 0x4 && ((op & 15) == 12 || (op & 15) == 13))
+	{
+		/* SHAD and SHLD */
+		const bool arith = (op & 15) == 12;
+		struct sljit_jump *right, *zero, *done1, *done2;
+		ld_s(e, SLJIT_R3, m);
+		ld_u(e, SLJIT_R0, n);
+		right = sljit_emit_cmp(e->c, SLJIT_SIG_LESS, SLJIT_R3, 0, SLJIT_IMM, 0);
+		op2(e, SLJIT_AND, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_IMM, 31);
+		op2(e, SLJIT_SHL32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_R3, 0);
+		done1 = sljit_emit_jump(e->c, SLJIT_JUMP);
+		bind(e, right);
+		op2(e, SLJIT_AND, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_IMM, 31);
+		zero = sljit_emit_cmp(e->c, SLJIT_EQUAL, SLJIT_R3, 0, SLJIT_IMM, 0);
+		op2(e, SLJIT_SUB, SLJIT_R3, 0, SLJIT_IMM, 32, SLJIT_R3, 0);
+		op2(e, arith ? SLJIT_ASHR32 : SLJIT_LSHR32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_R3, 0);
+		done2 = sljit_emit_jump(e->c, SLJIT_JUMP);
+		bind(e, zero);
+		if (arith)
+			op2(e, SLJIT_ASHR32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, 31);
+		else
+			movi(e, SLJIT_R0, 0);
+		bind(e, done1);
+		bind(e, done2);
+		st_r(e, n, SLJIT_R0);
+		return true;
+	}
+
+	if (m == 3)
+		ctl = SLJIT_MEM1(CPU), ctlw = (sljit_sw)(offsetof(sh2_t, z) + offsetof(sh7709_t, ssr));
+	else if (m == 4)
+		ctl = SLJIT_MEM1(CPU), ctlw = (sljit_sw)(offsetof(sh2_t, z) + offsetof(sh7709_t, spc));
+	else if (m >= 8)
+		ctl = SLJIT_MEM1(CPU), ctlw = bank;
+
+	switch (op >> 12)
+	{
+	case 0x0:
+		switch (op & 15)
+		{
+		case 2:
+			op1(e, SLJIT_MOV_U32, SLJIT_R0, 0, ctl, ctlw);
+			st_r(e, n, SLJIT_R0);
+			return true;
+		case 3:
+			return true;
+		case 8:
+			if (m == 3)
+				return true;
+			op1(e, SLJIT_MOV_U32, SLJIT_R0, 0, CELL(sr));
+			if (m == 4)
+				op2(e, SLJIT_AND, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, ~(sljit_sw)SR_S);
+			else
+				op2(e, SLJIT_OR, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, SR_S);
+			op1(e, SLJIT_MOV_U32, CELL(sr), SLJIT_R0, 0);
+			return true;
+		default:
+			return false;
+		}
+	case 0x4:
+		switch (op & 15)
+		{
+		case 3:
+			op1(e, SLJIT_MOV_U32, VAL, 0, ctl, ctlw);
+			bump(e, n, -4);
+			movr(e, ADDR, SLJIT_R0);
+			mem_write(e, 4, VAL);
+			return true;
+		case 7:
+			ea_reg(e, n);
+			mem_read(e, 4, VAL);
+			op1(e, SLJIT_MOV_U32, ctl, ctlw, VAL, 0);
+			bump(e, n, 4);
+			return true;
+		case 14:
+			ld_u(e, SLJIT_R0, n);
+			op1(e, SLJIT_MOV_U32, ctl, ctlw, SLJIT_R0, 0);
+			return true;
+		default:
+			return false;
+		}
+	default:
+		return false;
+	}
+}
+
 static bool emit_normal(emitter_t *e, uint16_t op, uint32_t pc, bool pc_known)
 {
 	int n = (op >> 8) & 15;
 	int m = (op >> 4) & 15;
+
+	if (e->cpu->model == SH2_MODEL_SH7709 && sh3_own(op))
+		return sh3_translated(op) && emit_sh3(e, op);
 
 	switch (op >> 12)
 	{
@@ -1529,7 +2040,7 @@ static bool slot_ok(emitter_t *e, uint16_t slot, bool have_slot, bool pc_known)
 {
 	if (!have_slot)
 		return false;
-	if (op_class(slot) != CLS_NORMAL)
+	if (cls_of(e->cpu, slot) != CLS_NORMAL && cls_of(e->cpu, slot) != CLS_SR)
 		return false;
 	if (!pc_known && op_uses_pc(slot))
 		return false;
@@ -1542,6 +2053,8 @@ static bool emit_branch(emitter_t *e, uint16_t op, uint32_t addr, uint16_t slot,
 	int n = (op >> 8) & 15;
 	uint32_t target = 0;
 	bool stat = false;
+	const bool rte = (op >> 12) == 0x0 && (op & 0x3f) == 0x2b;
+	bool plain;
 	int cyc;
 
 	switch (op >> 12)
@@ -1556,6 +2069,7 @@ static bool emit_branch(emitter_t *e, uint16_t op, uint32_t addr, uint16_t slot,
 
 	if (!slot_ok(e, slot, have_slot, stat))
 		return false;
+	plain = rte || cls_of(e->cpu, slot) == CLS_SR;
 
 	if (stat)
 		op1(e, SLJIT_MOV_U32, CELL(delay_target), SLJIT_IMM, (sljit_sw)target);
@@ -1566,6 +2080,17 @@ static bool emit_branch(emitter_t *e, uint16_t op, uint32_t addr, uint16_t slot,
 		case 0x0:
 			if ((op & 0x3f) == 0x0b)
 				op1(e, SLJIT_MOV_U32, VAL2, 0, CELL(pr));
+			else if (rte)
+			{
+				ea_reg(e, 15);
+				mem_read(e, 4, VAL2);
+				bump(e, 15, 4);
+				ea_reg(e, 15);
+				mem_read(e, 4, VAL);
+				op2(e, SLJIT_AND, VAL, 0, VAL, 0, SLJIT_IMM, SR_MASK);
+				op1(e, SLJIT_MOV_U32, CELL(sr), VAL, 0);
+				bump(e, 15, 4);
+			}
 			else
 			{
 				ld_u(e, VAL2, n);
@@ -1590,11 +2115,13 @@ static bool emit_branch(emitter_t *e, uint16_t op, uint32_t addr, uint16_t slot,
 		return false;
 	}
 
-	cyc = 2 + op_cycles(slot);
-	if (stat)
+	cyc = (rte ? 4 : 2) + cyc_of(e->cpu, slot);
+	if (stat && plain)
+		hard_exit(e, target, cyc);
+	else if (stat)
 		direct_exit(e, target, cyc);
 	else
-		dyn_exit(e, cyc);
+		dyn_exit(e, cyc, plain);
 	return true;
 }
 
@@ -1620,7 +2147,10 @@ static bool emit_cond(emitter_t *e, uint16_t op, uint32_t addr, uint16_t slot, b
 			e->failed = true;
 			return false;
 		}
-		direct_exit(e, target, 2 + op_cycles(slot));
+		if (cls_of(e->cpu, slot) == CLS_SR)
+			hard_exit(e, target, 2 + cyc_of(e->cpu, slot));
+		else
+			direct_exit(e, target, 2 + cyc_of(e->cpu, slot));
 	}
 	else
 		direct_exit(e, target, 3);
@@ -1635,17 +2165,13 @@ static bool emit_cond(emitter_t *e, uint16_t op, uint32_t addr, uint16_t slot, b
 
 static void patch_slots(struct sh2_jit *j, uint32_t key, void *body)
 {
-	slot_chunk_t *ch;
-	for (ch = j->chunks; ch; ch = ch->next)
-	{
-		uint32_t n;
-		for (n = 0; n < ch->used; n++)
-			if (ch->slots[n].key == key)
-				ch->slots[n].target = body;
-	}
+	slot_t *s;
+	for (s = j->heads[(key * 2654435761u) >> 16]; s; s = s->next)
+		if (s->key == key)
+			s->target = body;
 }
 
-static block_t *translate(sh2_t *cpu, uint32_t key)
+static block_t *translate_block(sh2_t *cpu, uint32_t key)
 {
 	struct sh2_jit *j = cpu->jit;
 	block_t *b;
@@ -1653,7 +2179,7 @@ static block_t *translate(sh2_t *cpu, uint32_t key)
 	struct sljit_label *body;
 	uint32_t pc = key;
 	int count = 0, n;
-	bool open = true;
+	bool open = true, hold = false;
 	void *code;
 	uint16_t op;
 
@@ -1665,12 +2191,17 @@ static block_t *translate(sh2_t *cpu, uint32_t key)
 	b->body = NULL;
 	b->code = NULL;
 	b->size = 0;
+	b->ram = false;
 	j->count++;
+	j->translating_ram = false;
 
 	if (!fetch_code(cpu, key, &op))
 		return b;
 
-	memset(&e, 0, sizeof(e));
+	e.exit_count = 0;
+	e.ret_count = 0;
+	e.failed = false;
+	e.hold = false;
 	e.j = j;
 	e.cpu = cpu;
 	e.c = sljit_create_compiler(NULL);
@@ -1687,8 +2218,16 @@ static block_t *translate(sh2_t *cpu, uint32_t key)
 
 		if (!fetch_code(cpu, pc, &op))
 			break;
-		cls = op_class(op);
+		cls = cls_of(cpu, op);
 		have_slot = fetch_code(cpu, pc + 2, &slot);
+		hold = false;
+		e.hold = false;
+		if (cpu->hold_enable)
+		{
+			const bool delayed = cls == CLS_BRANCH || (cls == CLS_COND && (op & 0x0400));
+			e.hold = delayed && have_slot && sh2_irq_disabling(slot);
+			hold = (cls == CLS_NORMAL || cls == CLS_SR) && sh2_irq_disabling(op);
+		}
 
 		if (cls == CLS_NONE)
 		{
@@ -1706,6 +2245,8 @@ static block_t *translate(sh2_t *cpu, uint32_t key)
 					break;
 				emit_fallback(&e, pc);
 			}
+			else
+				count++;
 			open = false;
 			break;
 		}
@@ -1735,11 +2276,21 @@ static block_t *translate(sh2_t *cpu, uint32_t key)
 		pc += 2;
 		if (cls == CLS_SR)
 		{
-			hard_exit(&e, pc, op_cycles(op));
+			e.hold = hold;
+			hard_exit(&e, pc, cyc_of(cpu, op));
 			open = false;
 			break;
 		}
-		boundary(&e, op_cycles(op), pc);
+		if (hold)
+			hold_boundary(&e, cyc_of(cpu, op), pc);
+		else
+			boundary(&e, cyc_of(cpu, op), pc);
+	}
+	if (open && hold && !e.failed)
+	{
+		op1(&e, SLJIT_MOV_U8, CELL(irq_hold), SLJIT_IMM, 1);
+		emit_exit_now(&e, pc);
+		open = false;
 	}
 
 	if (count == 0 || e.failed)
@@ -1752,6 +2303,8 @@ static block_t *translate(sh2_t *cpu, uint32_t key)
 	for (n = 0; n < e.exit_count; n++)
 	{
 		bind(&e, e.exits[n].jump);
+		if (e.exits[n].hold)
+			op1(&e, SLJIT_MOV_U8, CELL(irq_hold), SLJIT_IMM, 1);
 		emit_exit_now(&e, e.exits[n].pc);
 	}
 	emit_epilogue(&e);
@@ -1773,6 +2326,75 @@ static block_t *translate(sh2_t *cpu, uint32_t key)
 	}
 	sljit_free_compiler(e.c);
 	return b;
+}
+
+static block_t *translate(sh2_t *cpu, uint32_t key)
+{
+	struct sh2_jit *j = cpu->jit;
+	block_t *b = translate_block(cpu, key);
+	if (b)
+		b->ram = j->translating_ram;
+	return b;
+}
+
+static void drop_ram(sh2_t *cpu)
+{
+	struct sh2_jit *j = cpu->jit;
+	slot_chunk_t *ch;
+	block_t *old = j->table, *t;
+	uint32_t n, i;
+
+	cpu->code_dirty = false;
+	j->stat_drops++;
+	for (ch = j->chunks; ch; ch = ch->next)
+		for (n = 0; n < ch->used; n++)
+		{
+			const block_t *b = lookup(j, ch->slots[n].key);
+			if (b->key == ch->slots[n].key && b->ram)
+				ch->slots[n].target = j->exit_body;
+		}
+	t = malloc(j->table_size * sizeof(*t));
+	if (!t)
+	{
+		sh2_jit_flush(cpu);
+		return;
+	}
+	for (i = 0; i < j->table_size; i++)
+		t[i].key = KEY_NONE;
+	j->table = t;
+	for (i = 0; i < j->table_size; i++)
+	{
+		if (old[i].key == KEY_NONE)
+			continue;
+		if (!old[i].ram)
+		{
+			*lookup(j, old[i].key) = old[i];
+			continue;
+		}
+		if (old[i].code)
+			sljit_free_code(old[i].code, (void *)j->alloc->config);
+		j->code_size -= old[i].size;
+		j->count--;
+		j->stat_dropped++;
+	}
+	free(old);
+	clear_marks(j);
+	ind_clear(j);
+}
+
+void sh2_jit_written(sh2_t *cpu, uint32_t address, uint32_t size)
+{
+	uint32_t a, end;
+	if (!cpu->jit || !size)
+		return;
+	a = address & cpu->amask;
+	end = (address + size - 1) & cpu->amask;
+	for (a >>= SH2_CODE_SHIFT; a <= end >> SH2_CODE_SHIFT; a++)
+		if (cpu->jit->map[a])
+		{
+			cpu->code_dirty = true;
+			return;
+		}
 }
 
 static bool make_exit_stub(struct sh2_jit *j)
@@ -1825,6 +2447,19 @@ static void build_pages(sh2_t *cpu)
 	}
 }
 
+static void free_parts(struct sh2_jit *j)
+{
+	free(j->heads);
+	free(j->ind);
+	free(j->table);
+	free(j->rd);
+	free(j->wr);
+	free(j->map);
+	free(j->map_page);
+	free(j->map_list);
+	free(j);
+}
+
 bool sh2_jit_attach(sh2_t *cpu, struct jit_alloc *alloc)
 {
 	struct sh2_jit *j;
@@ -1839,25 +2474,27 @@ bool sh2_jit_attach(sh2_t *cpu, struct jit_alloc *alloc)
 	j->table = malloc(j->table_size * sizeof(*j->table));
 	j->rd = calloc(PAGE_COUNT, sizeof(*j->rd));
 	j->wr = calloc(PAGE_COUNT, sizeof(*j->wr));
-	if (!j->table || !j->rd || !j->wr)
+	j->map = calloc((size_t)1 << (32 - SH2_CODE_SHIFT), 1);
+	j->map_page = calloc(PAGE_COUNT, 1);
+	j->map_list = calloc(PAGE_COUNT, sizeof(*j->map_list));
+	j->ind = malloc(IND_SIZE * sizeof(*j->ind));
+	j->heads = calloc(SLOT_HEADS, sizeof(*j->heads));
+	if (!j->table || !j->rd || !j->wr || !j->map || !j->map_page || !j->map_list || !j->ind || !j->heads)
 	{
-		free(j->table);
-		free(j->rd);
-		free(j->wr);
-		free(j);
+		free_parts(j);
 		return false;
 	}
 	for (i = 0; i < j->table_size; i++)
 		j->table[i].key = KEY_NONE;
+	ind_clear(j);
 	if (!make_exit_stub(j))
 	{
-		free(j->table);
-		free(j->rd);
-		free(j->wr);
-		free(j);
+		free_parts(j);
 		return false;
 	}
 	cpu->jit = j;
+	cpu->code_map = j->map;
+	cpu->code_dirty = false;
 	build_pages(cpu);
 	env = getenv("SCEMU_SH2_JIT");
 	cpu->jit_enabled = !(env && atoi(env) == 0);
@@ -1899,6 +2536,7 @@ void sh2_jit_flush(sh2_t *cpu)
 			sljit_free_code(j->table[i].code, (void *)j->alloc->config);
 		j->table[i].key = KEY_NONE;
 	}
+	memset(j->heads, 0, SLOT_HEADS * sizeof(*j->heads));
 	while (j->chunks)
 	{
 		slot_chunk_t *ch = j->chunks;
@@ -1907,6 +2545,9 @@ void sh2_jit_flush(sh2_t *cpu)
 	}
 	j->count = 0;
 	j->code_size = 0;
+	clear_marks(j);
+	ind_clear(j);
+	cpu->code_dirty = false;
 	build_pages(cpu);
 }
 
@@ -1918,11 +2559,10 @@ void sh2_jit_detach(sh2_t *cpu)
 	sh2_jit_flush(cpu);
 	if (j->exit_code)
 		sljit_free_code(j->exit_code, (void *)j->alloc->config);
-	free(j->table);
-	free(j->rd);
-	free(j->wr);
-	free(j);
+	free_parts(j);
 	cpu->jit = NULL;
+	cpu->code_map = NULL;
+	cpu->code_dirty = false;
 	cpu->jit_enabled = false;
 }
 
@@ -1957,6 +2597,7 @@ int sh2_jit_run(sh2_t *cpu, int cycles)
 bool sh2_jit_attach(sh2_t *cpu, struct jit_alloc *alloc) { (void)cpu; (void)alloc; return false; }
 void sh2_jit_detach(sh2_t *cpu) { (void)cpu; }
 void sh2_jit_flush(sh2_t *cpu) { (void)cpu; }
+void sh2_jit_written(sh2_t *cpu, uint32_t address, uint32_t size) { (void)cpu; (void)address; (void)size; }
 void sh2_jit_remap(sh2_t *cpu) { (void)cpu; }
 size_t sh2_jit_code_size(const sh2_t *cpu) { (void)cpu; return 0; }
 size_t sh2_jit_block_count(const sh2_t *cpu) { (void)cpu; return 0; }
