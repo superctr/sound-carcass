@@ -1,10 +1,10 @@
 #include <string.h>
-#include "board/sub_hle.h"
-#include "state.h"
+#include "periph/sc88_hle.h"
+#include "core/state.h"
 
 #define BIT(x, n) (((x) >> (n)) & 1)
 
-static const uint8_t SOURCE_FLAGS[SUB_SOURCES] = { 0x00, 0x10, 0x20 };
+static const uint8_t SOURCE_FLAGS[SC88_HLE_SOURCES] = { 0x00, 0x10, 0x20 };
 
 #define TX_RING_START 0x24
 #define TX_RING_END 0xc0
@@ -17,6 +17,7 @@ static const uint8_t SOURCE_FLAGS[SUB_SOURCES] = { 0x00, 0x10, 0x20 };
 #define LOST_CODE 0xe0
 #define LOST_MARK 0xff
 #define SENSING_CODE 0xfe
+#define RAW_45_CODE 0xeb
 
 typedef struct exclusive_block { uint8_t model; uint8_t address; uint8_t code; bool paged; } exclusive_block_t;
 
@@ -38,14 +39,14 @@ static const exclusive_block_t BLOCKS[] =
 	{ 0x45, 0x10, 0x10, true },
 };
 
-static void set_int(sub_hle_t *sub, bool state)
+static void set_int(sc88_hle_t *sub, bool state)
 {
 	sub->int_state = state;
 	if (sub->irq)
 		sub->irq(sub->user, state);
 }
 
-void sub_hle_init(sub_hle_t *sub, void (*irq)(void *user, bool state), void (*midi_out)(void *user, uint8_t byte), void *user)
+void sc88_hle_init(sc88_hle_t *sub, void (*irq)(void *user, bool state), void (*midi_out)(void *user, uint8_t byte), void *user)
 {
 	memset(sub, 0, sizeof(*sub));
 	sub->irq = irq;
@@ -54,9 +55,9 @@ void sub_hle_init(sub_hle_t *sub, void (*irq)(void *user, bool state), void (*mi
 	memset(sub->keys, 0xff, sizeof(sub->keys));
 }
 
-static void tx_drain(sub_hle_t *sub);
+static void tx_drain(sc88_hle_t *sub);
 
-void sub_hle_reset(sub_hle_t *sub)
+void sc88_hle_reset(sc88_hle_t *sub)
 {
 	memset(sub->dpram, 0, sizeof(sub->dpram));
 	memset(sub->ipcm, 0, sizeof(sub->ipcm));
@@ -91,7 +92,7 @@ void sub_hle_reset(sub_hle_t *sub)
 /* ---------------------------------------------------------------- */
 /* system bus interface                                             */
 
-static uint8_t port_r(const sub_hle_t *sub)
+static uint8_t port_r(const sc88_hle_t *sub)
 {
 	switch ((sub->spcon >> 2) & 7)
 	{
@@ -101,9 +102,10 @@ static uint8_t port_r(const sub_hle_t *sub)
 	case 3: return sub->pb_dir;
 	case 4:
 	{
+		const uint8_t strobes = sub->strobes_low ? (uint8_t)~sub->pb : sub->pb;
 		uint8_t keys = 0xff;
 		for (int row = 0; row < 4; row++)
-			if (BIT(sub->pb, row))
+			if (BIT(strobes, row))
 				keys &= sub->keys[row];
 		return keys;
 	}
@@ -111,7 +113,7 @@ static uint8_t port_r(const sub_hle_t *sub)
 	}
 }
 
-static void port_w(sub_hle_t *sub, uint8_t data)
+static void port_w(sc88_hle_t *sub, uint8_t data)
 {
 	switch ((sub->spcon >> 2) & 7)
 	{
@@ -123,16 +125,16 @@ static void port_w(sub_hle_t *sub, uint8_t data)
 	}
 }
 
-void sub_hle_reset_w(sub_hle_t *sub, bool state)
+void sc88_hle_reset_w(sc88_hle_t *sub, bool state)
 {
 	if (sub->in_reset == !state)
 		return;
 	sub->in_reset = !state;
 	if (sub->in_reset)
-		sub_hle_reset(sub);
+		sc88_hle_reset(sub);
 }
 
-uint8_t sub_hle_read(sub_hle_t *sub, uint32_t offset)
+uint8_t sc88_hle_read(sc88_hle_t *sub, uint32_t offset)
 {
 	offset &= 0xff;
 	if (offset < 0xd8)
@@ -149,7 +151,7 @@ uint8_t sub_hle_read(sub_hle_t *sub, uint32_t offset)
 		if (offset == 0xdc && sub->int_state)
 		{
 			set_int(sub, false);
-			sub->deliver_frames = SUB_DELIVER_FRAMES;
+			sub->deliver_frames = SC88_HLE_DELIVER_FRAMES;
 		}
 		return data;
 	}
@@ -164,7 +166,7 @@ uint8_t sub_hle_read(sub_hle_t *sub, uint32_t offset)
 	return 0xff;
 }
 
-void sub_hle_write(sub_hle_t *sub, uint32_t offset, uint8_t data)
+void sc88_hle_write(sc88_hle_t *sub, uint32_t offset, uint8_t data)
 {
 	offset &= 0xff;
 	if (offset < 0xd8)
@@ -195,7 +197,7 @@ void sub_hle_write(sub_hle_t *sub, uint32_t offset, uint8_t data)
 		else
 			sub->sem &= (uint8_t)~bit;
 		if (!sub->busy && sub->queue_count)
-			sub->deliver_frames = SUB_DELIVER_FRAMES;
+			sub->deliver_frames = SC88_HLE_DELIVER_FRAMES;
 	}
 	else if (offset == 0xfe)
 		port_w(sub, data);
@@ -206,25 +208,25 @@ void sub_hle_write(sub_hle_t *sub, uint32_t offset, uint8_t data)
 /* ---------------------------------------------------------------- */
 /* IPC messages to the main CPU                                     */
 
-static void queue(sub_hle_t *sub, uint8_t code, uint8_t flags, uint8_t d1, uint8_t d2,
+static void queue(sc88_hle_t *sub, uint8_t code, uint8_t flags, uint8_t d1, uint8_t d2,
 		const uint8_t *block, uint8_t block_size);
 
-static void post_lost(sub_hle_t *sub, int source, uint8_t reason)
+static void post_lost(sc88_hle_t *sub, int source, uint8_t reason)
 {
 	queue(sub, LOST_CODE, SOURCE_FLAGS[source], reason, LOST_MARK, NULL, 0);
 }
 
-static void flush_lost(sub_hle_t *sub)
+static void flush_lost(sc88_hle_t *sub)
 {
-	for (int source = 0; source < SUB_SOURCES && sub->lost_pending && sub->queue_count < SUB_QUEUE_SIZE; source++)
+	for (int source = 0; source < SC88_HLE_SOURCES && sub->lost_pending && sub->queue_count < SC88_HLE_QUEUE_SIZE; source++)
 		if (BIT(sub->lost_pending, source))
 		{
 			sub->lost_pending &= (uint8_t)~(1u << source);
-			post_lost(sub, source, SUB_LOST_QUEUE);
+			post_lost(sub, source, SC88_HLE_LOST_QUEUE);
 		}
 }
 
-static void deliver(sub_hle_t *sub)
+static void deliver(sc88_hle_t *sub)
 {
 	if (sub->busy || !sub->queue_count)
 		return;
@@ -235,10 +237,10 @@ static void deliver(sub_hle_t *sub)
 	{
 		if (BIT(sub->sem, src))
 		{
-			if (sub->sem_wait_frames < SUB_BLOCK_TIMEOUT_FRAMES)
+			if (sub->sem_wait_frames < SC88_HLE_BLOCK_TIMEOUT_FRAMES)
 			{
-				sub->sem_wait_frames += SUB_BLOCK_RETRY_FRAMES;
-				sub->deliver_frames = SUB_BLOCK_RETRY_FRAMES;
+				sub->sem_wait_frames += SC88_HLE_BLOCK_RETRY_FRAMES;
+				sub->deliver_frames = SC88_HLE_BLOCK_RETRY_FRAMES;
 				return;
 			}
 			sub->block_drops++;
@@ -252,22 +254,22 @@ static void deliver(sub_hle_t *sub)
 	sub->ipcer[1] = m->flags;
 	sub->ipcer[2] = m->d1;
 	sub->ipcer[3] = m->d2;
-	sub->queue_head = (uint8_t)((sub->queue_head + 1) % SUB_QUEUE_SIZE);
+	sub->queue_head = (uint8_t)((sub->queue_head + 1) % SC88_HLE_QUEUE_SIZE);
 	sub->queue_count--;
 	sub->busy = true;
 	set_int(sub, true);
 	flush_lost(sub);
 }
 
-bool sub_hle_ready(const sub_hle_t *sub)
+bool sc88_hle_ready(const sc88_hle_t *sub)
 {
-	return sub->queue_count + (SUB_MAX_EXCLUSIVE + SUB_BLOCK_SIZE - 1) / SUB_BLOCK_SIZE <= SUB_QUEUE_SIZE;
+	return sub->queue_count + (SC88_HLE_MAX_EXCLUSIVE + SC88_HLE_BLOCK_SIZE - 1) / SC88_HLE_BLOCK_SIZE <= SC88_HLE_QUEUE_SIZE;
 }
 
-static void queue(sub_hle_t *sub, uint8_t code, uint8_t flags, uint8_t d1, uint8_t d2,
+static void queue(sc88_hle_t *sub, uint8_t code, uint8_t flags, uint8_t d1, uint8_t d2,
 		const uint8_t *block, uint8_t block_size)
 {
-	if (sub->queue_count >= SUB_QUEUE_SIZE)
+	if (sub->queue_count >= SC88_HLE_QUEUE_SIZE)
 	{
 		sub->queue_drops++;
 		if (code != TX_ROOM_CODE)
@@ -275,7 +277,7 @@ static void queue(sub_hle_t *sub, uint8_t code, uint8_t flags, uint8_t d1, uint8
 		return;
 	}
 
-	sub_message_t *m = &sub->queue[(sub->queue_head + sub->queue_count) % SUB_QUEUE_SIZE];
+	sub_message_t *m = &sub->queue[(sub->queue_head + sub->queue_count) % SC88_HLE_QUEUE_SIZE];
 	m->code = code;
 	m->flags = flags;
 	m->d1 = d1;
@@ -293,7 +295,7 @@ static void queue(sub_hle_t *sub, uint8_t code, uint8_t flags, uint8_t d1, uint8
 /* MIDI input parsing                                               */
 
 /* s->sysex holds the bytes after F0, ending with F7 */
-static void send_sysex(sub_hle_t *sub, int src, const sub_source_t *s)
+static void send_sysex(sc88_hle_t *sub, int src, const sub_source_t *s)
 {
 	const uint8_t *x = s->sysex;
 	const uint16_t size = s->sysex_size;
@@ -301,7 +303,9 @@ static void send_sysex(sub_hle_t *sub, int src, const sub_source_t *s)
 	uint8_t chan = 0;
 	uint8_t request = 0;
 
-	if (size >= 8 && x[0] == 0x41 && (x[2] == 0x42 || x[2] == 0x45) && (x[3] == 0x12 || x[3] == 0x11))
+	if (size >= 9 && x[0] == 0x41 && x[2] == 0x45 && (x[3] == 0x12 || x[3] == 0x11) && sub->raw_45)
+		code = RAW_45_CODE;
+	else if (size >= 8 && x[0] == 0x41 && (x[2] == 0x42 || x[2] == 0x45) && (x[3] == 0x12 || x[3] == 0x11))
 	{
 		if (x[1] != sub->dpram[DEVICE_ID_BASE + src])
 			return;
@@ -324,17 +328,17 @@ static void send_sysex(sub_hle_t *sub, int src, const sub_source_t *s)
 	else
 		return;
 
-	if (size > SUB_MAX_EXCLUSIVE)
+	if (size > SC88_HLE_MAX_EXCLUSIVE)
 	{
 		sub->sysex_drops++;
 		return;
 	}
 
 	const uint16_t total = (uint16_t)(size - 1);
-	for (uint16_t pos = 0; pos < total; pos += SUB_BLOCK_SIZE)
+	for (uint16_t pos = 0; pos < total; pos += SC88_HLE_BLOCK_SIZE)
 	{
 		const uint16_t left = (uint16_t)(total - pos);
-		const uint8_t len = (uint8_t)(left < SUB_BLOCK_SIZE ? left : SUB_BLOCK_SIZE);
+		const uint8_t len = (uint8_t)(left < SC88_HLE_BLOCK_SIZE ? left : SC88_HLE_BLOCK_SIZE);
 		const bool more = pos + len < total;
 		queue(sub, pos ? 0xe7 : code,
 				(uint8_t)(SOURCE_FLAGS[src] | 0x80 | (more ? 0x40 : 0) | chan),
@@ -343,14 +347,14 @@ static void send_sysex(sub_hle_t *sub, int src, const sub_source_t *s)
 	}
 }
 
-void sub_hle_midi_byte(sub_hle_t *sub, int source, uint8_t data)
+void sc88_hle_midi_byte(sc88_hle_t *sub, int source, uint8_t data)
 {
-	if (source < 0 || source >= SUB_SOURCES)
+	if (source < 0 || source >= SC88_HLE_SOURCES)
 		return;
 
 	sub_source_t *s = &sub->src[source];
 
-	sub->sense_left[source] = SUB_SENSE_PERIODS;
+	sub->sense_left[source] = SC88_HLE_SENSE_PERIODS;
 	if (data == SENSING_CODE)
 		sub->sense_seen |= (uint8_t)(1u << source);
 
@@ -386,7 +390,7 @@ void sub_hle_midi_byte(sub_hle_t *sub, int source, uint8_t data)
 
 	if (s->in_sysex)
 	{
-		if (s->sysex_size < SUB_MAX_EXCLUSIVE + 8)
+		if (s->sysex_size < SC88_HLE_MAX_EXCLUSIVE + 8)
 			s->sysex[s->sysex_size++] = data;
 		return;
 	}
@@ -404,14 +408,14 @@ void sub_hle_midi_byte(sub_hle_t *sub, int source, uint8_t data)
 			s->data[0], (length == 2) ? s->data[1] : 0, NULL, 0);
 }
 
-void sub_hle_midi_error(sub_hle_t *sub, int source)
+void sc88_hle_midi_error(sc88_hle_t *sub, int source)
 {
-	if (source < 0 || source >= SUB_SOURCES)
+	if (source < 0 || source >= SC88_HLE_SOURCES)
 		return;
-	post_lost(sub, source, SUB_LOST_ERROR);
+	post_lost(sub, source, SC88_HLE_LOST_ERROR);
 }
 
-void sub_hle_set_key(sub_hle_t *sub, int row, int bit, bool down)
+void sc88_hle_set_key(sc88_hle_t *sub, int row, int bit, bool down)
 {
 	if (down)
 		sub->keys[row & 3] &= (uint8_t)~(1u << bit);
@@ -427,14 +431,14 @@ static uint8_t ring_advance(uint8_t offset, uint16_t count)
 	return (uint8_t)(TX_RING_START + (offset - TX_RING_START + count) % (TX_RING_END - TX_RING_START));
 }
 
-static void tx_release(sub_hle_t *sub, uint8_t read)
+static void tx_release(sc88_hle_t *sub, uint8_t read)
 {
 	sub->dpram[TX_READ_PTR] = read;
 	if (BIT(sub->sem, TX_WAIT_BIT))
 		queue(sub, TX_ROOM_CODE, 0, 0, 0, NULL, 0);
 }
 
-static bool tx_fetch(sub_hle_t *sub, uint8_t *data, bool *head)
+static bool tx_fetch(sc88_hle_t *sub, uint8_t *data, bool *head)
 {
 	int guard = (TX_RING_END - TX_RING_START) / 4 + 1;
 	*head = false;
@@ -463,7 +467,7 @@ static bool tx_fetch(sub_hle_t *sub, uint8_t *data, bool *head)
 	return true;
 }
 
-static void tx_drain(sub_hle_t *sub)
+static void tx_drain(sc88_hle_t *sub)
 {
 	uint8_t data;
 	bool head;
@@ -487,14 +491,14 @@ static void tx_drain(sub_hle_t *sub)
 	sub->tx_running = false;
 }
 
-void sub_hle_set_unpaced(sub_hle_t *sub, bool on)
+void sc88_hle_set_unpaced(sc88_hle_t *sub, bool on)
 {
 	sub->unpaced = on;
 	if (on)
 		tx_drain(sub);
 }
 
-static void tx_step(sub_hle_t *sub)
+static void tx_step(sc88_hle_t *sub)
 {
 	uint8_t data;
 	bool head;
@@ -513,7 +517,7 @@ static void tx_step(sub_hle_t *sub)
 			if (--sub->pause_need)
 				continue;
 			sub->tx_running = true;
-			sub->tx_frames = sub->pause_count ? (uint32_t)sub->pause_count * SUB_PAUSE_UNIT_FRAMES : 1;
+			sub->tx_frames = sub->pause_count ? (uint32_t)sub->pause_count * SC88_HLE_PAUSE_UNIT_FRAMES : 1;
 			return;
 		}
 		if (head && data == TX_PAUSE_CODE)
@@ -527,27 +531,27 @@ static void tx_step(sub_hle_t *sub)
 			sub->midi_out(sub->user, data);
 
 		sub->tx_running = true;
-		sub->tx_frames = SUB_TX_BYTE_FRAMES;
+		sub->tx_frames = SC88_HLE_TX_BYTE_FRAMES;
 		return;
 	}
 	sub->tx_running = false;
 }
 
-static void sense_in(sub_hle_t *sub)
+static void sense_in(sc88_hle_t *sub)
 {
-	for (int source = 0; source < SUB_SOURCES; source++)
+	for (int source = 0; source < SC88_HLE_SOURCES; source++)
 	{
 		if (sub->sense_left[source])
 			sub->sense_left[source]--;
 		if (!sub->sense_left[source] && BIT(sub->sense_seen, source))
 		{
 			sub->sense_seen &= (uint8_t)~(1u << source);
-			post_lost(sub, source, SUB_LOST_SENSING);
+			post_lost(sub, source, SC88_HLE_LOST_SENSING);
 		}
 	}
 }
 
-static void sense_out(sub_hle_t *sub)
+static void sense_out(sc88_hle_t *sub)
 {
 	if (!sub->sense_out_on)
 		return;
@@ -556,10 +560,10 @@ static void sense_out(sub_hle_t *sub)
 	if (sub->midi_out)
 		sub->midi_out(sub->user, SENSING_CODE);
 	sub->tx_running = true;
-	sub->tx_frames = SUB_TX_BYTE_FRAMES;
+	sub->tx_frames = SC88_HLE_TX_BYTE_FRAMES;
 }
 
-void sub_hle_frame(sub_hle_t *sub)
+void sc88_hle_frame(sc88_hle_t *sub)
 {
 	if (sub->deliver_frames && !--sub->deliver_frames)
 	{
@@ -570,12 +574,12 @@ void sub_hle_frame(sub_hle_t *sub)
 	if (sub->tx_running && sub->tx_frames && !--sub->tx_frames)
 		tx_step(sub);
 
-	if (++sub->sense_phase >= SUB_SENSE_PERIOD_FRAMES)
+	if (++sub->sense_phase >= SC88_HLE_SENSE_PERIOD_FRAMES)
 	{
 		sub->sense_phase = 0;
 		sense_in(sub);
 	}
-	if (++sub->sense_out_phase >= SUB_SENSE_OUT_FRAMES)
+	if (++sub->sense_out_phase >= SC88_HLE_SENSE_OUT_FRAMES)
 	{
 		sub->sense_out_phase = 0;
 		sense_out(sub);
@@ -584,57 +588,57 @@ void sub_hle_frame(sub_hle_t *sub)
 
 /* ---------------------------------------------------------------- the state */
 
-void sub_hle_state(sub_hle_t *sub, state_registry_t *reg)
+void sc88_hle_state(sc88_hle_t *sub, state_registry_t *reg)
 {
-	state_array(reg, sub->dpram);
-	state_array(reg, sub->ipcm);
-	state_array(reg, sub->ipcer);
-	state_array(reg, sub->flags);
-	state_var(reg, sub->sem);
-	state_var(reg, sub->spcon);
-	state_var(reg, sub->pa);
-	state_var(reg, sub->pa_dir);
-	state_var(reg, sub->pb);
-	state_var(reg, sub->pb_dir);
-	state_bool(reg, sub->int_state);
-	state_bool(reg, sub->in_reset);
+	state_array(reg, 1, sub->dpram);
+	state_array(reg, 2, sub->ipcm);
+	state_array(reg, 3, sub->ipcer);
+	state_array(reg, 4, sub->flags);
+	state_var(reg, 5, sub->sem);
+	state_var(reg, 6, sub->spcon);
+	state_var(reg, 7, sub->pa);
+	state_var(reg, 8, sub->pa_dir);
+	state_var(reg, 9, sub->pb);
+	state_var(reg, 10, sub->pb_dir);
+	state_bool(reg, 11, sub->int_state);
+	state_bool(reg, 12, sub->in_reset);
 
-	state_field(reg, sub->src, SUB_SOURCES, status);
-	state_field(reg, sub->src, SUB_SOURCES, data[0]);
-	state_field(reg, sub->src, SUB_SOURCES, data[1]);
-	state_field(reg, sub->src, SUB_SOURCES, count);
-	state_field(reg, sub->src, SUB_SOURCES, sysex_size);
-	state_bool_field(reg, sub->src, SUB_SOURCES, in_sysex);
-	for (int n = 0; n < SUB_SOURCES; n++)
-		state_array(reg, sub->src[n].sysex);
+	state_field(reg, 13, sub->src, SC88_HLE_SOURCES, status);
+	state_field(reg, 14, sub->src, SC88_HLE_SOURCES, data[0]);
+	state_field(reg, 15, sub->src, SC88_HLE_SOURCES, data[1]);
+	state_field(reg, 16, sub->src, SC88_HLE_SOURCES, count);
+	state_field(reg, 17, sub->src, SC88_HLE_SOURCES, sysex_size);
+	state_bool_field(reg, 18, sub->src, SC88_HLE_SOURCES, in_sysex);
+	for (int n = 0; n < SC88_HLE_SOURCES; n++)
+		state_array(reg, 1000 + n, sub->src[n].sysex);
 
-	state_field(reg, sub->queue, SUB_QUEUE_SIZE, code);
-	state_field(reg, sub->queue, SUB_QUEUE_SIZE, flags);
-	state_field(reg, sub->queue, SUB_QUEUE_SIZE, d1);
-	state_field(reg, sub->queue, SUB_QUEUE_SIZE, d2);
-	state_field(reg, sub->queue, SUB_QUEUE_SIZE, block_size);
-	for (int n = 0; n < SUB_QUEUE_SIZE; n++)
-		state_array(reg, sub->queue[n].block);
+	state_field(reg, 20, sub->queue, SC88_HLE_QUEUE_SIZE, code);
+	state_field(reg, 21, sub->queue, SC88_HLE_QUEUE_SIZE, flags);
+	state_field(reg, 22, sub->queue, SC88_HLE_QUEUE_SIZE, d1);
+	state_field(reg, 23, sub->queue, SC88_HLE_QUEUE_SIZE, d2);
+	state_field(reg, 24, sub->queue, SC88_HLE_QUEUE_SIZE, block_size);
+	for (int n = 0; n < SC88_HLE_QUEUE_SIZE; n++)
+		state_array(reg, 1100 + n, sub->queue[n].block);
 
-	state_var(reg, sub->queue_head);
-	state_var(reg, sub->queue_count);
-	state_bool(reg, sub->busy);
-	state_var(reg, sub->deliver_frames);
-	state_var(reg, sub->sem_wait_frames);
-	state_var(reg, sub->queue_drops);
-	state_var(reg, sub->sysex_drops);
-	state_var(reg, sub->block_drops);
-	state_var(reg, sub->tx_rd);
-	state_var(reg, sub->tx_left);
-	state_var(reg, sub->tx_end);
-	state_bool(reg, sub->tx_running);
-	state_var(reg, sub->tx_frames);
-	state_var(reg, sub->pause_need);
-	state_var(reg, sub->pause_count);
-	state_var(reg, sub->sense_seen);
-	state_array(reg, sub->sense_left);
-	state_var(reg, sub->sense_phase);
-	state_var(reg, sub->sense_out_phase);
-	state_var(reg, sub->lost_pending);
-	state_array(reg, sub->keys);
+	state_var(reg, 26, sub->queue_head);
+	state_var(reg, 27, sub->queue_count);
+	state_bool(reg, 28, sub->busy);
+	state_var(reg, 29, sub->deliver_frames);
+	state_var(reg, 30, sub->sem_wait_frames);
+	state_var(reg, STATE_HINT(31), sub->queue_drops);
+	state_var(reg, STATE_HINT(32), sub->sysex_drops);
+	state_var(reg, STATE_HINT(33), sub->block_drops);
+	state_var(reg, 34, sub->tx_rd);
+	state_var(reg, 35, sub->tx_left);
+	state_var(reg, 36, sub->tx_end);
+	state_bool(reg, 37, sub->tx_running);
+	state_var(reg, 38, sub->tx_frames);
+	state_var(reg, 39, sub->pause_need);
+	state_var(reg, 40, sub->pause_count);
+	state_var(reg, 41, sub->sense_seen);
+	state_array(reg, 42, sub->sense_left);
+	state_var(reg, 43, sub->sense_phase);
+	state_var(reg, 44, sub->sense_out_phase);
+	state_var(reg, 45, sub->lost_pending);
+	state_array(reg, 46, sub->keys);
 }

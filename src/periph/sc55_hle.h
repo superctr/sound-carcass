@@ -1,5 +1,5 @@
-#ifndef SCEMU_SUB55_HLE_H
-#define SCEMU_SUB55_HLE_H
+#ifndef PERIPH_SC55_HLE_H
+#define PERIPH_SC55_HLE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -12,22 +12,22 @@
  * messages and hands them over one byte at a time, and every dual-port byte
  * carries an access flag that is the real handshake. */
 
-#define SUB55_DPRAM_SIZE 0xc0
-#define SUB55_FLAG_BYTES (SUB55_DPRAM_SIZE / 8)
+#define SC55_HLE_DPRAM_SIZE 0xc0
+#define SC55_HLE_FLAG_BYTES (SC55_HLE_DPRAM_SIZE / 8)
 
 /* the three inputs, in the order the sub's UARTs carry them */
-enum { SUB55_MIDI1 = 0, SUB55_MIDI2 = 1, SUB55_COMPUTER = 2 };
-#define SUB55_SOURCES 3
+enum { SC55_HLE_MIDI1 = 0, SC55_HLE_MIDI2 = 1, SC55_HLE_COMPUTER = 2 };
+#define SC55_HLE_SOURCES 3
 
 /* the two byte channels the main CPU reads, EC20 and EC21 */
-#define SUB55_CHANNELS 2
-#define SUB55_FIFO_SIZE 256
+#define SC55_HLE_CHANNELS 2
+#define SC55_HLE_FIFO_SIZE 256
 
 /* the sub's software transmit queue behind the UART */
-#define SUB55_TX_SIZE 64
+#define SC55_HLE_TX_SIZE 64
 
 /* the transmit block the main CPU fills, EC00-EC0F */
-#define SUB55_TX_BLOCK 16
+#define SC55_HLE_TX_BLOCK 16
 
 /* one message being assembled, with the running status it was assembled under */
 typedef struct sub55_source
@@ -41,25 +41,25 @@ typedef struct sub55_source
 /* a byte channel: what the parser and the delivery filter have left to deposit */
 typedef struct sub55_channel
 {
-	uint8_t fifo[SUB55_FIFO_SIZE];
+	uint8_t fifo[SC55_HLE_FIFO_SIZE];
 	uint16_t head, count;
 	uint8_t last_status;  /* the filter's memory; 0 = none */
 } sub55_channel_t;
 
-typedef struct sub55_hle
+typedef struct sc55_hle
 {
-	uint8_t dpram[SUB55_DPRAM_SIZE];
-	uint8_t flags[SUB55_FLAG_BYTES];
+	uint8_t dpram[SC55_HLE_DPRAM_SIZE];
+	uint8_t flags[SC55_HLE_FLAG_BYTES];
 	uint8_t reason;       /* ECF8 read side */
 	uint8_t sem;          /* ECFF, bit 7 = the sub is idle and ECB9 is free */
 	uint8_t p0, p0_dir;   /* ECF6 and ECF7 */
 	uint8_t keys[4];      /* the matrix columns per row, active low */
 	bool started;
 
-	sub55_source_t src[SUB55_SOURCES];
-	sub55_channel_t ch[SUB55_CHANNELS];
+	sub55_source_t src[SC55_HLE_SOURCES];
+	sub55_channel_t ch[SC55_HLE_CHANNELS];
 
-	uint8_t tx[SUB55_TX_SIZE];
+	uint8_t tx[SC55_HLE_TX_SIZE];
 	uint8_t tx_head, tx_count;
 	uint8_t tx_status;    /* running status on the way out */
 	uint32_t tx_frames;   /* until the transmitter takes the next byte */
@@ -74,28 +74,28 @@ typedef struct sub55_hle
 	void (*attention)(void *user);
 	void (*midi_out)(void *user, uint8_t byte);
 	void *user;
-} sub55_hle_t;
+} sc55_hle_t;
 
 /* `rate` is the board's frame rate, which sets the 10 ms tick and the byte time */
-void sub55_hle_init(sub55_hle_t *sub, uint32_t rate,
+void sc55_hle_init(sc55_hle_t *sub, uint32_t rate,
 		void (*attention)(void *user), void (*midi_out)(void *user, uint8_t byte), void *user);
-void sub55_hle_reset(sub55_hle_t *sub);
+void sc55_hle_reset(sc55_hle_t *sub);
 
 /* the window at 0EC00-0ECFF, offset 00-FF, from the main CPU's side */
-uint8_t sub55_hle_read(sub55_hle_t *sub, uint32_t offset);
-void sub55_hle_write(sub55_hle_t *sub, uint32_t offset, uint8_t data);
+uint8_t sc55_hle_read(sc55_hle_t *sub, uint32_t offset);
+void sc55_hle_write(sc55_hle_t *sub, uint32_t offset, uint8_t data);
 
 /* room for the messages one more byte on that input can produce */
-bool sub55_hle_ready(const sub55_hle_t *sub, int source);
-void sub55_hle_midi_byte(sub55_hle_t *sub, int source, uint8_t byte);
+bool sc55_hle_ready(const sc55_hle_t *sub, int source);
+void sc55_hle_midi_byte(sc55_hle_t *sub, int source, uint8_t byte);
 
 /* the matrix, and the three LEDs on the same port: bit 0 ALL, 1 MUTE, 2 STANDBY */
-void sub55_hle_set_key(sub55_hle_t *sub, int row, int bit, bool down);
-uint8_t sub55_hle_leds(const sub55_hle_t *sub);
+void sc55_hle_set_key(sc55_hle_t *sub, int row, int bit, bool down);
+uint8_t sc55_hle_leds(const sc55_hle_t *sub);
 
-void sub55_hle_frame(sub55_hle_t *sub);
+void sc55_hle_frame(sc55_hle_t *sub);
 
 struct state_registry;
-void sub55_hle_state(sub55_hle_t *sub, struct state_registry *reg);
+void sc55_hle_state(sc55_hle_t *sub, struct state_registry *reg);
 
 #endif

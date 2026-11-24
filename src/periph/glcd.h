@@ -3,14 +3,25 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "scemu.h"
+
+#define GLCD_WIDTH 160
+#define GLCD_HEIGHT 64
+
+/* The screen-side copy of the graphic page: 64 lines of 27 bytes, six dots to a byte, bit 7 of byte 0 the leftmost dot
+ * of a line; the last two dots of byte 26 hang off the 160 dot panel. */
+typedef struct glcd_frame
+{
+	uint8_t bitmap[64 * 27];
+	bool display_on;
+	bool changed;
+} glcd_frame_t;
 
 /* SED1335F0B graphic LCD controller with 32 KB of its own SRAM, behind the
  * SC-8850's 160 x 64 panel. */
 
 typedef struct glcd
 {
-	scemu_glcd_t out;
+	glcd_frame_t out;
 	uint8_t vram[0x8000];
 
 	uint8_t command;
@@ -46,7 +57,9 @@ void glcd_reset(glcd_t *g);
 uint8_t glcd_read(glcd_t *g, uint32_t offset);
 void glcd_write(glcd_t *g, uint32_t offset, uint8_t data);
 void glcd_frame(glcd_t *g);
-const scemu_glcd_t *glcd_out(glcd_t *g);
+const glcd_frame_t *glcd_out(glcd_t *g);
+/* the panel's dots, a byte each, 255 lit, GLCD_WIDTH to a line */
+void glcd_bitmap(const glcd_frame_t *f, uint8_t *frame);
 
 struct state_registry;
 void glcd_state(glcd_t *g, struct state_registry *reg);

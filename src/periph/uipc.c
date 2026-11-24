@@ -1,16 +1,11 @@
 #include <string.h>
 #include "periph/uipc.h"
-#include "state.h"
+#include "core/state.h"
 
 #define UIPC_STATUS_RX 0x01
 #define UIPC_PACKET_START 0x04
 #define UIPC_TAG_MIDI 0x50
 #define UIPC_TAG_SWITCH 0x90
-#define UIPC_CIN_SINGLE 0x0f
-#define UIPC_CIN_SYSEX 0x04
-#define UIPC_CIN_SYSEX_END 0x05
-#define UIPC_CIN_COMMON2 0x02
-#define UIPC_CIN_COMMON3 0x03
 #define UIPC_HOST_ONLINE 0x00
 #define UIPC_ANNOUNCE_FRAMES 3200
 #define UIPC_POLL_FRAMES 32
@@ -30,8 +25,6 @@ static const uint8_t BOOT_SWITCH[][2] =
 
 #define BOOT_STEPS ((uint8_t)(sizeof BOOT / sizeof BOOT[0]))
 #define BOOT_SWITCH_STEPS ((uint8_t)(sizeof BOOT_SWITCH / sizeof BOOT_SWITCH[0]))
-
-static const uint8_t CIN_LENGTH[16] = { 0, 0, 2, 3, 3, 1, 2, 3, 3, 3, 3, 3, 2, 2, 3, 1 };
 
 void uipc_init(uipc_t *u, const uipc_link_t *link, bool reports_switch)
 {
@@ -114,111 +107,20 @@ static void push(uipc_t *u, uint8_t status, uint8_t byte)
 	rx_event(u);
 }
 
-static void send(uipc_t *u, int port, uint8_t cin, const uint8_t *msg)
-{
-	push(u, UIPC_TAG_MIDI | UIPC_PACKET_START, (uint8_t)((port << 4) | cin));
-	push(u, UIPC_TAG_MIDI, msg[0]);
-	push(u, UIPC_TAG_MIDI, msg[1]);
-	push(u, UIPC_TAG_MIDI, msg[2]);
-}
-
 void uipc_take_midi(uipc_t *u, int port, uint8_t byte)
 {
-	uipc_in_t *in = &u->in[port];
-	if (byte >= 0xf8)
-	{
-		const uint8_t one[3] = { byte, 0, 0 };
-		send(u, port, UIPC_CIN_SINGLE, one);
+	uint8_t packet[4];
+	if (!usb_midi_take(&u->in[port], port, byte, packet))
 		return;
-	}
-	if (byte == 0xf7)
-	{
-		if (!in->sysex)
-			return;
-		const uint8_t cin = (uint8_t)(UIPC_CIN_SYSEX_END + in->count);
-		in->msg[in->count++] = byte;
-		while (in->count < 3)
-			in->msg[in->count++] = 0;
-		send(u, port, cin, in->msg);
-		in->sysex = false;
-		in->count = 0;
-		return;
-	}
-	if (byte >= 0x80)
-	{
-		in->sysex = false;
-		in->count = 0;
-		in->msg[0] = byte;
-		in->msg[1] = 0;
-		in->msg[2] = 0;
-		switch (byte)
-		{
-		case 0xf0:
-			in->sysex = true;
-			in->status = 0;
-			in->count = 1;
-			break;
-		case 0xf1:
-		case 0xf3:
-			in->status = 0;
-			in->count = 1;
-			in->need = 2;
-			in->cin = UIPC_CIN_COMMON2;
-			break;
-		case 0xf2:
-			in->status = 0;
-			in->count = 1;
-			in->need = 3;
-			in->cin = UIPC_CIN_COMMON3;
-			break;
-		case 0xf6:
-			in->status = 0;
-			send(u, port, UIPC_CIN_SYSEX_END, in->msg);
-			break;
-		default:
-			if (byte >= 0xf4)
-			{
-				in->status = 0;
-				break;
-			}
-			in->status = byte;
-			in->count = 1;
-			in->need = (byte & 0xe0) == 0xc0 ? 2 : 3;
-			in->cin = (uint8_t)(byte >> 4);
-			break;
-		}
-		return;
-	}
-	if (in->sysex)
-	{
-		in->msg[in->count++] = byte;
-		if (in->count == 3)
-		{
-			send(u, port, UIPC_CIN_SYSEX, in->msg);
-			in->count = 0;
-		}
-		return;
-	}
-	if (in->count == 0)
-	{
-		if (!in->status)
-			return;
-		in->msg[0] = in->status;
-		in->msg[1] = 0;
-		in->msg[2] = 0;
-		in->count = 1;
-	}
-	in->msg[in->count++] = byte;
-	if (in->count == in->need)
-	{
-		send(u, port, in->cin, in->msg);
-		in->count = 0;
-	}
+	push(u, UIPC_TAG_MIDI | UIPC_PACKET_START, packet[0]);
+	push(u, UIPC_TAG_MIDI, packet[1]);
+	push(u, UIPC_TAG_MIDI, packet[2]);
+	push(u, UIPC_TAG_MIDI, packet[3]);
 }
 
 static void deliver(uipc_t *u)
 {
-	const int port = u->tx[0] >> 4, length = CIN_LENGTH[u->tx[0] & 0x0f];
+	const int port = u->tx[0] >> 4, length = (int)usb_midi_length(u->tx);
 	if (!length || port >= UIPC_PORTS || !u->link.midi_out)
 		return;
 	u->link.midi_out(u->link.user, port, u->tx + 1, (size_t)length);
@@ -322,20 +224,30 @@ static void get_rx(state_reader_t *r, void *user)
 
 void uipc_state(uipc_t *u, state_registry_t *reg)
 {
-	state_custom(reg, put_rx, get_rx, u);
-	state_array(reg, u->tx);
-	state_var(reg, u->tx_count);
-	state_var(reg, u->boot);
-	state_bool(reg, u->running);
-	state_bool(reg, u->host);
-	state_bool(reg, u->online);
+	state_custom(reg, 1, put_rx, get_rx, u);
+	state_array(reg, 2, u->tx);
+	state_var(reg, 3, u->tx_count);
+	state_var(reg, 4, u->boot);
+	state_bool(reg, 5, u->running);
+	state_bool(reg, 6, u->host);
+	state_bool(reg, 7, u->online);
 	for (int n = 0; n < 3; n++)
-		state_field(reg, u->in, UIPC_PORTS, msg[n]);
-	state_field(reg, u->in, UIPC_PORTS, count);
-	state_field(reg, u->in, UIPC_PORTS, need);
-	state_field(reg, u->in, UIPC_PORTS, cin);
-	state_field(reg, u->in, UIPC_PORTS, status);
-	state_bool_field(reg, u->in, UIPC_PORTS, sysex);
-	state_var(reg, u->announce);
-	state_var(reg, u->poll);
+		state_field(reg, 1000 + n, u->in, UIPC_PORTS, msg[n]);
+	state_field(reg, 9, u->in, UIPC_PORTS, count);
+	state_field(reg, 10, u->in, UIPC_PORTS, need);
+	state_field(reg, 11, u->in, UIPC_PORTS, cin);
+	state_field(reg, 12, u->in, UIPC_PORTS, status);
+	state_bool_field(reg, 13, u->in, UIPC_PORTS, sysex);
+	state_var(reg, 14, u->announce);
+	state_var(reg, 15, u->poll);
+}
+
+bool uipc_offer(uipc_t *u, int port, uint8_t byte)
+{
+	if (!u->online)
+		return true;
+	if (!uipc_can_take(u))
+		return false;
+	uipc_take_midi(u, port, byte);
+	return true;
 }

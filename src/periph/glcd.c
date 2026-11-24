@@ -1,6 +1,6 @@
 #include <string.h>
 #include "periph/glcd.h"
-#include "state.h"
+#include "core/state.h"
 
 #define GLCD_LINES 64
 #define GLCD_STRIDE 27
@@ -541,7 +541,7 @@ void glcd_frame(glcd_t *g)
 		compose(g);
 }
 
-const scemu_glcd_t *glcd_out(glcd_t *g)
+const glcd_frame_t *glcd_out(glcd_t *g)
 {
 	if (g->dirty)
 		compose(g);
@@ -562,44 +562,55 @@ static bool state_restored(void *user)
 
 void glcd_state(glcd_t *g, state_registry_t *reg)
 {
-	state_array(reg, g->vram);
-	state_var(reg, g->command);
-	state_var(reg, g->param);
-	state_bool(reg, g->display);
-	state_bool(reg, g->sleep);
-	state_var(reg, g->m0);
-	state_var(reg, g->m1);
-	state_var(reg, g->m2);
-	state_var(reg, g->ws);
-	state_var(reg, g->iv);
-	state_var(reg, g->wf);
-	state_var(reg, g->fx);
-	state_var(reg, g->fy);
-	state_var(reg, g->cr);
-	state_var(reg, g->tcr);
-	state_var(reg, g->lf);
-	state_var(reg, g->ap);
-	state_var(reg, g->sad1);
-	state_var(reg, g->sad2);
-	state_var(reg, g->sad3);
-	state_var(reg, g->sad4);
-	state_var(reg, g->sl1);
-	state_var(reg, g->sl2);
-	state_var(reg, g->sag);
-	state_var(reg, g->hdotscr);
-	state_var(reg, g->mx);
-	state_var(reg, g->dm1);
-	state_var(reg, g->dm3);
-	state_var(reg, g->ov);
-	state_var(reg, g->fc);
-	state_var(reg, g->fp);
-	state_var(reg, g->crx);
-	state_var(reg, g->cry);
-	state_var(reg, g->cm);
-	state_var(reg, g->csr);
-	state_var(reg, g->csrdir);
-	state_var(reg, g->flash_count);
-	state_var(reg, g->flash_period);
-	state_var(reg, g->flash_phase);
+	state_array(reg, 1, g->vram);
+	state_var(reg, 2, g->command);
+	state_var(reg, 3, g->param);
+	state_bool(reg, 4, g->display);
+	state_bool(reg, 5, g->sleep);
+	state_var(reg, 6, g->m0);
+	state_var(reg, 7, g->m1);
+	state_var(reg, 8, g->m2);
+	state_var(reg, 9, g->ws);
+	state_var(reg, 10, g->iv);
+	state_var(reg, 11, g->wf);
+	state_var(reg, 12, g->fx);
+	state_var(reg, 13, g->fy);
+	state_var(reg, 14, g->cr);
+	state_var(reg, 15, g->tcr);
+	state_var(reg, 16, g->lf);
+	state_var(reg, 17, g->ap);
+	state_var(reg, 18, g->sad1);
+	state_var(reg, 19, g->sad2);
+	state_var(reg, 20, g->sad3);
+	state_var(reg, 21, g->sad4);
+	state_var(reg, 22, g->sl1);
+	state_var(reg, 23, g->sl2);
+	state_var(reg, 24, g->sag);
+	state_var(reg, 25, g->hdotscr);
+	state_var(reg, 26, g->mx);
+	state_var(reg, 27, g->dm1);
+	state_var(reg, 28, g->dm3);
+	state_var(reg, 29, g->ov);
+	state_var(reg, 30, g->fc);
+	state_var(reg, 31, g->fp);
+	state_var(reg, 32, g->crx);
+	state_var(reg, 33, g->cry);
+	state_var(reg, 34, g->cm);
+	state_var(reg, 35, g->csr);
+	state_var(reg, 36, g->csrdir);
+	state_var(reg, 37, g->flash_count);
+	state_var(reg, 38, g->flash_period);
+	state_var(reg, 39, g->flash_phase);
 	state_after_load(reg, state_restored, g);
+}
+
+void glcd_bitmap(const glcd_frame_t *f, uint8_t *frame)
+{
+	for (int row = 0; row < GLCD_HEIGHT; row++)
+	{
+		const uint8_t *line = f->bitmap + (size_t)row * 27;
+		uint8_t *out = frame + (size_t)row * GLCD_WIDTH;
+		for (int col = 0; col < GLCD_WIDTH; col++)
+			out[col] = f->display_on && line[col / 6] & (0x80 >> (col % 6)) ? 255 : 0;
+	}
 }

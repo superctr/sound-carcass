@@ -1,6 +1,6 @@
 #include <string.h>
-#include "board/sub55_hle.h"
-#include "state.h"
+#include "periph/sc55_hle.h"
+#include "core/state.h"
 
 #define DP_TX_BLOCK 0x00
 #define DP_CHANNEL 0x20
@@ -37,34 +37,34 @@
 /* ---------------------------------------------------------------- */
 /* access flags                                                     */
 
-static void flag_set(sub55_hle_t *sub, uint32_t offset)
+static void flag_set(sc55_hle_t *sub, uint32_t offset)
 {
 	sub->flags[offset >> 3] |= (uint8_t)(1u << (offset & 7));
 }
 
-static void flag_clear(sub55_hle_t *sub, uint32_t offset)
+static void flag_clear(sc55_hle_t *sub, uint32_t offset)
 {
 	sub->flags[offset >> 3] &= (uint8_t)~(1u << (offset & 7));
 }
 
-static bool flag_test(const sub55_hle_t *sub, uint32_t offset)
+static bool flag_test(const sc55_hle_t *sub, uint32_t offset)
 {
 	return ((sub->flags[offset >> 3] >> (offset & 7)) & 1) != 0;
 }
 
-static void sub_write(sub55_hle_t *sub, uint32_t offset, uint8_t data)
+static void sub_write(sc55_hle_t *sub, uint32_t offset, uint8_t data)
 {
 	sub->dpram[offset] = data;
 	flag_set(sub, offset);
 }
 
-static uint8_t sub_read(sub55_hle_t *sub, uint32_t offset)
+static uint8_t sub_read(sc55_hle_t *sub, uint32_t offset)
 {
 	flag_clear(sub, offset);
 	return sub->dpram[offset];
 }
 
-static void reason_set(sub55_hle_t *sub, uint8_t bits)
+static void reason_set(sc55_hle_t *sub, uint8_t bits)
 {
 	sub->reason |= bits;
 	if (sub->attention)
@@ -74,15 +74,15 @@ static void reason_set(sub55_hle_t *sub, uint8_t bits)
 /* ---------------------------------------------------------------- */
 /* the shared output                                                */
 
-static void tx_push(sub55_hle_t *sub, uint8_t byte)
+static void tx_push(sc55_hle_t *sub, uint8_t byte)
 {
-	if (sub->tx_count >= SUB55_TX_SIZE)
+	if (sub->tx_count >= SC55_HLE_TX_SIZE)
 		return;
-	sub->tx[(sub->tx_head + sub->tx_count) % SUB55_TX_SIZE] = byte;
+	sub->tx[(sub->tx_head + sub->tx_count) % SC55_HLE_TX_SIZE] = byte;
 	sub->tx_count++;
 }
 
-static void tx_filtered(sub55_hle_t *sub, uint8_t byte)
+static void tx_filtered(sc55_hle_t *sub, uint8_t byte)
 {
 	if (byte < 0xf8)
 	{
@@ -98,9 +98,18 @@ static void tx_filtered(sub55_hle_t *sub, uint8_t byte)
 	tx_push(sub, byte);
 }
 
-static void transmit_block(sub55_hle_t *sub)
+static bool transmit_room(const sc55_hle_t *sub)
 {
-	for (uint32_t i = 0; i < SUB55_TX_BLOCK; i++)
+	uint32_t n = 0;
+
+	while (n < SC55_HLE_TX_BLOCK && flag_test(sub, DP_TX_BLOCK + n))
+		n++;
+	return sub->tx_count + n <= SC55_HLE_TX_SIZE;
+}
+
+static void transmit_block(sc55_hle_t *sub)
+{
+	for (uint32_t i = 0; i < SC55_HLE_TX_BLOCK; i++)
 	{
 		if (!flag_test(sub, DP_TX_BLOCK + i))
 			break;
@@ -112,11 +121,11 @@ static void transmit_block(sub55_hle_t *sub)
 /* ---------------------------------------------------------------- */
 /* MIDI input parsing                                               */
 
-static int target_channel(const sub55_hle_t *sub, int source)
+static int target_channel(const sc55_hle_t *sub, int source)
 {
 	const uint8_t route = sub->dpram[DP_CONFIG + source];
 
-	if (source == SUB55_COMPUTER)
+	if (source == SC55_HLE_COMPUTER)
 	{
 		if (route == 0x00)
 			return -1;
@@ -129,7 +138,7 @@ static int target_channel(const sub55_hle_t *sub, int source)
 	return 1;
 }
 
-static void channel_push(sub55_hle_t *sub, int channel, uint8_t byte)
+static void channel_push(sc55_hle_t *sub, int channel, uint8_t byte)
 {
 	sub55_channel_t *c = &sub->ch[channel];
 
@@ -144,13 +153,13 @@ static void channel_push(sub55_hle_t *sub, int channel, uint8_t byte)
 	else if (byte >= 0xf0)
 		c->last_status = 0;
 
-	if (c->count >= SUB55_FIFO_SIZE)
+	if (c->count >= SC55_HLE_FIFO_SIZE)
 		return;
-	c->fifo[(c->head + c->count) % SUB55_FIFO_SIZE] = byte;
+	c->fifo[(c->head + c->count) % SC55_HLE_FIFO_SIZE] = byte;
 	c->count++;
 }
 
-static void emit(sub55_hle_t *sub, int channel, bool out, uint8_t byte)
+static void emit(sc55_hle_t *sub, int channel, bool out, uint8_t byte)
 {
 	if (channel >= 0)
 		channel_push(sub, channel, byte);
@@ -165,7 +174,7 @@ static uint8_t message_length(uint8_t status)
 	return (status >= 0xc0 && status <= 0xdf) ? 1 : 2;
 }
 
-static void parse(sub55_hle_t *sub, int source, uint8_t byte, int channel, bool out)
+static void parse(sc55_hle_t *sub, int source, uint8_t byte, int channel, bool out)
 {
 	sub55_source_t *s = &sub->src[source];
 
@@ -220,9 +229,9 @@ static void parse(sub55_hle_t *sub, int source, uint8_t byte, int channel, bool 
 		s->status = 0;
 }
 
-bool sub55_hle_ready(const sub55_hle_t *sub, int source)
+bool sc55_hle_ready(const sc55_hle_t *sub, int source)
 {
-	if (source < 0 || source >= SUB55_SOURCES)
+	if (source < 0 || source >= SC55_HLE_SOURCES)
 		return true;
 	if (!sub->started)
 		return false;
@@ -230,12 +239,12 @@ bool sub55_hle_ready(const sub55_hle_t *sub, int source)
 	const int channel = target_channel(sub, source);
 	if (channel < 0)
 		return true;
-	return sub->ch[channel].count + 3 <= SUB55_FIFO_SIZE;
+	return sub->ch[channel].count + 3 <= SC55_HLE_FIFO_SIZE;
 }
 
-void sub55_hle_midi_byte(sub55_hle_t *sub, int source, uint8_t byte)
+void sc55_hle_midi_byte(sc55_hle_t *sub, int source, uint8_t byte)
 {
-	if (source < 0 || source >= SUB55_SOURCES || !sub->started)
+	if (source < 0 || source >= SC55_HLE_SOURCES || !sub->started)
 		return;
 
 	sub55_source_t *s = &sub->src[source];
@@ -248,22 +257,22 @@ void sub55_hle_midi_byte(sub55_hle_t *sub, int source, uint8_t byte)
 	}
 
 	const uint8_t route = sub->dpram[DP_CONFIG + source];
-	if (source == SUB55_COMPUTER && route == 0x00)
+	if (source == SC55_HLE_COMPUTER && route == 0x00)
 		return;
 
-	const bool out = (source == SUB55_COMPUTER) ? (route == 0x07) : (route == 0x08);
+	const bool out = (source == SC55_HLE_COMPUTER) ? (route == 0x07) : (route == 0x08);
 	parse(sub, source, byte, target_channel(sub, source), out);
 }
 
 /* ---------------------------------------------------------------- */
 /* the port passthrough                                             */
 
-static uint8_t port_pins(const sub55_hle_t *sub)
+static uint8_t port_pins(const sc55_hle_t *sub)
 {
 	return (uint8_t)(sub->p0 | (uint8_t)~sub->p0_dir);
 }
 
-static uint8_t matrix_r(const sub55_hle_t *sub)
+static uint8_t matrix_r(const sc55_hle_t *sub)
 {
 	const uint8_t strobes = port_pins(sub);
 	uint8_t columns = 0xff;
@@ -274,7 +283,7 @@ static uint8_t matrix_r(const sub55_hle_t *sub)
 	return columns;
 }
 
-void sub55_hle_set_key(sub55_hle_t *sub, int row, int bit, bool down)
+void sc55_hle_set_key(sc55_hle_t *sub, int row, int bit, bool down)
 {
 	if (down)
 		sub->keys[row & 3] &= (uint8_t)~(1u << (bit & 7));
@@ -282,7 +291,7 @@ void sub55_hle_set_key(sub55_hle_t *sub, int row, int bit, bool down)
 		sub->keys[row & 3] |= (uint8_t)(1u << (bit & 7));
 }
 
-uint8_t sub55_hle_leds(const sub55_hle_t *sub)
+uint8_t sc55_hle_leds(const sc55_hle_t *sub)
 {
 	const uint8_t lit = (uint8_t)(~port_pins(sub) & sub->p0_dir & LED_MASK);
 
@@ -292,9 +301,9 @@ uint8_t sub55_hle_leds(const sub55_hle_t *sub)
 /* ---------------------------------------------------------------- */
 /* the system bus interface                                         */
 
-static void reset(sub55_hle_t *sub, bool ports);
+static void reset(sc55_hle_t *sub, bool ports);
 
-static void doorbell(sub55_hle_t *sub)
+static void doorbell(sc55_hle_t *sub)
 {
 	sub->sem &= 0x7f;
 
@@ -315,17 +324,24 @@ static void doorbell(sub55_hle_t *sub)
 		sub->tick_frames = sub->tick_reload;
 	}
 	if (command & COMMAND_TRANSMIT)
+	{
+		if (!transmit_room(sub))
+		{
+			sub->dpram[DP_COMMAND] = COMMAND_TRANSMIT;
+			return;
+		}
 		transmit_block(sub);
+	}
 
 	sub_write(sub, DP_COMMAND, 0x00);
 	sub->sem |= 0x80;
 }
 
-uint8_t sub55_hle_read(sub55_hle_t *sub, uint32_t offset)
+uint8_t sc55_hle_read(sc55_hle_t *sub, uint32_t offset)
 {
 	offset &= 0xff;
 
-	if (offset < SUB55_DPRAM_SIZE)
+	if (offset < SC55_HLE_DPRAM_SIZE)
 	{
 		if (offset >= DP_MAIN_READS)
 			flag_clear(sub, offset);
@@ -360,11 +376,11 @@ uint8_t sub55_hle_read(sub55_hle_t *sub, uint32_t offset)
 	}
 }
 
-void sub55_hle_write(sub55_hle_t *sub, uint32_t offset, uint8_t data)
+void sc55_hle_write(sc55_hle_t *sub, uint32_t offset, uint8_t data)
 {
 	offset &= 0xff;
 
-	if (offset < SUB55_DPRAM_SIZE)
+	if (offset < SC55_HLE_DPRAM_SIZE)
 	{
 		sub->dpram[offset] = data;
 		flag_set(sub, offset);
@@ -399,7 +415,7 @@ void sub55_hle_write(sub55_hle_t *sub, uint32_t offset, uint8_t data)
 /* ---------------------------------------------------------------- */
 /* time                                                             */
 
-static void tick(sub55_hle_t *sub)
+static void tick(sc55_hle_t *sub)
 {
 	if (!sub->started)
 		return;
@@ -411,7 +427,7 @@ static void tick(sub55_hle_t *sub)
 			tx_push(sub, 0xfe);
 	}
 
-	for (int i = 0; i < SUB55_SOURCES; i++)
+	for (int i = 0; i < SC55_HLE_SOURCES; i++)
 	{
 		sub55_source_t *s = &sub->src[i];
 		if (s->sense && !--s->sense)
@@ -419,9 +435,9 @@ static void tick(sub55_hle_t *sub)
 	}
 }
 
-static void deliver(sub55_hle_t *sub)
+static void deliver(sc55_hle_t *sub)
 {
-	for (int i = 0; i < SUB55_CHANNELS; i++)
+	for (int i = 0; i < SC55_HLE_CHANNELS; i++)
 	{
 		sub55_channel_t *c = &sub->ch[i];
 		const uint32_t offset = DP_CHANNEL + (uint32_t)i;
@@ -429,13 +445,13 @@ static void deliver(sub55_hle_t *sub)
 		if (!c->count || flag_test(sub, offset))
 			continue;
 		sub_write(sub, offset, c->fifo[c->head]);
-		c->head = (uint16_t)((c->head + 1) % SUB55_FIFO_SIZE);
+		c->head = (uint16_t)((c->head + 1) % SC55_HLE_FIFO_SIZE);
 		c->count--;
 		reason_set(sub, (uint8_t)(REASON_CHANNEL << i));
 	}
 }
 
-void sub55_hle_frame(sub55_hle_t *sub)
+void sc55_hle_frame(sc55_hle_t *sub)
 {
 	if (sub->boot_frames && !--sub->boot_frames)
 	{
@@ -455,12 +471,19 @@ void sub55_hle_frame(sub55_hle_t *sub)
 
 	deliver(sub);
 
+	if (!(sub->sem & 0x80) && (sub->dpram[DP_COMMAND] & COMMAND_TRANSMIT) && transmit_room(sub))
+	{
+		transmit_block(sub);
+		sub_write(sub, DP_COMMAND, 0x00);
+		sub->sem |= 0x80;
+	}
+
 	if (sub->tx_frames)
 		sub->tx_frames--;
 	if (!sub->tx_frames && sub->tx_count)
 	{
 		const uint8_t byte = sub->tx[sub->tx_head];
-		sub->tx_head = (uint8_t)((sub->tx_head + 1) % SUB55_TX_SIZE);
+		sub->tx_head = (uint8_t)((sub->tx_head + 1) % SC55_HLE_TX_SIZE);
 		sub->tx_count--;
 		sub->tx_frames = sub->tx_reload;
 		if (sub->midi_out)
@@ -473,7 +496,7 @@ void sub55_hle_frame(sub55_hle_t *sub)
 
 /* the port latch and its direction are shared hardware the main CPU owns, so only a
    power-on reset clears them; the sub's own reset (command bit 7) leaves them alone */
-static void reset(sub55_hle_t *sub, bool ports)
+static void reset(sc55_hle_t *sub, bool ports)
 {
 	memset(sub->dpram, 0, sizeof(sub->dpram));
 	memset(sub->flags, 0, sizeof(sub->flags));
@@ -499,12 +522,12 @@ static void reset(sub55_hle_t *sub, bool ports)
 	sub->sensing = false;
 }
 
-void sub55_hle_reset(sub55_hle_t *sub)
+void sc55_hle_reset(sc55_hle_t *sub)
 {
 	reset(sub, true);
 }
 
-void sub55_hle_init(sub55_hle_t *sub, uint32_t rate,
+void sc55_hle_init(sc55_hle_t *sub, uint32_t rate,
 		void (*attention)(void *user), void (*midi_out)(void *user, uint8_t byte), void *user)
 {
 	memset(sub, 0, sizeof(*sub));
@@ -531,28 +554,28 @@ void sub55_hle_init(sub55_hle_t *sub, uint32_t rate,
 /* a channel's bytes from its head, so a load starts it at zero */
 static void put_fifos(state_writer_t *w, void *user)
 {
-	const sub55_hle_t *sub = user;
-	for (int n = 0; n < SUB55_CHANNELS; n++)
+	const sc55_hle_t *sub = user;
+	for (int n = 0; n < SC55_HLE_CHANNELS; n++)
 	{
 		const sub55_channel_t *ch = &sub->ch[n];
 		put16(w, ch->count);
 		for (uint16_t i = 0; i < ch->count; i++)
-			put8(w, ch->fifo[(ch->head + i) % SUB55_FIFO_SIZE]);
+			put8(w, ch->fifo[(ch->head + i) % SC55_HLE_FIFO_SIZE]);
 		put8(w, ch->last_status);
 	}
 	put8(w, sub->tx_count);
 	for (uint8_t i = 0; i < sub->tx_count; i++)
-		put8(w, sub->tx[(sub->tx_head + i) % SUB55_TX_SIZE]);
+		put8(w, sub->tx[(sub->tx_head + i) % SC55_HLE_TX_SIZE]);
 }
 
 static void get_fifos(state_reader_t *r, void *user)
 {
-	sub55_hle_t *sub = user;
-	for (int n = 0; n < SUB55_CHANNELS; n++)
+	sc55_hle_t *sub = user;
+	for (int n = 0; n < SC55_HLE_CHANNELS; n++)
 	{
 		sub55_channel_t *ch = &sub->ch[n];
 		const uint16_t count = get16(r);
-		if (count > SUB55_FIFO_SIZE)
+		if (count > SC55_HLE_FIFO_SIZE)
 		{
 			r->ok = false;
 			return;
@@ -564,7 +587,7 @@ static void get_fifos(state_reader_t *r, void *user)
 		ch->last_status = get8(r);
 	}
 	const uint8_t count = get8(r);
-	if (count > SUB55_TX_SIZE)
+	if (count > SC55_HLE_TX_SIZE)
 	{
 		r->ok = false;
 		return;
@@ -575,28 +598,28 @@ static void get_fifos(state_reader_t *r, void *user)
 		sub->tx[i] = get8(r);
 }
 
-void sub55_hle_state(sub55_hle_t *sub, state_registry_t *reg)
+void sc55_hle_state(sc55_hle_t *sub, state_registry_t *reg)
 {
-	state_array(reg, sub->dpram);
-	state_array(reg, sub->flags);
-	state_var(reg, sub->reason);
-	state_var(reg, sub->sem);
-	state_var(reg, sub->p0);
-	state_var(reg, sub->p0_dir);
-	state_array(reg, sub->keys);
-	state_bool(reg, sub->started);
+	state_array(reg, 1, sub->dpram);
+	state_array(reg, 2, sub->flags);
+	state_var(reg, 3, sub->reason);
+	state_var(reg, 4, sub->sem);
+	state_var(reg, 5, sub->p0);
+	state_var(reg, 6, sub->p0_dir);
+	state_array(reg, 7, sub->keys);
+	state_bool(reg, 8, sub->started);
 
-	state_field(reg, sub->src, SUB55_SOURCES, status);
-	state_field(reg, sub->src, SUB55_SOURCES, data[0]);
-	state_field(reg, sub->src, SUB55_SOURCES, data[1]);
-	state_field(reg, sub->src, SUB55_SOURCES, count);
-	state_field(reg, sub->src, SUB55_SOURCES, sense);
+	state_field(reg, 9, sub->src, SC55_HLE_SOURCES, status);
+	state_field(reg, 10, sub->src, SC55_HLE_SOURCES, data[0]);
+	state_field(reg, 11, sub->src, SC55_HLE_SOURCES, data[1]);
+	state_field(reg, 12, sub->src, SC55_HLE_SOURCES, count);
+	state_field(reg, 13, sub->src, SC55_HLE_SOURCES, sense);
 
-	state_custom(reg, put_fifos, get_fifos, sub);
-	state_var(reg, sub->tx_status);
-	state_var(reg, sub->tx_frames);
-	state_var(reg, sub->boot_frames);
-	state_var(reg, sub->tick_frames);
-	state_var(reg, sub->sense_div);
-	state_bool(reg, sub->sensing);
+	state_custom(reg, 14, put_fifos, get_fifos, sub);
+	state_var(reg, 15, sub->tx_status);
+	state_var(reg, 16, sub->tx_frames);
+	state_var(reg, 17, sub->boot_frames);
+	state_var(reg, 18, sub->tick_frames);
+	state_var(reg, 19, sub->sense_div);
+	state_bool(reg, 20, sub->sensing);
 }

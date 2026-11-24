@@ -1,5 +1,5 @@
 #include "periph/i8251.h"
-#include "state.h"
+#include "core/state.h"
 
 void i8251_reset(i8251_t *u)
 {
@@ -83,10 +83,10 @@ static bool state_restored(void *user)
 
 void i8251_state(i8251_t *u, state_registry_t *reg)
 {
-	state_var(reg, u->next);
-	state_var(reg, u->mode);
-	state_var(reg, u->command);
-	state_var(reg, u->status);
-	state_var(reg, u->rx_data);
+	state_var(reg, 1, u->next);
+	state_var(reg, 2, u->mode);
+	state_var(reg, 3, u->command);
+	state_var(reg, 4, u->status);
+	state_var(reg, 5, u->rx_data);
 	state_after_load(reg, state_restored, u);
 }

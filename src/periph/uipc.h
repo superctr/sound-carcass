@@ -1,10 +1,11 @@
-#ifndef SCEMU_UIPC_H
-#define SCEMU_UIPC_H
+#ifndef PERIPH_UIPC_H
+#define PERIPH_UIPC_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "scemu.h"
+#include "scemu/scemu.h"
+#include "periph/usb_midi.h"
 
 /* The M37640 USB controller as the SH-2 sees it: two byte-wide mailboxes,
  * UIPC(0) going out and UIPC(1) coming back, each with data at +0 and status
@@ -17,15 +18,7 @@
 #define UIPC_RX 1024
 
 /* One port group's wire bytes on their way into four byte packets. */
-typedef struct uipc_in
-{
-	uint8_t msg[3];
-	uint8_t count;
-	uint8_t need;
-	uint8_t cin;
-	uint8_t status;
-	bool sysex;
-} uipc_in_t;
+typedef usb_midi_in_t uipc_in_t;
 
 typedef struct uipc_link
 {
@@ -72,6 +65,9 @@ static inline bool uipc_online(const uipc_t *u) { return u->online; }
 static inline bool uipc_waiting(const uipc_t *u) { return u->rx_count != 0; }
 static inline bool uipc_can_take(const uipc_t *u) { return u->rx_count + 4 <= UIPC_RX; }
 void uipc_take_midi(uipc_t *u, int port, uint8_t byte);
+/* a byte for the computer's port: true once it is dealt with (taken, or dropped while the controller is not online),
+ * false to offer it again */
+bool uipc_offer(uipc_t *u, int port, uint8_t byte);
 
 struct state_registry;
 void uipc_state(uipc_t *u, struct state_registry *reg);
