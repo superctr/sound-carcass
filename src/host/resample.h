@@ -1,10 +1,10 @@
-/* scplay, scgui, the plugin: the machine's rate to a host's, pulled.
+/* The plugin: the machine's rate to a host's, pulled.
  *
  * Copyright (c) 2026 ian karlsson
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef SCPLAY_RESAMPLE_H
-#define SCPLAY_RESAMPLE_H
+#ifndef HOST_RESAMPLE_H
+#define HOST_RESAMPLE_H
 
 #include <stddef.h>
 #include <stdint.h>

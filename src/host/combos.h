@@ -1,4 +1,4 @@
-/* scemu GUI: the front-panel button combinations each model understands.
+/* The front-panel button combinations each model understands.
  *
  * One mouse cannot hold two keys, so a right-click on a panel button offers
  * the combinations that button takes part in.  The table is compiled from the
@@ -14,8 +14,25 @@
 
 #include <stdbool.h>
 #include <stddef.h>
-#include "scemu.h"
-#include "panel_layout.h"
+#include "scemu/scemu.h"
+
+/* The Sound Canvas panels a combination belongs to. */
+typedef enum panel_model
+{
+	PANEL_MODEL_SC88PRO,
+	PANEL_MODEL_SC88,
+	PANEL_MODEL_SC88VL,
+	PANEL_MODEL_SC55MK2,
+	PANEL_MODEL_SC8850,
+	PANEL_MODEL_SC8820,
+	PANEL_MODEL_SC55,
+	PANEL_MODEL_SB55,
+	PANEL_MODEL_COUNT
+} panel_model_t;
+
+static const char *const panel_model_name[PANEL_MODEL_COUNT] = {
+	"sc88pro", "sc88", "sc88vl", "sc55mk2", "sc8850", "sc8820", "sc55", "sb55"
+};
 
 /* How the firmware wants the keys: the manuals' [A]*[B] means both keys are
  * pressed at once and must reach it in one scan, their [A]+[B] means [A] is
@@ -49,8 +66,6 @@ typedef struct combo
 
 extern const combo_t combos[];
 extern const int combo_count;
-/* combos of one panel involving a button, in `out` (indexes into combos), at most `max`; returns how many */
-int combos_for(panel_model_t panel, scemu_button_t button, int *out, int max);
 /* a key in its panel's own words, NULL when that panel has no such key */
 const char *combo_button_label(panel_model_t panel, scemu_button_t button);
 /* the keys of a combination in the panel's own words, for a menu: "hold ALL, then press MUTE" */

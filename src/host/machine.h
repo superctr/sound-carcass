@@ -1,0 +1,256 @@
+/* A profile's machine as a player holds it: made of the profile and loaded on a thread of its own while the window
+ * stands (how far it is in its progress), its panel's keys on its clock, its power switch, its display for the
+ * editor's glass and its memory for the editor's reads, and the editor's MIDI to and from it.  Who runs it gives the
+ * clock: scgui from the sound card, a plugin from the host's process.
+ *
+ * Copyright (c) 2026 ian karlsson
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+#ifndef HOST_MACHINE_H
+#define HOST_MACHINE_H
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "scemu/scemu.h"
+#include "host/files.h"
+#include "host/conf.h"
+#include "host/drive_sound.h"
+
+#define SCMACHINE_QUEUE (1 << 16)
+#define SCMACHINE_PORTS 4               /* MIDI IN A to D, and the outputs the editor hears (editor/host.h's EDITOR_PORTS) */
+#define SCMACHINE_TIMED 256
+
+/* bytes from one thread to another, each side its own index */
+typedef struct scmachine_queue
+{
+	uint8_t data[SCMACHINE_QUEUE];
+	atomic_size_t head, tail;
+} scmachine_queue_t;
+
+void scmachine_queue_put(scmachine_queue_t *q, const uint8_t *bytes, size_t n);
+size_t scmachine_queue_take(scmachine_queue_t *q, uint8_t *out, size_t max);
+
+enum { SCMACHINE_NONE, SCMACHINE_LOADING, SCMACHINE_READY, SCMACHINE_FAILED };
+enum { SCMACHINE_ON, SCMACHINE_OFF, SCMACHINE_BOOTING };
+
+/* what the player adds: all optional */
+typedef struct scmachine_hooks
+{
+	void *user;
+	/* what the machine sends, on the thread that renders it (after the editor's queue has it) */
+	void (*midi_out)(void *user, int port, const uint8_t *bytes, size_t count);
+	/* before each stretch of `frames` rendered, the lock held: a song fed into the machine */
+	void (*feed)(void *user, size_t frames);
+	/* on the loading thread, the machine booted and set up, before it is ready */
+	void (*loaded)(void *user);
+	/* the power switch turned off, on the editor's thread */
+	void (*power_off)(void *user);
+	/* the load on its own thread ended, ready or failed (scmachine_start's), on that thread */
+	void (*finished)(void *user);
+} scmachine_hooks_t;
+
+/* What a player gives in place of the profile's files, each NULL for none, kept until the load ends: the whole machine
+ * as a state, taken in place of the boot where it is the same model, ROM set and boards (the notes it held let go);
+ * the battery SRAM in the CPU's order; the DATA card's image, or with card_wanted and none a blank card. */
+typedef struct scmachine_given
+{
+	const uint8_t *state, *nvram, *card;
+	size_t state_size, nvram_size, card_size;
+	bool card_wanted;
+} scmachine_given_t;
+
+#define SCMACHINE_PART 1024          /* the most frames rendered at a time */
+
+typedef struct scmachine
+{
+	scemu_t *m;
+	scmachine_given_t given;
+	bool keeps_memory;               /* the player keeps the battery SRAM and the card (a plugin's state): no files for them */
+	bool from_state;                 /* the load took the given state */
+	pthread_mutex_t lock;            /* the machine, between the thread rendering it and the editor's */
+	scmachine_hooks_t hooks;
+	const scgui_settings_t *settings;
+	/* the profile the machine is, and what it is made of, placed */
+	scgui_profile_t profile;
+	char romdir[1024], nvram[1024], card[1024];
+	char run[1024];                  /* the editor's run configuration */
+	scgui_rom_file_t rom_files[SCGUI_ROLES];
+	scemu_rom_path_t rom_paths[SCGUI_ROLES];
+	int rom_path_count;
+	scemu_disk_t *disks[SCEMU_DRIVES];
+	char media_in[SCEMU_DRIVES][1024]; /* each drive's image as it is now, made whole; "" none */
+	char board_paths[SCGUI_BOARDS][1024];
+	scemu_board_file_t boards[SCGUI_BOARDS];
+	int board_count;
+	uint32_t rate;
+	/* the editor's messages to MIDI IN A to D, the machine's to the editor by its output (MIDI OUT, USB B to D), and
+	 * what MIDI IN A to D got from elsewhere, for the editor to follow */
+	scmachine_queue_t to_machine[SCMACHINE_PORTS];
+	scmachine_queue_t from_machine[SCMACHINE_PORTS];
+	scmachine_queue_t heard[SCMACHINE_PORTS];
+	/* the load on its own thread, and how far it is */
+	pthread_t loader;
+	bool reset;
+	atomic_int phase;                /* SCMACHINE_NONE ... */
+	pthread_mutex_t progress_lock;
+	char progress[1200];
+	/* the power switch: off, the machine stands still and silent; on again, it is reset and boots on a thread of its
+	 * own with the keys asked for held through the boot, and the keys timed after it follow on its clock */
+	atomic_int power;                /* SCMACHINE_ON ... */
+	atomic_int in_gain[2];           /* the analog input's gain by channel, 1 << 16 as it comes (the input's knobs) */
+	/* the pairs' gains as the profile has them, and a CD-ROM drive's sound in the main output; 1 << 16 as it comes */
+	atomic_int out_gain[SCEMU_MAX_OUTPUTS], pair_gain[SCEMU_MAX_INPUTS], cd_gain;
+	int32_t in_feed[SCEMU_MAX_INPUTS][2 * SCMACHINE_PART];   /* an input as its gain leaves it, a render's part at a time */
+	/* A CD-ROM drive playing: its sound goes to the main output and into the DIGITAL IN pair (digital_pair, -1 on a
+	 * machine without one), which is declared a signal at the disc's rate while a drive plays or is paused and at the
+	 * machine's while the host feeds the pair.  What the drive played in one part is heard in the next, a few frames
+	 * held back so that every part has its whole count: the drive gives a frame more or less than the machine ran. */
+	int digital_pair;
+	uint32_t digital_declared;
+	bool digital_emphasis;
+	/* the host's own CD player, on a machine with a digital input and no drive (external): its disc, what it does
+	 * (a scemu_cd_state_t) and the frame of the disc it is at; its sound feeds the digital input alone */
+	struct scmachine_player
+	{
+		bool external;
+		scemu_disk_t *disc;
+		char path[1024];
+		int state;
+		uint64_t frame, rest;
+	} player;
+	struct scmachine_cd
+	{
+		int16_t fifo[2 * 8192];
+		size_t count;
+		bool primed;
+		uint64_t rest;               /* the place between two of the disc's frames a part ended at, 32 bits */
+		int16_t part[2 * SCMACHINE_PART];
+	} cd;
+	pthread_t booter;
+	bool booter_started;
+	scemu_button_t boot_hold[16];
+	int boot_hold_count;
+	char boot_timeline[4096];
+	/* keys on the machine's clock, at frames it has rendered (pos), in order */
+	struct scmachine_timed { uint64_t at; scemu_button_t button; bool down; } timed[SCMACHINE_TIMED];
+	int timed_count;
+	uint64_t pos;
+	/* every lamp lit at some point since the editor last asked, looked at every few milliseconds of the machine's, so
+	 * that a flash shorter than the editor's poll (the Fantom's BEAT, 25 ms) is shown */
+	uint32_t lamps_seen;
+	/* the floppy drive's sounds, where the profile asks for them and the settings have MAME's samples */
+	drive_sound_t drive_sound;
+	/* what the glass's picture was drawn from, and its number, moved on whenever that changes */
+	struct scmachine_glass_seen
+	{
+		const scemu_t *m;
+		bool ready, blink, clear;
+		int pitch, width, height;
+		uint32_t generation;
+		scemu_lcd_t lcd;
+	} glass_seen;
+	uint64_t glass_version;
+	/* the card kept with its file while the machine runs, on a thread of its own: written when the machine has written
+	 * to it and then let it be, and read again when another machine with the same file has written it */
+	pthread_t card_keeper;
+	bool card_keeper_on;
+	atomic_bool card_stop;
+	pthread_mutex_t card_lock;       /* held by the keeper at work and by the machine's closing */
+	pthread_cond_t card_wake;        /* the keeper woken from its wait to stop */
+	uint32_t card_saved, card_seen;  /* the card's count of writes when it was last saved or read, and at the last look */
+	struct scmachine_card_file { bool there; int64_t mtime, nsec; uint64_t size, ino; } card_file;
+} scmachine_t;
+
+void scmachine_init(scmachine_t *mc, const scgui_settings_t *settings, const scmachine_hooks_t *hooks);
+void scmachine_free(scmachine_t *mc);
+void scmachine_progress(scmachine_t *mc, const char *format, ...);
+bool scmachine_ready(scmachine_t *mc);
+
+/* what mc->profile names, placed: the ROM set's directory, the boards' files, the memory's and the card's, and the
+ * editor's run configuration; nothing loaded.  False with why. */
+bool scmachine_plan(scmachine_t *mc, char *err, size_t err_size);
+/* the machine made of the plan, its boards and memory loaded and booted (a factory reset first with `reset`, or when its
+ * memory is blank), on this thread; open is the plan and the load, the machine ready */
+bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size);
+bool scmachine_open(scmachine_t *mc, bool reset, char *err, size_t err_size);
+/* the load on a thread of its own: SCMACHINE_READY, or SCMACHINE_FAILED with the reason as the progress; joined */
+void scmachine_start(scmachine_t *mc, bool reset);
+void scmachine_join(scmachine_t *mc);
+/* its battery SRAM and its card kept where the profile keeps them; the machine closed, those kept first */
+void scmachine_save(scmachine_t *mc);
+/* its card alone kept, where it is not write protected */
+void scmachine_save_card(scmachine_t *mc);
+/* the card and its file taken as alike from here: after the machine is given a card, the lock held */
+void scmachine_card_kept(scmachine_t *mc);
+void scmachine_close(scmachine_t *mc);
+/* the running machine's whole state, its battery SRAM (the CPU's order) and its DATA card, malloc'd, the lock taken;
+ * NULL where it has none or is not running */
+uint8_t *scmachine_state(scmachine_t *mc, size_t *size);
+uint8_t *scmachine_nvram(scmachine_t *mc, size_t *size);
+uint8_t *scmachine_card(scmachine_t *mc, size_t *size);
+
+/* the lock held: the editor's messages into the machine; then `frames` rendered, its output pairs into outs (NULL a
+ * pair not wanted) and its input pairs from ins, the timed keys pressed and let go on the frame they are due */
+void scmachine_take_editor(scmachine_t *mc);
+/* The CD-ROM drive a transport acts on: the SCSI ID of one playing or paused, else -2 - ID of the first with an
+ * audio disc in it, and -1 where there is none.  With the machine's lock held. */
+int scmachine_cd_drive(scmachine_t *mc);
+/* the pairs' gains taken from the profile again, after one was changed */
+void scmachine_gains(scmachine_t *mc);
+void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS],
+                      const int32_t *const ins_at[SCEMU_MAX_INPUTS], size_t frames);
+/* switched off or booting: the editor's messages dropped */
+void scmachine_drop_editor(scmachine_t *mc);
+
+/* the editor's operations on the machine (editor/host.h's editor_host_ops_t) */
+void scmachine_midi_send(scmachine_t *mc, int port, const uint8_t *bytes, size_t count);
+void scmachine_read(scmachine_t *mc, int space, uint32_t address, uint8_t *buffer, size_t count, int width);
+bool scmachine_glass(scmachine_t *mc, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height);
+bool scmachine_video(scmachine_t *mc, int output, uint32_t *generation, uint8_t *rgba, size_t size, int *width, int *height);
+/* The MACHINE page's requests about the machine itself: "progress", "key NAME 1|0", "timeline", "dial N", "knob K N",
+ * "lamps", "mode", "power [0|1]" and "combos", as scgui.c's op_machine tells them, "video", "pointer OUTPUT X Y", "mouse
+ * DX DY BUTTONS", "remote NAME 1|0" and "remote-dial N" (a sampler's CRT, its pointer, its mouse and its RC-100: machine.c's
+ * ext_request), "disk-new MB PATH" (a blank
+ * disk image made, scemu_disk_create), "state-save PATH" and "state-load PATH" (the whole machine to a file with its
+ * profile and media after it, host/states.h, and back from one of the same model; a state that will not load, or was
+ * saved with a disc the machine does not have, leaves the machine as it was), "states" (the model's states in the
+ * states' folder), "state-check PATH" (what a load would refuse or warn of, the disks hashed), "state-delete PATH" and
+ * "state-rename PATH\nNAME"; NULL for any other. */
+char *scmachine_request(scmachine_t *mc, const char *request);
+
+/* the model's port groups as a song's port events name them; the SD-80 and SD-90; a Sound Canvas */
+int scmachine_groups(const char *model);
+bool scmachine_studio_canvas(const char *model);
+bool scmachine_sound_canvas(const char *model);
+/* the instrument map by its word ("native", "sc55" ...) */
+scemu_map_t scmachine_map_named(const char *word);
+
+/* answers built up: text, a JSON string, and { ok } or { error } */
+typedef struct sctext
+{
+	char *s;
+	size_t n, cap;
+} sctext_t;
+
+void sctext_put(sctext_t *t, const char *format, ...);
+void sctext_str(sctext_t *t, const char *s);
+char *sctext_answer(const char *ok_or_error);
+/* a profile's keys as JSON, whole with its name and file and its boards' files made whole and known; the settings' ROM
+ * sets (as written, made whole, and the sets they name: with `look` whether each is found, which looks through the
+ * ROM folders, else looked false and each set's found null); the board and PCM card images under a folder, `depth` levels
+ * deep, known by their contents (`first` whether none is written yet) */
+void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole);
+void scmachine_put_romsets(sctext_t *t, const scgui_settings_t *s, bool look);
+void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first);
+/* a board image of the same kind, header name and number as `want` under a folder, `depth` levels deep: its path */
+bool scmachine_find_board(const char *dir, int depth, const scemu_board_info_t *want, char *out, size_t size);
+/* what the board in socket `socket` (0-3 the SR-JV80 sockets A-D, 4-7 the SRX sockets E-H) lists, as synthfs reads
+ * it, JSON, malloc'd, or NULL where no board of `boards` is in it: { waves: [names], number, short, banks: [{ tag, name,
+ * kind: "patch" | "rhythm", select (MSB * 128 + LSB, where the bank has one), names: [...], categories: [...] (where
+ * its patches have them) }] }, the waves and each bank's sounds in their order on the board */
+char *scmachine_board_contents(const scemu_board_file_t *boards, int count, int socket);
+
+#endif

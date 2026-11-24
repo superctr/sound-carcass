@@ -1,10 +1,10 @@
-/* scemu GUI: the front-panel button combinations each model understands.
+/* The front-panel button combinations each model understands.
  *
  * Copyright (c) 2026 ian karlsson
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include <stdio.h>
-#include "combos.h"
+#include "host/combos.h"
 
 /* The service notes' Test Mode -- the chord that enters it and the menu of tests inside it.
    Nothing here answers them yet, so a machine's menu would list a dozen rows that do nothing;
@@ -1151,11 +1151,11 @@ const combo_t combos[] = {
 	{ "Initializes GM1 (GM1 System On)",
 	  "Asks to set the unit to the basic GM1 state.",
 	  NULL, P(SC8850),
-	  { B(SHIFT) }, 1, B(DOWN), false, "manual p.25", COMBO_HOLD_THEN_PRESS },
+	  { B(SHIFT) }, 1, B(CURSOR_DOWN), false, "manual p.25", COMBO_HOLD_THEN_PRESS },
 	{ "Initializes GM2 (GM2 System On)",
 	  "Asks to set the unit to the basic GM2 state.",
 	  NULL, P(SC8850),
-	  { B(SHIFT) }, 1, B(UP), false, "manual p.26", COMBO_HOLD_THEN_PRESS },
+	  { B(SHIFT) }, 1, B(CURSOR_UP), false, "manual p.26", COMBO_HOLD_THEN_PRESS },
 	{ "Enters the DEMO screen",
 	  "Opens the demo-song screen, where [ENTER] plays the chosen song.",
 	  NULL, P(SC8850),
@@ -1206,11 +1206,11 @@ const combo_t combos[] = {
 	{ "Test 5 MIDI test",
 	  "In Test Mode, jumps to the MIDI loop test.",
 	  "Test Mode", P(SC8850),
-	  { B(SHIFT) }, 1, B(DOWN), false, "service notes p.8", COMBO_HOLD_THEN_PRESS },
+	  { B(SHIFT) }, 1, B(CURSOR_DOWN), false, "service notes p.8", COMBO_HOLD_THEN_PRESS },
 	{ "Test 6 Serial test",
 	  "In Test Mode, jumps to the serial test, which needs the COMPUTER test cable.",
 	  "Test Mode", P(SC8850),
-	  { B(SHIFT) }, 1, B(UP), false, "service notes p.8", COMBO_HOLD_THEN_PRESS },
+	  { B(SHIFT) }, 1, B(CURSOR_UP), false, "service notes p.8", COMBO_HOLD_THEN_PRESS },
 	{ "Test 7 Sound test",
 	  "In Test Mode, jumps to the sound test.",
 	  "Test Mode", P(SC8850),
@@ -1253,29 +1253,6 @@ const combo_t combos[] = {
 };
 
 const int combo_count = (int)(sizeof combos / sizeof combos[0]);
-
-int combos_for(panel_model_t panel, scemu_button_t button, int *out, int max)
-{
-	int n = 0;
-
-	for (int i = 0; i < combo_count; i++)
-	{
-		if (combos[i].panel != panel)
-			continue;
-
-		bool involved = combos[i].press == button;
-
-		for (int j = 0; !involved && j < combos[i].hold_count; j++)
-			if (combos[i].hold[j] == button)
-				involved = true;
-		if (!involved)
-			continue;
-		if (n < max && out)
-			out[n] = i;
-		n++;
-	}
-	return n > max ? max : n;
-}
 
 /* Every key in the words of the panel it is on: the shared reading first, then what a model
  * prints in its place.  A key a panel does not carry has no name there. */
@@ -1324,7 +1301,7 @@ static const char *const label_sc8850[SCEMU_BUTTON_COUNT] = {
 	[SCEMU_BUTTON_F1] = "F1", [SCEMU_BUTTON_F2] = "F2", [SCEMU_BUTTON_F3] = "F3", [SCEMU_BUTTON_F4] = "F4",
 	[SCEMU_BUTTON_MAP] = "INST MAP", [SCEMU_BUTTON_VALUE] = "VALUE (push the dial)",
 	[SCEMU_BUTTON_EDIT] = "EDIT", [SCEMU_BUTTON_DRUM] = "DRUM", [SCEMU_BUTTON_EFFECTS] = "EFFECTS",
-	[SCEMU_BUTTON_SHIFT] = "SHIFT", [SCEMU_BUTTON_DOWN] = "VAR. ▼", [SCEMU_BUTTON_UP] = "INST ▲",
+	[SCEMU_BUTTON_SHIFT] = "SHIFT", [SCEMU_BUTTON_CURSOR_DOWN] = "VAR. ▼", [SCEMU_BUTTON_CURSOR_UP] = "INST ▲",
 	[SCEMU_BUTTON_EXIT] = "EXIT", [SCEMU_BUTTON_ENTER] = "ENTER", [SCEMU_BUTTON_SOLO] = "SOLO",
 	[SCEMU_BUTTON_DEC] = "DEC", [SCEMU_BUTTON_INC] = "INC",
 };

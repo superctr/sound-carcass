@@ -1,4 +1,4 @@
-/* scplay, scgui, the plugin: the machine's rate to a host's, pulled.
+/* The plugin: the machine's rate to a host's, pulled.
  *
  * libsamplerate's callback converter: the host asks for output frames and
  * the converter asks the source for input frames as it needs them, so the
@@ -12,7 +12,7 @@
 #include <samplerate.h>
 #include <stdlib.h>
 #include <string.h>
-#include "resample.h"
+#include "host/resample.h"
 
 #define CONVERTER SRC_SINC_MEDIUM_QUALITY
 

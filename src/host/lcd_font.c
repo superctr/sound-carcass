@@ -1,9 +1,9 @@
-/* scemu GUI: the display controller's character generator, 5x7 patterns.
+/* The display controller's character generator, 5x7 patterns.
  *
  * Copyright (c) 2026 ian karlsson
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#include "lcd_font.h"
+#include "host/lcd_font.h"
 
 static const uint8_t ascii[96][7] = {
 	{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },  /* space */
@@ -125,8 +125,7 @@ static const uint8_t low[16][7] = {
 	{ 0x04, 0x04, 0x04, 0x04, 0x15, 0x0e, 0x04 },  /* down arrow */
 };
 
-/* 0x80 to 0xff: more of the generator's own -- a calendar's vocabulary, the numerals 一 to 十,
- * the days of the week, 大中小 and 上下左右 -- then from 0xa1 the half-width katakana, at the
+/* 0x80 to 0xff: more of the generator's own, then from 0xa1 the half-width katakana, at the
  * codes Shift-JIS gives them, and the Greek and maths.  The top seven rows of each cell are
  * the rows this glass has, so a pattern drawn ten rows tall loses its foot. */
 static const uint8_t upper[128][7] = {
@@ -261,6 +260,19 @@ static const uint8_t upper[128][7] = {
 };
 
 static const uint8_t blank[7] = { 0 };
+
+uint8_t lcd_font_eighth_row(uint8_t code)
+{
+	/* the descenders of g, j, p, q, y, beta, mu and rho, and the block, which fills the cell */
+	switch (code)
+	{
+	case 0xe2: case 0xe4: case 0xe6: case 0xf0: return 0x10;
+	case 0xe7: case 0xf1: case 0xf9: return 0x01;
+	case 0xea: return 0x02;
+	case 0xff: return 0x1f;
+	default: return 0;
+	}
+}
 
 const uint8_t *lcd_font_glyph(uint8_t code)
 {
