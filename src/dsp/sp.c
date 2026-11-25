@@ -302,8 +302,8 @@ uint16_t sp_peek(const sp_t *sp, unsigned offset)
 		return 0;
 	switch (offset)
 	{
-	case REG_STATUS: /* bit 7 set while C01C reads voice 20's word, bit 6 voice 4's; bit 1 a completed wave store */
-		return sp->level_channel ? 0x0082 : 0x0042;
+	case REG_STATUS: /* what the next read answers: bit 7 set while C01C reads voice 20's word, bit 6 voice 4's */
+		return (sp->level_channel ^ 1) ? 0x0082 : 0x0042;
 	case REG_WAVE_DATA:
 		return sp->wave_latch;
 	default:
@@ -589,4 +589,6 @@ void sp_state(sp_t *sp, state_registry_t *reg)
 	state_array(reg, 24, sp->record_in);
 	state_var(reg, 25, sp->level_channel);
 	state_var(reg, 26, sp->rate);
+	state_var(reg, 27, sp->record_got);
+	state_block(reg, 28, &sp->record_history[0][0], 2 * 5);
 }
