@@ -37,8 +37,9 @@ typedef struct tvf_ramp
 	int32_t value;
 	int32_t start;
 	int32_t target;
-	int32_t remaining;
-	int32_t length;
+	int32_t elapsed;
+	int32_t rate;
+	int32_t shift;
 } tvf_ramp_t;
 
 typedef struct tvf_voice

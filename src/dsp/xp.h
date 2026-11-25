@@ -120,6 +120,8 @@ typedef struct xp_dsp_state
 	int32_t now;
 	int32_t latch;
 	int32_t gain;
+	int32_t payback;
+	int32_t payback_next;
 	int32_t pend[2];
 	uint8_t now_valid;
 	uint16_t cursor;

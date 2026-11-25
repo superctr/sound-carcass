@@ -895,7 +895,7 @@ static inline __attribute__((always_inline)) void deposit_sends(int32_t *bus, co
 static void deposit_all(xp_t *xp)
 {
 	int32_t *bus = xp->iram + (xp->parity << 6);
-	for (uint64_t mask = xp->run_mask & xp->send_mask; mask; mask &= mask - 1)
+	for (uint64_t mask = xp->send_mask; mask; mask &= mask - 1)
 	{
 		const xp_voice_t *v = &xp->voices[__builtin_ctzll(mask)];
 		const int32_t output = wrap24((int32_t)v->page[XP_PAGE_OUTPUT]);
@@ -1326,36 +1326,39 @@ static void update_iram_ramps(xp_t *xp)
 			continue;
 		}
 
-		const int32_t goal = gain_goal(xp->iram[c]);
+		const int32_t exact = (int16_t)(uint16_t)(code << 6);
 		int32_t current = gain_current(xp->iram[c]);
-		const int32_t diff = goal - current;
-		if (diff)
+		if (current == exact)
 		{
-			const int64_t product = (int64_t)(diff < 0 ? -diff : diff) * xp->regs[(XP_IRAM3_RATE >> 1) + (word & 3)];
-			int32_t step = (int32_t)(product >> 17);
-			int fraction = (int)(((product & 0x1ffff) + 0x1000) >> 13);
-			if (fraction >= 16)
-			{
-				step++;
-				fraction -= 16;
-			}
-			if (diff > 0)
-			{
-				if (threshold < fraction)
-					step++;
-				current = min32(current + step, goal);
-			}
-			else
-			{
-				if (threshold >= 16 - fraction)
-					step++;
-				if (!step)
-					step = 2;
-				current = max32(current - step, goal);
-			}
-			xp->iram[c] = ((current << 10) | code) & 0x3ffffff;
+			xp->iram_ramping[c & 0x3f] = 0;
+			continue;
 		}
-		if (current == goal)
+
+		int32_t diff = gain_goal(xp->iram[c]) - current;
+		if (current > exact && !diff)
+			diff = -2;
+		const int64_t product = (int64_t)(diff < 0 ? -diff : diff) * xp->regs[(XP_IRAM3_RATE >> 1) + (word & 3)];
+		int32_t step = (int32_t)(product >> 17);
+		int fraction = (int)(((product & 0x1ffff) + 0x1000) >> 13);
+		if (fraction >= 16)
+		{
+			step++;
+			fraction -= 16;
+		}
+		if (current < exact)
+		{
+			if (threshold < fraction)
+				step++;
+			current = min32(current + step, exact);
+		}
+		else
+		{
+			if (threshold >= 16 - fraction)
+				step++;
+			current = max32(current - step, exact);
+		}
+		xp->iram[c] = ((current << 10) | code) & 0x3ffffff;
+		if (current == exact)
 			xp->iram_ramping[c & 0x3f] = 0;
 	}
 }
@@ -1608,22 +1611,49 @@ static void e_sub(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_sw aw, slj
 	e_wrap29(b, dst);
 }
 
+/* payback_next = whether the exact product in dst is negative and not a multiple of 2^bits; uses R3 */
+static void e_discarded(jit_builder_t *b, sljit_s32 dst, int bits)
+{
+	e_mov(b, SLJIT_R3, SLJIT_IMM, 0);
+	struct sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, dst, 0, SLJIT_IMM, 0);
+	sljit_emit_op2u(b->c, SLJIT_AND | SLJIT_SET_Z, dst, 0, SLJIT_IMM, (1 << bits) - 1);
+	struct sljit_jump *exact = sljit_emit_jump(b->c, SLJIT_ZERO);
+	e_mov(b, SLJIT_R3, SLJIT_IMM, 1);
+	struct sljit_label *done = sljit_emit_label(b->c);
+	sljit_set_label(positive, done);
+	sljit_set_label(exact, done);
+	e_store(b, CELL(dsp.payback_next), SLJIT_R3);
+}
+
 /* dst = clamp29(a * c / 8192), towards zero */
-static void e_mul13(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 c, sljit_sw cw)
+static void e_mul13(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 c, sljit_sw cw, bool payback)
 {
 	sljit_emit_op2(b->c, SLJIT_MUL, dst, 0, a, 0, c, cw);
+	if (payback)
+		e_discarded(b, dst, 13);
 	e_divide(b, dst, 13);
 	e_clamp29(b, dst);
 }
 
 /* dst = clamp29((a * f) << shift / 32768), towards zero */
-static void e_mulq15(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 f, int shift)
+static void e_mulq15(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 f, int shift, bool payback)
 {
 	sljit_emit_op2(b->c, SLJIT_MUL, dst, 0, a, 0, f, 0);
 	if (shift)
 		sljit_emit_op2(b->c, SLJIT_SHL, dst, 0, dst, 0, SLJIT_IMM, shift);
+	if (payback)
+		e_discarded(b, dst, 15);
 	e_divide(b, dst, 15);
 	e_clamp29(b, dst);
+}
+
+/* R3 += the payback flag, or twice it; uses R4 */
+static void e_add_payback(jit_builder_t *b, bool twice)
+{
+	e_load(b, SLJIT_R4, CELL(dsp.payback));
+	if (twice)
+		sljit_emit_op2(b->c, SLJIT_SHL, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_IMM, 1);
+	sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_R4, 0);
 }
 
 /* R3 = ((offset + cursor) & 0xffff) * 4, an ERAM byte offset */
@@ -1820,7 +1850,7 @@ static void e_alu(jit_builder_t *b, int fn, int mode, sljit_s32 raw, sljit_sw ra
 }
 
 /* col 0x30: the CRAM word is a second instruction; the product is left in R2, the input in R0 */
-static void e_parallel(jit_builder_t *b, const xp_slot_t *s, const xp_sched_t *o)
+static void e_parallel(jit_builder_t *b, const xp_slot_t *s, const xp_sched_t *o, bool payback)
 {
 	const uint16_t c = s->cram;
 	const int fn = c & 0xf;
@@ -1838,12 +1868,14 @@ static void e_parallel(jit_builder_t *b, const xp_slot_t *s, const xp_sched_t *o
 		else
 			e_mov(b, SLJIT_R0, SLJIT_IMM, 0);
 		e_mov(b, SLJIT_R2, SLJIT_R0, 0);
+		if (payback)
+			sljit_emit_op1(b->c, SLJIT_MOV32, CELL(dsp.payback_next), SLJIT_IMM, 0);
 	}
 	else
 	{
 		e_operand(b, input);
 		e_factor(b, factor_select, complement);
-		e_mulq15(b, SLJIT_R2, SLJIT_R0, SLJIT_R4, shift);
+		e_mulq15(b, SLJIT_R2, SLJIT_R0, SLJIT_R4, shift, payback);
 	}
 	e_store(b, CELL(dsp.input), SLJIT_R0);
 
@@ -1863,16 +1895,22 @@ static void e_parallel(jit_builder_t *b, const xp_slot_t *s, const xp_sched_t *o
 		break;
 	case 0xd:
 		e_load(b, SLJIT_R3, CELL(dsp.r));
+		if (payback)
+			e_add_payback(b, false);
 		sljit_emit_op2(b->c, SLJIT_ADD, XP_REG_ACC, 0, XP_REG_ACC, 0, XP_REG_PPREV, 0);
 		e_sub(b, XP_REG_ACC, XP_REG_ACC, 0, SLJIT_R3, 0);
 		break;
 	case 0xe:
 		e_load(b, SLJIT_R3, CELL(dsp.r));
+		if (payback)
+			e_add_payback(b, true);
 		sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R3, 0, SLJIT_R3, 0, XP_REG_ACC, 0);
 		e_sub(b, XP_REG_ACC, XP_REG_PPREV, 0, SLJIT_R3, 0);
 		break;
 	case 0xf:
 		e_load(b, SLJIT_R3, CELL(dsp.r));
+		if (payback)
+			e_add_payback(b, true);
 		e_sub(b, XP_REG_ACC, XP_REG_PPREV, 0, SLJIT_R3, 0);
 		break;
 	default:
@@ -1921,11 +1959,11 @@ static void e_parallel(jit_builder_t *b, const xp_slot_t *s, const xp_sched_t *o
 /* the grid: the multiply input by col[5:4] and the function by col[3:0]; a slot's product is left in R2
    and its input in R0.  Returns 0 when the slot issued no multiply and the latches stand, 1 when both
    commit, 2 when the parallel op has already committed its input. */
-static int e_execute(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t *o, bool live)
+static int e_execute(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t *o, bool live, bool payback)
 {
 	if (special(s, XP_SPECIAL_PARALLEL))
 	{
-		e_parallel(b, s, o);
+		e_parallel(b, s, o, payback);
 		return 2;
 	}
 
@@ -1944,10 +1982,10 @@ static int e_execute(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched
 		if (live)
 		{
 			e_load(b, SLJIT_R3, SLOT_CELL(i, coefficient));
-			e_mul13(b, SLJIT_R2, SLJIT_R0, SLJIT_R3, 0);
+			e_mul13(b, SLJIT_R2, SLJIT_R0, SLJIT_R3, 0, payback);
 		}
 		else
-			e_mul13(b, SLJIT_R2, SLJIT_R0, SLJIT_IMM, s->coefficient);
+			e_mul13(b, SLJIT_R2, SLJIT_R0, SLJIT_IMM, s->coefficient, payback);
 	}
 	if (live)
 	{
@@ -1962,7 +2000,7 @@ static int e_execute(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched
 	return issued ? 1 : 0;
 }
 
-static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t *o, int parity, bool by_pc, int live)
+static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t *o, int parity, bool by_pc, int live, bool payback)
 {
 	e_mov(b, XP_REG_ABEF, XP_REG_ACC, 0);
 
@@ -2014,7 +2052,7 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 	if (s->st == 1)
 		e_load(b, SLJIT_R1, IRAM_CELL(cell_of(s->word, parity)));
 
-	const int issued = e_execute(b, i, s, o, (live & XP_LIVE_CRAM) && s->function != 0);
+	const int issued = e_execute(b, i, s, o, (live & XP_LIVE_CRAM) && s->function != 0, payback);
 
 	if (o->gain_load)
 	{
@@ -2062,6 +2100,11 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 		e_store(b, CELL(dsp.input), SLJIT_R0);
 	if (issued)
 		e_mov(b, XP_REG_PPREV, SLJIT_R2, 0);
+	if (issued && payback)
+	{
+		e_load(b, SLJIT_R3, CELL(dsp.payback_next));
+		e_store(b, CELL(dsp.payback), SLJIT_R3);
+	}
 	if (by_pc && s->ext == 1)
 		jit_call1(b, (void (*)(void *))clock_strobe_a, SLJIT_S0);
 	else if (by_pc && s->ext == 2)
@@ -2071,7 +2114,7 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 static void e_prologue(jit_builder_t *b)
 {
 	e_load(b, XP_REG_ACC, CELL(dsp.acc));
-	e_mov(b, XP_REG_PPREV, SLJIT_IMM, 0);
+	e_load(b, XP_REG_PPREV, CELL(dsp.product));
 	e_mov(b, XP_REG_ABEF, XP_REG_ACC, 0);
 	sljit_emit_op1(b->c, SLJIT_MOV_P, XP_REG_ERAM, 0, CELL(eram));
 }
@@ -2104,6 +2147,15 @@ typedef struct block_jump
 	int target;
 } block_jump_t;
 
+/* only parallel functions d-f read the payback flag, and a program without them need not keep it */
+static bool pays_back(const xp_t *xp)
+{
+	for (int i = 0; i < XP_DSP_SLOTS; i++)
+		if (special(&xp->slots[i], XP_SPECIAL_PARALLEL) && (xp->slots[i].cram & 0xf) >= 0xd)
+			return true;
+	return false;
+}
+
 static bool compile_by_pc(xp_t *xp, int parity)
 {
 	jit_builder_t b;
@@ -2111,6 +2163,7 @@ static bool compile_by_pc(xp_t *xp, int parity)
 	struct sljit_label *labels[XP_DSP_SLOTS];
 	block_jump_t jumps[XP_DSP_SLOTS * 3];
 	int jump_count = 0;
+	const bool payback = pays_back(xp);
 	jit_code_free(xp->jit, code);
 	xp->frame[parity] = NULL;
 	if (!jit_begin(&b, xp->jit, 5, 6))
@@ -2127,7 +2180,7 @@ static bool compile_by_pc(xp_t *xp, int parity)
 	{
 		const xp_slot_t *s = &xp->slots[pc];
 		labels[pc] = sljit_emit_label(b.c);
-		e_slot(&b, pc, s, &xp->sched[pc], parity, true, xp->live[pc]);
+		e_slot(&b, pc, s, &xp->sched[pc], parity, true, xp->live[pc], payback);
 
 		e_load(&b, SLJIT_R3, CELL(dsp.cycle));
 		sljit_emit_op2(b.c, SLJIT_ADD, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_IMM, 1);
@@ -2147,6 +2200,7 @@ static bool compile_by_pc(xp_t *xp, int parity)
 	}
 	struct sljit_label *done = sljit_emit_label(b.c);
 	e_store(&b, CELL(dsp.acc), XP_REG_ACC);
+	e_store(&b, CELL(dsp.product), XP_REG_PPREV);
 	for (int j = 0; j < jump_count; j++)
 		sljit_set_label(jumps[j].jump, jumps[j].target < 0 ? done : labels[jumps[j].target]);
 
@@ -2166,9 +2220,11 @@ static bool compile_parity(xp_t *xp, int parity)
 		return false;
 
 	e_prologue(&b);
+	const bool payback = pays_back(xp);
 	for (int i = 0; i < slot_count(xp); i++)
-		e_slot(&b, i, &xp->slots[i], &xp->sched[i], parity, false, xp->live[i]);
+		e_slot(&b, i, &xp->slots[i], &xp->sched[i], parity, false, xp->live[i], payback);
 	e_store(&b, CELL(dsp.acc), XP_REG_ACC);
+	e_store(&b, CELL(dsp.product), XP_REG_PPREV);
 
 	if (!jit_end(&b, xp->jit, code))
 		return false;
@@ -2221,7 +2277,6 @@ static void run_dsp(xp_t *xp)
 	}
 	if (!xp->branching)
 		frame_ports(xp);
-	xp->dsp.product = 0;
 	frame(xp);
 	xp->dsp.cursor--;
 }

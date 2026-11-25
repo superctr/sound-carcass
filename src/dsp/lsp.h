@@ -16,8 +16,8 @@
 enum
 {
 	LSP_SLOT_JUMP_NEGATIVE = 0x0d, LSP_SLOT_JUMP_POSITIVE = 0x0e, LSP_SLOT_JUMP = 0x0f,
-	LSP_SLOT_ERAM_WRITE = 0x10, LSP_SLOT_TAP = 0x13, LSP_SLOT_MULTIPLIER = 0x14,
-	LSP_SLOT_AUDIO_OUT = 0x18, LSP_SLOT_ERAM_READ = 0x1a, LSP_SLOT_AUDIO_IN = 0x1e
+	LSP_SLOT_ERAM_WRITE = 0x10, LSP_SLOT_SKIP = 0x12, LSP_SLOT_TAP = 0x13, LSP_SLOT_MULTIPLIER = 0x14,
+	LSP_SLOT_STORE_76 = 0x16, LSP_SLOT_AUDIO_OUT = 0x18, LSP_SLOT_ERAM_READ = 0x1a, LSP_SLOT_AUDIO_IN = 0x1e
 };
 
 enum
@@ -36,20 +36,27 @@ enum
 struct lsp;
 typedef void (*lsp_sample_fn)(struct lsp *lsp);
 
-/* hist[n][k] is accumulator n as it stood k slots before the last one of the sample. */
+/* hist[n][k] is accumulator n as it stood k slots before the last one of the sample.  handed is the
+ * value the last special handled; hand what the slot that ran last fed the multiplier (from << 8 |
+ * offset: internal memory, a bit-set constant or handed), after_low whether it was a low half, run the
+ * offset field of the first low half of the current run; jump the condition latch. */
 typedef struct lsp_state
 {
 	int32_t acc[2];
 	int32_t hist[2][3];
+	int32_t handed;
 	int32_t eram_read;
 	int32_t multiplier[2];
 	int32_t eram_latch;
-	uint16_t eram_base[2];
+	int32_t audio_in;
+	uint16_t eram_address;
 	uint16_t tap;
 	uint16_t eram_pos;
 	uint16_t slot;
-	uint8_t eram_tap2[2];
-	uint8_t prev_offset;
+	uint16_t hand;
+	uint8_t after_low;
+	uint8_t run;
+	uint8_t jump;
 	uint8_t buffer_pos;
 } lsp_state_t;
 
@@ -71,11 +78,13 @@ typedef struct lsp
 		};
 	};
 	int32_t *eram;
+	/* the command of each of the last sixteen slots, by slot & 15, with what it opened in bits 4:3 */
 	uint8_t eram_cmd[16];
 	lsp_state_t state;
 	uint16_t configuration;
 	bool running;
 	bool dirty;
+	bool eram_block_float;
 
 	/* A program word whose coefficient the host has patched while the program ran is
 	 * compiled to read that byte from `program` instead of carrying it as an immediate;
@@ -104,6 +113,9 @@ typedef struct lsp
 bool lsp_init(lsp_t *lsp, jit_alloc_t *jit);
 void lsp_release(lsp_t *lsp);
 void lsp_reset(lsp_t *lsp);
+
+/* the external RAM's word: block float (the default), or the 20-bit linear word */
+void lsp_set_eram_block_float(lsp_t *lsp, bool on);
 
 uint8_t lsp_host_read(lsp_t *lsp, uint32_t offset);
 void lsp_host_write(lsp_t *lsp, uint32_t offset, uint8_t data);

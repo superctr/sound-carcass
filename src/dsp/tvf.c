@@ -34,27 +34,40 @@ uint16_t tvf_read(const tvf_t *tvf, unsigned offset)
 	}
 }
 
-static void ramp_set(tvf_ramp_t *r, uint16_t data, int samples)
+static void ramp_jump(tvf_ramp_t *r, uint16_t data)
 {
-	r->target = (int32_t)data << (TVF_COEFFICIENT_FRACTION_BITS - 14);
-	r->start = r->value;
-	r->length = samples;
-	r->remaining = r->value == r->target ? 0 : samples;
-	if (!r->remaining)
-		r->value = r->target;
+	r->target = r->value = (int32_t)data << (TVF_COEFFICIENT_FRACTION_BITS - 14);
+	r->rate = 0;
 }
 
-static int ramp_samples(uint16_t command)
+static void ramp_set(tvf_ramp_t *r, uint16_t data, uint16_t command)
 {
-	return (4 | (command & 3)) << (((command >> 2) & 7) + 1);
+	static const int32_t MANTISSA[4] = { 16, 13, 11, 9 };
+	r->target = (int32_t)data << (TVF_COEFFICIENT_FRACTION_BITS - 14);
+	r->start = r->value;
+	r->elapsed = 0;
+	switch (command & 0x1f)
+	{
+	case 0x00: r->rate = 128; r->shift = 7; break;
+	case 0x1f: r->rate = 1; r->shift = 11; break;
+	default: r->rate = MANTISSA[command & 3]; r->shift = 7 + ((command >> 2) & 7); break;
+	}
+	if (r->value == r->target)
+		r->rate = 0;
 }
 
 static inline void ramp_advance(tvf_ramp_t *r)
 {
-	if (r->remaining)
+	if (r->rate)
 	{
-		--r->remaining;
-		r->value = (int32_t)(r->start + (int64_t)(r->target - r->start) * (r->length - r->remaining) / r->length);
+		const int64_t progress = (int64_t)++r->elapsed * r->rate;
+		if (progress >= ((int64_t)1 << r->shift))
+		{
+			r->value = r->target;
+			r->rate = 0;
+		}
+		else
+			r->value = (int32_t)(r->start + (int64_t)(r->target - r->start) * progress / ((int64_t)1 << r->shift));
 	}
 }
 
@@ -78,25 +91,25 @@ static void voice_w(tvf_t *tvf, int n, unsigned word, uint16_t data)
 	case TVF_STATE_E:
 		v->low = 0;
 		v->band = 0;
-		ramp_set(&v->amplitude, data, 0);
+		ramp_jump(&v->amplitude, data);
 		break;
 
 	case TVF_CUTOFF_INITIAL:
-		ramp_set(&v->cutoff, data, 0);
+		ramp_jump(&v->cutoff, data);
 		break;
 
 	case TVF_CUTOFF:
 		if (data & 0x8000)
-			ramp_set(&v->cutoff, data & 0x7fff, 0);
+			ramp_jump(&v->cutoff, data & 0x7fff);
 		else
-			ramp_set(&v->cutoff, data, ramp_samples(tvf->regs[TVF_COMMAND]));
+			ramp_set(&v->cutoff, data, tvf->regs[TVF_COMMAND]);
 		break;
 
 	case TVF_AMPLITUDE:
 		if (data & 0x8000)
-			ramp_set(&v->amplitude, data & 0x7fff, 0);
+			ramp_jump(&v->amplitude, data & 0x7fff);
 		else
-			ramp_set(&v->amplitude, data, ramp_samples(tvf->regs[TVF_COMMAND]));
+			ramp_set(&v->amplitude, data, tvf->regs[TVF_COMMAND]);
 		break;
 	}
 }
@@ -232,14 +245,16 @@ void tvf_state(tvf_t *tvf, state_registry_t *reg)
 	state_field(reg, 3, tvf->voices, TVF_VOICES, cutoff.value);
 	state_field(reg, 4, tvf->voices, TVF_VOICES, cutoff.start);
 	state_field(reg, 5, tvf->voices, TVF_VOICES, cutoff.target);
-	state_field(reg, 6, tvf->voices, TVF_VOICES, cutoff.remaining);
-	state_field(reg, 7, tvf->voices, TVF_VOICES, cutoff.length);
 	state_field(reg, 8, tvf->voices, TVF_VOICES, amplitude.value);
 	state_field(reg, 9, tvf->voices, TVF_VOICES, amplitude.start);
 	state_field(reg, 10, tvf->voices, TVF_VOICES, amplitude.target);
-	state_field(reg, 11, tvf->voices, TVF_VOICES, amplitude.remaining);
-	state_field(reg, 12, tvf->voices, TVF_VOICES, amplitude.length);
 	state_field(reg, 13, tvf->voices, TVF_VOICES, low);
 	state_field(reg, 14, tvf->voices, TVF_VOICES, band);
 	state_var(reg, 15, tvf->rate);
+	state_field(reg, 16, tvf->voices, TVF_VOICES, cutoff.elapsed);
+	state_field(reg, 17, tvf->voices, TVF_VOICES, cutoff.rate);
+	state_field(reg, 18, tvf->voices, TVF_VOICES, cutoff.shift);
+	state_field(reg, 19, tvf->voices, TVF_VOICES, amplitude.elapsed);
+	state_field(reg, 20, tvf->voices, TVF_VOICES, amplitude.rate);
+	state_field(reg, 21, tvf->voices, TVF_VOICES, amplitude.shift);
 }
