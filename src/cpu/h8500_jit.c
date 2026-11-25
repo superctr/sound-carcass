@@ -1586,6 +1586,12 @@ static void emit_ldc(emitter_t *e, const insn_t *i)
 			ea_read(e, i, VAL);
 			if (c == 0)
 				cr_write(e, 0, VAL);
+			else if (c == 4)
+			{
+				op2(e, SLJIT_LSHR, SLJIT_R0, 0, VAL, 0, SLJIT_IMM, 8);
+				op1(e, SLJIT_MOV_U8, CELL(ep), SLJIT_R0, 0);
+				op1(e, SLJIT_MOV_U8, CELL(dp), VAL, 0);
+			}
 			else
 			{
 				op2(e, SLJIT_AND, VAL, 0, VAL, 0, SLJIT_IMM, 0xff);
@@ -1620,6 +1626,14 @@ static void emit_stc(emitter_t *e, const insn_t *i)
 		if (c == 0)
 		{
 			cr_read(e, 0, VAL);
+			ea_write(e, i, VAL, 0);
+		}
+		else if (c == 4)
+		{
+			op1(e, SLJIT_MOV_U8, VAL, 0, CELL(ep));
+			op2(e, SLJIT_SHL, VAL, 0, VAL, 0, SLJIT_IMM, 8);
+			op1(e, SLJIT_MOV_U8, SLJIT_R0, 0, CELL(dp));
+			op2(e, SLJIT_OR, VAL, 0, VAL, 0, SLJIT_R0, 0);
 			ea_write(e, i, VAL, 0);
 		}
 		else if (c == 3 || c == 4 || c == 5)
@@ -2082,6 +2096,11 @@ static void emit_insn(emitter_t *e, const insn_t *i, int need)
 		break;
 	case K_G_MOVTO:
 		load_reg(e, VAL, d, i->sz);
+		if (i->sz && i->mode == EM_PREDEC && i->reg == d)
+		{
+			op2(e, SLJIT_SUB, VAL, 0, VAL, 0, SLJIT_IMM, i->step);
+			op2(e, SLJIT_AND, VAL, 0, VAL, 0, SLJIT_IMM, 0xffff);
+		}
 		ea_write(e, i, VAL, 0);
 		if (need)
 			flags_nz(e, VAL, w, 0);

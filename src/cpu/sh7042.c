@@ -1819,7 +1819,12 @@ void sh7042_io_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 void sh7042_reset(sh2_t *cpu)
 {
 	sh7042_t *x = &cpu->x;
+	bool dreq[SH7042_DMA_CHANNELS];
+	for (int n = 0; n < SH7042_DMA_CHANNELS; n++)
+		dreq[n] = x->dma[n].dreq;
 	memset(x, 0, sizeof(*x));
+	for (int n = 0; n < SH7042_DMA_CHANNELS; n++)
+		x->dma[n].dreq = dreq[n];
 	cpu->xm.gen++;
 	for (int n = 0; n < SH7042_MTU_CHANNELS; n++)
 		for (int i = 0; i < 4; i++)

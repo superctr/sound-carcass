@@ -1362,10 +1362,13 @@ void sh2_wdt_write16(sh2_t *cpu, uint16_t data)
 
 void sh2_wdt_reset_write16(sh2_t *cpu, uint16_t data)
 {
-	if ((data >> 8) == 0x5a)
-		cpu->rstcsr &= (uint8_t)~0x80;
-	else if ((data >> 8) == 0xa5)
-		cpu->rstcsr = (uint8_t)((data & 0x40) | 0x1f);
+	if ((data >> 8) == 0xa5)
+	{
+		if (!(data & 0x80))
+			cpu->rstcsr &= (uint8_t)~0x80;
+	}
+	else if ((data >> 8) == 0x5a)
+		cpu->rstcsr = (uint8_t)((cpu->rstcsr & 0x80) | (data & 0x60) | 0x1f);
 }
 
 static int io_reg8(sh2_t *cpu, uint32_t off, uint8_t *out)

@@ -18,6 +18,7 @@ enum
 	VEC_INVALID = 2,
 	VEC_DIVZERO = 3,
 	VEC_TRAPV = 4,
+	VEC_ADDRESS = 8,
 	VEC_NMI = 11,
 	VEC_TRAPA = 16
 };
@@ -70,6 +71,16 @@ static int is_iram(h8500_t *cpu, uint32_t addr)
 	return addr < cpu->var->io_base;
 }
 
+static inline void address_error(h8500_t *cpu)
+{
+#ifdef H8500_ADDRESS_ERROR
+	cpu->irq_pend[0] |= 1u << VEC_ADDRESS;
+	cpu->jit_limit = 0;
+#else
+	(void)cpu;
+#endif
+}
+
 static uint8_t bus_read8(h8500_t *cpu, uint32_t addr)
 {
 	uint8_t *p;
@@ -109,7 +120,10 @@ static uint16_t bus_read16(h8500_t *cpu, uint32_t addr)
 	uint8_t *p;
 	addr &= cpu->var->addr_mask;
 	if (addr & 1)
+	{
+		address_error(cpu);
 		return (uint16_t)((bus_read8(cpu, addr) << 8) | bus_read8(cpu, addr + 1));
+	}
 	if (is_internal(cpu, addr))
 	{
 		if (is_iram(cpu, addr))
@@ -133,6 +147,7 @@ static void bus_write16(h8500_t *cpu, uint32_t addr, uint16_t data)
 	addr &= cpu->var->addr_mask;
 	if (addr & 1)
 	{
+		address_error(cpu);
 		bus_write8(cpu, addr, (uint8_t)(data >> 8));
 		bus_write8(cpu, addr + 1, (uint8_t)data);
 		return;
@@ -468,6 +483,8 @@ static void irq_clear(h8500_t *cpu, int vector)
 static int irq_priority(h8500_t *cpu, int vector)
 {
 	int slot;
+	if (vector == VEC_ADDRESS)
+		return 9;
 	if (vector == VEC_NMI)
 		return 8;
 	if (vector < 0 || vector >= 64)
@@ -1376,7 +1393,7 @@ void h8500_take_interrupt(h8500_t *cpu, int vector, int level)
 	if (i == cpu->var->irq_pin_count)
 		irq_clear(cpu, vector);
 	cpu->sleeping = false;
-	exception(cpu, vector, cpu->pc, level);
+	exception(cpu, vector, cpu->pc, vector == VEC_ADDRESS ? -1 : level);
 	cpu->no_irq = true;
 }
 
@@ -2357,6 +2374,11 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 			v = ea_read16(cpu, e);
 			if (c == 0)
 				cpu->sr = (uint16_t)(v & SR_MASK);
+			else if (c == 4)
+			{
+				cpu->ep = (uint8_t)(v >> 8);
+				cpu->dp = (uint8_t)v;
+			}
 			else
 				cr_write(cpu, c, (uint16_t)(v & 0xff));
 		}
@@ -2384,17 +2406,20 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 			cpu->r[d] = t;
 			return cyc;
 		}
-		if (e->sz)
 		{
-			uint16_t v = cpu->r[d];
-			ea_write16(cpu, e, v);
-			set_nz16(cpu, v);
-		}
-		else
-		{
-			uint8_t v = (uint8_t)cpu->r[d];
-			ea_write8(cpu, e, v);
-			set_nz8(cpu, v);
+			uint16_t r = cpu->r[d];
+			if (e->sz && mode == EM_PREDEC && e->reg == d)
+				r = (uint16_t)(r - e->step);
+			if (e->sz)
+			{
+				ea_write16(cpu, e, r);
+				set_nz16(cpu, r);
+			}
+			else
+			{
+				ea_write8(cpu, e, (uint8_t)r);
+				set_nz8(cpu, (uint8_t)r);
+			}
 		}
 		cpu->sr &= (uint16_t)~FLAG_V;
 		return cyc;
@@ -2406,6 +2431,8 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		{
 			if (c == 0)
 				ea_write16(cpu, e, (uint16_t)(cpu->sr & SR_MASK));
+			else if (c == 4)
+				ea_write16(cpu, e, (uint16_t)((cpu->ep << 8) | cpu->dp));
 			else if (c == 3 || c == 4 || c == 5)
 			{
 				uint8_t v = (uint8_t)cr_read(cpu, c);

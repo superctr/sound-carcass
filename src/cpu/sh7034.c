@@ -1237,7 +1237,12 @@ void sh7034_io_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 void sh7034_reset(sh2_t *cpu)
 {
 	sh7034_t *y = &cpu->y;
+	bool dreq[SH7034_DMA_CHANNELS];
+	for (int n = 0; n < SH7034_DMA_CHANNELS; n++)
+		dreq[n] = y->dma[n].dreq;
 	memset(y, 0, sizeof(*y));
+	for (int n = 0; n < SH7034_DMA_CHANNELS; n++)
+		y->dma[n].dreq = dreq[n];
 	for (int n = 0; n < SH7034_ITU_CHANNELS; n++)
 	{
 		y->itu[n].tior = 0x08;
