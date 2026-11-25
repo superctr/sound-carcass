@@ -20,9 +20,11 @@
  *
  * A third family is byte-wide: the Intel 28F010's first-generation set at
  * consecutive byte addresses, read with flash_read8 and written with
- * flash_write8 -- 00 read, 90 identifier (89, B4), 20 20 erase of the whole
- * chip, A0 erase verify, 40 program, C0 program verify, FF FF reset.  Its
- * program and erase complete at once. */
+ * flash_write8 -- 00 read, 90 identifier (89, B4 at offsets 0 and 1), 20 20
+ * erase of the whole chip, A0 erase verify at an address, 40 program, C0
+ * program verify, FF reset; a verify reads back the latched address, and a
+ * read in the middle of a command reads zero.  Its program and erase
+ * complete at once, and a reset leaves its command state alone. */
 
 #define FLASH_BLOCK_SIZE 0x10000u
 #define FLASH_PARAMETER_BLOCK_SIZE 0x2000u
@@ -44,6 +46,7 @@ typedef struct flash
 	uint16_t device;
 	uint8_t mode;
 	uint8_t pending;
+	uint32_t latch;
 	uint8_t status;
 	bool erased;
 	uint32_t parameter_end;

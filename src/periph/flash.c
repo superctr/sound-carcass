@@ -38,6 +38,8 @@ void flash_set_parameter_blocks(flash_t *f, uint32_t end)
 
 void flash_reset(flash_t *f)
 {
+	if (f->family == FLASH_I28F010)
+		return;
 	f->mode = FLASH_READ_ARRAY;
 	f->pending = 0;
 	f->status = f->family == FLASH_I28F010 ? 0 : STATUS_READY;
@@ -396,49 +398,74 @@ bool flash_advance(flash_t *f, uint64_t ns)
 /* ---------------------------------------------------------------- the 28F010 */
 
 /* `pending` holds the set-up command a data cycle completes, `status` the FF cycles counted toward a reset */
+/* the 28F010's command states, in `pending` */
+enum
+{
+	I28_READ, I28_ID, I28_ERASE_SETUP, I28_ERASE, I28_ERASE_VERIFY, I28_PROGRAM_SETUP, I28_PROGRAM, I28_PROGRAM_VERIFY
+};
+
+static void i28_enter(flash_t *f, uint8_t state)
+{
+	f->pending = state;
+	f->mode = state == I28_READ ? FLASH_READ_ARRAY : FLASH_READ_STATUS;
+}
+
 uint8_t flash_read8(const flash_t *f, uint32_t offset)
 {
 	offset &= f->size - 1;
-	if (f->mode == FLASH_READ_ID)
-		return (uint8_t)((offset & 1) ? f->device : f->manufacturer);
-	return f->data[offset];
+	switch (f->pending)
+	{
+	case I28_READ: return f->data[offset];
+	case I28_ID: return offset == 0 ? (uint8_t)f->manufacturer : offset == 1 ? (uint8_t)f->device : 0;
+	case I28_ERASE_VERIFY:
+	case I28_PROGRAM_VERIFY: return f->data[f->latch];
+	default: return 0;
+	}
 }
 
 void flash_write8(flash_t *f, uint32_t offset, uint8_t data)
 {
 	offset &= f->size - 1;
-	const uint8_t pending = f->pending;
-	f->pending = 0;
-	if (pending == 0x40)
+	switch (f->pending)
 	{
-		f->data[offset] &= data;
-		f->mode = FLASH_READ_ARRAY;
-		return;
-	}
-	if (pending == 0x20)
-	{
-		f->mode = FLASH_READ_ARRAY;
+	case I28_ERASE_SETUP:
 		if (data == 0x20)
 		{
 			memset(f->data, 0xff, f->size);
 			f->erased = true;
-			return;
+			i28_enter(f, I28_ERASE);
 		}
+		else if (data == 0xff)
+			i28_enter(f, I28_READ);
+		return;
+	case I28_ERASE:
+		if (data == 0xa0)
+		{
+			f->latch = offset;
+			i28_enter(f, I28_ERASE_VERIFY);
+		}
+		return;
+	case I28_PROGRAM_SETUP:
+		f->latch = offset;
+		f->data[offset] &= data;
+		i28_enter(f, I28_PROGRAM);
+		return;
+	case I28_PROGRAM:
+		if (data == 0xc0)
+			i28_enter(f, I28_PROGRAM_VERIFY);
+		else if (data == 0xff)
+			i28_enter(f, I28_READ);
+		return;
+	default:
+		break;
 	}
-	if (data != 0xff)
-		f->status = 0;
 	switch (data)
 	{
-	case 0x00: case 0xa0: case 0xc0: f->mode = FLASH_READ_ARRAY; break;
-	case 0x90: f->mode = FLASH_READ_ID; break;
-	case 0x20: case 0x40: f->pending = data; break;
-	case 0xff:
-		if (++f->status == 2)
-		{
-			f->mode = FLASH_READ_ARRAY;
-			f->status = 0;
-		}
-		break;
+	case 0x00: case 0xff: i28_enter(f, I28_READ); break;
+	case 0x80: case 0x90: i28_enter(f, I28_ID); break;
+	case 0x20: i28_enter(f, I28_ERASE_SETUP); break;
+	case 0xa0: f->latch = offset; i28_enter(f, I28_ERASE_VERIFY); break;
+	case 0x40: i28_enter(f, I28_PROGRAM_SETUP); break;
 	default: break;
 	}
 }
@@ -467,5 +494,7 @@ void flash_state(flash_t *f, state_registry_t *reg)
 		state_bool(reg, STATE_HINT(9), f->protecting);
 		state_block(reg, STATE_HINT(10), f->protect, 2);
 	}
+	if (f->family == FLASH_I28F010)
+		state_var(reg, STATE_HINT(11), f->latch);
 	state_after_load(reg, state_restored, f);
 }

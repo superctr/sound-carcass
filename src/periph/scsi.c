@@ -23,6 +23,7 @@ enum
 #define CD_BUS_NS 100u
 #define CD_SEEK_NS 100000000u
 #define CD_BUFFER_BYTES (256u << 10)
+#define FORMAT_NS 2000000000u
 
 static const char VENDOR[8] = { 'X', 'V', 'E', 'M', 'U', ' ', ' ', ' ' };
 static const char PRODUCT_DISK[16] = { 'H', 'A', 'R', 'D', ' ', 'D', 'I', 'S', 'K', ' ', ' ', ' ', ' ', ' ', ' ', ' ' };
@@ -104,6 +105,12 @@ void scsi_target_reset(scsi_target_t *t)
 	t->blocks_left = 0;
 	t->writing = false;
 	t->first_byte = false;
+	t->format_end_ns = 0;
+}
+
+static bool formatting(const scsi_target_t *t)
+{
+	return t->format_end_ns > t->now_ns;
 }
 
 static unsigned cdb_length(uint8_t op)
@@ -137,6 +144,14 @@ static void check(scsi_target_t *t, uint8_t key, uint8_t asc, uint8_t ascq)
 	t->asc = asc;
 	t->ascq = ascq;
 	finish(t, STATUS_CHECK);
+}
+
+static void format_start(scsi_target_t *t, bool immediate)
+{
+	t->format_start_ns = t->now_ns;
+	t->format_end_ns = t->now_ns + FORMAT_NS;
+	t->format_immediate = immediate;
+	good(t);
 }
 
 static void reply(scsi_target_t *t, uint32_t length, uint32_t allocation)
@@ -280,6 +295,13 @@ static void request_sense(scsi_target_t *t)
 	r[7] = 10;
 	r[12] = asc;
 	r[13] = ascq;
+	if (formatting(t))
+	{
+		r[2] = KEY_NOT_READY;
+		r[12] = r[13] = 0x04;
+		r[15] = 0x80;
+		put_be(r + 16, (t->now_ns - t->format_start_ns) * 0x10000u / FORMAT_NS, 2);
+	}
 	reply(t, 18, t->cdb[4]);
 }
 
@@ -561,6 +583,11 @@ static void execute(scsi_target_t *t)
 		check(t, KEY_ILLEGAL, 0x25, 0x00);
 		return;
 	}
+	if (formatting(t) && c[0] != 0x12 && c[0] != 0x03)
+	{
+		check(t, KEY_NOT_READY, 0x04, 0x04);
+		return;
+	}
 	if (t->opened && t->present && c[0] != 0x12 && c[0] != 0x03)
 	{
 		if (t->opened-- == 2)
@@ -591,7 +618,7 @@ static void execute(scsi_target_t *t)
 		else if (c[1] & 0x10)
 			receive(t, 4);
 		else
-			good(t);
+			format_start(t, false);
 		break;
 	case 0x08:
 	{
@@ -684,6 +711,11 @@ static void data_out_done(scsi_target_t *t)
 			return;
 		}
 	}
+	if (t->cdb[0] == 0x04)
+	{
+		format_start(t, (t->buffer[1] & 0x02) != 0);
+		return;
+	}
 	good(t);
 }
 
@@ -755,6 +787,8 @@ uint8_t scsi_target_get(scsi_target_t *t)
 
 uint32_t scsi_target_wait_ns(const scsi_target_t *t)
 {
+	if (t->phase == SCSI_STATUS && !t->format_immediate && formatting(t))
+		return (uint32_t)(t->format_end_ns - t->now_ns);
 	if (t->phase != SCSI_DATA_IN && t->phase != SCSI_DATA_OUT)
 		return 0;
 	if (t->kind != SCSI_CDROM || !t->byte_ns)
@@ -838,4 +872,7 @@ void scsi_target_state(scsi_target_t *t, struct state_registry *reg)
 	state_var(reg, 21, t->play_end);
 	state_var(reg, 22, t->play_ns);
 	state_custom(reg, 23, opened_put, opened_get, t);
+	state_var(reg, 24, t->format_start_ns);
+	state_var(reg, 25, t->format_end_ns);
+	state_bool(reg, 26, t->format_immediate);
 }

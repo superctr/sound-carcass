@@ -67,6 +67,9 @@ typedef struct scsi_target
 	uint64_t play_end;
 	uint64_t play_ns;
 	uint64_t heard;
+	uint64_t format_start_ns;
+	uint64_t format_end_ns;
+	bool format_immediate;
 } scsi_target_t;
 
 void scsi_target_init(scsi_target_t *t, scsi_kind_t kind);
