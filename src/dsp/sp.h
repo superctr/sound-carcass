@@ -70,6 +70,7 @@ typedef struct sp
 	uint8_t level_channel;
 
 	int32_t out[SP_VOICES];
+	int16_t interp_weights[3][128];
 } sp_t;
 
 /* `rate` is the frame rate, the chip's clock; `record_inputs` takes serial input 1 through sp_run's

@@ -194,6 +194,7 @@ typedef struct xp
 	jit_alloc_t *jit;
 	jit_code_t code[2];
 	xp_frame_fn frame[2];
+	int16_t interp_weights[3][128];
 } xp_t;
 
 bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const bus_t *wave);

@@ -61,6 +61,7 @@ typedef struct gp
 	int32_t send[2];
 	int32_t returns[6];
 	int32_t sample[2][2];
+	int16_t interp_weights[3][128];
 } gp_t;
 
 void gp_init(gp_t *gp, const gp_link_t *link, bool gp4, const bus_t *wave);

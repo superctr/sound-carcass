@@ -314,6 +314,7 @@ typedef struct xv
 	int16_t io_out[XV_OUTPUTS];
 	bool io_stale;
 	int32_t out[XV_OUTPUTS];
+	int16_t interp_weights[3][128];
 } xv_t;
 
 bool xv_init(xv_t *xv, const xv_link_t *link, jit_alloc_t *jit, const bus_t *wave, uint32_t clock);
