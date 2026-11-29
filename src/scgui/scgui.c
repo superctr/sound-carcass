@@ -2489,9 +2489,10 @@ static void usage(const char *argv0)
 {
 	char settings[1024], dir[1024];
 	fprintf(stderr, "usage: %s [PROFILE] [--page MODE/PAGE] [--panel full|sb55|compact|crt|none] [--shot FILE.ppm [--after SECONDS]] [--shots DIR [--only MODE/PAGE,...]] [--size WxH]\n"
-	                "       [--control DIR]\n"
+	                "       [--control DIR] [--slow-boot]\n"
 	                "PROFILE is NAME for %s/NAME.conf, or a file; by default the one %s names.\n"
 	                "--control DIR drives the window from DIR/cmd, for tests: shot NAME, click X Y, dbl X Y, wheel X Y DY, text STRING, key NAME.\n"
+	                "--slow-boot lets the machine boot as it plays, from power on, rather than restoring its state or booting it ahead.\n"
 	                "--size WxH draws a test window at that size (1600x1000 by default).\n"
 	                "A profile's keys are in src/host/conf.h; the editor's MACHINE page changes it and makes others.\n",
 	        argv0, scgui_profiles_dir(dir, sizeof(dir)) ? dir : "~/.config/scemu/profiles",
@@ -2561,6 +2562,7 @@ int main(int argc, char **argv)
 	double after = 10;
 	const char *panel = NULL, *control_dir = NULL;
 	int size_w = 1600, size_h = 1000;
+	bool slow_boot = false;
 	for (int n = 1; n < argc; n++)
 	{
 		const bool more = n + 1 < argc;
@@ -2580,6 +2582,8 @@ int main(int argc, char **argv)
 			only = argv[++n];
 		else if (!strcmp(argv[n], "--control") && more)
 			control_dir = argv[++n];
+		else if (!strcmp(argv[n], "--slow-boot"))
+			slow_boot = true;
 		else if (!strcmp(argv[n], "--size") && more && sscanf(argv[n + 1], "%dx%d", &size_w, &size_h) == 2 && size_w > 0 && size_h > 0)
 			n++;
 		else
@@ -2620,6 +2624,7 @@ int main(int argc, char **argv)
 	a.contents = sccont_create();
 	const scmachine_hooks_t hooks = { &a, machine_out, song_feeding, machine_loaded, machine_power_off };
 	scmachine_init(&a.mc, &a.settings, &hooks);
+	a.mc.slow_boot = slow_boot;
 	const bool loaded_profile = profile && load_profile(&a, profile, err, sizeof(err));
 	/* the settings' ROM sets the first profile's own the first time, where the settings name none */
 	bool any = a.settings.roms[0] != 0;

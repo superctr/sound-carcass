@@ -707,11 +707,14 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 			fprintf(stderr, "no disc in the CD player: %s\n", why);
 	}
 	drive_sound_apply(mc);
-	if (!g->state || reset)
+	if (!g->state || reset || mc->slow_boot)
 		fprintf(stderr, "booting the %s (%s)...\n", p->model, p->name);
-	scemu_build_start(mc->m, &b, &built);
+	if (mc->slow_boot)
+		built.from_state = false;
+	else
+		scemu_build_start(mc->m, &b, &built);
 	mc->from_state = built.from_state;
-	if (g->state && !reset && !built.from_state)
+	if (g->state && !reset && !mc->slow_boot && !built.from_state)
 		fprintf(stderr, "the %s's state is another machine's or another version's: booted instead\n", p->model);
 	if (mc->from_state)
 		let_go(mc->m);
@@ -1426,7 +1429,8 @@ static void *booter_thread(void *user)
 	scemu_reset(mc->m);
 	for (int n = 0; n < mc->boot_hold_count; n++)
 		scemu_button(mc->m, mc->boot_hold[n], true);
-	scemu_boot(mc->m);
+	if (!mc->slow_boot)
+		scemu_boot(mc->m);
 	mc->timed_count = 0;
 	timed_lines(mc, mc->boot_timeline);
 	pthread_mutex_unlock(&mc->lock);

@@ -70,6 +70,8 @@ typedef struct scmachine
 	scmachine_given_t given;
 	bool keeps_memory;               /* the player keeps the battery SRAM and the card (a plugin's state): no files for them */
 	bool from_state;                 /* the load took the given state */
+	bool slow_boot;                  /* the firmware boots as it plays, heard and seen: no state taken, no fast boot
+	                                  * and no factory reset after it */
 	pthread_mutex_t lock;            /* the machine, between the thread rendering it and the editor's */
 	scmachine_hooks_t hooks;
 	const scgui_settings_t *settings;
