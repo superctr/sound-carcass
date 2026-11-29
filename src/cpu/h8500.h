@@ -224,6 +224,8 @@ int h8500_run(h8500_t *cpu, int cycles);
 
 /* External interrupt pins, level: IRQ0-IRQ2 and NMI. */
 void h8500_set_irq(h8500_t *cpu, int line, bool state);
+/* Whether the pin IRQ0-IRQ3 is enabled (IRQCR): an edge on a disabled pin is not latched. */
+bool h8500_irq_enabled(const h8500_t *cpu, int line);
 
 /* A whole byte arrives at a serial receiver. */
 void h8500_sci_rx(h8500_t *cpu, int channel, uint8_t byte);

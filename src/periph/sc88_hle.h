@@ -88,6 +88,8 @@ typedef struct sc88_hle
 
 	void (*irq)(void *user, bool state);
 	void (*midi_out)(void *user, uint8_t byte);
+	/* whether the main CPU takes the interrupt yet; messages wait for it (NULL: always) */
+	bool (*listening)(void *user);
 	void *user;
 } sc88_hle_t;
 

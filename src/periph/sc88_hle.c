@@ -230,6 +230,11 @@ static void deliver(sc88_hle_t *sub)
 {
 	if (sub->busy || !sub->queue_count)
 		return;
+	if (sub->listening && !sub->listening(sub->user))
+	{
+		sub->deliver_frames = SC88_HLE_DELIVER_FRAMES;
+		return;
+	}
 
 	sub_message_t *m = &sub->queue[sub->queue_head];
 	const int src = (m->flags >> 4) & 3;

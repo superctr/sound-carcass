@@ -1046,11 +1046,16 @@ static void frt_write(h8500_t *cpu, int n, int sub, uint8_t data)
 	}
 }
 
-static uint8_t irq_enable(h8500_t *cpu)
+static uint8_t irq_enable(const h8500_t *cpu)
 {
 	const h8500_variant_t *v = cpu->var;
 	return (uint8_t)((cpu->io[v->ctl_reg[v->irq_ctl]] >> v->irq_ctl_shift) &
 	                 ((1u << v->irq_pin_count) - 1u));
+}
+
+bool h8500_irq_enabled(const h8500_t *cpu, int line)
+{
+	return line >= 0 && line < cpu->var->irq_pin_count && (irq_enable(cpu) >> line & 1);
 }
 
 static void irq_ctl_update(h8500_t *cpu)

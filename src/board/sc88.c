@@ -205,6 +205,12 @@ static void sub_irq(void *user, bool state)
 	h8500_set_irq(&b->cpu, H8500_IRQ2, state);
 }
 
+static bool sub_listening(void *user)
+{
+	sc88_t *b = user;
+	return h8500_irq_enabled(&b->cpu, H8500_IRQ2);
+}
+
 static void sub_midi_out(void *user, uint8_t byte)
 {
 	sc88_t *b = user;
@@ -498,6 +504,7 @@ bool sc88_init(sc88_t *b, sc_model_t model, const scemu_roms_t *roms, const scem
 	if (model == SC_MODEL_SC880)
 		b->ga.glass = &b->glass;
 	sc88_hle_init(&b->sub, sub_irq, sub_midi_out, b);
+	b->sub.listening = sub_listening;
 	b->sub.xg = (model == SC_MODEL_SC88PRO || model == SC_MODEL_SC880);
 	b->sub.strobes_low = (model == SC_MODEL_SC880);
 	b->sub.raw_45 = (model == SC_MODEL_SC880);
