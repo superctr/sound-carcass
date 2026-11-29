@@ -1454,6 +1454,8 @@ void h8500_set_irq(h8500_t *cpu, int line, bool state)
 void h8500_sci_rx(h8500_t *cpu, int channel, uint8_t byte)
 {
 	int ch = channel & 1;
+	if (!(cpu->io[cpu->var->sci_reg[ch] + S_SCR] & 0x10))
+		return;
 	cpu->sci[ch].rx_byte = byte;
 	cpu->sci[ch].rx_pending = true;
 }
