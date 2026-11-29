@@ -29,6 +29,13 @@ static bool exists(const char *path)
 	return path && path[0] && stat(path, &st) == 0;
 }
 
+/* a file with something in it: an empty one is as none */
+static bool filled(const char *path)
+{
+	struct stat st;
+	return path && path[0] && stat(path, &st) == 0 && st.st_size > 0;
+}
+
 /* an image from a file into a socket, the PCM card's or a board's */
 static bool set_board_file(scemu_t *m, scemu_slot_kind_t kind, int slot, const char *path, char *err, size_t err_size)
 {
@@ -172,7 +179,7 @@ scemu_t *scemu_build_open(const scemu_build_t *b, scemu_built_t *built, char *er
 		}
 		built->memory_given = true;
 	}
-	else if (exists(b->nvram_file) && !b->reset)
+	else if (filled(b->nvram_file) && !b->reset)
 	{
 		size_t size;
 		uint8_t *nvram = scemu_file_load(b->nvram_file, &size);

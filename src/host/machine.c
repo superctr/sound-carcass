@@ -794,7 +794,7 @@ void scmachine_join(scmachine_t *mc)
 
 void scmachine_save(scmachine_t *mc)
 {
-	if (mc->nvram[0])
+	if (mc->nvram[0] && scemu_nvram_size(mc->m))
 	{
 		const size_t size = scemu_nvram_size(mc->m);
 		uint8_t *nvram = malloc(size);
