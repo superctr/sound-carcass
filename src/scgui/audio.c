@@ -218,6 +218,15 @@ static int input_callback(const void *input, void *output, unsigned long frames,
 
 /* ---------------------------------------------------------------- devices */
 
+/* PortAudio's JACK host opens a client whenever it starts up, and PipeWire's JACK locks the graph's quantum to
+ * whatever it is while that client is in it, often another program's long one, which a stream opened for a
+ * short latency cannot keep up with.  The lock is lifted unless the user's environment says otherwise. */
+static PaError pa_start(void)
+{
+	setenv("PIPEWIRE_PROPS", "{ node.lock-quantum = false }", 0);
+	return Pa_Initialize();
+}
+
 static void describe(int index, char *out, size_t size)
 {
 	const PaDeviceInfo *d = Pa_GetDeviceInfo(index);
@@ -227,7 +236,7 @@ static void describe(int index, char *out, size_t size)
 
 static int list(audio_device_info_t *out, int max, bool all)
 {
-	if (Pa_Initialize() != paNoError)
+	if (pa_start() != paNoError)
 		return 0;
 	int count = 0;
 	int def = Pa_GetDefaultOutputDevice(), def_in = Pa_GetDefaultInputDevice();
@@ -251,7 +260,7 @@ static int list(audio_device_info_t *out, int max, bool all)
 
 bool audio_hold(void)
 {
-	return Pa_Initialize() == paNoError;
+	return pa_start() == paNoError;
 }
 
 void audio_release(void)
@@ -279,7 +288,7 @@ static bool try_rate(const PaStreamParameters *p, bool input, double rate)
 static audio_t *open_stream(uint32_t rate, uint32_t want_rate, int device, size_t block, int channels, bool input,
                                    bool follow, char *err, size_t err_size)
 {
-	PaError e = Pa_Initialize();
+	PaError e = pa_start();
 	if (e != paNoError)
 	{
 		snprintf(err, err_size, "Pa_Initialize: %s", Pa_GetErrorText(e));
