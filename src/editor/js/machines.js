@@ -99,13 +99,14 @@ const SC = { family: sc, modes: ['PATCH', 'INSTRUMENT', 'DRUM', 'LIBRARY', 'MACH
 	memory: 'settings', mameNvram: false,
 	// a mixer strip a part: parts may share a channel (the SC-880's patches layer theirs on one)
 	mixer: 'parts' };
-// the SC-55s: no User Instruments; a request answered a parameter at a time
-const SC55 = { reads: 'param', modes: ['PATCH', 'DRUM', 'LIBRARY', 'MACHINE'] };
+// the SC-55s: no User Instruments; a request answered a parameter at a time; no answer to the identity request (the
+// mkII shows Address Error for it)
+const SC55 = { reads: 'param', modes: ['PATCH', 'DRUM', 'LIBRARY', 'MACHINE'], identity: false };
 // each with its map (the SC-88VL takes the SC-88's, the VE-GS Pro the SC-88Pro's) and the file of what it calls its
 // sounds (maps/names/<id>.json; the VE-GS Pro the SC-88Pro's)
 const SOUND_CANVASES = Object.fromEntries([
 	['sc55', 'SC-55', SC55], ['sc55mk2', 'SC-55mkII', SC55],
-	['sc88', 'SC-88'], ['sc88vl', 'SC-88VL', { map: 'sc88' }], ['sc88pro', 'SC-88Pro'],
+	['sc88', 'SC-88', { identity: false }], ['sc88vl', 'SC-88VL', { map: 'sc88' }], ['sc88pro', 'SC-88Pro'],
 	['vegspro', 'VE-GS Pro', { headless: true, map: 'sc88pro', nameFile: 'sc88pro' }],
 	// the SC-880: the SC-88Pro's map and sounds under its own names, its patches and performances loaded by its own
 	// banks (listed on LIBRARY, picked by the mode bar's name), its user memories under model ID 45H (docs/editor/machines.md)

@@ -36,7 +36,7 @@ export function makePorts(ctx, { changed, render, shown }) {
 		if (waiting)
 			return;
 		ctx.status('Asking the unit…');
-		const dev = await midi.askIdentity();
+		const dev = ctx.machine.identity === false ? null : await midi.askIdentity();
 		if (dev != null && dev < 32 && dev !== chosen.dev) {
 			chosen.dev = midi.device = dev;
 			keep();
