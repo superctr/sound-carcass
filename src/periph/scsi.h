@@ -78,7 +78,7 @@ void scsi_target_init(scsi_target_t *t, scsi_kind_t kind);
  * the drive open (not ready, no medium), the one after it a unit attention.  A state's load reports one the same way */
 const char *scsi_target_insert(scsi_target_t *t, const media_t *media, bool changed);
 void scsi_target_reset(scsi_target_t *t);
-/* a CD-ROM drive's speed as a multiple of 150 kB/s (2 by default); a disk's data comes as fast as it is taken */
+/* a CD-ROM drive's speed as a multiple of 150 kB/s (2 when attached); a disk's data comes as fast as it is taken */
 void scsi_target_set_speed(scsi_target_t *t, unsigned speed);
 
 /* the controller's side: selection, then bytes in the phase the target asks for */

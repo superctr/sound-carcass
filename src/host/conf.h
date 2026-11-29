@@ -71,7 +71,8 @@
  *                                       #   the key the model's own (the mouse)
  *     scsi4 = "cd:disc.iso"             # the XV-5080's SCSI units by ID (0-6): a CD-ROM drive with a .iso of 2048-byte
  *     scsi0 = "hd:disk.img"             #   blocks, or "cd" for an empty drive; a disk's raw image of 512-byte blocks, which
- *     cd_speed = 8                      #   the machine writes in place; the CD-ROM drives' speed, 1 to 64 (2 by default)
+ *     cd_speed = 8                      #   the machine writes in place; the CD-ROM drives' speed, 1 to 64 (without the
+ *                                       #   key the model's own: 48 on the XV-5080, 4 on the S-760 and SP-700, else 2)
  *     floppy = "disk.img"               # the floppy drive's disk, 720 KB or 1.44 MB, which the machine writes in place
  *     system_disk = "S760224.OUT"       # the S-760's system disk, booted from at once (scemu_set_system_disk), the
  *                                       #   floppy drive left free

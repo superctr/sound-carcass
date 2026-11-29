@@ -330,7 +330,8 @@ static void put_sets(sctext_t *t, const scgui_settings_t *s, bool look)
 			    n < k.srjv80 ? 'A' + n : 'E' + n - k.srjv80, 'A' + n, n < k.srjv80 ? "srjv80" : "srx");
 		sctext_put(t, "],\"pcm_card\":%s,\"data_card\":", k.pcm_card ? "true" : "false");
 		sctext_str(t, k.data_card ? k.data_card_kind : "");
-		sctext_put(t, ",\"simm_slots\":%d,\"scsi_ids\":%d,\"floppy_drives\":%d,\"option_board\":", k.simm_slots, k.scsi_ids, k.floppy_drives);
+		sctext_put(t, ",\"simm_slots\":%d,\"scsi_ids\":%d,\"cd_speed\":%d,\"floppy_drives\":%d,\"option_board\":", k.simm_slots, k.scsi_ids,
+		    k.cd_speed, k.floppy_drives);
 		sctext_str(t, k.option_board ? k.option_board : "");
 		sctext_put(t, ",\"ext_port\":");
 		sctext_str(t, k.ext_port ? k.ext_port : "");

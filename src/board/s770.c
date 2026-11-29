@@ -168,6 +168,7 @@ const char *s770_set_scsi(s770_t *b, int id, bool present, scsi_kind_t kind, con
 	{
 		mb89352_attach(&b->spc, (unsigned)id, NULL);
 		scsi_target_init(t, kind);
+		scsi_target_set_speed(t, S770_CD_SPEED);
 	}
 	const char *why = scsi_target_insert(t, media, !fresh);
 	if (why)

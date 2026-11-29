@@ -211,6 +211,7 @@ const char *xv5080_set_scsi(xv5080_t *b, int id, bool present, scsi_kind_t kind,
 	{
 		esp_attach(&b->esp, (unsigned)id, NULL);
 		scsi_target_init(t, kind);
+		scsi_target_set_speed(t, XV5080_CD_SPEED);
 	}
 	const char *why = scsi_target_insert(t, media, !fresh);
 	if (why)

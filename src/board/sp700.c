@@ -107,6 +107,7 @@ const char *sp700_set_scsi(sp700_t *b, int id, bool present, scsi_kind_t kind, c
 	{
 		mb89352_attach(&b->spc, (unsigned)id, NULL);
 		scsi_target_init(t, kind);
+		scsi_target_set_speed(t, SP700_CD_SPEED);
 	}
 	const char *why = scsi_target_insert(t, media, !fresh);
 	if (why)

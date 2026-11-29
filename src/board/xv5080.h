@@ -58,6 +58,7 @@
 #define XV5080_SIMM_BASE 0x0c000000u
 #define XV5080_SIMM_WINDOW 0x02000000u
 #define XV5080_SCSI_UNITS 7
+#define XV5080_CD_SPEED 48
 #define XV5080_SCSI_DMA 0
 
 typedef struct xv5080_slot

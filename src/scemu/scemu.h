@@ -109,8 +109,8 @@ typedef enum scemu_slot_kind
 
 /* What a model takes: its SR-JV80 sockets (A on), its SRX sockets (E on), a PCM card (SO-PCM1), a DATA or
  * MEMORY card that scemu keeps, with the card's kind ("M-512E", "M-256E", "SmartMedia"), its SIMM slots for
- * sample memory, the SCSI IDs a unit may take (0 to scsi_ids - 1), its floppy drives and an option board.  All zero
- * for a model not emulated. */
+ * sample memory, the SCSI IDs a unit may take (0 to scsi_ids - 1), its CD-ROM drives' speed, its floppy drives
+ * and an option board.  All zero for a model not emulated. */
 typedef struct scemu_model_sockets
 {
 	int srjv80;
@@ -120,6 +120,7 @@ typedef struct scemu_model_sockets
 	const char *data_card_kind;
 	int simm_slots;
 	int scsi_ids;
+	int cd_speed;                    /* its CD-ROM drives' speed when attached, a multiple of 150 kB/s */
 	int floppy_drives;
 	const char *option_board;        /* the option board it takes, by its name ("OP-760-1"); NULL for none */
 	const char *ext_port;            /* its port for a mouse or a remote, as the panel names it ("EXT CTRL"); NULL for

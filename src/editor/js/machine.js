@@ -25,7 +25,7 @@ const memoryOf = (model) => (MACHINES[model] || {}).memory || XV_MEMORY;
 const mameNvram = (model) => (MACHINES[model] || {}).mameNvram !== false;
 const titleOf = (name) => (M.info && (M.info.romsets.sets.find((m) => m.name === name) || {}).title) || (MACHINES[name] || {}).title || '?';
 // what a model takes, as the host says: its sockets ({ socket, kind }) and its cards
-const hardware = (model) => (M.info && M.info.romsets.sets.find((m) => m.name === model)) || { sockets: [], pcm_card: false, data_card: '', simm_slots: 0, scsi_ids: 0, floppy_drives: 0 };
+const hardware = (model) => (M.info && M.info.romsets.sets.find((m) => m.name === model)) || { sockets: [], pcm_card: false, data_card: '', simm_slots: 0, scsi_ids: 0, cd_speed: 2, floppy_drives: 0 };
 const sockets = (model) => hardware(model).sockets.map((x) => x.socket);
 const kindOf = (model, s) => (hardware(model).sockets.find((x) => x.socket === s) || {}).kind;
 // the letter the unit prints by a socket, which the settings' letter need not be (the Fantom's SRX are B and C)
@@ -736,8 +736,9 @@ function storage(ctx) {
 		Array.from({ length: hw.scsi_ids }, (_, id) => unit(id)),
 		h('div', { class: 'ctl' }, h('label', {}, 'CD-ROM speed'),
 			h('select', { title: 'How fast the CD-ROM drives read: faster loads sooner and costs the emulator nothing',
-				onchange: (e) => edit(null, () => { d.cd_speed = Number(e.value) === 2 ? 0 : Number(e.value); }) },
-			speeds.map((x) => h('option', { value: x, selected: (d.cd_speed || 2) === x }, `${x}×`)))),
+				onchange: (e) => edit(null, () => { d.cd_speed = Number(e.value); }) },
+			h('option', { value: 0, selected: !d.cd_speed }, `Default (${hw.cd_speed}×)`),
+			speeds.map((x) => h('option', { value: x, selected: d.cd_speed === x }, `${x}×`)))),
 		h('div', { class: 'hint' }, `${sampler(d.model) ? SIMM_HINTS[d.model] : 'The SIMMs hold the samples the DISK menu loads.'} CD-ROMs are .iso images or .cue sheets (audio discs among them), hard disks raw images. INSERT and EJECT change a running drive’s disc, not the startup one.`));
 }
 
