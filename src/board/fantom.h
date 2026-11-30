@@ -14,6 +14,7 @@
 #include "periph/fdc37c78.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "analog/xv_out.h"
 
 /* The Fantom (FA-76) board: an SH7709A with one XV, the 320 x 240 glass on an M66273, the key scan chip, the
  * analogue controls and the floppy drive on an FDC37C78.  One frame of the XV's 44.1 kHz is the unit of time: the CPU
@@ -125,6 +126,8 @@ typedef struct fantom
 	uint8_t encoder_phase;
 
 	uint64_t frame;
+	analog_linear_t stage_model;
+	analog_stage_t stage;
 	uint64_t stable_since;
 	uint32_t lcd_generation;
 	uint8_t vram_seen[M66273_VRAM_SIZE];

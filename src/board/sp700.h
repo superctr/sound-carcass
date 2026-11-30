@@ -16,6 +16,7 @@
 #include "core/midi_queue.h"
 #include "core/jit.h"
 #include "board/s7_ga.h"
+#include "analog/jd800_out.h"
 
 /* The SP-700 board.  One frame of the sampler chips' clock is the unit of time (44.1 kHz until the firmware selects
  * 48 kHz): the 80C196KB runs the states of its 8 MHz state clock up to the frame's end, the SCSI controller its
@@ -86,6 +87,8 @@ typedef struct sp700
 	uint64_t hsi_next;
 	uint16_t aes[16];
 	int32_t out[SP700_OUTPUTS][2];
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 
 	uint64_t frame;
 	uint64_t stable_since;

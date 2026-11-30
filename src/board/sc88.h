@@ -14,6 +14,8 @@
 #include "periph/sc88_hle.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "analog/sc55_out.h"
+#include "analog/sc88_out.h"
 
 /* The SC-88 family board.  One frame of the XP's sample clock is the unit of
  * time: the H8 runs its share of cycles, the sub-CPU and gate array tick, the
@@ -96,6 +98,8 @@ typedef struct sc88
 
 	bool xp_int;
 	bool mute;
+	analog_linear_t analog_model;    /* the output stage; the SC-880's is the SC-88Pro's until its own is read */
+	analog_stage_t analog;
 	bool lcd_lit;          /* the SC-88VL's LCDBL line, its P6-0; the glass is dark without it */
 	bool lcd_powered;      /* the controller's own display-on bit, before that line */
 	bool lsp_mute;

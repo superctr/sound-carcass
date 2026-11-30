@@ -982,6 +982,41 @@ function firmware(ctx) {
 			: f.other));
 }
 
+// the analog output stage's model, on a machine that has one: on or off, and beside it which build of the stage
+// where the model lists more than one, the board's own first.  The profile's, taken at once; the VOLUME knob's menu
+// has the same switch, and the page shown is drawn again when that one is used
+let stageShown = null;
+view.analogChanged = () => { if (stageShown) stageShown(); };
+function analogStage(ctx) {
+	const d = M.draft, info = M.info;
+	stageShown = ctx.render;
+	if (!info.running || info.profile.model !== d.model)
+		return null;
+	const a = (ask('analog') || {}).analog;
+	if (!a)
+		return null;
+	const set = (request) => act(ctx.render, request, () => ctx.render());
+	// one control: off, then on, or on a stage with several variants each of them
+	const several = a.variants.length > 1;
+	const name = (v) => v[0].toUpperCase() + v.slice(1);
+	const choose = (value) => {
+		if (value === '')
+			return set('analog 0');
+		if (several)
+			ask(`analog-variant ${value}`);
+		set('analog 1');
+	};
+	return section('ANALOG SIMULATION', a.forced_off ? 'left out for this run' : !a.on ? 'off' : several ? a.variant : 'on',
+		h('div', { class: 'grid' },
+			h('div', { class: 'ctl' }, h('label', {}, 'Analog simulation'),
+				h('select', { disabled: a.forced_off, title: 'Whether the sound passes through the model of the unit’s analog circuits, and on a unit with several hardware revisions which one',
+					onchange: (e) => choose(e.value) },
+				h('option', { value: '', selected: !a.on }, 'Off'),
+				several ? a.variants.map((v) => h('option', { value: v, selected: a.on && v === a.variant }, name(v)))
+					: h('option', { value: a.variant, selected: a.on }, 'On')))),
+		a.forced_off ? h('div', { class: 'hint' }, 'The player was started with --no-analog: the outputs are the D/A converter’s words whatever the profile says.') : null);
+}
+
 // why there is no machine (no profile yet, one that cannot be made, one whose machine failed to load), or why the
 // profile chosen last was not played
 function problem(ctx) {
@@ -1580,7 +1615,7 @@ export const machinePage = {
 				'The unit is in a GM mode, where it answers no requests: what is shown was read before. A sound tab other than GM takes it out.') : null,
 				systemPage(ctx)];
 		return [problem(ctx), banner(ctx), note(),
-			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), firmware(ctx), profileRoms(ctx)),
+			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), firmware(ctx), profileRoms(ctx)),
 			(MACHINES[M.draft.model] || {}).toCome ? h('div', { class: 'hint' }, MACHINES[M.draft.model].toCome) : null];
 	},
 	reads(ctx) { return hasSystem(ctx) && (!M.info || (!ctx.noMachine && sub(ctx) === 'System')) ? systemReads(ctx) : []; },

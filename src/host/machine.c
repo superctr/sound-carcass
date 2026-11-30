@@ -408,6 +408,42 @@ bool scmachine_sound_canvas(const char *model)
 	return info && !strncmp(info->series, "SC", 2);
 }
 
+bool scmachine_analog(const char *model, const scgui_profile_t *p, bool forced_off, int *variant)
+{
+	const scemu_model_info_t *info = scemu_model_info(model);
+	*variant = 0;
+	for (int k = 0; info && k < info->analog_variant_count; k++)
+		if (!strcmp(p->analog_variant, info->analog_variants[k]))
+			*variant = k;
+	return info && info->analog_variant_count && !p->no_analog && !forced_off;
+}
+
+void scmachine_take_analog(scmachine_t *mc)
+{
+	const scemu_model_info_t *info = scemu_model_info(mc->profile.model);
+	if (!info || !info->analog_variant_count)
+		return;
+	int variant;
+	const bool on = scmachine_analog(mc->profile.model, &mc->profile, mc->no_analog, &variant);
+	scemu_set_analog(mc->m, on, variant);
+}
+
+void scmachine_put_analog(sctext_t *t, const char *model, const scgui_profile_t *p, bool forced_off)
+{
+	const scemu_model_info_t *info = scemu_model_info(model);
+	if (!info || !info->analog_variant_count)
+	{
+		sctext_put(t, "{\"analog\":null}");
+		return;
+	}
+	int variant;
+	scmachine_analog(model, p, forced_off, &variant);
+	sctext_put(t, "{\"analog\":{\"on\":%s,\"variant\":\"%s\",\"variants\":[", p->no_analog ? "false" : "true", info->analog_variants[variant]);
+	for (int k = 0; k < info->analog_variant_count; k++)
+		sctext_put(t, "%s\"%s\"", k ? "," : "", info->analog_variants[k]);
+	sctext_put(t, "],\"forced_off\":%s}}", forced_off ? "true" : "false");
+}
+
 static const char *const MAP_WORDS[] = { "native", "sc55", "sc88", "sc88pro", "sc8850" };
 
 scemu_map_t scmachine_map_named(const char *word)
@@ -722,6 +758,7 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 	scemu_set_midi_out(mc->m, machine_out, mc);
 	scemu_set_map(mc->m, scmachine_map_named(p->map));
 	scemu_set_active_sensing(mc->m, !p->no_sensing);
+	scmachine_take_analog(mc);
 	if (mc->hooks.loaded)
 		mc->hooks.loaded(mc->hooks.user);
 	atomic_store(&mc->power, SCMACHINE_ON);

@@ -19,6 +19,7 @@
 #include "core/jit.h"
 #include "board/s7_ga.h"
 #include "board/s7_ext.h"
+#include "analog/xv_out.h"
 
 /* The S-760 board.  One frame of the sampler chips' clock is the unit of time (44.1 kHz until the firmware selects
  * another on P1): the 80C196KB runs the states of its 8 MHz state clock up to the frame's end, the floppy and SCSI
@@ -100,6 +101,8 @@ typedef struct s760
 	int32_t out[S760_OUTPUTS][2];
 
 	uint64_t frame;
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 	uint64_t stable_since;
 	uint64_t system_since;
 	uint32_t lcd_hash;

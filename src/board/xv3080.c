@@ -379,6 +379,7 @@ static void apply_fixes(xv3080_t *b, uint32_t wanted)
 bool xv3080_init(xv3080_t *b, const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	memset(b, 0, sizeof(*b));
+	analog_stage_init(&b->analog, &xv_out_circuits[XV_OUT_XV3080], &b->analog_model);
 	midi_queue_init(&b->midi, XV3080_MIDI_PORTS, XV3080_SAMPLE_RATE);
 	jit_alloc_init(&b->jit, config);
 
@@ -457,6 +458,7 @@ void xv3080_release(xv3080_t *b)
 
 void xv3080_reset(xv3080_t *b)
 {
+	analog_stage_reset(&b->analog);
 	b->cpu_overshoot = 0;
 	b->cycle_quarters = 0;
 	b->display_cycles = XV3080_DISPLAY_REQUEST_CYCLES;
@@ -525,6 +527,13 @@ void xv3080_run_frame(xv3080_t *b)
 		b->stable_since = b->frame;
 		if (lcd_shows(&b->lcd.out, "Memory Damaged"))
 			b->damaged = true;
+	}
+	if (b->analog.on)
+	{
+		int32_t words[6];
+		for (int n = 0; n < 6; n++)
+			words[n] = xp_output(&b->master, n);
+		analog_stage_run(&b->analog, words, xp_frame_rate(&b->master));
 	}
 	b->frame++;
 }
@@ -658,8 +667,11 @@ static int ops_output_count(const void *b) { (void)b; return XV3080_OUTPUTS; }
 
 static int32_t ops_output(const void *board, int pair, int channel)
 {
-	return xp_output(&((const xv3080_t *)board)->master, pair * 2 + channel);
+	const xv3080_t *b = board;
+	return b->analog.on ? b->analog.out[pair * 2 + channel] : xp_output(&b->master, pair * 2 + channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((xv3080_t *)b)->analog; }
 
 static const char *ops_set_board(void *b, scemu_slot_kind_t kind, int slot, const void *image, size_t size)
 {
@@ -849,4 +861,5 @@ const scemu_board_ops_t xv3080_board_ops =
 	NULL, NULL, ops_set_medium, ops_medium, NULL,
 	ops_fixes_known, ops_fixes,
 	.data_card_writes = ops_data_card_writes,
+	.analog = ops_analog,
 };

@@ -83,6 +83,11 @@
  *     map = native                      # a Sound Canvas's instrument map forced on every part: sc55, sc88, sc88pro,
  *                                       #   sc8850; native (the default) leaves the parts' own
  *     active_sensing = no               # the MIDI OUT's active sensing (FE) left out; yes, the default, sends it
+ *     analog = no                       # the outputs as the D/A's words; yes, the default, puts the model of the
+ *                                       #   machine's analog output stage after them (scemu_set_analog), where the
+ *                                       #   library has one
+ *     analog_variant = NAME             # which hardware revision of that stage, by the name the model lists; without the key,
+ *                                       #   or with a name the model has not, its first
   *     usb = no                          # the SD-80's and SD-90's USB with no computer on it.  yes, the default,
  *                                       #   puts the player there, parts A and B reached on its cables 0 and 1, at
  *                                       #   once: the SD-80 then in USB mode, the SD-90 heard in the USB mode its
@@ -212,6 +217,8 @@ typedef struct scgui_profile
 	char reset[16];                  /* the playlist's reset before each song; "" the model's own */
 	char map[16];                    /* the instrument map forced; "" native */
 	bool no_sensing;                 /* the MIDI OUT's active sensing left out */
+	bool no_analog;                  /* the analog output stage's model left out */
+	char analog_variant[24];         /* the stage's variant by name; "" the model's first */
 	bool drive_sounds;               /* the floppy drive heard (the settings' mame_samples) */
 	char cd_player[1024];            /* the disc in the host's CD player, on a machine with a digital input and no drive */
 	int cd_gain;                     /* a CD-ROM drive's sound in the main output, as a pair's gain; -1 as it comes */

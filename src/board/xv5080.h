@@ -16,6 +16,7 @@
 #include "core/midi_queue.h"
 #include "core/jit.h"
 #include "board/xv_ga.h"
+#include "analog/xv_out.h"
 
 /* The XV-5080 board.  One frame of the XV chips' sample clock is the unit of time (44.1 kHz, or 48 kHz when the
  * firmware selects it): the SH7042A runs its share of 33 MHz, the gate array ticks, the SCSI controller runs its
@@ -113,6 +114,8 @@ typedef struct xv5080
 	uint32_t fixes;              /* SCEMU_FIX_* made to the on-chip ROM */
 
 	uint64_t frame;
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 	uint64_t stable_since;
 	uint32_t sed_seen;
 	scemu_lcd_t lcd_view;

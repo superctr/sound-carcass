@@ -12,6 +12,7 @@
 #include "periph/lcd.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "analog/jv1080_out.h"
 
 /* The JV-1080 board.  One frame of the XP's sample clock is the unit of time: the SH7034
  * runs its 625 cycles, the gate array ticks, and the XP produces its sample. */
@@ -98,6 +99,8 @@ typedef struct jv1080
 	jv1080_ga_t ga;
 
 	uint64_t frame;
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 	uint64_t stable_since;
 	uint8_t lcd_seen[80];
 	midi_queue_t midi;

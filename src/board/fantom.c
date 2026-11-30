@@ -639,6 +639,7 @@ static void xv_led(void *user, unsigned number, uint8_t level)
 bool fantom_init(fantom_t *b, const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	memset(b, 0, sizeof(*b));
+	analog_stage_init(&b->stage, &xv_out_circuits[XV_OUT_FANTOM], &b->stage_model);
 	midi_queue_init(&b->midi, FANTOM_MIDI_PORTS, FANTOM_RATE);
 	jit_alloc_init(&b->jit, config);
 
@@ -730,6 +731,7 @@ static void keyscan_reset(fantom_t *b)
 
 void fantom_reset(fantom_t *b)
 {
+	analog_stage_reset(&b->stage);
 	b->cpu_overshoot = 0;
 	b->cycle_acc = 0;
 	b->flash_ns = 0;
@@ -876,6 +878,13 @@ void fantom_run_frame(fantom_t *b)
 
 	xv_run_frame(&b->chip);
 	watch_display(b);
+	if (b->stage.on)
+	{
+		int32_t words[4];
+		for (int n = 0; n < 4; n++)
+			words[n] = xv_output(&b->chip, n);
+		analog_stage_run(&b->stage, words, xv_sample_rate(&b->chip));
+	}
 	b->frame++;
 }
 
@@ -940,8 +949,11 @@ static int ops_output_count(const void *b) { (void)b; return FANTOM_OUTPUTS; }
 
 static int32_t ops_output(const void *board, int pair, int channel)
 {
-	return xv_output(&((const fantom_t *)board)->chip, pair * 2 + channel);
+	const fantom_t *b = board;
+	return b->stage.on ? b->stage.out[pair * 2 + channel] : xv_output(&b->chip, pair * 2 + channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((fantom_t *)b)->stage; }
 
 static const char *ops_set_board(void *b, scemu_slot_kind_t kind, int slot, const void *image, size_t size)
 {
@@ -1155,7 +1167,7 @@ const scemu_board_ops_t fantom_board_ops =
 {
 	.validate_roms = ops_validate_roms, .init = ops_init, .release = ops_release, .reset = ops_reset,
 	.run_frame = ops_run_frame, .idle = ops_idle, .frame = ops_frame, .rom_id = ops_rom_id,
-	.sample_rate = ops_sample_rate, .output_count = ops_output_count, .output = ops_output,
+	.sample_rate = ops_sample_rate, .output_count = ops_output_count, .output = ops_output, .analog = ops_analog,
 	.set_board = ops_set_board, .has_board = ops_has_board, .midi = ops_midi,
 	.set_midi_out = ops_set_midi_out, .button = ops_button, .leds = ops_leds, .lcd = ops_lcd,
 	.lcd_ack = ops_lcd_ack, .bitmap = ops_bitmap, .bitmap_generation = ops_bitmap_generation,

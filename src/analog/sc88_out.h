@@ -1,0 +1,33 @@
+/* The line outputs of the SC-88, the SC-88Pro (OUTPUT 1 and OUTPUT 2) and the JV-2080 (MIX and DIRECT), word to
+ * jack with the volume fully up: a PCM69A current D/A held a word, its I/V stage and the op-amp stages behind it
+ * (on the SC-88Pro and the JV-2080 a third-order low-pass, on the JV-2080 a bass shelf as well).  Linear: where
+ * the JV-2080's stages clip (DIRECT and MIX from about -4 dBFS, its phones from -13), the model does not.  The
+ * words are the D/A's own, 32 kHz, one a channel a frame, a pair a call.
+ *
+ * Copyright (c) 2026 ian karlsson
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+#ifndef SCEMU_SC88_OUT_H
+#define SCEMU_SC88_OUT_H
+
+#include "analog/analog.h"
+
+typedef enum sc88_out_machine
+{
+	SC88_OUT_SC88,
+	SC88_OUT_SC88PRO,
+	SC88_OUT_SC88PRO2,
+	SC88_OUT_JV2080,
+	SC88_OUT_JV2080DIR,
+	SC88_OUT_MACHINES
+} sc88_out_machine_t;
+
+#define SC88_OUT_CHANNELS 2
+
+/* linear circuits, an output pair each: the model is an analog_linear_t */
+extern const analog_circuit_t sc88_out_circuits[SC88_OUT_MACHINES];
+/* the SC-88Pro's OUTPUT 1 and OUTPUT 2 as one circuit: four words in, four jacks out.  It stands in for the
+ * SC-880's, whose own circuit is not read */
+extern const analog_circuit_t sc88_out_sc88pro_circuit;
+
+#endif

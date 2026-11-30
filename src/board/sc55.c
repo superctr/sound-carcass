@@ -72,6 +72,19 @@ static bool powered(const sc55_t *b)
 	return (b->scan & 0x08) != 0;
 }
 
+/* the chip's word sits in the 20-bit mix as on the SC-55mkII, full scale 1 << 23 in the word
+   the host is handed.  The DAC width this firmware selects adds a constant 1 << 12 to it,
+   which the output stage's coupling capacitors never pass */
+static int32_t dac_word(const sc55_t *b, int channel)
+{
+	if (!powered(b))
+		return 0;
+	int32_t word = gp_output(&b->gp, b->gp_pair, channel);
+	if ((b->gp.output_config & 0x30) == 0x30)
+		word -= 1 << 12;
+	return word * 32;
+}
+
 static void update_display(sc55_t *b)
 {
 	const bool on = b->lcd_powered && powered(b);
@@ -307,6 +320,7 @@ bool sc55_init(sc55_t *b, sc_model_t model, const scemu_roms_t *roms, const scem
 	space_init(&b->wave_space, 8, space_pulled_up, b);
 	space_map_memory(&b->wave_space, 0, (uint32_t)b->wave_rom_size, (void *)b->wave_rom, 0, false);
 	gp_init(&b->gp, &link, false, &b->wave_space.bus);
+	analog_stage_init(&b->analog, &sc55_out_circuits[SC55_OUT_SC55], &b->analog_model);
 
 	lcd_init(&b->lcd);
 	memset(b->keys, 0xff, sizeof(b->keys));
@@ -337,6 +351,7 @@ void sc55_reset(sc55_t *b)
 	b->gp_written = 0;
 	b->lcd_powered = false;
 	b->frame = 0;
+	analog_stage_reset(&b->analog);
 	midi_queue_reset(&b->midi);
 	gp_reset(&b->gp);
 	lcd_reset(&b->lcd);
@@ -388,6 +403,11 @@ void sc55_run_frame(sc55_t *b)
 	b->gp_pair ^= 1;
 	if (b->gp_pair == 0)
 		gp_run_frame(&b->gp);
+	if (b->analog.on)
+	{
+		const int32_t words[2] = { dac_word(b, 0), dac_word(b, 1) };
+		analog_stage_run(&b->analog, words, SC55_SAMPLE_RATE);
+	}
 
 	b->frame++;
 }
@@ -428,19 +448,15 @@ static uint64_t ops_rom_id(const void *b) { return ((const sc55_t *)b)->rom_id; 
 static uint32_t ops_sample_rate(const void *b) { (void)b; return SC55_SAMPLE_RATE; }
 static int ops_output_count(const void *b) { (void)b; return 1; }
 
-/* the chip's word sits in the 20-bit mix as on the SC-55mkII, full scale 1 << 23 in the word
-   the host is handed.  The DAC width this firmware selects adds a constant 1 << 12 to it,
-   which the output stage's coupling capacitors never pass */
 static int32_t ops_output(const void *board, int pair, int channel)
 {
 	const sc55_t *b = board;
-	if (pair != 0 || !powered(b))
+	if (pair != 0)
 		return 0;
-	int32_t word = gp_output(&b->gp, b->gp_pair, channel);
-	if ((b->gp.output_config & 0x30) == 0x30)
-		word -= 1 << 12;
-	return word * 32;
+	return b->analog.on ? b->analog.out[channel] : dac_word(b, channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((sc55_t *)b)->analog; }
 
 static midi_queue_t *ops_midi(void *b) { return &((sc55_t *)b)->midi; }
 static void ops_set_midi_out(void *board, scemu_midi_out_fn fn, void *user)
@@ -538,4 +554,5 @@ const scemu_board_ops_t sc55_board_ops =
 	.nvram_size = ops_nvram_size, .nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set,
 	.state_register = ops_state_register,
 	.lcd = ops_lcd, .lcd_ack = ops_lcd_ack, .display_kind = ops_display_kind,
+	.analog = ops_analog,
 };

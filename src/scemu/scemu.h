@@ -172,6 +172,10 @@ typedef struct scemu_model_info
 	int midi_input_count;
 	const scemu_midi_port_t *midi_outputs;
 	int midi_output_count;
+	/* the variants of its analog output stage (scemu_set_analog), the board's own first; none where the library
+	 * has no model of the stage */
+	const char *const *analog_variants;
+	int analog_variant_count;
 } scemu_model_info_t;
 
 /* every model, in series order, and how many in *count */
@@ -727,6 +731,17 @@ void scemu_set_midi_rate(scemu_t *m, uint32_t baud);
 const scemu_midi_port_t *scemu_midi_inputs(const scemu_t *m, int *count);
 const scemu_midi_port_t *scemu_midi_outputs(const scemu_t *m, int *count);
 uint32_t scemu_midi_rate(const scemu_t *m);
+
+/* The analog output stage: what stands between the D/A and the jacks, where the library has a model of it (the
+ * model's scemu_model_info names its variants; none, and these fail, on a machine without one).  Off, as every
+ * machine starts, the outputs are the D/A's words.  On, they are the band-limited signal at each jack, at the same
+ * rate and in the same words: the stage's own response, its distortion where it has any, a latency of a few
+ * frames, and unity gain at 1 kHz, so that a level set for the words holds.  A sample may then pass the 24 bits of
+ * a word.  A variant is a hardware revision of the stage, with other parts or values, numbered as the model
+ * lists them; a unit-to-unit spread of the same parts is not one.  Turning it on, or changing the variant, starts the stage from rest.  It is the host's setting and
+ * no part of a state: a state loaded, the stage starts from rest. */
+bool scemu_set_analog(scemu_t *m, bool on, int variant);
+bool scemu_analog(const scemu_t *m, int *variant);
 
 /* Whether the machine's active sensing (FE) reaches the MIDI out callback: off by default. */
 void scemu_set_active_sensing(scemu_t *m, bool on);

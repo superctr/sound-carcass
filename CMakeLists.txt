@@ -53,6 +53,14 @@ add_library(scemu_core STATIC
 	src/dsp/mix.c
 	src/dsp/sp.c
 	src/dsp/tvf.c
+	src/analog/analog.c
+	src/analog/jv880_out.c
+	src/analog/sc55_out.c
+	src/analog/jd800_out.c
+	src/analog/xv_out.c
+	src/analog/jv1080_out.c
+	src/analog/sc88_out.c
+	src/analog/s770_out.c
 	src/periph/uipc.c
 	src/periph/sc88_hle.c
 	src/periph/sc55_hle.c

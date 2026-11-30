@@ -306,6 +306,20 @@ static char *editor_machine(void *user, const char *request)
 		               "\"memory\":false}],\"board_dir\":\"\",\"found\":[],\"audio\":{\"device\":-1,\"devices\":[]},\"rate\":%u}",
 		           e->model, scemu_sample_rate(e->m));
 	}
+	else if (!strcmp(word, "analog") || !strcmp(word, "analog-variant"))
+	{
+		/* the stage as a profile with no keys has it, on, and as the page's requests then set it */
+		static scgui_profile_t p;
+		if (page[0] && word[6])
+			snprintf(p.analog_variant, sizeof(p.analog_variant), "%s", page);
+		else if (page[0])
+			p.no_analog = page[0] != '1';
+		int variant;
+		const bool on = scmachine_analog(e->model, &p, false, &variant);
+		if (scemu_model_info(e->model)->analog_variant_count)
+			scemu_set_analog(e->m, on, variant);
+		scmachine_put_analog(&t, e->model, &p, false);
+	}
 	else if (!strcmp(word, "library-state"))
 		sctext_put(&t, "{\"generation\":1,\"scanning\":false,\"done\":2,\"total\":2,\"read_at\":0}");
 	else if (!strcmp(word, "library"))
@@ -454,7 +468,7 @@ static void usage(const char *argv0)
 		"       [--option-board] [--digital-input RATE[+emphasis]] [--video-every SECONDS [--video-png PREFIX]]\n"
 		"       [--ext-port none|mouse|rc100|rc100+mouse] [--mouse SECONDS DX DY] [--click SECONDS left|right [HOLD]]\n"
 		"       [--pointer SECONDS X Y] [--remote SECONDS KEY [HOLD]] [--remote-dial SECONDS STEPS]\n"
-		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked]\n"
+		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--analog[=VARIANT]] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked]\n"
 		"       [--map sc55|sc88|sc88pro|sc8850] [--computer midi|pc1|pc2|usb] [--start-up midi|usb] [--midi-out FILE]\n"
 		"       [--dump-ram DIR BASE SIZE --dump-at SECONDS ...] [--program-id]\n"
 		"buttons, by the editor's panels' names (host/keys.c):", argv0, argv0);
@@ -674,6 +688,8 @@ int main(int argc, char **argv)
 	bool nvram_mame = false, save_nvram_mame = false, all_outputs = false, active_sensing = false, no_boot = false, no_factory = false, force_factory = false;
 	double seconds = 0, tail = 2.0, midi_at = 0, lcd_every = 0, video_every = 0;
 	bool option_board = false;
+	/* --analog[=VARIANT]: the analog output stage on, at a variant the model names */
+	const char *analog = NULL;
 	unsigned digital_rate = 0;
 	bool digital_emphasis = false;
 	const char *ext_port = NULL;
@@ -833,6 +849,10 @@ int main(int argc, char **argv)
 			input_spec[input_spec_count++] = argv[++n];
 		else if (!strcmp(argv[n], "--active-sensing"))
 			active_sensing = true;
+		else if (!strcmp(argv[n], "--analog"))
+			analog = "";
+		else if (!strncmp(argv[n], "--analog=", 9))
+			analog = argv[n] + 9;
 		else if (!strcmp(argv[n], "--midi-rate") && n + 1 < argc)
 			midi_rate = (uint32_t)atoi(argv[++n]);
 		else if (!strcmp(argv[n], "--lcd-every") && n + 1 < argc)
@@ -1044,6 +1064,22 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	scemu_set_active_sensing(m, active_sensing);
+	if (analog)
+	{
+		const scemu_model_info_t *info = scemu_model_info(model);
+		int variant = *analog ? -1 : 0;
+		for (int k = 0; k < info->analog_variant_count; k++)
+			if (!strcmp(analog, info->analog_variants[k]))
+				variant = k;
+		if (variant < 0 || !scemu_set_analog(m, true, variant))
+		{
+			fprintf(stderr, "--analog: the %s has %s", info->title, info->analog_variant_count ? "the variants" : "no analog output stage here");
+			for (int k = 0; k < info->analog_variant_count; k++)
+				fprintf(stderr, " %s", info->analog_variants[k]);
+			fprintf(stderr, "\n");
+			return 2;
+		}
+	}
 	static midi_log_t midi_log;
 	if (midi_out_path)
 	{

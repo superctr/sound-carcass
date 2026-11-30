@@ -13,6 +13,7 @@
 #include "periph/uipc.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "analog/xv_out.h"
 
 /* The SC-8820 board: the SC-8850's SH-2 and flash with one XP, which clocks
  * the LSP on its port B, no gate array and no display.  One frame of the
@@ -75,6 +76,8 @@ typedef struct sc8820
 	scemu_computer_switch_t computer_switch;
 
 	uint64_t frame;
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 	uint64_t tg_written;
 	bool code_flush_pending;
 	midi_queue_t midi;

@@ -623,6 +623,8 @@ bool sd_init(sd_t *b, bool sd90, const scemu_roms_t *roms, const scemu_config_t 
 {
 	memset(b, 0, sizeof(*b));
 	b->sd90 = sd90;
+	if (!sd90)
+		analog_stage_init(&b->analog, &xv_out_circuits[XV_OUT_SD80], &b->analog_model);
 	b->cpu_clock = sd90 ? SD90_CPU_CLOCK : SD80_CPU_CLOCK;
 	midi_queue_init(&b->midi, SD_MIDI_PORTS, SD_RATE);
 	jit_alloc_init(&b->jit, config);
@@ -733,6 +735,7 @@ static bool usb_start_mode(const sd_t *b)
 
 void sd_reset(sd_t *b)
 {
+	analog_stage_reset(&b->analog);
 	b->cpu_overshoot = 0;
 	b->cycle_acc = 0;
 	b->step_acc = 0;
@@ -883,6 +886,13 @@ void sd_run_frame(sd_t *b)
 
 	if (display_changed(b))
 		b->stable_since = b->frame;
+	if (b->analog.on)
+	{
+		int32_t words[4];
+		for (int n = 0; n < 4; n++)
+			words[n] = xv_output(&b->chip[0], n);
+		analog_stage_run(&b->analog, words, xv_sample_rate(&b->chip[0]));
+	}
 	b->frame++;
 }
 
@@ -1009,8 +1019,10 @@ static int32_t ops_output(const void *board, int pair, int channel)
 		return mr_output(&b->mr, pair * 2 + channel);
 	if (b->dac_reset || b->amute)
 		return 0;
-	return xv_output(&b->chip[0], pair * 2 + channel);
+	return b->analog.on ? b->analog.out[pair * 2 + channel] : xv_output(&b->chip[0], pair * 2 + channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((sd_t *)b)->analog; }
 
 static midi_queue_t *ops_midi(void *b) { return &((sd_t *)b)->midi; }
 
@@ -1227,7 +1239,7 @@ static void ops_read(void *board, scemu_space_t space, uint32_t address, uint8_t
 	{                                                                                                                  \
 		.validate_roms = validate_fn, .init = init_fn, .release = ops_release, .reset = ops_reset,                           \
 		.run_frame = ops_run_frame, .idle = ops_idle, .frame = ops_frame, .rom_id = ops_rom_id,                        \
-		.sample_rate = ops_sample_rate, .output_count = ops_output_count, .output = ops_output, .midi = ops_midi,     \
+		.sample_rate = ops_sample_rate, .output_count = ops_output_count, .output = ops_output, .analog = ops_analog, .midi = ops_midi,     \
 		.set_midi_out = ops_set_midi_out, .button = ops_button, .leds = ops_leds, .lcd = ops_lcd,                      \
 		.lcd_ack = ops_lcd_ack, .bitmap = ops_bitmap, .bitmap_generation = ops_bitmap_generation,                      \
 		.display_kind = ops_display_kind, .dial = ops_dial, .nvram_size = ops_nvram_size, .nvram_get = ops_nvram_get, \

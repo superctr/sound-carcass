@@ -356,6 +356,7 @@ bool jv880_init(jv880_t *b, const scemu_roms_t *roms, const scemu_config_t *conf
 	space_init(&b->wave_space, 8, space_pulled_up, b);
 	space_map_memory(&b->wave_space, 0, JV880_WAVE_ROM_SIZE, b->wave, 0, false);
 	gp_init(&b->gp, &link, true, &b->wave_space.bus);
+	analog_stage_init(&b->analog, &jv880_out_main_circuit, &b->analog_model);
 	lcd_init(&b->lcd);
 	return true;
 }
@@ -378,6 +379,7 @@ void jv880_reset(jv880_t *b)
 	b->gp_half_clocks = 0;
 	b->cpu_overshoot = 0;
 	b->gp_pair = 0;
+	analog_stage_reset(&b->analog);
 	b->ga_enable = 0;
 	b->ga_trigger = 0;
 	b->panel_select = 0xff;
@@ -461,6 +463,11 @@ void jv880_run_frame(jv880_t *b)
 		b->gp_half_clocks -= 2 * gp_frame_clocks(&b->gp);
 		gp_run_frame(&b->gp);
 		b->gp_pair = 0;
+	}
+	if (b->analog.on)
+	{
+		const int32_t words[2] = { gp_output(&b->gp, b->gp_pair, 0) * 32, gp_output(&b->gp, b->gp_pair, 1) * 32 };
+		analog_stage_run(&b->analog, words, JV880_SAMPLE_RATE);
 	}
 
 	if (memcmp(b->lcd_seen, b->lcd.out.ddram, sizeof(b->lcd_seen)) != 0)
@@ -587,8 +594,12 @@ static int32_t ops_output(const void *board, int pair, int channel)
 	const jv880_t *b = board;
 	if (pair != 0)
 		return 0;
+	if (b->analog.on)
+		return b->analog.out[channel];
 	return gp_output(&b->gp, b->gp_pair, channel) * 32;
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((jv880_t *)b)->analog; }
 
 static const char *ops_set_board(void *b, scemu_slot_kind_t kind, int slot, const void *image, size_t size)
 {
@@ -773,4 +784,5 @@ const scemu_board_ops_t jv880_board_ops =
 	NULL, NULL, NULL, NULL, NULL,
 	NULL, NULL,
 	.data_card_writes = ops_data_card_writes,
+	.analog = ops_analog,
 };

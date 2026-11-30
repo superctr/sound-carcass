@@ -490,6 +490,12 @@ bool sc88_init(sc88_t *b, sc_model_t model, const scemu_roms_t *roms, const scem
 	xp_link_t link = { xp_irq, b->has_lsp ? xp_port_out : NULL, b->has_lsp ? xp_port_a_in : NULL, NULL, b };
 	space_init(&b->wave_space, 8, space_pulled_up, b);
 	wave_map_selects(&b->wave_space, b->wave_rom, b->wave_rom_size, model == SC_MODEL_SC88 || model == SC_MODEL_SC88VL ? 0x200000 : 0x400000);
+	if (model == SC_MODEL_SC88VL)
+		analog_stage_init(&b->analog, &sc55_out_circuits[SC55_OUT_SC88VL], &b->analog_model);
+	else if (model == SC_MODEL_SC88)
+		analog_stage_init(&b->analog, &sc88_out_circuits[SC88_OUT_SC88], &b->analog_model);
+	else if (model == SC_MODEL_SC88PRO || model == SC_MODEL_SC880)
+		analog_stage_init(&b->analog, &sc88_out_sc88pro_circuit, &b->analog_model);
 	if (!xp_init(&b->xp, &link, &b->jit, &b->wave_space.bus))
 		return false;
 
@@ -539,6 +545,7 @@ void sc88_reset(sc88_t *b)
 	b->lcd_lit = true;
 	b->lcd_powered = false;
 	b->frame = 0;
+	analog_stage_reset(&b->analog);
 	midi_queue_reset(&b->midi);
 	xp_reset(&b->xp);
 	if (b->has_lsp)
@@ -573,6 +580,14 @@ void sc88_deliver_midi(sc88_t *b)
 	midi_queue_deliver(&b->midi, (uint32_t)b->frame, midi_take, b);
 }
 
+/* one DAC on SDOC, the frame half picking left or right; the Pro's OUTPUT2 is the pair after it, on SDOD */
+static int32_t dac_word(const sc88_t *b, int pair, int channel)
+{
+	if (b->mute)
+		return 0;
+	return xp_output(&b->xp, (pair ? 4 : 2) + channel);
+}
+
 void sc88_run_frame(sc88_t *b)
 {
 	const uint32_t rate = xp_frame_rate(&b->xp);
@@ -593,6 +608,11 @@ void sc88_run_frame(sc88_t *b)
 		sc88_ga_frame(&b->ga);
 	}
 	xp_run_frame(&b->xp);
+	if (b->analog.on)
+	{
+		const int32_t words[4] = { dac_word(b, 0, 0), dac_word(b, 0, 1), dac_word(b, 1, 0), dac_word(b, 1, 1) };
+		analog_stage_run(&b->analog, words, rate);
+	}
 	b->frame++;
 }
 
@@ -652,14 +672,13 @@ static uint64_t ops_rom_id(const void *b) { return ((const sc88_t *)b)->rom_id; 
 static uint32_t ops_sample_rate(const void *b) { return xp_frame_rate(&((const sc88_t *)b)->xp); }
 static int ops_output_count(const void *b) { return ((const sc88_t *)b)->has_lsp ? 2 : 1; }
 
-/* one DAC on SDOC, the frame half picking left or right; the Pro's OUTPUT2 is the pair after it, on SDOD */
 static int32_t ops_output(const void *board, int pair, int channel)
 {
 	const sc88_t *b = board;
-	if (b->mute)
-		return 0;
-	return xp_output(&b->xp, (pair ? 4 : 2) + channel);
+	return b->analog.on && pair * 2 < b->analog.circuit->outputs ? b->analog.out[pair * 2 + channel] : dac_word(b, pair, channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((sc88_t *)b)->analog; }
 
 static midi_queue_t *ops_midi(void *b) { return &((sc88_t *)b)->midi; }
 static void ops_set_midi_out(void *board, scemu_midi_out_fn fn, void *user)
@@ -945,7 +964,7 @@ static void ops_read(void *board, scemu_space_t space, uint32_t address, uint8_t
 		.set_midi_out = ops_set_midi_out, .set_active_sensing = ops_set_active_sensing, .leds = ops_leds,             \
 		.set_computer_switch = ops_set_computer_switch, .lcd_ack = ops_lcd_ack, .nvram_size = ops_nvram_size,         \
 		.nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set, .state_register = ops_state_register,                  \
-		.read = ops_read, __VA_ARGS__                                                                                 \
+		.read = ops_read, .analog = ops_analog, __VA_ARGS__                                                                                 \
 	};
 
 #define CANVAS .button = ops_button, .lcd = ops_lcd, .display_kind = ops_display_kind

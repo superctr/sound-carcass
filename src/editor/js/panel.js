@@ -221,11 +221,38 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			wheel: (e) => (wheelStep(e) ? encoderTurn(name, wheelStep(e)) : false),
 		};
 	}
-	// the VOLUME knob: dragged up and down; held, its push (PHRASE PREVIEW, which plays while it is held)
+	// the VOLUME knob's menu at the pointer, on a machine with a model of its analog circuits: "Analog simulation",
+	// ticked while on, which turns it on or off; on a stage with several variants the item is a heading instead, with
+	// Off and each variant under it, the one in use ticked (MACHINE's Hardware page has the same control)
+	function knobMenu(at) {
+		const a = P && P.analog ? P.analog() : null;
+		if (!a)
+			return;
+		const tick = (on, text) => `${on ? '✓' : '\u2003'} ${text}`;
+		const item = (on, text, act) => h('div', { class: 'combo', title: 'The model of the unit’s analog circuits; without it the outputs are the converter’s words',
+			onclick: () => { d.close(); act(); if (view.analogChanged) view.analogChanged(); } }, tick(on, text));
+		const d = view.dialog(() => (a.forced_off ? [h('div', { class: 'hint combo' }, 'Analog simulation is left out for this run (--no-analog).')]
+			: a.variants.length > 1 ? [
+				h('div', { class: 'menu-head' }, 'ANALOG SIMULATION'),
+				item(!a.on, 'Off', () => P.analog(false)),
+				...a.variants.map((v) => item(a.on && v === a.variant, v[0].toUpperCase() + v.slice(1), () => { P.analogVariant(v); P.analog(true); })),
+			] : [item(a.on, 'Analog simulation', () => P.analog(!a.on))]), { cls: 'ctxmenu', at });
+	}
+	// the VOLUME knob: dragged up and down; held, its push (PHRASE PREVIEW, which plays while it is held); a right
+	// click opens its menu
 	function knobOn(push) {
 		let from = 0;
 		return {
-			down: () => { from = volume; if (push) controls.take(push, 'knob'); },
+			down: (e) => {
+				if (e && e.button === 2) {
+					knobMenu({ x: e.clientX, y: e.clientY });
+					return false;
+				}
+				from = volume;
+				if (push)
+					controls.take(push, 'knob');
+				return true;
+			},
 			move: (e) => setVolume(from - e.dy / 1.5),
 			up: () => { if (push) controls.give(push, 'knob'); },
 			wheel: (e) => (wheelStep(e) ? setVolume(volume + 4 * wheelStep(e)) : false),

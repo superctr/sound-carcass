@@ -690,7 +690,8 @@ static bool take_settings(void *target, const char *key, const char *value, char
 		return fits(s->rom[place], sizeof(s->rom[place]), value, why, why_size);
 	}
 	if (!strcmp(key, "model") || !strcmp(key, "rom") || !strcmp(key, "board") || !strcmp(key, "nvram")
-	    || !strcmp(key, "reset") || !strcmp(key, "map") || !strcmp(key, "active_sensing") || !strcmp(key, "usb"))
+	    || !strcmp(key, "reset") || !strcmp(key, "map") || !strcmp(key, "active_sensing") || !strcmp(key, "usb")
+	    || !strcmp(key, "analog") || !strcmp(key, "analog_variant"))
 		return snprintf(why, why_size, "a profile's key: the machine is in a profile (scemu/profiles/NAME.conf)"), false;
 	return snprintf(why, why_size, "no such key"), false;
 }
@@ -1093,6 +1094,16 @@ static bool take_profile(void *target, const char *key, const char *value, char 
 		p->no_sensing = !on;
 		return true;
 	}
+	if (!strcmp(key, "analog"))
+	{
+		bool on;
+		if (!boolean(value, &on))
+			return snprintf(why, why_size, "yes or no"), false;
+		p->no_analog = !on;
+		return true;
+	}
+	if (!strcmp(key, "analog_variant"))
+		return fits(p->analog_variant, sizeof(p->analog_variant), value, why, why_size);
 	for (int k = 0; k < SCGUI_LEVELS; k++)
 		if (!strcmp(key, SCGUI_LEVEL_KEYS[k]))
 		{
@@ -1285,6 +1296,10 @@ void scgui_profile_text(const scgui_profile_t *p, char *out, size_t size)
 		n += (size_t)snprintf(out + n, size - n, "map = %s\n", p->map);
 	if (p->no_sensing && n < size)
 		n += (size_t)snprintf(out + n, size - n, "active_sensing = no\n");
+	if (p->no_analog && n < size)
+		n += (size_t)snprintf(out + n, size - n, "analog = no\n");
+	if (p->analog_variant[0] && n < size)
+		n += (size_t)snprintf(out + n, size - n, "analog_variant = %s\n", p->analog_variant);
 	if (p->usb != usb_by_default(p->model) && n < size)
 		n += (size_t)snprintf(out + n, size - n, "usb = %s\n", p->usb ? "yes" : "no");
 	if (p->program_version[0] && n < size)

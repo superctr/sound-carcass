@@ -528,6 +528,7 @@ static void write_port(void *user, int port, uint8_t latch)
 bool s760_init(s760_t *b, const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	memset(b, 0, sizeof(*b));
+	analog_stage_init(&b->analog, &xv_out_circuits[XV_OUT_S760], &b->analog_model);
 	jit_alloc_init(&b->jit, config);
 	midi_queue_init(&b->midi, S760_MIDI_PORTS, S760_DEFAULT_RATE);
 	b->boot = malloc(S760_BOOT_ROM_SIZE);
@@ -602,6 +603,7 @@ void s760_release(s760_t *b)
 
 void s760_reset(s760_t *b)
 {
+	analog_stage_reset(&b->analog);
 	b->frame = 0;
 	b->stable_since = 0;
 	b->lcd_hash = 0;
@@ -798,6 +800,13 @@ void s760_run_frame(s760_t *b)
 		b->lcd_content = content;
 		if (!b->system_since && !s7_ga_boot(b->ga.regs[0]))
 			b->system_since = b->frame;
+	}
+	if (b->analog.on)
+	{
+		int32_t words[4];
+		for (int n = 0; n < 4; n++)
+			words[n] = b->out[n >> 1][n & 1];
+		analog_stage_run(&b->analog, words, b->rate);
 	}
 	b->frame++;
 }
@@ -1037,8 +1046,12 @@ static int ops_output_count(const void *b) { (void)b; return S760_OUTPUTS; }
 static int32_t ops_output(const void *board, int pair, int channel)
 {
 	const s760_t *b = board;
-	return pair >= 0 && pair < S760_OUTPUTS ? b->out[pair][channel & 1] : 0;
+	if (pair < 0 || pair >= S760_OUTPUTS)
+		return 0;
+	return b->analog.on && pair < 2 ? b->analog.out[pair * 2 + (channel & 1)] : b->out[pair][channel & 1];
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((s760_t *)b)->analog; }
 
 static void ops_input(void *board, int pair, int32_t left, int32_t right)
 {
@@ -1301,7 +1314,7 @@ const scemu_board_ops_t s760_board_ops =
 {
 	.validate_roms = ops_validate_roms, .init = ops_init, .release = ops_release, .reset = ops_reset,
 	.run_frame = ops_run_frame, .idle = ops_idle, .frame = ops_frame, .rom_id = ops_rom_id, .sample_rate = ops_sample_rate,
-	.output_count = ops_output_count, .output = ops_output, .input = ops_input, .set_digital_input = ops_set_digital_input, .cd_drive = ops_cd_drive,
+	.output_count = ops_output_count, .output = ops_output, .analog = ops_analog, .input = ops_input, .set_digital_input = ops_set_digital_input, .cd_drive = ops_cd_drive,
 	.midi = ops_midi, .set_midi_out = ops_set_midi_out, .button = ops_button, .leds = ops_leds,
 	.bitmap = ops_bitmap, .bitmap_generation = ops_bitmap_generation, .display_kind = ops_display_kind,
 	.dial = ops_dial, .factory_reset = ops_factory_reset,

@@ -12,6 +12,7 @@
 #include "periph/sc55_hle.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "analog/sc55_out.h"
 
 /* The SC-55mkII board.  One DAC word pair is the unit of time: the GP-4's own
  * frame is 725 of its clocks and leaves two pairs behind, so a frame here is
@@ -64,6 +65,8 @@ typedef struct sc55mk2
 	space_t wave_space;              /* the wave ROMs' bus as the board answers it */
 	gp_t gp;
 	int gp_pair;
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 
 	lcd_t lcd;
 	bool lcd_powered;      /* the controller's own display-on bit, before the unit's rail */

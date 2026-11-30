@@ -14,6 +14,7 @@
 #include "periph/uipc.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "analog/xv_out.h"
 
 /* The SC-8850 board.  One frame of the XPs' sample clock is the unit of time:
  * the SH-2 runs its 882 cycles, the gate array ticks, the master XP produces
@@ -85,6 +86,8 @@ typedef struct sc8850
 	scemu_computer_switch_t computer_switch;
 
 	uint64_t frame;
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 	uint64_t tg_written;
 	bool code_flush_pending;
 	midi_queue_t midi;

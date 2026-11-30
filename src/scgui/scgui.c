@@ -1366,7 +1366,8 @@ static const char *base_name(const char *path)
 }
 
 
-/* One of the keys the playlist's and the MIDI page's own controls keep in the profile (reset, map, active_sensing, usb)
+/* One of the keys the playlist's, the MIDI page's and the panel's own controls keep in the profile (reset, map,
+ * active_sensing, usb, analog, analog_variant)
  * written into its file as it is, which may hold the MACHINE page's changes the machine does not run yet, and taken by
  * the machine at once; NULL, or why not */
 static const char *keep_in_profile(app_t *a, const char *key, const char *value)
@@ -1380,13 +1381,18 @@ static const char *keep_in_profile(app_t *a, const char *key, const char *value)
 	const scgui_profile_t was = file;
 	snprintf(text, sizeof(text), "model = %s\n%s = %s\n", file.model, key, value);
 	if (!scgui_profile_parse(&taken, file.path, text, why, sizeof(why)) || why[0])
-		return !strcmp(key, "reset") ? "no such reset" : !strcmp(key, "map") ? "no such map" : "yes or no";
+		return !strcmp(key, "reset") ? "no such reset" : !strcmp(key, "map") ? "no such map"
+		       : !strcmp(key, "analog_variant") ? "no such variant" : "yes or no";
 	if (!strcmp(key, "reset"))
 		snprintf(file.reset, sizeof(file.reset), "%s", taken.reset);
 	else if (!strcmp(key, "map"))
 		snprintf(file.map, sizeof(file.map), "%s", !strcmp(taken.map, "native") ? "" : taken.map);
 	else if (!strcmp(key, "usb"))
 		file.usb = taken.usb;
+	else if (!strcmp(key, "analog"))
+		file.no_analog = taken.no_analog;
+	else if (!strcmp(key, "analog_variant"))
+		snprintf(file.analog_variant, sizeof(file.analog_variant), "%s", taken.analog_variant);
 	else
 		file.no_sensing = taken.no_sensing;
 	if (memcmp(&file, &was, sizeof(file)) && !scgui_profile_save(&file))
@@ -1394,11 +1400,16 @@ static const char *keep_in_profile(app_t *a, const char *key, const char *value)
 	snprintf(a->mc.profile.reset, sizeof(a->mc.profile.reset), "%s", file.reset);
 	snprintf(a->mc.profile.map, sizeof(a->mc.profile.map), "%s", file.map);
 	a->mc.profile.no_sensing = file.no_sensing;
+	const bool analog = a->mc.profile.no_analog != file.no_analog || strcmp(a->mc.profile.analog_variant, file.analog_variant);
+	a->mc.profile.no_analog = file.no_analog;
+	snprintf(a->mc.profile.analog_variant, sizeof(a->mc.profile.analog_variant), "%s", file.analog_variant);
 	if (song_hold(a))
 	{
 		a->song.reset = reset_for(&a->mc.profile);
 		scemu_set_map(a->mc.m, scmachine_map_named(a->mc.profile.map));
 		scemu_set_active_sensing(a->mc.m, !a->mc.profile.no_sensing);
+		if (analog)
+			scmachine_take_analog(&a->mc);
 		if (a->mc.profile.usb != file.usb)
 		{
 			a->mc.profile.usb = file.usb;
@@ -1922,7 +1933,8 @@ static char *playlist_request(app_t *a, const char *request)
  * MIDI OUT, c and d the SC-8850's C and D, song_a to song_d the playlist's song outputs, groups the machine's port groups,
  * sensing whether its MIDI OUT sends active sensing, loops the times the playlist's songs play a loop); "song-loops N"
  * (that, 1 to 99, kept in the settings, for the songs read in from then on); "midi-tie a|b|c|d|out|song-a..song-d NAME" (one tied, kept in the
- * settings; no name unties); "sensing 0|1" (active sensing, kept in the profile); "usb 0|1" (a computer on an SD's USB or not, kept in the
+ * settings; no name unties); "sensing 0|1" (active sensing, kept in the profile); "analog [0|1]" and "analog-variant NAME" (the analog output
+ * stage's model on or off and its variant, kept in the profile and taken at once: { analog }, as scmachine_put_analog has it); "usb 0|1" (a computer on an SD's USB or not, kept in the
  * profile; taken at once, the computer plugged in or out); "midi"'s ports are the machine's names for what A to D reach, and usb whether a
  * computer is on an SD's USB (null for another); "key NAME 1|0" (a panel key
  * pressed or let go); "dial N" (the VALUE dial turned N detents, positive clockwise); "lamps" (the lamp
@@ -2022,6 +2034,29 @@ static char *op_machine(void *user, const char *request)
 	{
 		const char *why = keep_in_profile(a, "active_sensing", arg[0] == '1' ? "yes" : "no");
 		return sctext_answer(why);
+	}
+	if (!strcmp(word, "analog") || !strcmp(word, "analog-variant"))
+	{
+		if (!a->has_machine)
+			return sctext_answer("no profile is playing");
+		const scemu_model_info_t *info = scemu_model_info(a->mc.profile.model);
+		if (arg[0])
+		{
+			if (!info || !info->analog_variant_count)
+				return sctext_answer("the model has no analog output stage here");
+			bool known = word[6] == 0;
+			for (int k = 0; !known && k < info->analog_variant_count; k++)
+				known = !strcmp(arg, info->analog_variants[k]);
+			if (!known)
+				return sctext_answer("no such variant");
+			const char *why = word[6] ? keep_in_profile(a, "analog_variant", !strcmp(arg, info->analog_variants[0]) ? "" : arg)
+			                          : keep_in_profile(a, "analog", arg[0] == '1' ? "yes" : "no");
+			if (why)
+				return sctext_answer(why);
+		}
+		sctext_t t = { 0 };
+		scmachine_put_analog(&t, a->mc.profile.model, &a->mc.profile, a->mc.no_analog);
+		return t.s;
 	}
 	if (!strcmp(word, "brush") || !strcmp(word, "brush-key"))
 		return brush_request(a, request);
@@ -2281,6 +2316,9 @@ static char *op_machine(void *user, const char *request)
 		snprintf(p.map, sizeof(p.map), "%s", a->mc.profile.map);
 		p.no_sensing = a->mc.profile.no_sensing;
 		p.usb = a->mc.profile.usb;
+		/* the analog output stage is the panel's and the Hardware page's own control, taken at once */
+		p.no_analog = a->mc.profile.no_analog;
+		snprintf(p.analog_variant, sizeof(p.analog_variant), "%s", a->mc.profile.analog_variant);
 		/* and the audio pairs' routes, the Audio page's */
 		memcpy(p.route, a->mc.profile.route, sizeof(p.route));
 		p.route_count = a->mc.profile.route_count;
@@ -2489,10 +2527,11 @@ static void usage(const char *argv0)
 {
 	char settings[1024], dir[1024];
 	fprintf(stderr, "usage: %s [PROFILE] [--page MODE/PAGE] [--panel full|sb55|compact|crt|none] [--shot FILE.ppm [--after SECONDS]] [--shots DIR [--only MODE/PAGE,...]] [--size WxH]\n"
-	                "       [--control DIR] [--slow-boot]\n"
+	                "       [--control DIR] [--slow-boot] [--no-analog]\n"
 	                "PROFILE is NAME for %s/NAME.conf, or a file; by default the one %s names.\n"
 	                "--control DIR drives the window from DIR/cmd, for tests: shot NAME, click X Y, dbl X Y, wheel X Y DY, text STRING, key NAME.\n"
 	                "--slow-boot lets the machine boot as it plays, from power on, rather than restoring its state or booting it ahead.\n"
+	                "--no-analog leaves the analog output stages' models out whatever a profile says: the outputs are the D/A's words.\n"
 	                "--size WxH draws a test window at that size (1600x1000 by default).\n"
 	                "A profile's keys are in src/host/conf.h; the editor's MACHINE page changes it and makes others.\n",
 	        argv0, scgui_profiles_dir(dir, sizeof(dir)) ? dir : "~/.config/scemu/profiles",
@@ -2562,7 +2601,7 @@ int main(int argc, char **argv)
 	double after = 10;
 	const char *panel = NULL, *control_dir = NULL;
 	int size_w = 1600, size_h = 1000;
-	bool slow_boot = false;
+	bool slow_boot = false, no_analog = false;
 	for (int n = 1; n < argc; n++)
 	{
 		const bool more = n + 1 < argc;
@@ -2582,6 +2621,8 @@ int main(int argc, char **argv)
 			only = argv[++n];
 		else if (!strcmp(argv[n], "--control") && more)
 			control_dir = argv[++n];
+		else if (!strcmp(argv[n], "--no-analog"))
+			no_analog = true;
 		else if (!strcmp(argv[n], "--slow-boot"))
 			slow_boot = true;
 		else if (!strcmp(argv[n], "--size") && more && sscanf(argv[n + 1], "%dx%d", &size_w, &size_h) == 2 && size_w > 0 && size_h > 0)
@@ -2625,6 +2666,7 @@ int main(int argc, char **argv)
 	const scmachine_hooks_t hooks = { &a, machine_out, song_feeding, machine_loaded, machine_power_off };
 	scmachine_init(&a.mc, &a.settings, &hooks);
 	a.mc.slow_boot = slow_boot;
+	a.mc.no_analog = no_analog;
 	const bool loaded_profile = profile && load_profile(&a, profile, err, sizeof(err));
 	/* the settings' ROM sets the first profile's own the first time, where the settings name none */
 	bool any = a.settings.roms[0] != 0;

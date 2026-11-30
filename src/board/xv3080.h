@@ -14,6 +14,7 @@
 #include "core/midi_queue.h"
 #include "core/jit.h"
 #include "board/xv_ga.h"
+#include "analog/xv_out.h"
 
 /* The XV-3080 board.  One frame of the XPs' sample clock is the unit of time: the SH7042A
  * runs its 1031 and a quarter cycles, the gate array ticks, XP #0 produces its sample and
@@ -78,6 +79,8 @@ typedef struct xv3080
 	uint8_t card_latch;
 
 	uint64_t frame;
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 	uint64_t stable_since;
 	uint8_t lcd_seen[80];
 	bool damaged;

@@ -402,6 +402,7 @@ const char *jv1080_set_data_card(jv1080_t *b, const void *image, size_t size, bo
 bool jv1080_init(jv1080_t *b, const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	memset(b, 0, sizeof(*b));
+	analog_stage_init(&b->analog, &jv1080_out_circuits[JV1080_OUT_JV1080], &b->analog_model);
 	memset(b->data_card, 0xff, sizeof(b->data_card));
 	b->display_period = JV1080_DISPLAY_REQUEST_CYCLES;
 	midi_queue_init(&b->midi, JV1080_MIDI_PORTS, JV1080_SAMPLE_RATE);
@@ -467,6 +468,7 @@ void jv1080_release(jv1080_t *b)
 
 void jv1080_reset(jv1080_t *b)
 {
+	analog_stage_reset(&b->analog);
 	b->cpu_overshoot = 0;
 	b->cycle_quarters = 0;
 	b->display_cycles = b->display_period;
@@ -531,6 +533,13 @@ void jv1080_run_frame(jv1080_t *b)
 	{
 		memcpy(b->lcd_seen, b->lcd.out.ddram, sizeof(b->lcd_seen));
 		b->stable_since = b->frame;
+	}
+	if (b->analog.on)
+	{
+		int32_t words[JV1080_OUT_JV1080_CHANNELS];
+		for (int n = 0; n < JV1080_OUT_JV1080_CHANNELS; n++)
+			words[n] = xp_output(&b->xp, n);
+		analog_stage_run(&b->analog, words, xp_frame_rate(&b->xp));
 	}
 	b->frame++;
 }
@@ -659,8 +668,11 @@ static int ops_output_count(const void *b) { (void)b; return JV1080_OUTPUTS; }
 
 static int32_t ops_output(const void *board, int pair, int channel)
 {
-	return xp_output(&((const jv1080_t *)board)->xp, pair * 2 + channel);
+	const jv1080_t *b = board;
+	return b->analog.on ? b->analog.out[pair * 2 + channel] : xp_output(&b->xp, pair * 2 + channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((jv1080_t *)b)->analog; }
 
 static const char *ops_set_board(void *b, scemu_slot_kind_t kind, int slot, const void *image, size_t size)
 {
@@ -830,4 +842,5 @@ const scemu_board_ops_t jv1080_board_ops =
 	NULL, NULL, NULL, NULL, NULL,
 	NULL, NULL,
 	.data_card_writes = ops_data_card_writes,
+	.analog = ops_analog,
 };

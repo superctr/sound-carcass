@@ -598,6 +598,7 @@ static void apply_fixes(xv5080_t *b, uint32_t wanted)
 bool xv5080_init(xv5080_t *b, const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	memset(b, 0, sizeof(*b));
+	analog_stage_init(&b->analog, &xv_out_circuits[XV_OUT_XV5080], &b->analog_model);
 	midi_queue_init(&b->midi, XV5080_MIDI_PORTS, XV5080_DEFAULT_RATE);
 	jit_alloc_init(&b->jit, config);
 
@@ -694,6 +695,7 @@ void xv5080_release(xv5080_t *b)
 
 void xv5080_reset(xv5080_t *b)
 {
+	analog_stage_reset(&b->analog);
 	b->cpu_overshoot = 0;
 	b->cycle_acc = 0;
 	b->esp_acc = 0;
@@ -811,6 +813,13 @@ void xv5080_run_frame(xv5080_t *b)
 		if (text_has(b, "Memory Damaged"))
 			b->damaged = true;
 	}
+	if (b->analog.on)
+	{
+		int32_t words[8];
+		for (int n = 0; n < 8; n++)
+			words[n] = xv_output(&b->chip[0], n);
+		analog_stage_run(&b->analog, words, xv_sample_rate(&b->chip[0]));
+	}
 	b->frame++;
 }
 
@@ -919,8 +928,11 @@ static int ops_output_count(const void *b) { (void)b; return XV5080_OUTPUTS; }
 
 static int32_t ops_output(const void *board, int pair, int channel)
 {
-	return xv_output(&((const xv5080_t *)board)->chip[0], pair * 2 + channel);
+	const xv5080_t *b = board;
+	return b->analog.on ? b->analog.out[pair * 2 + channel] : xv_output(&b->chip[0], pair * 2 + channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((xv5080_t *)b)->analog; }
 
 static const char *ops_set_board(void *b, scemu_slot_kind_t kind, int slot, const void *image, size_t size)
 {
@@ -1172,4 +1184,5 @@ const scemu_board_ops_t xv5080_board_ops =
 	.bitmap_size = ops_bitmap_size,
 	.data_card_writes = ops_data_card_writes,
 	.cd_drive = ops_cd_drive,
+	.analog = ops_analog,
 };

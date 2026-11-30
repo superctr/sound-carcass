@@ -495,6 +495,7 @@ static void write_port(void *user, int port, uint8_t latch)
 bool s770_init(s770_t *b, const scemu_roms_t *roms, const scemu_config_t *config, bool digital)
 {
 	memset(b, 0, sizeof(*b));
+	analog_stage_init(&b->analog, &s770_out_circuit, &b->analog_model);
 	b->digital = digital;
 	b->expansion_max = digital ? S770_EXPANSION_MAX : S750_EXPANSION_MAX;
 	size_t size;
@@ -570,6 +571,7 @@ void s770_release(s770_t *b)
 
 void s770_reset(s770_t *b)
 {
+	analog_stage_reset(&b->analog);
 	b->frame = 0;
 	b->stable_since = 0;
 	b->lcd_hash = 0;
@@ -748,6 +750,13 @@ void s770_run_frame(s770_t *b)
 		b->lcd_page = page;
 		if (!b->system_since && !s7_ga_boot(b->ga.regs[0]))
 			b->system_since = b->frame;
+	}
+	if (b->analog.on)
+	{
+		int32_t words[8];
+		for (int n = 0; n < 8; n++)
+			words[n] = b->out[n >> 1][n & 1];
+		analog_stage_run(&b->analog, words, b->rate);
 	}
 	b->frame++;
 }
@@ -963,8 +972,12 @@ static int ops_output_count(const void *b) { return ((const s770_t *)b)->digital
 static int32_t ops_output(const void *board, int pair, int channel)
 {
 	const s770_t *b = board;
-	return pair >= 0 && pair < ops_output_count(b) ? b->out[pair][channel & 1] : 0;
+	if (pair < 0 || pair >= ops_output_count(b))
+		return 0;
+	return b->analog.on && pair < S770_OUT_SLOTS / 2 ? b->analog.out[pair * 2 + (channel & 1)] : b->out[pair][channel & 1];
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((s770_t *)b)->analog; }
 
 static const char *ops_set_digital_input(void *board, uint32_t rate, bool emphasis)
 {
@@ -1215,7 +1228,7 @@ static void ops_read(void *board, scemu_space_t space, uint32_t address, uint8_t
 #define S770_OPS \
 	.validate_roms = ops_validate_roms, .release = ops_release, .reset = ops_reset, \
 	.run_frame = ops_run_frame, .idle = ops_idle, .frame = ops_frame, .rom_id = ops_rom_id, .sample_rate = ops_sample_rate, \
-	.output_count = ops_output_count, .output = ops_output, .input = ops_input, .set_digital_input = ops_set_digital_input, \
+	.output_count = ops_output_count, .output = ops_output, .analog = ops_analog, .input = ops_input, .set_digital_input = ops_set_digital_input, \
 	.midi = ops_midi, .set_midi_out = ops_set_midi_out, .button = ops_button, .leds = ops_leds, \
 	.bitmap = ops_bitmap, .bitmap_generation = ops_bitmap_generation, .display_kind = ops_display_kind, \
 	.dial = ops_dial, .factory_reset = ops_factory_reset, \

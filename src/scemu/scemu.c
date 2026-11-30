@@ -2,6 +2,7 @@
 #include <string.h>
 #include "scemu/scemu_internal.h"
 #include "periph/lcd.h"
+#include "analog/analog.h"
 
 #define SCEMU_STATE_MODEL_BASE 0x100u
 /* how long a boot may run before scemu_boot gives up waiting for the firmware to settle: the SP-700 takes 57 s */
@@ -57,49 +58,51 @@ static const scemu_midi_port_t MIDI_IN_FANTOM[] = { { "MIDI IN", "in" }, { "KEYB
 #define PAIRS(list, n) .outputs = list, .output_count = n
 #define MIDI(in, out) .midi_inputs = in, .midi_input_count = (int)(sizeof(in) / sizeof(in[0])), .midi_outputs = out, \
 	.midi_output_count = (int)(sizeof(out) / sizeof(out[0]))
+#define ANALOG(list) .analog_variants = list, .analog_variant_count = (int)(sizeof(list) / sizeof(list[0]))
 #define SC_ONE PAIRS(OUT_ONE, 1), MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
 #define SC_TWO PAIRS(OUT_TWO, 2), MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
 
 static const scemu_model_info_t INFO[MODEL_COUNT] = {
-	[SC55] = { "sc55", "SC-55", "SC-55", true, SC_ONE },
-	[SC55MK2] = { "sc55mk2", "SC-55mkII", "SC-55", true, SC_ONE },
+	[SC55] = { "sc55", "SC-55", "SC-55", true, SC_ONE, ANALOG(analog_standard) },
+	[SC55MK2] = { "sc55mk2", "SC-55mkII", "SC-55", true, SC_ONE, ANALOG(analog_standard) },
 	[SCC1] = { "scc1", "SCC-1", "SC-55", false, true },
-	[SC88] = { "sc88", "SC-88", "SC-88", true, SC_ONE },
-	[SC88VL] = { "sc88vl", "SC-88VL", "SC-88", true, SC_ONE },
+	[SC88] = { "sc88", "SC-88", "SC-88", true, SC_ONE, ANALOG(analog_standard) },
+	[SC88VL] = { "sc88vl", "SC-88VL", "SC-88", true, SC_ONE, ANALOG(analog_standard) },
 	[XPGS] = { "xpgs", "XP-GS", "SC-88", false, true },
-	[SC88PRO] = { "sc88pro", "SC-88Pro", "SC-88Pro", true, SC_TWO },
+	[SC88PRO] = { "sc88pro", "SC-88Pro", "SC-88Pro", true, SC_TWO, ANALOG(analog_standard) },
 	[VEGSPRO] = { "vegspro", "VE-GS Pro", "SC-88Pro", true, true, SC_TWO },
-	[SC880] = { "sc880", "SC-880", "SC-88Pro", true, SC_TWO },
-	[SC8820] = { "sc8820", "SC-8820", "SC-8850", true, SC_ONE },
-	[SC8850] = { "sc8850", "SC-8850", "SC-8850", true, PAIRS(OUT_TWO, 2), MIDI(MIDI_IN_AD, MIDI_OUT_ONE) },
-	[SD80] = { "sd80", "SD-80", "SD", true, PAIRS(OUT_TWO, 2), MIDI(MIDI_IN_SD, MIDI_OUT_ONE) },
+	[SC880] = { "sc880", "SC-880", "SC-88Pro", true, SC_TWO, ANALOG(analog_standard) },
+	[SC8820] = { "sc8820", "SC-8820", "SC-8850", true, SC_ONE, ANALOG(analog_standard) },
+	[SC8850] = { "sc8850", "SC-8850", "SC-8850", true, PAIRS(OUT_TWO, 2), MIDI(MIDI_IN_AD, MIDI_OUT_ONE), ANALOG(analog_standard) },
+	[SD80] = { "sd80", "SD-80", "SD", true, PAIRS(OUT_TWO, 2), MIDI(MIDI_IN_SD, MIDI_OUT_ONE), ANALOG(analog_standard) },
 	[SD90] = { "sd90", "SD-90", "SD", true, PAIRS(OUT_SD90, 4), .inputs = IN_SD90, .input_count = 3, MIDI(MIDI_IN_SD, MIDI_OUT_ONE) },
-	[JV880] = { "jv880", "JV-880", "JV", true, false, { 1, 0, true, true, "M-256E" }, PAIRS(OUT_JV880, 1), MIDI(MIDI_IN_ONE, MIDI_OUT_ONE) },
+	[JV880] = { "jv880", "JV-880", "JV", true, false, { 1, 0, true, true, "M-256E" }, PAIRS(OUT_JV880, 1), MIDI(MIDI_IN_ONE, MIDI_OUT_ONE),
+		ANALOG(analog_standard) },
 	[JV1080] = { "jv1080", "JV-1080", "JV", true, false, { SCEMU_SRJV80_SLOTS, 0, true, true, "M-512E" }, PAIRS(OUT_JV1080, 3),
-	             MIDI(MIDI_IN_ONE, MIDI_OUT_ONE) },
+	             MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), ANALOG(analog_standard) },
 	[JV1010] = { "jv1010", "JV-1010", "JV" },
 	[JV2080] = { "jv2080", "JV-2080", "JV" },
 	[JD990] = { "jd990", "JD-990", "JD" },
 	[XV3080] = { "xv3080", "XV-3080", "XV", true, false, { SCEMU_SRJV80_SLOTS, XV3080_SRX_SLOTS, false, true, "SmartMedia" }, PAIRS(OUT_XV, 3),
-	             MIDI(MIDI_IN_ONE, MIDI_OUT_ONE) },
+	             MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), ANALOG(analog_standard) },
 	[XV5050] = { "xv5050", "XV-5050", "XV" },
 	[XV5080] = { "xv5080", "XV-5080", "XV", true, false,
 	             { XV5080_SRJV80_SLOTS, XV5080_SRX_SLOTS, false, true, "SmartMedia", XV5080_SIMM_SLOTS, XV5080_SCSI_UNITS, XV5080_CD_SPEED }, PAIRS(OUT_XV, 4),
-	             MIDI(MIDI_IN_AB, MIDI_OUT_ONE) },
+	             MIDI(MIDI_IN_AB, MIDI_OUT_ONE), ANALOG(analog_standard) },
 	[FANTOM] = { "fantom", "Fantom", "Fantom", true, false, { FANTOM_SRJV80_SLOTS, FANTOM_SRX_SLOTS, .floppy_drives = 1 }, PAIRS(OUT_FANTOM, 2),
-	             MIDI(MIDI_IN_FANTOM, MIDI_OUT_ONE) },
+	             MIDI(MIDI_IN_FANTOM, MIDI_OUT_ONE), ANALOG(analog_standard) },
 	[S770] = { "s770", "S-770", "S-7xx", true, false, { .simm_slots = S770_WAVE_SOCKETS, .scsi_ids = S770_SCSI_UNITS, .cd_speed = S770_CD_SPEED,
 	           .floppy_drives = S770_FLOPPY_DRIVES, .ext_port = "EXT CTRL" }, PAIRS(OUT_S770, S770_OUTPUTS), .inputs = IN_S770, .input_count = S770_INPUTS,
-	           MIDI(MIDI_IN_ONE, MIDI_OUT_ONE) },
+	           MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), ANALOG(analog_standard) },
 	[S750] = { "s750", "S-750", "S-7xx", true, false, { .simm_slots = S770_WAVE_SOCKETS, .scsi_ids = S770_SCSI_UNITS, .cd_speed = S770_CD_SPEED,
 	           .floppy_drives = S770_FLOPPY_DRIVES, .ext_port = "EXT CTRL" }, PAIRS(OUT_S770, S750_OUTPUTS), .inputs = IN_S770, .input_count = S750_INPUTS,
-	           MIDI(MIDI_IN_ONE, MIDI_OUT_ONE) },
+	           MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), ANALOG(analog_standard) },
 	[S760] = { "s760", "S-760", "S-7xx", true, false, { .simm_slots = S760_SIMM_SOCKETS, .scsi_ids = S760_SCSI_UNITS, .cd_speed = S760_CD_SPEED,
 	           .floppy_drives = S760_FLOPPY_DRIVES, .option_board = "OP-760-1", .ext_port = "EXT CTRL" }, PAIRS(OUT_S760, 4), .inputs = IN_S760,
 	           .input_count = S760_INPUTS,
-	           MIDI(MIDI_IN_ONE, MIDI_OUT_ONE) },
+	           MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), ANALOG(analog_standard) },
 	[SP700] = { "sp700", "SP-700", "S-7xx", true, false, { .simm_slots = SP700_WAVE_SOCKETS, .scsi_ids = SP700_SCSI_UNITS, .cd_speed = SP700_CD_SPEED },
-	            PAIRS(OUT_SP700, 4), MIDI(MIDI_IN_ONE, MIDI_OUT_ONE) },
+	            PAIRS(OUT_SP700, 4), MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), ANALOG(analog_standard) },
 };
 
 /* what the library alone knows of a model: its board, the number a state names it by (as the states were first
@@ -181,6 +184,13 @@ static void board_reset(scemu_t *m)
 	free(reg);
 }
 
+static void analog_rest(scemu_t *m)
+{
+	analog_stage_t *stage = m->ops->analog ? m->ops->analog(&m->board) : NULL;
+	if (stage)
+		analog_stage_reset(stage);
+}
+
 static bool power_cycle(scemu_t *m)
 {
 	const scemu_board_ops_t *ops = m->ops;
@@ -191,6 +201,7 @@ static bool power_cycle(scemu_t *m)
 		ops->nvram_set(&m->board, nvram, nvram_size);
 	else
 		ops->reset(&m->board);
+	analog_rest(m);
 	free(reg);
 	free(nvram);
 	forget_fresh(m);
@@ -699,6 +710,31 @@ bool scemu_active_sensing(const scemu_t *m)
 	return m->active_sensing;
 }
 
+bool scemu_set_analog(scemu_t *m, bool on, int variant)
+{
+	analog_stage_t *stage = m->ops->analog ? m->ops->analog(&m->board) : NULL;
+	if (!stage || !stage->circuit)
+	{
+		m->error = "the model has no analog output stage";
+		return false;
+	}
+	if (!analog_stage_set(stage, on, variant))
+	{
+		m->error = "no such variant of the analog output stage";
+		return false;
+	}
+	return true;
+}
+
+bool scemu_analog(const scemu_t *m, int *variant)
+{
+	const analog_stage_t *stage = m->ops->analog ? m->ops->analog((void *)&m->board) : NULL;
+	const bool has = stage && stage->circuit;
+	if (variant)
+		*variant = has ? stage->variant : 0;
+	return has && stage->on;
+}
+
 void scemu_button(scemu_t *m, scemu_button_t button, bool down)
 {
 	m->ops->button(&m->board, button, down);
@@ -942,6 +978,7 @@ bool scemu_state_load(scemu_t *m, const void *buffer, size_t size)
 		return false;
 	const bool ok = state_load(reg, buffer, size);
 	free(reg);
+	analog_rest(m);
 	if (ok && m->map.map)
 		scemu_set_map(m, (scemu_map_t)m->map.map);
 	return ok;

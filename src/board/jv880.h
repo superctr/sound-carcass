@@ -12,6 +12,7 @@
 #include "periph/lcd.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "analog/jv880_out.h"
 
 /* The JV-880 board.  One output pair of the GP-4 as the firmware sets it up (28 voices at double rate,
  * 64 kHz) is the unit of time: the H8/532 runs its 156.25 cycles, and the chip runs the frames its
@@ -68,6 +69,8 @@ typedef struct jv880
 	space_t wave_space;              /* the wave ROMs' bus as the board answers it */
 	gp_t gp;
 	int gp_pair;
+	jv880_out_t analog_model;
+	analog_stage_t analog;
 	lcd_t lcd;
 	scemu_lcd_t lcd_view;
 

@@ -72,6 +72,7 @@ typedef struct scmachine
 	bool from_state;                 /* the load took the given state */
 	bool slow_boot;                  /* the firmware boots as it plays, heard and seen: no state taken, no fast boot
 	                                  * and no factory reset after it */
+	bool no_analog;                  /* the analog output stages left out whatever a profile says (scgui --no-analog) */
 	pthread_mutex_t lock;            /* the machine, between the thread rendering it and the editor's */
 	scmachine_hooks_t hooks;
 	const scgui_settings_t *settings;
@@ -227,6 +228,13 @@ char *scmachine_request(scmachine_t *mc, const char *request);
 int scmachine_groups(const char *model);
 bool scmachine_studio_canvas(const char *model);
 bool scmachine_sound_canvas(const char *model);
+/* The analog output stage (scemu_set_analog) as a profile has it: on unless its analog key says no, at the variant it
+ * names, the model's first without a name or with one the model has not.  scmachine_analog gives that, false with
+ * *variant 0 on a model with no stage or with the stage forced off; scmachine_take_analog gives it to the machine,
+ * the machine's lock held or before it plays; scmachine_put_analog writes what the editor is told, { "analog": null }
+ * without a stage, else { "analog": { "on", "variant", "variants": [names], "forced_off" } } with on the profile's */
+bool scmachine_analog(const char *model, const scgui_profile_t *p, bool forced_off, int *variant);
+void scmachine_take_analog(scmachine_t *mc);
 /* the instrument map by its word ("native", "sc55" ...) */
 scemu_map_t scmachine_map_named(const char *word);
 
@@ -245,6 +253,7 @@ char *sctext_answer(const char *ok_or_error);
  * ROM folders, else looked false and each set's found null); the board and PCM card images under a folder, `depth` levels
  * deep, known by their contents (`first` whether none is written yet) */
 void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole);
+void scmachine_put_analog(sctext_t *t, const char *model, const scgui_profile_t *p, bool forced_off);
 void scmachine_put_romsets(sctext_t *t, const scgui_settings_t *s, bool look);
 void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first);
 /* a board image of the same kind, header name and number as `want` under a folder, `depth` levels deep: its path */

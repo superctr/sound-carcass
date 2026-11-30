@@ -252,6 +252,7 @@ bool sc55mk2_init(sc55mk2_t *b, sc_model_t model, const scemu_roms_t *roms, cons
 	space_init(&b->wave_space, 8, space_pulled_up, b);
 	space_map_memory(&b->wave_space, 0, (uint32_t)b->wave_rom_size, (void *)b->wave_rom, 0, false);
 	gp_init(&b->gp, &link, true, &b->wave_space.bus);
+	analog_stage_init(&b->analog, &sc55_out_circuits[SC55_OUT_SC55MK2], &b->analog_model);
 
 	lcd_init(&b->lcd);
 	sc55_hle_init(&b->sub, SC55MK2_SAMPLE_RATE, sub_attention, sub_midi_out, b);
@@ -288,6 +289,7 @@ void sc55mk2_reset(sc55mk2_t *b)
 	b->gp_written = 0;
 	b->lcd_powered = false;
 	b->frame = 0;
+	analog_stage_reset(&b->analog);
 	midi_queue_reset(&b->midi);
 	gp_reset(&b->gp);
 	lcd_reset(&b->lcd);
@@ -391,6 +393,15 @@ static void factory_step(sc55mk2_t *b)
 	}
 }
 
+/* the chip's word sits in the 20-bit mix left-aligned by the output stage's shift, so
+   full scale is 1 << 18 there and 1 << 23 in the word the host is handed */
+static int32_t dac_word(const sc55mk2_t *b, int channel)
+{
+	if (b->sys_control & 0x02)
+		return 0;
+	return gp_output(&b->gp, b->gp_pair, channel) * 32;
+}
+
 void sc55mk2_run_frame(sc55mk2_t *b)
 {
 	midi_queue_deliver(&b->midi, (uint32_t)b->frame, midi_take, b);
@@ -408,6 +419,11 @@ void sc55mk2_run_frame(sc55mk2_t *b)
 	b->gp_pair ^= 1;
 	if (b->gp_pair == 0)
 		gp_run_frame(&b->gp);
+	if (b->analog.on)
+	{
+		const int32_t words[2] = { dac_word(b, 0), dac_word(b, 1) };
+		analog_stage_run(&b->analog, words, SC55MK2_SAMPLE_RATE);
+	}
 
 	b->frame++;
 
@@ -443,15 +459,15 @@ static uint64_t ops_rom_id(const void *b) { return ((const sc55mk2_t *)b)->rom_i
 static uint32_t ops_sample_rate(const void *b) { (void)b; return SC55MK2_SAMPLE_RATE; }
 static int ops_output_count(const void *b) { (void)b; return 1; }
 
-/* the chip's word sits in the 20-bit mix left-aligned by the output stage's shift, so
-   full scale is 1 << 18 there and 1 << 23 in the word the host is handed */
 static int32_t ops_output(const void *board, int pair, int channel)
 {
 	const sc55mk2_t *b = board;
-	if (pair != 0 || (b->sys_control & 0x02))
+	if (pair != 0)
 		return 0;
-	return gp_output(&b->gp, b->gp_pair, channel) * 32;
+	return b->analog.on ? b->analog.out[channel] : dac_word(b, channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((sc55mk2_t *)b)->analog; }
 
 static midi_queue_t *ops_midi(void *b) { return &((sc55mk2_t *)b)->midi; }
 static void ops_set_midi_out(void *board, scemu_midi_out_fn fn, void *user)
@@ -558,5 +574,6 @@ const scemu_board_ops_t sc55mk2_board_ops =
 	.nvram_size = ops_nvram_size, .nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set,
 	.state_register = ops_state_register,
 	.lcd = ops_lcd, .lcd_ack = ops_lcd_ack, .display_kind = ops_display_kind,
+	.analog = ops_analog,
 	.set_active_sensing = ops_set_active_sensing, .power_cycled = ops_power_cycled,
 };

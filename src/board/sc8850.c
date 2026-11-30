@@ -477,6 +477,7 @@ static void bus_sci_tx(void *user, int channel, uint8_t byte)
 bool sc8850_init(sc8850_t *b, sc_model_t model, const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	memset(b, 0, sizeof(*b));
+	analog_stage_init(&b->analog, &xv_out_circuits[XV_OUT_SC8850], &b->analog_model);
 	midi_queue_init(&b->midi, SC8850_MIDI_PORTS, SC8850_SAMPLE_RATE);
 	jit_alloc_init(&b->jit, config);
 
@@ -548,6 +549,7 @@ void sc8850_release(sc8850_t *b)
 
 void sc8850_reset(sc8850_t *b)
 {
+	analog_stage_reset(&b->analog);
 	b->cpu_overshoot = 0;
 	b->mute = true;
 	b->frame = 0;
@@ -608,6 +610,13 @@ void sc8850_run_frame(sc8850_t *b)
 	xp_run_frame(&b->master);
 	xp_run_frame(&b->slave);
 	glcd_frame(&b->glcd);
+	if (b->analog.on)
+	{
+		int32_t words[4];
+		for (int n = 0; n < 4; n++)
+			words[n] = xp_output(&b->master, 2 + n);
+		analog_stage_run(&b->analog, words, xp_frame_rate(&b->master));
+	}
 	b->frame++;
 }
 
@@ -676,8 +685,10 @@ static int32_t ops_output(const void *board, int pair, int channel)
 	const sc8850_t *b = board;
 	if (b->mute)
 		return 0;
-	return xp_output(&b->master, 2 + pair * 2 + channel);
+	return b->analog.on ? b->analog.out[pair * 2 + channel] : xp_output(&b->master, 2 + pair * 2 + channel);
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((sc8850_t *)b)->analog; }
 
 static midi_queue_t *ops_midi(void *b) { return &((sc8850_t *)b)->midi; }
 static void ops_set_midi_out(void *board, scemu_midi_out_fn fn, void *user)
@@ -803,7 +814,7 @@ const scemu_board_ops_t sc8850_board_ops =
 {
 	.validate_roms = ops_validate_roms, .init = ops_init, .release = ops_release, .reset = ops_reset,
 	.run_frame = ops_run_frame, .idle = ops_idle, .frame = ops_frame, .rom_id = ops_rom_id, .sample_rate = ops_sample_rate,
-	.output_count = ops_output_count, .output = ops_output, .midi = ops_midi, .set_midi_out = ops_set_midi_out,
+	.output_count = ops_output_count, .output = ops_output, .analog = ops_analog, .midi = ops_midi, .set_midi_out = ops_set_midi_out,
 	.button = ops_button, .leds = ops_leds, .set_computer_switch = ops_set_computer_switch,
 	.nvram_size = ops_nvram_size, .nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set,
 	.state_register = ops_state_register,

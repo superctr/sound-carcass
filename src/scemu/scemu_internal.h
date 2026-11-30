@@ -120,6 +120,8 @@ typedef struct scemu_board_ops
 	                         void *user);
 	/* a count that moves on whenever the machine writes to its card; NULL where it takes none */
 	uint32_t (*data_card_writes)(const void *board);
+	/* the board's analog output stage; NULL, or a stage with no circuit, without a model of it */
+	struct analog_stage *(*analog)(void *board);
 } scemu_board_ops_t;
 
 /* scemu_read's part the boards share: the CPU's mapped memory a byte an address */

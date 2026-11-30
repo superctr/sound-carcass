@@ -71,8 +71,9 @@ static uint32_t model_count;
 /* ---------------------------------------------------------------- parameters */
 
 /* the volume, and the profile's settings the machine takes at once: a Sound Canvas's instrument map, the active
- * sensing, the computer on an SD's USB, the DATA card's write protect */
-enum { PARAM_VOLUME, PARAM_MAP, PARAM_SENSING, PARAM_USB, PARAM_PROTECT, PARAM_COUNT };
+ * sensing, the computer on an SD's USB, the DATA card's write protect, and the analog simulation: off or on (as a
+ * new instance has it), and on a model whose stage has several variants off and then each of them */
+enum { PARAM_VOLUME, PARAM_MAP, PARAM_SENSING, PARAM_USB, PARAM_PROTECT, PARAM_ANALOG, PARAM_COUNT };
 
 static const char *const map_words[] = { "native", "sc55", "sc88", "sc88pro", "sc8850" };
 static const char *const map_names[] = { "the song's own", "SC-55", "SC-88", "SC-88Pro", "SC-8850" };
@@ -80,6 +81,7 @@ static const char *const map_names[] = { "the song's own", "SC-55", "SC-88", "SC
 static const char *const sensing_names[] = { "not sent", "sent" };
 static const char *const usb_names[] = { "not connected", "connected" };
 static const char *const protect_names[] = { "off", "on" };
+static const char *const analog_names[] = { "off", "on" };
 
 static const struct
 {
@@ -92,10 +94,12 @@ static const struct
 	[PARAM_SENSING] = { "Active sensing", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
 	[PARAM_USB] = { "Computer on USB", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
 	[PARAM_PROTECT] = { "Card write protect", 0, 1, 0, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
+	[PARAM_ANALOG] = { "Analog simulation", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
 };
 
 static const char *const *const param_names[PARAM_COUNT] = {
 	[PARAM_MAP] = map_names, [PARAM_SENSING] = sensing_names, [PARAM_USB] = usb_names, [PARAM_PROTECT] = protect_names,
+	[PARAM_ANALOG] = analog_names,
 };
 
 /* ---------------------------------------------------------------- the instance */
@@ -216,8 +220,28 @@ static bool param_has(const instance_t *in, int id)
 	case PARAM_MAP: return in->canvas;
 	case PARAM_USB: return scmachine_studio_canvas(in->info->name);
 	case PARAM_PROTECT: return in->card_wanted;
+	case PARAM_ANALOG: return in->info->analog_variant_count > 0;
 	default: return false;
 	}
+}
+
+/* a stepped parameter's top and a step's name: the table's, but the analog simulation's on a model whose stage has
+ * several variants, where the steps are off and then each variant by the model's name for it */
+static int param_top(const instance_t *in, int id)
+{
+	return id == PARAM_ANALOG && in->info->analog_variant_count > 1 ? in->info->analog_variant_count : (int)param_infos[id].max;
+}
+
+static const char *param_text(const instance_t *in, int id, int v)
+{
+	return id == PARAM_ANALOG && v > 0 && in->info->analog_variant_count > 1 ? in->info->analog_variants[v - 1] : param_names[id][v];
+}
+
+/* the analog simulation's step: 0 off, n the stage on at its variant n - 1 */
+static int analog_step(const instance_t *in)
+{
+	const int v = (int)(in->params[PARAM_ANALOG] + 0.5), top = in->info->analog_variant_count;
+	return v < 0 || top < 1 ? 0 : v > top ? top : v;
 }
 
 static int param_at(const instance_t *in, uint32_t index)
@@ -256,6 +280,13 @@ static void profile_from_params(const instance_t *in, scgui_profile_t *p)
 		p->usb = in->params[PARAM_USB] > 0.5;
 	if (in->card_wanted)
 		p->data_card_protect = in->params[PARAM_PROTECT] > 0.5;
+	if (param_has(in, PARAM_ANALOG))
+	{
+		const int step = analog_step(in);
+		p->no_analog = step == 0;
+		if (step)
+			snprintf(p->analog_variant, sizeof(p->analog_variant), "%s", step > 1 ? in->info->analog_variants[step - 1] : "");
+	}
 }
 
 /* and the parameters set from a profile's */
@@ -268,6 +299,9 @@ static void params_from_profile(instance_t *in, const scgui_profile_t *p)
 	in->params[PARAM_SENSING] = p->no_sensing ? 0 : 1;
 	in->params[PARAM_USB] = p->usb ? 1 : 0;
 	in->params[PARAM_PROTECT] = p->data_card_protect ? 1 : 0;
+	int variant;
+	scmachine_analog(p->model, p, false, &variant);
+	in->params[PARAM_ANALOG] = p->no_analog ? 0 : variant + 1;
 }
 
 /* a path of the profile's made whole where it is a file's; "" stays "" */
@@ -415,6 +449,9 @@ static void machine_param(instance_t *in, int id)
 	case PARAM_PROTECT:
 		if (scemu_has_data_card(m))
 			scemu_set_data_card_protect(m, v != 0);
+		break;
+	case PARAM_ANALOG:
+		scemu_set_analog(m, analog_step(in) > 0, analog_step(in) ? analog_step(in) - 1 : 0);
 		break;
 	}
 	atomic_store(&in->taken[id], v);
@@ -1097,7 +1134,7 @@ static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_pa
 	info->flags = param_infos[id].flags;
 	snprintf(info->name, sizeof info->name, "%s", param_infos[id].name);
 	info->min_value = param_infos[id].min;
-	info->max_value = param_infos[id].max;
+	info->max_value = param_infos[id].flags & CLAP_PARAM_IS_STEPPED ? param_top(plugin->plugin_data, id) : param_infos[id].max;
 	info->default_value = param_default(plugin->plugin_data, id);
 	return true;
 }
@@ -1119,8 +1156,8 @@ static bool params_value_to_text(const clap_plugin_t *plugin, clap_id id, double
 		snprintf(out, size, "%d", (int)(value * 127 + 0.5));
 	else
 	{
-		const int top = (int)param_infos[id].max, v = (int)(value + 0.5);
-		snprintf(out, size, "%s", param_names[id][v < 0 ? 0 : v > top ? top : v]);
+		const int top = param_top(plugin->plugin_data, (int)id), v = (int)(value + 0.5);
+		snprintf(out, size, "%s", param_text(plugin->plugin_data, (int)id, v < 0 ? 0 : v > top ? top : v));
 	}
 	return true;
 }
@@ -1130,8 +1167,8 @@ static bool params_text_to_value(const clap_plugin_t *plugin, clap_id id, const 
 	if (id >= PARAM_COUNT || !param_has(plugin->plugin_data, (int)id))
 		return false;
 	if (id != PARAM_VOLUME)
-		for (int n = 0; n <= (int)param_infos[id].max; n++)
-			if (!strcmp(param_names[id][n], text) || (id == PARAM_MAP && !strcmp(map_words[n], text)))
+		for (int n = 0; n <= param_top(plugin->plugin_data, (int)id); n++)
+			if (!strcmp(param_text(plugin->plugin_data, (int)id, n), text) || (id == PARAM_MAP && !strcmp(map_words[n], text)))
 			{
 				*value = n;
 				return true;
@@ -1696,6 +1733,34 @@ static char *op_machine(void *user, const char *request)
 		set_param(in, word[0] == 'u' ? PARAM_USB : PARAM_SENSING, arg[0] == '1' ? 1 : 0);
 		return sctext_answer(NULL);
 	}
+	if (!strcmp(word, "analog") || !strcmp(word, "analog-variant"))
+	{
+		if (arg[0])
+		{
+			if (!param_has(in, PARAM_ANALOG))
+				return sctext_answer("the model has no analog output stage here");
+			int variant = word[6] ? -1 : 0;
+			for (int k = 0; word[6] && k < in->info->analog_variant_count; k++)
+				if (!strcmp(arg, in->info->analog_variants[k]))
+					variant = k;
+			if (variant < 0)
+				return sctext_answer("no such variant");
+			if (word[6])
+				set_param(in, PARAM_ANALOG, variant + 1);
+			else if (arg[0] != '1')
+				set_param(in, PARAM_ANALOG, 0);
+			else if (!analog_step(in))
+			{
+				scmachine_analog(in->mc->profile.model, &in->mc->profile, false, &variant);
+				set_param(in, PARAM_ANALOG, variant + 1);
+			}
+		}
+		scgui_profile_t now = in->mc->profile;
+		profile_from_params(in, &now);
+		sctext_t t = { 0 };
+		scmachine_put_analog(&t, now.model, &now, false);
+		return t.s;
+	}
 	if (!strcmp(word, "view"))
 	{
 		if (!strcmp(arg, "panel") && (!strcmp(arg2, "full") || !strcmp(arg2, "compact") || !strcmp(arg2, "crt") || !strcmp(arg2, "none")))
@@ -1786,6 +1851,8 @@ static char *op_machine(void *user, const char *request)
 			return sctext_answer(err);
 		p.no_sensing = in->kept.no_sensing;
 		p.usb = in->kept.usb;
+		p.no_analog = in->kept.no_analog;
+		snprintf(p.analog_variant, sizeof(p.analog_variant), "%s", in->kept.analog_variant);
 		snprintf(p.map, sizeof(p.map), "%s", in->kept.map);
 		snprintf(p.name, sizeof(p.name), "%s", in->info->title);
 		in->kept = p;

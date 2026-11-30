@@ -16,6 +16,7 @@
 #include "periph/usb_midi.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
+#include "analog/xv_out.h"
 
 /* The SD-80 and SD-90 boards: an SH7709 with two linked XV chips over one wave ROM set, the panel and the display on
  * chip #0's pins.  One frame of the chips' 44.1 kHz is the unit of time: the CPU runs its share of 96 MHz (the SD-80)
@@ -136,6 +137,8 @@ typedef struct sd
 	bool knob_up[3];
 
 	uint64_t frame;
+	analog_linear_t analog_model;
+	analog_stage_t analog;
 	uint64_t stable_since;
 	uint32_t display_seen;
 	uint8_t lcd_seen[80];

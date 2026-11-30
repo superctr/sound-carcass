@@ -16,6 +16,7 @@
 #define IO_AES 0xf400
 #define IO_AES_END 0xf420
 #define AES_RATE 3
+#define DAC_DROPPED 0x3f
 
 static const uint16_t LATCH_STEPS[MEQ_LATCHES] = { 0x01d, 0x03d, 0x05d, 0x07d, 0x09d, 0x0bd, 0x0dd, 0x0ff };
 
@@ -329,6 +330,7 @@ bool sp700_init(sp700_t *b, const scemu_roms_t *roms, const scemu_config_t *conf
 	sp_init(&b->sp, &sl, SP700_DEFAULT_RATE, false);
 	tvf_init(&b->tvf, SP700_DEFAULT_RATE);
 	b->rate = SP700_DEFAULT_RATE;
+	analog_stage_init(&b->analog, &sp700_out_circuit, &b->analog_model);
 	if (!meq_init(&b->meq, &b->jit))
 		return false;
 	b->meq_ok = true;
@@ -384,6 +386,7 @@ void sp700_reset(sp700_t *b)
 	b->io_touched = false;
 	memset(b->aes, 0, sizeof(b->aes));
 	memset(b->out, 0, sizeof(b->out));
+	analog_stage_reset(&b->analog);
 	midi_queue_reset(&b->midi);
 
 	set_rate(b, SP700_DEFAULT_RATE);
@@ -491,6 +494,13 @@ void sp700_run_frame(sp700_t *b)
 		const int left = p ? 2 * (p - 1) : 6;
 		b->out[p][0] = meq_output(&b->meq, 1, left);
 		b->out[p][1] = meq_output(&b->meq, 1, left + 1);
+	}
+	if (b->analog.on)
+	{
+		int32_t words[SP700_OUT_CHANNELS];
+		for (int n = 0; n < SP700_OUT_CHANNELS; n++)
+			words[n] = b->out[n >> 1][n & 1] & ~DAC_DROPPED;
+		analog_stage_run(&b->analog, words, b->rate);
 	}
 
 	if ((b->frame & 1023) == 0)
@@ -721,8 +731,12 @@ static int ops_output_count(const void *b) { (void)b; return SP700_OUTPUTS; }
 static int32_t ops_output(const void *board, int pair, int channel)
 {
 	const sp700_t *b = board;
-	return pair >= 0 && pair < SP700_OUTPUTS ? b->out[pair][channel & 1] : 0;
+	if (pair < 0 || pair >= SP700_OUTPUTS)
+		return 0;
+	return b->analog.on ? b->analog.out[pair * 2 + (channel & 1)] : b->out[pair][channel & 1];
 }
+
+static analog_stage_t *ops_analog(void *b) { return &((sp700_t *)b)->analog; }
 
 static midi_queue_t *ops_midi(void *b) { return &((sp700_t *)b)->midi; }
 
@@ -871,7 +885,7 @@ const scemu_board_ops_t sp700_board_ops =
 	.output_count = ops_output_count, .output = ops_output,
 	.midi = ops_midi, .set_midi_out = ops_set_midi_out, .button = ops_button, .leds = ops_leds,
 	.bitmap = ops_bitmap, .bitmap_generation = ops_bitmap_generation, .display_kind = ops_display_kind,
-	.dial = ops_dial, .factory_reset = ops_factory_reset,
+	.dial = ops_dial, .factory_reset = ops_factory_reset, .analog = ops_analog,
 	.nvram_size = ops_nvram_size, .nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set,
 	.state_register = ops_state_register, .read = ops_read,
 	.set_simm = ops_set_simm, .simm = ops_simm, .set_medium = ops_set_medium, .medium = ops_medium, .cd_drive = ops_cd_drive,

@@ -42,6 +42,9 @@
 //                                   with keys held through the boot and a timeline from its end; combos() the panel's
 //                                   button combinations; lamps() { lamps, display, marks, power }: the lamp drives (bit n is the map's
 //                                   led n), or null; volume(v) the VOLUME knob set (0-127) and its value, v null to read;
+//                                   analog(on) the analog output stage's model ({ on, variant, variants, forced_off },
+//                                   null on a machine without one), switched where on is given; analogVariant(name) puts it at
+//                                   one of its variants;
 //                                   mode() the sound mode as the firmware keeps it in RAM: 'patch', 'performance',
 //                                   'rhythm', 'gm', 'multitimbre', or null where the emulator does not know the
 //                                   firmware; slot(kind) the patch mode's patch ('patch') or the performance

@@ -72,6 +72,10 @@ const panel = H.machine && ask('volume') ? {
 	power: (on, hold = [], timeline = []) => ask(on ? `power 1\nhold ${hold.join(' ')}\n${timeline.map(([t, n, d]) => `${Math.round(t)} ${n} ${d}`).join('\n')}` : 'power 0'),
 	combos: () => { const a = ask('combos'); return (a && a.combos) || []; },
 	volume: (v) => { const a = ask(v == null ? 'volume' : `volume ${v}`); return a ? a.volume : 127; },
+	// the analog output stage's model, turned on or off where `on` is given: { on, variant, variants, forced_off }, or
+	// null on a machine without one; analogVariant puts it at one of its variants by name
+	analog: (on) => { const a = ask(on == null ? 'analog' : `analog ${on ? 1 : 0}`); return (a && a.analog) || null; },
+	analogVariant: (name) => { const a = ask(`analog-variant ${name}`); return (a && a.analog) || null; },
 	mode: () => { const a = ask('mode'); return (a && a.mode) || null; },
 	slot: (kind) => { const a = ask('mode'); return a && a[kind] != null ? a[kind] : null; },
 } : null;
