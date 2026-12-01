@@ -314,9 +314,9 @@ async function copyArea(ctx, from, to) {
 	await writeArea(ctx, to, await readArea(ctx, from));
 }
 
-// COPY FROM: another sound's data into the edit buffer, the buffer still the slot it came from (WRITE goes back
-// there).  A sound with an address is read where it lies; a preset or a board's sound is chosen, its buffer read, and
-// the sound chosen before it chosen again for the bytes to go over.
+// COPY FROM: another sound's data into the edit buffer, the buffer still the slot it came from (WRITE… selects it).
+// A sound with an address is read where it lies; a preset or a board's sound is chosen, its buffer read, and the
+// sound chosen before it chosen again for the bytes to go over.
 export async function copyInto(ctx, kind, part, bank, k) {
 	const p = whole(kind) ? null : part;
 	const to = tempOf(ctx, kind, p);
@@ -373,9 +373,9 @@ export async function initSound(ctx, kind, part) {
 	ctx.reload();
 }
 
-// WRITE's slot chosen in a list of the USER slots (the slot the sound came from marked, where it came from one): the
-// edit buffer written there, and the unit then put on that slot, as its own WRITE leaves it
-export async function writePicker(ctx, kind, part, cur = null) {
+// WRITE's slot chosen in a list of the USER slots (cur in curBank, else the first, selected): the edit buffer written
+// there, and the unit then put on that slot, as its own WRITE leaves it
+export async function writePicker(ctx, kind, part, cur = null, curBank = null) {
 	const user = banksOf(ctx, kind).filter((b) => b.user);
 	if (!user.length) {
 		ctx.status(`The unit keeps no ${singular(kind)}s of its own to write into.`);
@@ -383,7 +383,8 @@ export async function writePicker(ctx, kind, part, cur = null) {
 	}
 	const p = whole(kind) ? null : part;
 	const what = p != null ? `part ${p + 1}’s ${singular(kind)}` : `the ${singular(kind)} being edited`;
-	let bankIx = 0, chosen = cur, alive = true, filter = '';
+	let bankIx = Math.max(0, user.findIndex((b) => curBank && b.id === curBank.id)), chosen = cur, alive = true, filter = '';
+	const home = bankIx;
 	const write = async () => {
 		const b = user[bankIx], name = slotName(ctx, kind, b, chosen);
 		const at = `${b.label}:${String(chosen + 1).padStart(3, '0')}`;
@@ -404,7 +405,7 @@ export async function writePicker(ctx, kind, part, cur = null) {
 			const n = slotName(ctx, kind, b, k), num = String(k + 1).padStart(3, '0');
 			if (f && !n.toLowerCase().includes(f) && num !== f.padStart(3, '0'))
 				continue;
-			rows.push(h('div', { class: 'it' + (k === chosen ? ' sel' : ''), key: `${b.label}:${k}`, reveal: k === chosen && k === cur,
+			rows.push(h('div', { class: 'it' + (k === chosen ? ' sel' : ''), key: `${b.label}:${k}`, reveal: k === chosen && k === cur && bankIx === home,
 				onclick: () => { chosen = k; d.update(); }, ondblclick: () => { chosen = k; write(); } },
 			h('span', { class: 'n' }, num), h('span', {}, n || '—')));
 		}

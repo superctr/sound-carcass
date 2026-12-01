@@ -9,7 +9,7 @@ import { machinePage, panelMedia } from './machine.js';
 import { mediaPages } from './media.js';
 import { makePanel } from './panel.js';
 import { keyCapture } from './keys.js';
-import { libraryPage, currentSlot, currentSound, soundBrowser, choose, writeTo, writePicker, slotLabel, banks, recoverSound } from './library.js';
+import { libraryPage, currentSlot, currentSound, soundBrowser, choose, writePicker, slotLabel, banks, recoverSound } from './library.js';
 import { gmPage } from './gm.js';
 import { gsDefaults, monitorReset } from './gs.js';
 import { platform } from './platform.js';
@@ -220,7 +220,7 @@ export async function startShell(ctx) {
 			ui.replaced = { kind: ed.kind, part: ed.part };
 		// the edits are where the unit is now
 		ui.from = editedFrom(ed);
-		ctx.status(`The edits sent back into the edit buffer (${n} blocks)${again && !moved ? `, ${now} chosen again under them` : ''}${moved ? `: the unit is on ${now || 'another sound'} now, so WRITE asks where they go` : ''}.`);
+		ctx.status(`The edits sent back into the edit buffer (${n} blocks)${again && !moved ? `, ${now} chosen again under them` : ''}${moved ? `: the unit is on ${now || 'another sound'} now` : ''}.`);
 		shown.emit();
 	}
 
@@ -255,7 +255,7 @@ export async function startShell(ctx) {
 			write.run();
 	}
 
-	// the slot what is edited came from, as READ chooses it again and WRITE stores it ("USER:012"); "---" for a buffer
+	// the slot what is edited came from, as READ chooses it again and WRITE… selects it ("USER:012"); "---" for a buffer
 	// INIT or COPY FROM filled, or a sound the editor finds in no bank; null off the sound tabs
 	function slotText(ed) {
 		if (!ed)
@@ -276,7 +276,7 @@ export async function startShell(ctx) {
 		const pick = B ? { title: B.pickTitle, run: B.pick } : own || (ed
 			? { title: `Choose the ${singular(ed.kind)}${ed.part != null ? ` part ${ed.part + 1} plays` : ''}`, run: pickCurrent } : null);
 		const read = B ? B.read : { label: 'READ', title: 'Choose the sound being edited again from its slot: its edits are dropped', can: !!ed, run: readAgain };
-		const write = B ? B.write : { title: 'Store what is being edited in its USER slot', can: !!ed, run: writeBack };
+		const write = B ? B.write : { label: 'WRITE…', title: 'Store what is being edited in a USER slot, chosen in a list', can: !!ed, run: writeBack };
 		const pos = B ? null : slotText(ed);
 		return h('nav', { id: 'modebar' },
 			h('div', { id: 'modes' }, h('button', { class: 'arrow', title: 'The page before (Alt+Left)', onclick: () => step(-1) }, '◀'),
@@ -287,13 +287,13 @@ export async function startShell(ctx) {
 				onclick: refresh }, '⟳'),
 			h('div', { id: 'current', class: pick ? 'pick' : null, title: pick ? pick.title : '', onclick: () => pick && pick.run() },
 				h('span', { id: 'dirty' }, (B ? B.dirty : ui.dirty) ? '*' : ''),
-				pos ? h('span', { id: 'current-pos', title: pos === '---' ? 'In no slot: WRITE asks where to store it' : 'The slot READ chooses again and WRITE stores into' }, pos) : null,
+				pos ? h('span', { id: 'current-pos', title: pos === '---' ? 'In no slot' : 'The slot READ chooses again, selected in WRITE’s list' }, pos) : null,
 				h('span', { id: 'current-name' }, t || '—'), h('span', { id: 'current-pick' }, '▾')),
 			h('div', { id: 'actions' },
 				h('button', { id: 'btn-undo', title: 'Undo (Ctrl+Z)', disabled: B ? !B.undo.can : !(store && store.undoStack.length), onclick: undo }, 'UNDO'),
 				h('button', { id: 'btn-redo', title: 'Redo (Ctrl+Shift+Z)', disabled: B ? !B.redo.can : !(store && store.redoStack.length), onclick: redo }, 'REDO'),
 				read ? h('button', { id: 'btn-read', class: read.cls || null, title: read.title, disabled: !read.can, onclick: read.run }, read.label) : null,
-				h('button', { id: 'btn-write', class: 'warm', title: `${write.title} (Ctrl+S)`, disabled: !write.can, onclick: write.run }, 'WRITE'),
+				h('button', { id: 'btn-write', class: 'warm', title: `${write.title} (Ctrl+S)`, disabled: !write.can, onclick: write.run }, write.label || 'WRITE'),
 				hasPanel ? h('select', { id: 'panel-view', title: 'The panel above the editor', disabled: ctx.noMachine, onchange: (e) => panelView(e.value, true) },
 					[['sb55', 'Full panel with SB-55'], ['full', 'Full panel'], ['compact', machine.crt ? 'CRT and RC-100' : 'Compact panel'], ['crt', 'CRT only'], ['none', 'No panel']].filter(([v]) => panel.has(v))
 						.map(([v, l]) => h('option', { value: v, selected: ui.panel === v }, l))) : null));
@@ -791,8 +791,7 @@ export async function startShell(ctx) {
 		ctx.status(`${at.bank.label}:${String(at.k + 1).padStart(3, '0')} chosen again.`);
 		platform.timer(() => render(true), 250);
 	}
-	// WRITE: into the USER slot the sound came from, asked first; a preset or a board's sound has none, and a buffer
-	// filled by INIT or COPY FROM is no longer that slot's sound, so WRITE asks for the slot in a list
+	// WRITE…: the slot chosen in a list of the USER slots, the one the sound came from selected where it came from one
 	async function writeBack() {
 		const ed = editing(ctx);
 		if (!ed)
@@ -800,17 +799,11 @@ export async function startShell(ctx) {
 		const { kind, part } = ed;
 		state.writeFrom = { kind, part };
 		await readSelection(ctx, ed);
-		const slot = currentSlot(ctx, kind, part);
-		const what = part != null ? `part ${part + 1}’s ${singular(kind)}` : `the ${singular(kind)} being edited`;
-		if (slot == null || ctx.isReplaced(kind, part)) {
-			await writePicker(ctx, kind, part, slot);
-			return;
-		}
-		if (!(await platform.confirm(`Write ${what} into USER:${String(slot + 1).padStart(3, '0')}?`)))
-			return;
-		await writeTo(ctx, kind, slot);
-		ctx.written();
-		render(true);
+		const here = currentSound(ctx, kind, part);
+		if (here && here.bank.user)
+			await writePicker(ctx, kind, part, here.k, here.bank);
+		else
+			await writePicker(ctx, kind, part, currentSlot(ctx, kind, part));
 	}
 
 	ports = makePorts(ctx, { changed: portsChanged, render, shown: () => ui.editor });
