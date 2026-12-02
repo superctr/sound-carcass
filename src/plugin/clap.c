@@ -1644,7 +1644,7 @@ static const char *import_profile(instance_t *in, const char *path)
 	uint8_t *card = card_path[0] ? scemu_card_load(card_path, &card_size) : NULL;
 	if (nvram && p.nvram_mame)
 	{
-		if (!scmachine_ready(in->mc) || nvram_size != scemu_nvram_size(in->mc->m))
+		if (!scmachine_ready(in->mc) || !scemu_nvram_fits(in->mc->m, nvram_size))
 		{
 			free(nvram);
 			free(card);

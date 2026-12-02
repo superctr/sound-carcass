@@ -930,6 +930,7 @@ bool fantom_clear_memory(fantom_t *b)
 {
 	eeprom_default(b);
 	memset(b->flash + FANTOM_USER_BASE, 0xff, FANTOM_FLASH_SIZE - FANTOM_USER_BASE);
+	memset(b->flash + FANTOM_SETTINGS_BASE, 0xff, FANTOM_SETTINGS_SIZE);
 	sh2_jit_flush(&b->cpu);
 	return true;
 }
@@ -1041,11 +1042,19 @@ static bool ops_factory_reset(void *board)
 	return fantom_idle(b);
 }
 
-/* the memory: the EEPROM's 1 KB, then the flash's top half, where the firmware keeps its user data */
+/* the memory: the EEPROM's 1 KB, the flash's top half, where the firmware keeps its user data, then the boot block's
+ * last two sectors, its settings (the system's at 00E000); a memory without them, as saved before, still loads */
+#define FANTOM_NVRAM_OLD (FANTOM_EEPROM_SIZE + FANTOM_FLASH_SIZE - FANTOM_USER_BASE)
+
 static size_t ops_nvram_size(const void *board)
 {
 	(void)board;
-	return FANTOM_EEPROM_SIZE + FANTOM_FLASH_SIZE - FANTOM_USER_BASE;
+	return FANTOM_NVRAM_OLD + FANTOM_SETTINGS_SIZE;
+}
+
+static bool ops_nvram_fits(const void *board, size_t size)
+{
+	return size == ops_nvram_size(board) || size == FANTOM_NVRAM_OLD;
 }
 
 static size_t ops_nvram_get(const void *board, void *buffer, size_t size)
@@ -1053,18 +1062,25 @@ static size_t ops_nvram_get(const void *board, void *buffer, size_t size)
 	const fantom_t *b = board;
 	if (size < ops_nvram_size(b))
 		return 0;
-	memcpy(buffer, b->eeprom.data, FANTOM_EEPROM_SIZE);
-	memcpy((uint8_t *)buffer + FANTOM_EEPROM_SIZE, b->flash + FANTOM_USER_BASE, FANTOM_FLASH_SIZE - FANTOM_USER_BASE);
+	uint8_t *d = buffer;
+	memcpy(d, b->eeprom.data, FANTOM_EEPROM_SIZE);
+	memcpy(d + FANTOM_EEPROM_SIZE, b->flash + FANTOM_USER_BASE, FANTOM_FLASH_SIZE - FANTOM_USER_BASE);
+	memcpy(d + FANTOM_NVRAM_OLD, b->flash + FANTOM_SETTINGS_BASE, FANTOM_SETTINGS_SIZE);
 	return ops_nvram_size(b);
 }
 
 static bool ops_nvram_set(void *board, const void *buffer, size_t size)
 {
 	fantom_t *b = board;
-	if (size != ops_nvram_size(b))
+	if (!ops_nvram_fits(b, size))
 		return false;
-	memcpy(b->eeprom.data, buffer, FANTOM_EEPROM_SIZE);
-	memcpy(b->flash + FANTOM_USER_BASE, (const uint8_t *)buffer + FANTOM_EEPROM_SIZE, FANTOM_FLASH_SIZE - FANTOM_USER_BASE);
+	const uint8_t *d = buffer;
+	memcpy(b->eeprom.data, d, FANTOM_EEPROM_SIZE);
+	memcpy(b->flash + FANTOM_USER_BASE, d + FANTOM_EEPROM_SIZE, FANTOM_FLASH_SIZE - FANTOM_USER_BASE);
+	if (size > FANTOM_NVRAM_OLD)
+		memcpy(b->flash + FANTOM_SETTINGS_BASE, d + FANTOM_NVRAM_OLD, FANTOM_SETTINGS_SIZE);
+	else
+		memset(b->flash + FANTOM_SETTINGS_BASE, 0xff, FANTOM_SETTINGS_SIZE);
 	sh2_jit_flush(&b->cpu);
 	return true;
 }
@@ -1172,7 +1188,7 @@ const scemu_board_ops_t fantom_board_ops =
 	.set_midi_out = ops_set_midi_out, .button = ops_button, .leds = ops_leds, .lcd = ops_lcd,
 	.lcd_ack = ops_lcd_ack, .bitmap = ops_bitmap, .bitmap_generation = ops_bitmap_generation,
 	.display_kind = ops_display_kind, .backlight = ops_backlight, .dial = ops_dial, .factory_reset = ops_factory_reset,
-	.nvram_size = ops_nvram_size, .nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set,
+	.nvram_size = ops_nvram_size, .nvram_fits = ops_nvram_fits, .nvram_get = ops_nvram_get, .nvram_set = ops_nvram_set,
 	.state_register = ops_state_register, .read = ops_read, .bitmap_size = ops_bitmap_size,
 	.clear_memory = ops_clear_memory, .set_medium = ops_set_medium, .medium = ops_medium,
 };

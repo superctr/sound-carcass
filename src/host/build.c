@@ -172,7 +172,7 @@ scemu_t *scemu_build_open(const scemu_build_t *b, scemu_built_t *built, char *er
 	}
 	if (b->nvram && !b->reset)
 	{
-		if (b->nvram_size != scemu_nvram_size(m) || !scemu_nvram_set(m, b->nvram, b->nvram_size))
+		if (!scemu_nvram_fits(m, b->nvram_size) || !scemu_nvram_set(m, b->nvram, b->nvram_size))
 		{
 			snprintf(err, err_size, "the battery SRAM image must be %zu bytes", scemu_nvram_size(m));
 			return fail(m, built);
@@ -183,7 +183,7 @@ scemu_t *scemu_build_open(const scemu_build_t *b, scemu_built_t *built, char *er
 	{
 		size_t size;
 		uint8_t *nvram = scemu_file_load(b->nvram_file, &size);
-		if (!nvram || size != scemu_nvram_size(m))
+		if (!nvram || !scemu_nvram_fits(m, size))
 		{
 			snprintf(err, err_size, "%s: the battery SRAM image must be %zu bytes", b->nvram_file, scemu_nvram_size(m));
 			free(nvram);

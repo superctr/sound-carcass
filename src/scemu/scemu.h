@@ -1034,6 +1034,9 @@ uint64_t scemu_rom_id(const scemu_t *m);
 /* The battery-backed SRAM on its own, as the CPU sees it (big-endian); the SP-700's 128 kB system backup flash, as the
  * system writes it (blank all FF; its first boot initialises it). */
 size_t scemu_nvram_size(const scemu_t *m);
+/* Whether a memory image of that size loads: scemu_nvram_size's, or a shorter one a machine's memory had before it
+ * grew (the Fantom's without its settings sectors, which then load blank). */
+bool scemu_nvram_fits(const scemu_t *m, size_t size);
 size_t scemu_nvram_get(const scemu_t *m, void *buffer, size_t size);
 bool scemu_nvram_set(scemu_t *m, const void *buffer, size_t size);
 /* An SRAM image between the CPU's order and MAME's nvram file's, either way: MAME keeps an SH machine's SRAM as

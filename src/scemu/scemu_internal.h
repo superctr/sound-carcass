@@ -122,6 +122,8 @@ typedef struct scemu_board_ops
 	uint32_t (*data_card_writes)(const void *board);
 	/* the board's analog output stage; NULL, or a stage with no circuit, without a model of it */
 	struct analog_stage *(*analog)(void *board);
+	/* whether a memory of that size loads (a shorter one saved before the memory grew); NULL: nvram_size's alone */
+	bool (*nvram_fits)(const void *board, size_t size);
 } scemu_board_ops_t;
 
 /* scemu_read's part the boards share: the CPU's mapped memory a byte an address */

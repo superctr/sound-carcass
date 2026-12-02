@@ -1009,6 +1009,11 @@ size_t scemu_nvram_size(const scemu_t *m)
 	return m->ops->nvram_size(&m->board);
 }
 
+bool scemu_nvram_fits(const scemu_t *m, size_t size)
+{
+	return m->ops->nvram_fits ? m->ops->nvram_fits(&m->board, size) : size == m->ops->nvram_size(&m->board);
+}
+
 size_t scemu_nvram_get(const scemu_t *m, void *buffer, size_t size)
 {
 	return m->ops->nvram_get(&m->board, buffer, size);
