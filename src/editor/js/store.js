@@ -20,10 +20,11 @@ export class Store {
 		this.grouping = null;
 		this.onHistory = () => {};
 		this.onReplay = () => {};       // (step) an undone or redone step
+		this.onUnitEdit = () => {};     // ([{ at, p }]) the parameters a data set the unit sent unasked changed
 		this.written = new Map();
 		this.tick = 0;                  // a count of the leaves heard whole, each stamped with it (when)
 		this.runs = null;               // a block read a stretch or a parameter at a time (runsOf), else whole       // an address -> the count of DT1s sent (midi.writes) when it was last written
-		midi.onData = (addr, data, asOf) => this.apply(addr, data, false, asOf);
+		midi.onData = (addr, data, asOf, own) => this.apply(addr, data, false, asOf, own);
 	}
 
 	// a parameter by name, or the object itself (the effects' parameters by type are made up per type)
@@ -342,7 +343,7 @@ export class Store {
 	}
 
 	// bytes from the unit: every leaf they fall in
-	apply(addr, data, quiet, asOf = null) {
+	apply(addr, data, quiet, asOf = null, own = false) {
 		// the bytes the editor wrote since, kept (null in what is applied)
 		if (this.pending.size || this.written.size) {
 			const fresh = [...data];
@@ -351,13 +352,25 @@ export class Store {
 					fresh[i] = null;
 			data = fresh;
 		}
+		const changed = [];
 		for (const l of this.leaves.values()) {
 			const lo = Math.max(addr, l.base), hi = Math.min(addr + data.length, l.base + l.bytes.length);
 			if (lo >= hi)
 				continue;
+			let from = -1, to = -1;
 			for (let a = lo; a < hi; a++)
-				if (data[a - addr] != null)
+				if (data[a - addr] != null) {
+					if (own && l.bytes[a - l.base] !== data[a - addr]) {
+						if (from < 0)
+							from = a - l.base;
+						to = a - l.base + 1;
+					}
 					l.bytes[a - l.base] = data[a - addr];
+				}
+			if (from >= 0)
+				for (const p of this.map.block(l.id).params)
+					if (p.offset < to && p.offset + (p.whole || p.size) > from)
+						changed.push({ at: { id: l.id, base: l.base }, p });
 			// some of it heard from the unit (a row of a parameter across leaves gives each a byte)
 			l.seen = true;
 			if (lo === l.base && hi === l.base + l.bytes.length) {
@@ -370,6 +383,8 @@ export class Store {
 			if (!quiet)
 				this.notify(l.base, null);
 		}
+		if (changed.length)
+			this.onUnitEdit(changed);
 	}
 
 	// What a block is read as, where a unit answers no request for a whole block: the contiguous stretches of its

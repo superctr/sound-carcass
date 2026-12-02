@@ -21,6 +21,8 @@ import { modeName } from './pages_xv.js';
 import { framePage, sidebar } from './frame.js';
 
 const SHARED = { GM: gmPage, LIBRARY: libraryPage, MACHINE: machinePage };
+// the parameters that choose a mode or a sound: the system's, a part's
+const CHOICE = /^(Sound Mode|Panel mode|Performance number|Patch mode patch|.*Bank Select (MSB|LSB)|.*Program Number)/;
 
 export async function startShell(ctx) {
 	const { machine, model, opt, midi, store, state, channels, run, map } = ctx;
@@ -500,6 +502,22 @@ export async function startShell(ctx) {
 			}
 			showSoon();
 		};
+		// a data set the unit sent unasked (a panel edit under Transmit Edit Data, Control Output on a Studio Canvas):
+		// the undo history, its steps made against the values before it, dropped; an edit of a sound marks it edited;
+		// a sound or a mode chosen on the panel sends only the choice, so the page is read again, the tab following
+		store.onUnitEdit = (changes) => {
+			store.clearHistory();
+			const sys = new Set([ctx.sys, ...(F.sysMore && ctx.map ? F.sysMore(ctx.map) : [])].filter(Boolean).map((a) => a.base));
+			if (state.mode !== 'MACHINE' && (F.soundMode || F.editing) && changes.some((c) => !sys.has(c.at.base))) {
+				if (!ui.dirty)
+					ui.from = editedFrom(editing(ctx));
+				ui.dirty = true;
+			}
+			const chosen = changes.filter((c) => CHOICE.test(c.p.name));
+			if (chosen.length)
+				unitChose(chosen.some((c) => ctx.N && c.p.name === ctx.N.soundMode));
+			showSoon();
+		};
 	}
 
 	// the panel above (panel.js): the unit's full panel, the compact strip, or nothing, with the glass of the emulated
@@ -832,6 +850,19 @@ export async function startShell(ctx) {
 		}, 400);
 	};
 
+	// a sound or mode the unit's panel chose, read again once the choices stop coming
+	let choseTimer = null, choseMode = false;
+	const unitChose = (mode) => {
+		choseMode = choseMode || mode;
+		platform.cancel(choseTimer);
+		choseTimer = platform.timer(async () => {
+			const m = choseMode;
+			choseMode = false;
+			if (!(m && await modeSwitched(null)))
+				render(true);
+		}, 400);
+	};
+
 	// a reset the unit heard (a song's GS Reset, GM System On): the channels at their rests, and the GS map's values the
 	// unit's defaults again, read back once it has reset where it answers, else its defaults put back (an XV's GS map)
 	midi.onReset = () => unitReset();
@@ -853,8 +884,10 @@ export async function startShell(ctx) {
 		if (await followHeard(ctx, kind)) {
 			ctx.status(`The unit switched to ${F.modeLabel ? F.modeLabel(ctx) : modeName(ctx, state.mode)}: the editor followed.`);
 			render(true);
-		} else
-			shown.emit();
+			return true;
+		}
+		shown.emit();
+		return false;
 	};
 	midi.onModeSwitch = modeSwitched;
 	ctx.modeSent = modeSwitched;

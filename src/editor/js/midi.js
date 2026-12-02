@@ -51,7 +51,8 @@ export class Midi {
 		this.input = null;
 		this.output = null;
 		this.thru = null;
-		this.onData = () => {};       // (address, bytes, asOf): every DT1 that arrives; asOf for an answer (below)
+		this.onData = () => {};       // (address, bytes, asOf, own): every DT1 that arrives; asOf for an answer (below),
+		                              //   own for one the unit sent unasked (a panel edit)
 		this.writes = 0;              // the DT1s sent: an answer reflects those sent before its request, not after
 		this.onActivity = () => {};
 		this.onSelect = () => {};     // (message): a program or bank change the unit's inputs heard (heard)
@@ -217,8 +218,10 @@ export class Midi {
 			this.collecting(d);
 		const { v, addr, data } = set;
 		const q = this.busy;
-		const answer = q && q.v === v && addr >= q.addr && addr < q.addr + q.size;
-		(v || this).onData(addr, data, answer ? q.asOf : null);
+		// an answer continues where the answer so far ends; a data set elsewhere is the unit's own (a panel edit sent
+		// under Transmit Edit Data), even one inside the range asked for
+		const answer = q && q.v === v && addr === q.addr + q.have && q.have < q.size;
+		(v || this).onData(addr, data, answer ? q.asOf : null, !answer);
 		if (answer) {
 			q.got.set(data.slice(0, q.addr + q.size - addr), addr - q.addr);
 			q.have += data.length;
