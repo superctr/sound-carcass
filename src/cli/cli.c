@@ -474,6 +474,9 @@ static void usage(const char *argv0)
 		"buttons, by the editor's panels' names (host/keys.c):", argv0, argv0);
 	for (int n = 0; scemu_key_at(n); n++)
 		fprintf(stderr, " %s", scemu_key_at(n));
+	fprintf(stderr, "\nthe Fantom's FAVORITE 1-8, its function keys, also as:");
+	for (int n = 0; scemu_key_of_at("fantom", n); n++)
+		fprintf(stderr, " %s", scemu_key_of_at("fantom", n));
 	fprintf(stderr, "\nthe RC-100's keys (--remote):");
 	for (int n = 0; scemu_remote_key_at(n); n++)
 		fprintf(stderr, " %s", scemu_remote_key_at(n));

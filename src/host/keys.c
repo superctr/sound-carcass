@@ -77,6 +77,14 @@ static const key_t SD_KEYS[] = {
 static const key_t SC_KEYS[] = {
 	{ "effects", SCEMU_BUTTON_EFFECTS },
 };
+/* the Fantom's FAVORITE keys by the function keys they also are */
+static const key_t FANTOM_KEYS[] = {
+	{ "f1", SCEMU_BUTTON_FAVORITE_1 }, { "f2", SCEMU_BUTTON_FAVORITE_2 },
+	{ "f3", SCEMU_BUTTON_FAVORITE_3 }, { "f4", SCEMU_BUTTON_FAVORITE_4 },
+	{ "f5", SCEMU_BUTTON_FAVORITE_5 }, { "f6", SCEMU_BUTTON_FAVORITE_6 },
+	{ "f7", SCEMU_BUTTON_FAVORITE_7 }, { "f8", SCEMU_BUTTON_FAVORITE_8 },
+	{ "enter", SCEMU_BUTTON_FAVORITE_8 },
+};
 
 #define COUNT(a) (int)(sizeof(a) / sizeof((a)[0]))
 
@@ -97,9 +105,25 @@ static const key_t *own_keys(const char *model, int *count)
 	return NULL;
 }
 
+/* names that mean a button beside its own, never given as its name */
+static const key_t *aliases(const char *model, int *count)
+{
+	if (model && !strcmp(model, "fantom"))
+	{
+		*count = COUNT(FANTOM_KEYS);
+		return FANTOM_KEYS;
+	}
+	*count = 0;
+	return NULL;
+}
+
 int scemu_key_named(const char *model, const char *name)
 {
 	int count;
+	const key_t *also = aliases(model, &count);
+	for (int i = 0; i < count; i++)
+		if (!strcmp(also[i].name, name))
+			return (int)also[i].button;
 	const key_t *own = own_keys(model, &count);
 	for (int i = 0; i < count; i++)
 		if (!strcmp(own[i].name, name))
@@ -126,6 +150,16 @@ const char *scemu_key_name(const char *model, scemu_button_t button)
 const char *scemu_key_at(int n)
 {
 	return n >= 0 && n < COUNT(KEYS) ? KEYS[n].name : NULL;
+}
+
+const char *scemu_key_of_at(const char *model, int n)
+{
+	int count, more;
+	const key_t *own = own_keys(model, &count);
+	const key_t *also = aliases(model, &more);
+	if (n >= 0 && n < count)
+		return own[n].name;
+	return n >= count && n < count + more ? also[n - count].name : NULL;
 }
 
 /* ---------------------------------------------------------------- the port for a mouse or a remote */
