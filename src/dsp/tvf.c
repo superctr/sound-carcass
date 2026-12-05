@@ -18,6 +18,8 @@ void tvf_reset(tvf_t *tvf)
 {
 	memset(tvf->regs, 0, sizeof(tvf->regs));
 	memset(tvf->voices, 0, sizeof(tvf->voices));
+	tvf->result = 0;
+	tvf->bus = 0;
 }
 
 /* ---------------------------------------------------------------- the window */
@@ -122,6 +124,7 @@ void tvf_write(tvf_t *tvf, unsigned offset, uint16_t data)
 	case TVF_KEY_HIGH:
 	case TVF_KEY_LOW:
 	case TVF_VOICES_IN_USE:
+	case TVF_SUMMING:
 	case TVF_COMMAND:
 	case TVF_SELECT:
 	case TVF_READBACK_SELECT:
@@ -167,6 +170,32 @@ static inline int32_t filter(tvf_voice_t *v, int64_t sample)
 	}
 }
 
+static bool keeps_sum(const tvf_t *tvf, int n)
+{
+	switch (tvf->regs[TVF_SUMMING] & 7)
+	{
+	case 0: return false;
+	case 1: return n & 1;
+	case 2: return n & 3;
+	case 3: return n & 7;
+	case 4: return n != 0;
+	default: return true;
+	}
+}
+
+static bool emits(const tvf_t *tvf, int n)
+{
+	switch (tvf->regs[TVF_SUMMING] & 7)
+	{
+	case 0: return true;
+	case 1: return n & 1;
+	case 2: return (n & 3) == 3;
+	case 3: return (n & 7) == 7;
+	case 4: return n == TVF_VOICES - 1;
+	default: return false;
+	}
+}
+
 static void pair(tvf_t *tvf, int n, int32_t first, int32_t second)
 {
 	tvf_voice_t *a = &tvf->voices[n];
@@ -176,19 +205,21 @@ static void pair(tvf_t *tvf, int n, int32_t first, int32_t second)
 	ramp_advance(&b->cutoff);
 	ramp_advance(&b->amplitude);
 
+	const int32_t previous = tvf->result;
 	const bool mixes_second = (a->regs[TVF_FLAGS] >> 8) & 1;
-	switch ((a->regs[TVF_FLAGS] >> 11) & 3)
+	const int structure = (a->regs[TVF_FLAGS] >> 11) & 3;
+	int32_t result_a = 0;
+	int32_t result_b;
+	switch (structure)
 	{
 	case TVF_PAIR_SUM_THEN_FILTERS:
-		tvf->out[n] = 0;
-		tvf->out[n + 1] = amplify(b, filter(b, filter(a, (int64_t)first + second)));
+		result_b = amplify(b, filter(b, filter(a, (int64_t)first + second)));
 		break;
 
 	case TVF_PAIR_RING_THEN_FILTERS:
 	{
 		const int64_t ring = rounded_shift(8 * (int64_t)amplify(a, first) * second, TVF_SAMPLE_FRACTION_BITS) + (mixes_second ? second : 0);
-		tvf->out[n] = 0;
-		tvf->out[n + 1] = amplify(b, filter(b, filter(a, ring)));
+		result_b = amplify(b, filter(b, filter(a, ring)));
 		break;
 	}
 
@@ -196,16 +227,32 @@ static void pair(tvf_t *tvf, int n, int32_t first, int32_t second)
 	{
 		const int32_t filtered = filter(b, second);
 		const int64_t ring = rounded_shift(8 * (int64_t)amplify(a, filter(a, first)) * filtered, TVF_SAMPLE_FRACTION_BITS) + (mixes_second ? filtered : 0);
-		tvf->out[n] = 0;
-		tvf->out[n + 1] = amplify(b, ring);
+		result_b = amplify(b, ring);
 		break;
 	}
 
 	default:
-		tvf->out[n] = amplify(a, filter(a, first));
-		tvf->out[n + 1] = amplify(b, filter(b, second));
+		result_a = amplify(a, filter(a, first));
+		if (keeps_sum(tvf, n))
+			result_a = saturate((int64_t)result_a + previous);
+		result_b = amplify(b, filter(b, second));
 		break;
 	}
+
+	int32_t carry;
+	if (structure == TVF_PAIR_INDEPENDENT)
+		carry = keeps_sum(tvf, n + 1) ? result_a : 0;
+	else
+		carry = ((tvf->regs[TVF_SUMMING] & 7) == 0 ? n == 0 : keeps_sum(tvf, n)) ? previous : 0;
+	result_b = saturate((int64_t)result_b + carry);
+	tvf->result = result_b;
+
+	if (structure == TVF_PAIR_INDEPENDENT && emits(tvf, n))
+		tvf->bus = result_a;
+	tvf->out[n] = tvf->bus;
+	if (emits(tvf, n + 1))
+		tvf->bus = result_b;
+	tvf->out[n + 1] = tvf->bus;
 }
 
 static inline int32_t input(int32_t in)
@@ -216,8 +263,14 @@ static inline int32_t input(int32_t in)
 
 void tvf_run(tvf_t *tvf, const int32_t *in)
 {
+	const int last = tvf->regs[TVF_VOICES_IN_USE] & (TVF_VOICES - 1);
 	for (int n = 0; n < TVF_VOICES; n += 2)
-		pair(tvf, n, input(in[n]), input(in[n + 1]));
+	{
+		if (n <= last)
+			pair(tvf, n, input(in[n]), input(in[n + 1]));
+		else
+			tvf->out[n] = tvf->out[n + 1] = 0;
+	}
 }
 
 /* ---------------------------------------------------------------- the state */
@@ -257,4 +310,6 @@ void tvf_state(tvf_t *tvf, state_registry_t *reg)
 	state_field(reg, 19, tvf->voices, TVF_VOICES, amplitude.elapsed);
 	state_field(reg, 20, tvf->voices, TVF_VOICES, amplitude.rate);
 	state_field(reg, 21, tvf->voices, TVF_VOICES, amplitude.shift);
+	state_var(reg, 22, tvf->result);
+	state_var(reg, 23, tvf->bus);
 }
