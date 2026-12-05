@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "scemu/scemu_internal.h"
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 
 #define IO_SP 0xc000
 #define IO_SP_END 0xc800
@@ -769,14 +769,14 @@ bool s770_idle(const s770_t *b)
 
 /* ---------------------------------------------------------------- the panel */
 
-typedef struct key
+typedef struct panel_key
 {
 	scemu_button_t button;
 	uint8_t row;
 	uint8_t bit;
-} key_t;
+} panel_key_t;
 
-static const key_t KEYS[] =
+static const panel_key_t KEYS[] =
 {
 	{ SCEMU_BUTTON_CURSOR_RIGHT, 0, 0 }, { SCEMU_BUTTON_CURSOR_DOWN, 0, 1 }, { SCEMU_BUTTON_CURSOR_LEFT, 0, 2 },
 	{ SCEMU_BUTTON_INC, 0, 3 }, { SCEMU_BUTTON_CURSOR_UP, 0, 4 }, { SCEMU_BUTTON_DEC, 0, 5 },

@@ -3,7 +3,7 @@
 #include "board/sc55mk2.h"
 #include "board/sc55.h"
 #include "scemu/scemu_internal.h"
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 
 const char *sc55mk2_validate_roms(sc_model_t model, const scemu_roms_t *roms)
 {

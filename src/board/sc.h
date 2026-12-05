@@ -2,7 +2,7 @@
  * name.  The SC-8850 takes the CPU's own 64 KB ROM as boot_rom and its 2 MB tone parameter flash as tone_rom,
  * program_rom its 1 MB program flash; the SC-8820 the 64 KB CPU ROM too, its 2 MB flash (program and tone parameters
  * in one) as program_rom and no tone_rom.  The SC-55mkII and the SC-55 take their H8/532's 32 KB internal ROM as
- * boot_rom.  The wave sets are board/wave.c's.
+ * boot_rom.  The wave sets are periph/wave_rom.c's.
  *
  * Copyright (c) 2026 ian karlsson
  * SPDX-License-Identifier: BSD-3-Clause

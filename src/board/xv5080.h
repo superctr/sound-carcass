@@ -15,7 +15,7 @@
 #include "periph/scsi.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
-#include "board/xv_ga.h"
+#include "periph/xv_ga.h"
 #include "analog/xv_out.h"
 
 /* The XV-5080 board.  One frame of the XV chips' sample clock is the unit of time (44.1 kHz, or 48 kHz when the
@@ -94,7 +94,7 @@ typedef struct xv5080
 	xv_t chip[2];
 	xv_ga_t ga;
 	sed1335_t sed;
-	esp_t esp;
+	esp53c9x_t esp;
 	smartmedia_t card;
 	uint64_t card_back;                 /* the CPU's cycle the card is sensed again after a state's load or a swap */
 	uint16_t *simm[XV5080_SIMM_SLOTS];
@@ -146,7 +146,7 @@ bool xv5080_factory_reset(xv5080_t *b);
 uint32_t xv5080_fixes_known(const uint8_t *boot_rom);
 
 /* MAME's two simplifications: the M38881 window as plain RAM (ipc_ram) and a selection nobody takes ending in about
- * 200 us rather than the programmed time (esp_set_fast_selection_timeout); the traces and the traffic of MAME's machine
+ * 200 us rather than the programmed time (esp53c9x_set_fast_selection_timeout); the traces and the traffic of MAME's machine
  * are compared with them on. */
 void xv5080_set_mame_compat(xv5080_t *b, bool on);
 

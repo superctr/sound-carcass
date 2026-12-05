@@ -1,5 +1,5 @@
 #include <string.h>
-#include "board/s7_ga.h"
+#include "periph/s7_ga.h"
 #include "core/state.h"
 
 #define REG_STATUS 0xa

@@ -6,7 +6,7 @@
 #include "scemu/scemu.h"
 #include "periph/msx_mouse.h"
 #include "periph/rc100_hle.h"
-#include "board/s7_ga.h"
+#include "periph/s7_ga.h"
 #include "periph/rf5c16.h"
 
 /* The S-7xx's EXT CTRL port as the panel gate array has it: F006 the mode (bits 0 and 1 make pins 6 and 7 outputs, the

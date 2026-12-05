@@ -139,24 +139,23 @@ endif()
 # scemu, the library: every machine on its board
 add_library(scemu STATIC
 	src/scemu/scemu.c
+	src/scemu/midi_map.c
+	src/scemu/modes.c
+	src/periph/wave_rom.c
+	src/periph/xv_ga.c
 	src/board/sc88.c
 	src/board/sc8850.c
 	src/board/sc8820.c
 	src/board/sc55.c
 	src/board/sc55mk2.c
-	src/board/wave.c
-	src/board/matrix.c
-	src/scemu/midi_map.c
-	src/scemu/modes.c
 	src/board/xv3080.c
 	src/board/jv1080.c
-	src/board/xv_ga.c
 	src/board/xv5080.c
 	src/board/jv880.c
 	src/board/sd.c
 	src/board/fantom.c
-	src/board/s7_ga.c
-	src/board/s7_ext.c
+	src/periph/s7_ga.c
+	src/periph/s7_ext.c
 	src/board/sp700.c
 	src/board/s760.c
 	src/board/s770.c

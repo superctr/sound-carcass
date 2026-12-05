@@ -16,8 +16,8 @@
 #include "periph/rf5c16.h"
 #include "periph/ee93c46.h"
 #include "core/midi_queue.h"
-#include "board/s7_ga.h"
-#include "board/s7_ext.h"
+#include "periph/s7_ga.h"
+#include "periph/s7_ext.h"
 #include "analog/s770_out.h"
 
 /* The S-770 board, and the S-750's, its clone without the digital section.  One frame of the sampler chips' clock is

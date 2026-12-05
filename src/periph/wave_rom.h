@@ -1,5 +1,5 @@
-#ifndef BOARD_WAVE_H
-#define BOARD_WAVE_H
+#ifndef SCEMU_WAVE_ROM_H
+#define SCEMU_WAVE_ROM_H
 
 #include <stdint.h>
 #include <stddef.h>

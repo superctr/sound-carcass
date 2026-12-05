@@ -17,8 +17,8 @@
 #include "periph/ee93c46.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
-#include "board/s7_ga.h"
-#include "board/s7_ext.h"
+#include "periph/s7_ga.h"
+#include "periph/s7_ext.h"
 #include "analog/xv_out.h"
 
 /* The S-760 board.  One frame of the sampler chips' clock is the unit of time (44.1 kHz until the firmware selects

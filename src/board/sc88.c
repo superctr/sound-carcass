@@ -3,7 +3,7 @@
 #include "board/sc88.h"
 #include "board/matrix.h"
 #include "scemu/scemu_internal.h"
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 
 typedef struct rom_layout
 {

@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "scemu/scemu_internal.h"
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 #include "board/matrix.h"
 
 #define GA_SOURCE_DIAL_DOWN 3

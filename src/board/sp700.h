@@ -15,7 +15,7 @@
 #include "periph/t6963c.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
-#include "board/s7_ga.h"
+#include "periph/s7_ga.h"
 #include "analog/jd800_out.h"
 
 /* The SP-700 board.  One frame of the sampler chips' clock is the unit of time (44.1 kHz until the firmware selects

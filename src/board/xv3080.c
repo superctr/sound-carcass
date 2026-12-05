@@ -1,9 +1,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "scemu/scemu_internal.h"
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 #include "board/matrix.h"
-#include "board/xv_ga.h"
+#include "periph/xv_ga.h"
 
 #define GA_LCD_COMMAND 0x38
 #define GA_LCD_DATA 0x39

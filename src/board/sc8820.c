@@ -2,7 +2,7 @@
 #include <string.h>
 #include "board/sc8820.h"
 #include "scemu/scemu_internal.h"
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 
 #define PE_MUTE_RELEASE 0x0200
 #define PE_POWER_LAMP 0x0010

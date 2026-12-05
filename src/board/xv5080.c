@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "scemu/scemu_internal.h"
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 #include "board/matrix.h"
 
 #define GA_CLOCK 0x38
@@ -201,7 +201,7 @@ const char *xv5080_set_scsi(xv5080_t *b, int id, bool present, scsi_kind_t kind,
 	scsi_target_t *t = &b->scsi[id];
 	if (!present)
 	{
-		esp_attach(&b->esp, (unsigned)id, NULL);
+		esp53c9x_attach(&b->esp, (unsigned)id, NULL);
 		b->scsi_present[id] = false;
 		scsi_target_init(t, kind);
 		return NULL;
@@ -209,7 +209,7 @@ const char *xv5080_set_scsi(xv5080_t *b, int id, bool present, scsi_kind_t kind,
 	const bool fresh = !b->scsi_present[id] || t->kind != kind;
 	if (fresh)
 	{
-		esp_attach(&b->esp, (unsigned)id, NULL);
+		esp53c9x_attach(&b->esp, (unsigned)id, NULL);
 		scsi_target_init(t, kind);
 		scsi_target_set_speed(t, XV5080_CD_SPEED);
 	}
@@ -217,7 +217,7 @@ const char *xv5080_set_scsi(xv5080_t *b, int id, bool present, scsi_kind_t kind,
 	if (why)
 		return why;
 	b->scsi_present[id] = true;
-	esp_attach(&b->esp, (unsigned)id, t);
+	esp53c9x_attach(&b->esp, (unsigned)id, t);
 	return NULL;
 }
 
@@ -265,7 +265,7 @@ static void ipc_reset(xv5080_t *b)
 void xv5080_set_mame_compat(xv5080_t *b, bool on)
 {
 	b->ipc_ram = on;
-	esp_set_fast_selection_timeout(&b->esp, on);
+	esp53c9x_set_fast_selection_timeout(&b->esp, on);
 }
 
 /* ---------------------------------------------------------------- the gate array */
@@ -328,7 +328,7 @@ static void esp_sync(xv5080_t *b)
 	b->esp_mark = now;
 	const uint64_t clocks = b->esp_acc / XV5080_SH2_CLOCK;
 	b->esp_acc -= clocks * XV5080_SH2_CLOCK;
-	esp_advance(&b->esp, clocks);
+	esp53c9x_advance(&b->esp, clocks);
 }
 
 static void esp_dack(xv5080_t *b)
@@ -343,7 +343,7 @@ static void esp_dack(xv5080_t *b)
 static uint8_t esp_dma_take(xv5080_t *b)
 {
 	esp_sync(b);
-	const uint8_t data = esp_dma_read(&b->esp);
+	const uint8_t data = esp53c9x_dma_read(&b->esp);
 	esp_dack(b);
 	return data;
 }
@@ -351,7 +351,7 @@ static uint8_t esp_dma_take(xv5080_t *b)
 static void esp_dma_give(xv5080_t *b, uint8_t data)
 {
 	esp_sync(b);
-	esp_dma_write(&b->esp, data);
+	esp53c9x_dma_write(&b->esp, data);
 	esp_dack(b);
 }
 
@@ -445,7 +445,7 @@ static uint8_t bus_read8(void *user, uint32_t address)
 	case DEV_IPC:  return ipc_read(b, offset);
 	case DEV_SED:  return offset ? sed1335_status(&b->sed) : sed1335_data_read(&b->sed);
 	case DEV_CARD: return card_read(b);
-	case DEV_ESP:  esp_sync(b); return esp_read(&b->esp, offset);
+	case DEV_ESP:  esp_sync(b); return esp53c9x_read(&b->esp, offset);
 	case DEV_GA:   return xv_ga_read(&b->ga, &b->cpu, offset, 1);
 	default:       return 0;
 	}
@@ -493,7 +493,7 @@ static void bus_write8(void *user, uint32_t address, uint8_t data)
 			sed1335_data_write(&b->sed, data);
 		b->display_rearm = true;
 		break;
-	case DEV_ESP:  esp_sync(b); esp_write(&b->esp, offset, data); break;
+	case DEV_ESP:  esp_sync(b); esp53c9x_write(&b->esp, offset, data); break;
 	case DEV_CARD: card_write(b, data); break;
 	case DEV_GA:   ga_write(b, offset, data); break;
 	default:       break;
@@ -658,8 +658,8 @@ bool xv5080_init(xv5080_t *b, const scemu_roms_t *roms, const scemu_config_t *co
 		return false;
 	xv_set_link(&b->chip[0], &b->chip[1]);
 	sed1335_init(&b->sed);
-	esp_init(&b->esp, XV5080_ESP_CLOCK, esp_irq, b);
-	esp_set_drq(&b->esp, esp_drq);
+	esp53c9x_init(&b->esp, XV5080_ESP_CLOCK, esp_irq, b);
+	esp53c9x_set_drq(&b->esp, esp_drq);
 	for (int id = 0; id < XV5080_SCSI_UNITS; id++)
 		scsi_target_init(&b->scsi[id], SCSI_DISK);
 	return true;
@@ -714,7 +714,7 @@ void xv5080_reset(xv5080_t *b)
 	xv_reset(&b->chip[1]);
 	sed1335_reset(&b->sed);
 	b->sed_seen = b->sed.generation;
-	esp_reset(&b->esp);
+	esp53c9x_reset(&b->esp);
 	b->scsi_drq = false;
 	for (int id = 0; id < XV5080_SCSI_UNITS; id++)
 		scsi_target_reset(&b->scsi[id]);
@@ -774,7 +774,7 @@ void xv5080_run_frame(xv5080_t *b)
 		if (b->display_probe && slice > XV5080_DISPLAY_PROBE_CYCLES)
 			slice = XV5080_DISPLAY_PROBE_CYCLES;
 		b->display_probe = false;
-		const uint64_t event = esp_next_event(&b->esp);
+		const uint64_t event = esp53c9x_next_event(&b->esp);
 		if (event != UINT64_MAX)
 		{
 			uint64_t need = (event * XV5080_SH2_CLOCK + XV5080_ESP_CLOCK - 1) / XV5080_ESP_CLOCK;
@@ -1104,7 +1104,7 @@ void xv5080_state_register(xv5080_t *b, state_registry_t *reg)
 	sed1335_state(&b->sed, reg);
 
 	state_chunk(reg, "ESP ");
-	esp_state(&b->esp, reg);
+	esp53c9x_state(&b->esp, reg);
 
 	state_chunk(reg, "SMC ");
 	smartmedia_state(&b->card, reg);

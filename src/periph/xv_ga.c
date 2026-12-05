@@ -1,5 +1,5 @@
 #include <string.h>
-#include "board/xv_ga.h"
+#include "periph/xv_ga.h"
 #include "core/state.h"
 
 static bool enabled(const xv_ga_t *ga, int source)

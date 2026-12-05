@@ -1,6 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 
 static const uint8_t SRJV80_LINES[19] = { 2, 0, 3, 4, 1, 9, 13, 10, 18, 17, 6, 15, 11, 16, 8, 5, 12, 7, 14 };
 static const uint8_t SRX_LINES[18] = { 0, 4, 2, 3, 1, 13, 7, 12, 5, 10, 16, 9, 6, 8, 14, 17, 11, 15 };

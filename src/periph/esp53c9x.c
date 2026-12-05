@@ -70,31 +70,31 @@ enum
 #define FAMILY_ID 4u
 #define REVISION 2u
 
-void esp_init(esp_t *e, uint32_t clock, esp_irq_fn irq_fn, void *user)
+void esp53c9x_init(esp53c9x_t *e, uint32_t clock, esp53c9x_irq_fn irq_fn, void *user)
 {
 	memset(e, 0, sizeof(*e));
 	e->clock = clock;
 	e->irq_fn = irq_fn;
 	e->user = user;
 	e->connected = -1;
-	esp_reset(e);
+	esp53c9x_reset(e);
 }
 
-void esp_set_drq(esp_t *e, esp_drq_fn drq_fn)
+void esp53c9x_set_drq(esp53c9x_t *e, esp53c9x_drq_fn drq_fn)
 {
 	e->drq_fn = drq_fn;
 }
 
-void esp_attach(esp_t *e, unsigned id, scsi_target_t *target)
+void esp53c9x_attach(esp53c9x_t *e, unsigned id, scsi_target_t *target)
 {
-	if (id >= ESP_TARGETS || e->target[id] == target)
+	if (id >= ESP53C9X_TARGETS || e->target[id] == target)
 		return;
 	if (e->connected == (int8_t)id)
 		e->connected = -1;
 	e->target[id] = target;
 }
 
-static void check_irq(esp_t *e)
+static void check_irq(esp53c9x_t *e)
 {
 	const bool irq = e->interrupt != 0;
 	if (irq != e->irq)
@@ -105,9 +105,9 @@ static void check_irq(esp_t *e)
 	}
 }
 
-static void update_drq(esp_t *e);
+static void update_drq(esp53c9x_t *e);
 
-static void chip_reset(esp_t *e)
+static void chip_reset(esp53c9x_t *e)
 {
 	e->config4 = 0;
 	e->config3 = 0;
@@ -137,7 +137,7 @@ static void chip_reset(esp_t *e)
 	update_drq(e);
 }
 
-void esp_reset(esp_t *e)
+void esp53c9x_reset(esp53c9x_t *e)
 {
 	e->config1 = 0;
 	e->bus_id = 0;
@@ -148,22 +148,22 @@ void esp_reset(esp_t *e)
 	chip_reset(e);
 }
 
-static uint64_t delay(const esp_t *e, unsigned units)
+static uint64_t delay(const esp53c9x_t *e, unsigned units)
 {
 	return (uint64_t)units * (e->clock_factor ? e->clock_factor : 8);
 }
 
-static void set_timer(esp_t *e, uint8_t phase, uint64_t clocks)
+static void set_timer(esp53c9x_t *e, uint8_t phase, uint64_t clocks)
 {
 	e->phase = phase;
 	e->timer = clocks ? clocks : 1;
 }
 
-static void pop_and_chain(esp_t *e);
+static void pop_and_chain(esp53c9x_t *e);
 
-static void start_command(esp_t *e);
+static void start_command(esp53c9x_t *e);
 
-static uint8_t fifo_pop(esp_t *e)
+static uint8_t fifo_pop(esp53c9x_t *e)
 {
 	uint8_t data = 0;
 	if (e->fifo_count)
@@ -175,13 +175,13 @@ static uint8_t fifo_pop(esp_t *e)
 	return data;
 }
 
-static void fifo_push(esp_t *e, uint8_t data)
+static void fifo_push(esp53c9x_t *e, uint8_t data)
 {
-	if (e->fifo_count != ESP_FIFO_SIZE)
+	if (e->fifo_count != ESP53C9X_FIFO_SIZE)
 		e->fifo[e->fifo_count++] = data;
 }
 
-static scsi_target_t *current(const esp_t *e)
+static scsi_target_t *current(const esp53c9x_t *e)
 {
 	return e->connected >= 0 ? e->target[e->connected] : NULL;
 }
@@ -191,11 +191,11 @@ static bool phase_in(uint8_t phase)
 	return (phase & 1) != 0;
 }
 
-static void update_drq(esp_t *e)
+static void update_drq(esp53c9x_t *e)
 {
 	bool want = false;
 	if (e->operation == OP_TRANSFER && e->dma_command && e->dma_moved < e->dma_length)
-		want = phase_in(e->transfer_phase) ? e->fifo_count > 0 : e->fifo_count < ESP_FIFO_SIZE;
+		want = phase_in(e->transfer_phase) ? e->fifo_count > 0 : e->fifo_count < ESP53C9X_FIFO_SIZE;
 	if (want != e->drq)
 	{
 		e->drq = want;
@@ -204,19 +204,19 @@ static void update_drq(esp_t *e)
 	}
 }
 
-static void show_phase(esp_t *e)
+static void show_phase(esp53c9x_t *e)
 {
 	const scsi_target_t *t = current(e);
 	if (t && scsi_target_phase(t) != SCSI_BUS_FREE)
 		e->status = (uint8_t)((e->status & ~7) | (scsi_target_phase(t) & 7));
 }
 
-static uint64_t clocks_ns(const esp_t *e, uint32_t ns)
+static uint64_t clocks_ns(const esp53c9x_t *e, uint32_t ns)
 {
 	return (uint64_t)ns * e->clock / 1000000000u;
 }
 
-static void await_req(esp_t *e, uint64_t least)
+static void await_req(esp53c9x_t *e, uint64_t least)
 {
 	const scsi_target_t *t = current(e);
 	uint64_t c = t ? clocks_ns(e, scsi_target_wait_ns(t)) : 0;
@@ -227,7 +227,7 @@ static void await_req(esp_t *e, uint64_t least)
 	e->timer = c ? c : 1;
 }
 
-static void finish(esp_t *e, uint8_t interrupt)
+static void finish(esp53c9x_t *e, uint8_t interrupt)
 {
 	e->operation = OP_NONE;
 	e->phase = PHASE_IDLE;
@@ -236,7 +236,7 @@ static void finish(esp_t *e, uint8_t interrupt)
 	check_irq(e);
 }
 
-static void transfer_step(esp_t *e)
+static void transfer_step(esp53c9x_t *e)
 {
 	scsi_target_t *t = current(e);
 	if (!t || !e->req || e->operation != OP_TRANSFER)
@@ -254,7 +254,7 @@ static void transfer_step(esp_t *e)
 	}
 	if (in)
 	{
-		if (e->fifo_count >= ESP_FIFO_SIZE)
+		if (e->fifo_count >= ESP53C9X_FIFO_SIZE)
 			return;
 		fifo_push(e, scsi_target_get(t));
 	}
@@ -276,7 +276,7 @@ static void transfer_step(esp_t *e)
 	await_req(e, 1);
 }
 
-static void connect(esp_t *e)
+static void connect(esp53c9x_t *e)
 {
 	scsi_target_t *t = e->target[e->bus_id];
 	const uint8_t command = e->command[0] & 0x7f;
@@ -305,7 +305,7 @@ static void connect(esp_t *e)
 	await_req(e, delay(e, 2));
 }
 
-static void on_req(esp_t *e)
+static void on_req(esp53c9x_t *e)
 {
 	scsi_target_t *t = current(e);
 	e->req = true;
@@ -338,7 +338,7 @@ static void on_req(esp_t *e)
 	}
 }
 
-static void initiator_command(esp_t *e, uint8_t command)
+static void initiator_command(esp53c9x_t *e, uint8_t command)
 {
 	scsi_target_t *t = current(e);
 	switch (command)
@@ -376,7 +376,7 @@ static void initiator_command(esp_t *e, uint8_t command)
 	}
 }
 
-static void load_counter(esp_t *e)
+static void load_counter(esp53c9x_t *e)
 {
 	e->counter = e->transfer_count & e->counter_mask;
 	e->status &= (uint8_t)~STATUS_COUNT_ZERO;
@@ -384,7 +384,7 @@ static void load_counter(esp_t *e)
 		e->counter = (1u << 23) | (FAMILY_ID << 19) | (REVISION << 16) | (e->counter & 0xffff);
 }
 
-static void pop_and_chain(esp_t *e)
+static void pop_and_chain(esp53c9x_t *e)
 {
 	if (!e->command_count)
 		return;
@@ -396,7 +396,7 @@ static void pop_and_chain(esp_t *e)
 	}
 }
 
-static bool valid_command(const esp_t *e, uint8_t command)
+static bool valid_command(const esp53c9x_t *e, uint8_t command)
 {
 	const unsigned sub = command & 15;
 	switch ((command >> 4) & 7)
@@ -408,13 +408,13 @@ static bool valid_command(const esp_t *e, uint8_t command)
 	}
 }
 
-static void begin_selection(esp_t *e)
+static void begin_selection(esp53c9x_t *e)
 {
 	e->sequence = 0;
 	set_timer(e, PHASE_ARBITRATE, delay(e, 11));
 }
 
-static void start_command(esp_t *e)
+static void start_command(esp53c9x_t *e)
 {
 	const uint8_t command = e->command[0] & 0x7f;
 	if (!valid_command(e, command))
@@ -465,13 +465,13 @@ static void start_command(esp_t *e)
 	}
 }
 
-static void phase_done(esp_t *e)
+static void phase_done(esp53c9x_t *e)
 {
 	switch (e->phase)
 	{
 	case PHASE_BUS_RESET:
 		e->phase = PHASE_IDLE;
-		for (unsigned id = 0; id < ESP_TARGETS; id++)
+		for (unsigned id = 0; id < ESP53C9X_TARGETS; id++)
 			if (e->target[id])
 				scsi_target_reset(e->target[id]);
 		e->connected = -1;
@@ -519,17 +519,17 @@ static void phase_done(esp_t *e)
 	}
 }
 
-static void pass(esp_t *e, uint64_t clocks)
+static void pass(esp53c9x_t *e, uint64_t clocks)
 {
 	const uint64_t scaled = clocks * 1000000000u + e->ns_rest;
 	const uint64_t ns = scaled / e->clock;
 	e->ns_rest = scaled % e->clock;
-	for (int id = 0; id < ESP_TARGETS; id++)
+	for (int id = 0; id < ESP53C9X_TARGETS; id++)
 		if (e->target[id])
 			scsi_target_advance(e->target[id], ns);
 }
 
-void esp_advance(esp_t *e, uint64_t clocks)
+void esp53c9x_advance(esp53c9x_t *e, uint64_t clocks)
 {
 	while (e->phase != PHASE_IDLE && clocks)
 	{
@@ -547,18 +547,18 @@ void esp_advance(esp_t *e, uint64_t clocks)
 	pass(e, clocks);
 }
 
-uint64_t esp_next_event(const esp_t *e)
+uint64_t esp53c9x_next_event(const esp53c9x_t *e)
 {
 	return e->phase != PHASE_IDLE ? e->timer : UINT64_MAX;
 }
 
-void esp_set_fast_selection_timeout(esp_t *e, bool fast)
+void esp53c9x_set_fast_selection_timeout(esp53c9x_t *e, bool fast)
 {
 	e->fast_selection_timeout = fast;
 }
 
 
-static uint8_t read_register(const esp_t *e, unsigned reg)
+static uint8_t read_register(const esp53c9x_t *e, unsigned reg)
 {
 	switch (reg)
 	{
@@ -578,13 +578,13 @@ static uint8_t read_register(const esp_t *e, unsigned reg)
 	}
 }
 
-uint8_t esp_peek(const esp_t *e, unsigned reg)
+uint8_t esp53c9x_peek(const esp53c9x_t *e, unsigned reg)
 {
 	reg &= 15;
 	return reg == 2 ? (e->fifo_count ? e->fifo[0] : 0) : read_register(e, reg);
 }
 
-uint8_t esp_read(esp_t *e, unsigned reg)
+uint8_t esp53c9x_read(esp53c9x_t *e, unsigned reg)
 {
 	reg &= 15;
 	switch (reg)
@@ -621,7 +621,7 @@ uint8_t esp_read(esp_t *e, unsigned reg)
 	}
 }
 
-void esp_write(esp_t *e, unsigned reg, uint8_t data)
+void esp53c9x_write(esp53c9x_t *e, unsigned reg, uint8_t data)
 {
 	switch (reg & 15)
 	{
@@ -669,7 +669,7 @@ void esp_write(esp_t *e, unsigned reg, uint8_t data)
 	}
 }
 
-static void dma_moved(esp_t *e)
+static void dma_moved(esp53c9x_t *e)
 {
 	if (e->operation == OP_TRANSFER && e->dma_command)
 	{
@@ -680,20 +680,20 @@ static void dma_moved(esp_t *e)
 	update_drq(e);
 }
 
-uint8_t esp_dma_read(esp_t *e)
+uint8_t esp53c9x_dma_read(esp53c9x_t *e)
 {
 	const uint8_t data = fifo_pop(e);
 	dma_moved(e);
 	return data;
 }
 
-void esp_dma_write(esp_t *e, uint8_t data)
+void esp53c9x_dma_write(esp53c9x_t *e, uint8_t data)
 {
 	fifo_push(e, data);
 	dma_moved(e);
 }
 
-void esp_state(esp_t *e, state_registry_t *reg)
+void esp53c9x_state(esp53c9x_t *e, state_registry_t *reg)
 {
 	state_array(reg, 1, e->command);
 	state_var(reg, 2, e->command_count);

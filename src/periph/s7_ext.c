@@ -1,5 +1,5 @@
 #include <string.h>
-#include "board/s7_ext.h"
+#include "periph/s7_ext.h"
 #include "core/state.h"
 
 #define MODE_PIN6 0x01

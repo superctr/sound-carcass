@@ -13,7 +13,7 @@
 #include "periph/smartmedia.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
-#include "board/xv_ga.h"
+#include "periph/xv_ga.h"
 #include "analog/xv_out.h"
 
 /* The XV-3080 board.  One frame of the XPs' sample clock is the unit of time: the SH7042A

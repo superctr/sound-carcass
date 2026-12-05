@@ -3,7 +3,7 @@
 #include "board/sc8850.h"
 #include "board/matrix.h"
 #include "scemu/scemu_internal.h"
-#include "board/wave.h"
+#include "periph/wave_rom.h"
 
 #define GA_SCAN_FRAMES 8
 #define GA_TICK_FRAMES 320
