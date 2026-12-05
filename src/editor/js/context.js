@@ -84,6 +84,25 @@ function wireChannels(ctx) {
 		};
 }
 
+// An effect's type set by a data set, on a unit that keeps the parameters it had (machine.fxTypeKeeps: the XVs', the
+// Fantom's MFX, chorus and reverb): the new type's initial values (ctx.fx, the type's list), and the MFX's control
+// assigns OFF, as the unit's own panel sets them
+const FX_TYPES = { 'MFX Type': ['mfx', 'MFX'], 'Chorus Type': ['chorus', 'Chorus'], 'Reverb Type': ['reverb', 'Reverb'] };
+export function fxTypeDefaults(ctx, at, p, v) {
+	const kind = FX_TYPES[p.name], S = ctx.store;
+	if (!kind || !ctx.fx || !ctx.fx[kind[0]])
+		return null;
+	const defs = ctx.fx[kind[0]][v] || [];
+	const out = [];
+	for (const d of defs)
+		if (d.init != null && ctx.map.has(at.id, `${kind[1]} Parameter ${d.n}`))
+			out.push([S.param(at, `${kind[1]} Parameter ${d.n}`), d.init + 32768]);
+	for (const c of [1, 2, 3, 4])
+		if (ctx.map.has(at.id, `${kind[1]} Control Assign ${c}`))
+			out.push([S.param(at, `${kind[1]} Control Assign ${c}`), 0]);
+	return out;
+}
+
 // the GS map an XV answers in GS mode, as a map and a store of its own on the same ports
 async function gsOf(machine, map, midi) {
 	if (!machine.gs || !map)
@@ -228,5 +247,7 @@ export async function makeContext() {
 	};
 	if (map)
 		wireChannels(ctx);
+	if (store && machine.fxTypeKeeps)
+		store.follows = (at, p, v) => fxTypeDefaults(ctx, at, p, v);
 	return ctx;
 }

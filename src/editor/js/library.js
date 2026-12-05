@@ -806,9 +806,6 @@ export async function importFile(ctx, name, bytes, choose = true, slots = null) 
 			}
 			await syx.send(ctx, r.g.msgs, o.shift, (k, t) => ctx.status(`Sending ${name}: sound ${n + 1} of ${rows.length}, block ${k} of ${t}…`), r.s.via);
 			n++;
-			if (o.temp)
-				ctx.state.mode = /Performance/.test(r.g.area.kind) ? 'PERFORMANCE' : /Multitimbre/.test(r.g.area.kind) ? 'MULTITIMBRE'
-					: /Rhythm/.test(r.g.area.kind) ? 'RHYTHM' : 'PATCH';
 		}
 		forgetUser();
 		ctx.status(`${name}: ${n} sound${n === 1 ? '' : 's'} sent${notes.map((x) => `; ${x}`).join('')}.`);

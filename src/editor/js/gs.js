@@ -409,6 +409,7 @@ function programPick(ctx, S, at, o = {}) {
 				labels: programLabel(programNames(ctx, isRhythm(S, at), o.map || null, S.get(at, 'Tone Number CC#00 Value'))) }))];
 }
 
+let macroRead = null;
 export const gsPages = {
 	// a strip a MIDI channel, as GM knows them: what the channels' messages set (channels.js), followed from what the
 	// unit hears and sent as channel messages, which every GM mode takes; on the XV machines the GS parts on the
@@ -450,6 +451,14 @@ export const gsPages = {
 	Effects: (ctx, G) => {
 		const S = G.store, C = G.common, gctx = { ...ctx, map: G.map, store: S };
 		const k = (n, label) => knob(S, C, n, { label });
+		// a macro sets its effect's parameters on the unit: read back once it has, as the insertion effect's type is
+		const laid = (S.map.block(C.id).params || []).filter((q) => q.offset >= 0x30 && q.offset <= 0x5a).map((q) => q.name);
+		S.bind(C, (q) => {
+			if (q && /^(Reverb|Chorus|Delay) Macro$/.test(q.name)) {
+				platform.cancel(macroRead);
+				macroRead = platform.timer(() => S.read(C, 0, laid), 300);
+			}
+		});
 		return [band('REVERB',
 			cell('Type', select(S, C, 'Reverb Macro', { label: 'Macro', w: 150, labels: (t, v) => GS_REVERB[v] || t }),
 				select(S, C, 'Reverb Character', { label: 'Character', w: 150, labels: (t, v) => GS_REVERB[v] || t })),

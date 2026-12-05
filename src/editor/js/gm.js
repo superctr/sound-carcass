@@ -31,6 +31,13 @@ const GM2 = {
 	'Chorus Feedback': { rest: 8, send: (m, v) => m.gm2Global(2, 3, v) },
 	'Chorus Send To Reverb': { rest: 0, send: (m, v) => m.gm2Global(2, 4, v) },
 };
+// what a type sets on the unit, which it does not send back: the reverb's time, the chorus's rate, depth, feedback
+// and send to the reverb
+const GM2_TYPES = {
+	'Reverb Type': { names: ['Reverb Time'], values: { 0: [44], 1: [50], 2: [56], 3: [64], 4: [64], 8: [50] } },
+	'Chorus Type': { names: ['Chorus Mod Rate', 'Chorus Mod Depth', 'Chorus Feedback', 'Chorus Send To Reverb'],
+		values: [[3, 5, 0, 0], [9, 19, 5, 0], [3, 19, 8, 0], [9, 16, 16, 0], [2, 24, 64, 0], [1, 5, 112, 0]] },
+};
 for (const [name, q] of Object.entries(GM2))
 	Object.assign(q, { name, min: 0, max: q.max || 127, offset: 0, size: 1,
 		fmt: { text: (v) => (q.labels ? q.labels[v] || `${v}` : `${v}`), labels: q.labels, gap: q.gap } });
@@ -48,6 +55,9 @@ function gm2Store(ctx) {
 			v[p.name] = x;
 			p.send(ctx.midi, x);
 			binds.forEach((f) => f(p));
+			const t = GM2_TYPES[p.name], to = t && t.values[x];
+			if (to)
+				t.names.forEach((n, i) => { v[n] = to[i]; binds.forEach((f) => f(GM2[n])); });
 		},
 		bind: (at, fn) => binds.add(fn), begin() {}, end() {}, group: (f) => f() };
 }

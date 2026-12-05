@@ -47,9 +47,10 @@
 //                                   one of its variants;
 //                                   mode() the sound mode as the firmware keeps it in RAM: 'patch', 'performance',
 //                                   'rhythm', 'gm', 'multitimbre', or null where the emulator does not know the
-//                                   firmware; slot(kind) the patch mode's patch ('patch') or the performance
-//                                   mode's performance ('performance') as the firmware keeps it in RAM, where the
-//                                   unit reports neither over MIDI (the JV-880's, 0-255), else null
+//                                   firmware; slot(kind) the patch mode's patch ('patch'), the performance
+//                                   mode's performance ('performance') or the rhythm mode's set ('rhythm') as the
+//                                   firmware keeps it in RAM, where the unit reports none over MIDI (the JV-880's
+//                                   and the JD-990's, 0-255, 64 a bank), else null
 //   resizeWindow(w, h)              the window asked to take that size (scgui's), or null where the page cannot
 //   read(reqs)                      the machine's memory: reqs [[space, address, count, width]], space 'program' or
 //                                   'wave', width 8 or 16 bits a read; a promise of the bytes of each

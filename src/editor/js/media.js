@@ -391,6 +391,14 @@ function follow(ctx, doing, then) {
 	platform.timer(wait, 200);
 }
 
+// an entry's parameters as system exclusive into the running machine through LIBRARY's import, which asks where each
+// sound goes, where the machine's model or one whose Data Sets it takes sent them; null where it has none
+function sendOf(ctx, n) {
+	const names = ((n.e && n.e.x) || '').split(' ');
+	return names.includes('syx') && !ctx.noMachine && ctx.map && ctx.midi
+		? { label: 'Send to the machine…', run: () => sendSyx(ctx, n.e.n || 'entry', n.i, CV.path) } : null;
+}
+
 // What an entry of the image viewed can be written out as, for its menu: its wave as a WAV file, its own file
 function exportsOf(ctx, n) {
 	const names = ((n.e && n.e.x) || '').split(' '), safe = (n.e.n || 'entry').replace(/[\/\\:*?"<>|]/g, '_');
@@ -403,13 +411,10 @@ function exportsOf(ctx, n) {
 			return ctx.status(`Not written: ${r ? r.error : 'no answer'}.`);
 		follow(ctx, `Writing ${MM.fileOf(path)}`, () => ctx.status(`${MM.fileOf(path)} is written.`));
 	} });
-	// its parameters as system exclusive: into the running machine through LIBRARY's import, which asks where each
-	// sound goes, where the machine's model or one whose Data Sets it takes sent them
-	const send = { label: 'Send to the machine…', run: () => sendSyx(ctx, n.e.n || 'entry', n.i, CV.path) };
 	return [names.includes('wav') ? offer('Export as WAV…', 'wav', /\.wav$/i.test(safe) ? safe : `${safe}.wav`) : null,
 		names.includes('raw') ? offer('Export the file…', 'raw', safe) : null,
 		names.includes('syx') ? offer('Export as system exclusive…', 'syx', `${safe}.syx`) : null,
-		names.includes('syx') && !ctx.noMachine && ctx.map && ctx.midi ? send : null].filter(Boolean);
+		sendOf(ctx, n)].filter(Boolean);
 }
 
 // what the footer says of where a row is
@@ -561,16 +566,32 @@ function contentsPane(ctx, row, close) {
 		else
 			walk(only ? kidsOf(CV.only[only] || (CV.only[only] = { id: `only:${only}`, group: only, list: CV.entries.map((e, i) => (e.k === only ? i : -1)).filter((i) => i >= 0) })) : CV.roots, 0);
 		const first = Math.max(0, Math.floor(CV.top / CROW) - 8), last = Math.min(rows.length, Math.ceil((CV.top + CV.height) / CROW) + 8);
+		// an entry that holds nothing and can be sent: sent by a double click
+		const sendable = (n) => (!n.group && !n.count ? sendOf(ctx, n) : null);
 		const line = ([n, depth]) => h('div', { class: `crow${n.id === CV.sel.get(row.path) ? ' sel' : ''}${n.group ? ' group' : ''}${n.count ? ' holds' : ''}${plays(n) ? ' plays' : ''}`, key: n.id, style: { paddingLeft: `${8 + depth * 14}px` },
-			title: n.group ? '' : plays(n) ? `${n.e.n}: hold to hear it${atC(n) ? ' at middle C' : ''}, drag to hear the next` : n.e.n,
+			title: n.group ? '' : plays(n) ? `${n.e.n}: hold to hear it${atC(n) ? ' at middle C' : ''}, drag to hear the next`
+				: sendable(n) ? `${n.e.n}: double-click to send it to the machine` : n.e.n,
 			...(plays(n) ? { ...holdHandlers(() => { hear(n.i); mark(n); }, unhear),
 				// dragged over with the button held: each wave in turn
 				onpointerenter: (e) => { if (e.buttons & 1) { hear(n.i); mark(n); } } } : {}),
 			oncontextmenu: n.group ? null : (e) => { e.preventDefault(); unhear(); mark(n); rowMenu(n, e); },
 			// a row that is heard opens by its arrow or a double click, so that hearing it does not open it
 			onclick: () => { CV.sel.set(row.path, n.id); if (n.count && !plays(n)) toggle(n); else changed.emit(); },
-			// a disc's track, twice: played in the drive, where the disc is in one
-			ondblclick: () => { if (n.count && plays(n)) toggle(n); else if (n.e && n.e.track && bar) { unhear(); cdPlay(n.e.track); } } },
+			// a disc's track, twice: played in the drive, where the disc is in one; a sound sent to the machine
+			ondblclick: () => {
+				if (n.count && plays(n))
+					toggle(n);
+				else if (n.e && n.e.track && bar) {
+					unhear();
+					cdPlay(n.e.track);
+				} else {
+					const s = sendable(n);
+					if (s) {
+						unhear();
+						s.run();
+					}
+				}
+			} },
 		h('span', { class: 'caret', ...(n.count && plays(n) ? { onpointerdown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); toggle(n); },
 			ondblclick: (e) => e.stopPropagation() } : {}) }, n.count ? (open.has(n.id) ? '▾' : '▸') : ''),
 		n.group ? null : h('span', { class: 'kind' }, KIND_ONE[n.e.k] || ''),

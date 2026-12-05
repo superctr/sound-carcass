@@ -15,6 +15,7 @@ export class Store {
 		this.flushTimer = null;
 		this.onEdit = () => {};
 		this.linked = null;             // (at, param) -> more leaves an edit goes to as well
+		this.follows = null;            // (at, param, value) -> [[param, value], ...] an edit's consequences in its leaf
 		this.undoStack = [];
 		this.redoStack = [];
 		this.grouping = null;
@@ -151,9 +152,20 @@ export class Store {
 				continue;
 			}
 			this.encode(l.bytes, p, v);
+			// what the edit brings with it that the unit does not do itself, in the same step and sent with it
+			const more = (history && a === at && this.follows && this.follows(a, p, v)) || [];
+			const was = more.map(([q]) => this.decode(l.bytes, q));
+			for (const [q, w] of more)
+				this.encode(l.bytes, q, w);
 			this.notify(l.base, p);
 			this.queue(l.base + p.offset, [...l.bytes.slice(p.offset, p.offset + p.size)]);
 			step.push({ at: a, p, old, v });
+			more.forEach(([q, w], i) => {
+				this.notify(l.base, q);
+				this.queue(l.base + q.offset, [...l.bytes.slice(q.offset, q.offset + q.size)]);
+				if (was[i] !== w)
+					step.push({ at: a, p: q, old: was[i], v: w });
+			});
 		}
 		if (!step.length)
 			return;

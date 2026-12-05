@@ -70,6 +70,8 @@ const XV = {
 	// the system controls' sources, as the map names them, and what the patch's effect is called
 	systemControls: [1, 2, 3, 4].map((c) => `System Control ${c} Source`),
 	fxName: 'MFX',
+	// an effect's type set by a data set keeps the parameters the type before had (the panel sets the new type's)
+	fxTypeKeeps: true,
 	// another model's Data Sets it takes, by that model's map (maps/<map>.json) and the areas of it it converts: the
 	// JV-1080's temporary and user patches and rhythm sets (not its system, performances or card)
 	takes: [{ map: 'jv1080', areas: /^(Temporary|User) (Patch|Rhythm) / }],
