@@ -143,11 +143,14 @@ static void fallback(sh2_t *cpu)
 {
 	int cyc;
 	flush(cpu);
+	const int states = cpu->fetch_states[(cpu->pc >> 24) & 7];
 	cyc = sh2_exec_one(cpu);
 	if (cpu->delay)
 		cyc += sh2_exec_one(cpu);
 	if (cyc < 1)
 		cyc = 1;
+	if (states)
+		cyc *= states;
 	cpu->jit_pending = (uint32_t)cyc;
 	recompute(cpu);
 	cpu->jit->stat_fallbacks++;
@@ -789,6 +792,7 @@ typedef struct emitter
 	int ret_count;
 	bool failed;
 	bool hold;
+	int states;
 } emitter_t;
 
 static void op1(emitter_t *e, sljit_s32 op, sljit_s32 d, sljit_sw dw, sljit_s32 s, sljit_sw sw)
@@ -858,7 +862,7 @@ static void emit_exit_now(emitter_t *e, uint32_t pc)
 /* the boundary between two instructions */
 static void boundary(emitter_t *e, int cyc, uint32_t next)
 {
-	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc);
+	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc * e->states);
 	exit_to(e, sljit_emit_cmp(e->c, SLJIT_SIG_GREATER_EQUAL, PENDING, 0, LIMIT, 0), next);
 }
 
@@ -913,7 +917,7 @@ static void chain(emitter_t *e, uint32_t pc)
 
 static void direct_exit(emitter_t *e, uint32_t pc, int cyc)
 {
-	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc);
+	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc * e->states);
 	if (e->hold)
 	{
 		op1(e, SLJIT_MOV_U8, CELL(irq_hold), SLJIT_IMM, 1);
@@ -928,7 +932,7 @@ static void direct_exit(emitter_t *e, uint32_t pc, int cyc)
  * instructions that change the interrupt mask, leave through the dispatcher */
 static void hard_exit(emitter_t *e, uint32_t pc, int cyc)
 {
-	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc);
+	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc * e->states);
 	if (e->hold)
 		op1(e, SLJIT_MOV_U8, CELL(irq_hold), SLJIT_IMM, 1);
 	emit_exit_now(e, pc);
@@ -938,7 +942,7 @@ static void dyn_exit(emitter_t *e, int cyc, bool plain)
 {
 	op1(e, SLJIT_MOV_U32, SLJIT_R0, 0, CELL(delay_target));
 	op1(e, SLJIT_MOV_U32, CELL(pc), SLJIT_R0, 0);
-	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc);
+	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_IMM, cyc * e->states);
 	if (e->hold || plain)
 	{
 		if (e->hold)
@@ -2204,6 +2208,7 @@ static block_t *translate_block(sh2_t *cpu, uint32_t key)
 	e.hold = false;
 	e.j = j;
 	e.cpu = cpu;
+	e.states = cpu->fetch_states[(key >> 24) & 7] ? cpu->fetch_states[(key >> 24) & 7] : 1;
 	e.c = sljit_create_compiler(NULL);
 	if (!e.c)
 		return b;

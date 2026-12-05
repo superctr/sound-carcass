@@ -2460,6 +2460,11 @@ void sh2_set_interrupt_cycles(sh2_t *cpu, int cycles)
 	cpu->int_cycles = (uint8_t)cycles;
 }
 
+void sh2_set_fetch_states(sh2_t *cpu, int area, int states)
+{
+	cpu->fetch_states[area & 7] = (uint8_t)(states > 1 ? states : 0);
+}
+
 void sh2_set_dreq(sh2_t *cpu, int channel, bool state)
 {
 	if (!cpu->model || channel < 0 || channel > 1)
@@ -2620,11 +2625,14 @@ int sh2_step(sh2_t *cpu)
 		return 1;
 	}
 
+	const int states = cpu->fetch_states[(cpu->pc >> 24) & 7];
 	cycles = sh2_exec_one(cpu);
 	if (cpu->delay)
 		cycles += sh2_exec_one(cpu);
 	if (cycles < 1)
 		cycles = 1;
+	if (states)
+		cycles *= states;
 	cpu->cycles += (uint64_t)cycles;
 	sh2_peripherals_tick(cpu, (uint32_t)cycles);
 	return cycles;

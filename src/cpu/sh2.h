@@ -168,6 +168,7 @@ typedef struct sh2
 	bool irq_hold;
 	bool hold_enable;
 	uint8_t int_cycles;
+	uint8_t fetch_states[8];
 
 	/* interrupt controller */
 	uint16_t ipr[8];
@@ -262,6 +263,11 @@ void sh2_set_bus_ext(sh2_t *cpu, const sh2_bus_ext_t *ext);
 /* The cycles taking an interrupt costs: 8 by default, 10 on the SH7034, where the manual
  * gives 10 to 11 with one-state stack and vector accesses.  MAME's cores take no time. */
 void sh2_set_interrupt_cycles(sh2_t *cpu, int cycles);
+
+/* The states one bus cycle takes for code fetched from an area (address bits 26 to 24), as the
+ * board's wait controller sets them: an instruction there costs that many times its cycles.
+ * 1 by default; data accesses are not charged.  Set before anything runs. */
+void sh2_set_fetch_states(sh2_t *cpu, int area, int states);
 
 /* The DREQ0 and DREQ1 pins of the SH7042's, SH7034's and SH7709's DMAC, true while the request is
  * asserted: a request is its assertion (low level) or its falling edge as
