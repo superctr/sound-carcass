@@ -717,7 +717,7 @@ void s770_run_sound(s770_t *b)
 	mix_run_sample(&b->mix);
 	const bool monitor = !(b->panel[PANEL_PORT_A] & PORT_A_MONITOR_OFF);
 	for (int c = 0; c < 2; c++)
-		b->out[0][c] = mix_output(&b->mix, MIX_OUTPUT_LEFT + c) * 16 + (monitor ? b->in[0][c] / 2 : 0);
+		b->out[0][c] = mix_output(&b->mix, MIX_OUTPUT_LEFT + c) * 16 + (monitor ? (int32_t)((int64_t)b->in[0][c] * 125 / 1024) : 0);
 	for (int p = 0; p < 3; p++)
 		for (int c = 0; c < 2; c++)
 			b->out[1 + p][c] = (int32_t)((int64_t)mix_output(&b->mix, MIX_OUTPUT_INDIVIDUAL + 2 * p + c) * 16 * 22 / 39);
