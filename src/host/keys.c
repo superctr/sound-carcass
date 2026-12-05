@@ -7,13 +7,13 @@
 #include <string.h>
 #include "host/keys.h"
 
-typedef struct key
+typedef struct key_name
 {
 	const char *name;
 	scemu_button_t button;
-} key_t;
+} key_name_t;
 
-static const key_t KEYS[] = {
+static const key_name_t KEYS[] = {
 	{ "exp", SCEMU_BUTTON_EXP }, { "preset", SCEMU_BUTTON_PRESET }, { "card", SCEMU_BUTTON_CARD },
 	{ "user", SCEMU_BUTTON_USER }, { "gm", SCEMU_BUTTON_GM }, { "rhythm", SCEMU_BUTTON_RHYTHM },
 	{ "patch", SCEMU_BUTTON_PATCH }, { "perform", SCEMU_BUTTON_PERFORM },
@@ -71,14 +71,14 @@ static const key_t KEYS[] = {
 
 /* the keys whose names mean another button on a model's panel: the Studio Canvases' EFFECTS and the SD-90's PAGE
  * keys, the Sound Canvases' EFFECTS */
-static const key_t SD_KEYS[] = {
+static const key_name_t SD_KEYS[] = {
 	{ "effects", SCEMU_BUTTON_EFFECTS }, { "up", SCEMU_BUTTON_PAGE_UP }, { "down", SCEMU_BUTTON_PAGE_DOWN },
 };
-static const key_t SC_KEYS[] = {
+static const key_name_t SC_KEYS[] = {
 	{ "effects", SCEMU_BUTTON_EFFECTS },
 };
 /* the Fantom's FAVORITE keys by the function keys they also are */
-static const key_t FANTOM_KEYS[] = {
+static const key_name_t FANTOM_KEYS[] = {
 	{ "f1", SCEMU_BUTTON_FAVORITE_1 }, { "f2", SCEMU_BUTTON_FAVORITE_2 },
 	{ "f3", SCEMU_BUTTON_FAVORITE_3 }, { "f4", SCEMU_BUTTON_FAVORITE_4 },
 	{ "f5", SCEMU_BUTTON_FAVORITE_5 }, { "f6", SCEMU_BUTTON_FAVORITE_6 },
@@ -88,7 +88,7 @@ static const key_t FANTOM_KEYS[] = {
 
 #define COUNT(a) (int)(sizeof(a) / sizeof((a)[0]))
 
-static const key_t *own_keys(const char *model, int *count)
+static const key_name_t *own_keys(const char *model, int *count)
 {
 	const scemu_model_info_t *info = model ? scemu_model_info(model) : NULL;
 	if (model && !strncmp(model, "sd", 2))
@@ -106,7 +106,7 @@ static const key_t *own_keys(const char *model, int *count)
 }
 
 /* names that mean a button beside its own, never given as its name */
-static const key_t *aliases(const char *model, int *count)
+static const key_name_t *aliases(const char *model, int *count)
 {
 	if (model && !strcmp(model, "fantom"))
 	{
@@ -120,11 +120,11 @@ static const key_t *aliases(const char *model, int *count)
 int scemu_key_named(const char *model, const char *name)
 {
 	int count;
-	const key_t *also = aliases(model, &count);
+	const key_name_t *also = aliases(model, &count);
 	for (int i = 0; i < count; i++)
 		if (!strcmp(also[i].name, name))
 			return (int)also[i].button;
-	const key_t *own = own_keys(model, &count);
+	const key_name_t *own = own_keys(model, &count);
 	for (int i = 0; i < count; i++)
 		if (!strcmp(own[i].name, name))
 			return (int)own[i].button;
@@ -137,7 +137,7 @@ int scemu_key_named(const char *model, const char *name)
 const char *scemu_key_name(const char *model, scemu_button_t button)
 {
 	int count;
-	const key_t *own = own_keys(model, &count);
+	const key_name_t *own = own_keys(model, &count);
 	for (int i = 0; i < count; i++)
 		if (own[i].button == button)
 			return own[i].name;
@@ -155,8 +155,8 @@ const char *scemu_key_at(int n)
 const char *scemu_key_of_at(const char *model, int n)
 {
 	int count, more;
-	const key_t *own = own_keys(model, &count);
-	const key_t *also = aliases(model, &more);
+	const key_name_t *own = own_keys(model, &count);
+	const key_name_t *also = aliases(model, &more);
 	if (n >= 0 && n < count)
 		return own[n].name;
 	return n >= count && n < count + more ? also[n - count].name : NULL;

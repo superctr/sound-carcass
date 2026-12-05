@@ -565,6 +565,9 @@ static void machine_out(int port, const uint8_t *bytes, size_t count, void *user
 		mc->hooks.midi_out(mc->hooks.user, port, bytes, count);
 }
 
+/* the longest a slow boot is waited on to settle, as scemu_boot's */
+#define SETTLE_SECONDS 120
+
 /* the notes a state held let go: on every MIDI input's channels the hold pedal up, all notes off and all sound off */
 static void let_go(scemu_t *m)
 {
@@ -746,7 +749,10 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 	if (!g->state || reset || mc->slow_boot)
 		fprintf(stderr, "booting the %s (%s)...\n", p->model, p->name);
 	if (mc->slow_boot)
+	{
 		built.from_state = false;
+		atomic_store(&mc->settling, true);
+	}
 	else
 		scemu_build_start(mc->m, &b, &built);
 	mc->from_state = built.from_state;
@@ -2227,23 +2233,25 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 	{
 		static const char *const MODES[] = { "null", "\"patch\"", "\"performance\"", "\"rhythm\"", "\"gm\"", "\"multitimbre\"" };
 		scemu_mode_t mode = SCEMU_MODE_UNKNOWN;
-		int patch = -1, performance = -1;
+		int patch = -1, performance = -1, rhythm = -1;
 		if (scmachine_ready(mc) && atomic_load(&mc->power) == SCMACHINE_ON)
 		{
 			pthread_mutex_lock(&mc->lock);
 			mode = scemu_mode(mc->m);
 			patch = scemu_slot(mc->m, SCEMU_MODE_PATCH);
 			performance = scemu_slot(mc->m, SCEMU_MODE_PERFORMANCE);
+			rhythm = scemu_slot(mc->m, SCEMU_MODE_RHYTHM);
 			pthread_mutex_unlock(&mc->lock);
 		}
 		sctext_t t = { 0 };
 		sctext_put(&t, "{\"mode\":%s", MODES[mode]);
-		const int slots[] = { patch, performance };
-		for (int k = 0; k < 2; k++)
+		static const char *const SLOTS[] = { "patch", "performance", "rhythm" };
+		const int slots[] = { patch, performance, rhythm };
+		for (int k = 0; k < 3; k++)
 			if (slots[k] < 0)
-				sctext_put(&t, ",\"%s\":null", k ? "performance" : "patch");
+				sctext_put(&t, ",\"%s\":null", SLOTS[k]);
 			else
-				sctext_put(&t, ",\"%s\":%d", k ? "performance" : "patch", slots[k]);
+				sctext_put(&t, ",\"%s\":%d", SLOTS[k], slots[k]);
 		sctext_put(&t, "}");
 		return t.s;
 	}
@@ -2274,6 +2282,18 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 	{
 		static const char *const PHASES[] = { "none", "loading", "ready", "failed" };
 		sctext_t t = { 0 };
+		if (atomic_load(&mc->phase) == SCMACHINE_READY && atomic_load(&mc->settling))
+		{
+			pthread_mutex_lock(&mc->lock);
+			if (scemu_idle(mc->m) || mc->pos >= SETTLE_SECONDS * (uint64_t)mc->rate)
+				atomic_store(&mc->settling, false);
+			pthread_mutex_unlock(&mc->lock);
+		}
+		if (atomic_load(&mc->phase) == SCMACHINE_READY && atomic_load(&mc->settling))
+		{
+			sctext_put(&t, "{\"state\":\"loading\",\"text\":\"Booting the %s…\"}", scemu_model_title(mc->profile.model));
+			return t.s;
+		}
 		pthread_mutex_lock(&mc->progress_lock);
 		sctext_put(&t, "{\"state\":\"%s\",\"text\":", PHASES[atomic_load(&mc->phase)]);
 		sctext_str(&t, mc->progress);

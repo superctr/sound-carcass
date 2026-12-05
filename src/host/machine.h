@@ -73,6 +73,8 @@ typedef struct scmachine
 	bool slow_boot;                  /* the firmware boots as it plays, heard and seen: no state taken, no fast boot
 	                                  * and no factory reset after it */
 	bool no_analog;                  /* the analog output stages left out whatever a profile says (scgui --no-analog) */
+	atomic_bool settling;            /* a slow boot until the firmware settles (scemu_idle): the editor hears the
+	                                  * machine is still loading, so it does not read what the boot has not laid yet */
 	pthread_mutex_t lock;            /* the machine, between the thread rendering it and the editor's */
 	scmachine_hooks_t hooks;
 	const scgui_settings_t *settings;

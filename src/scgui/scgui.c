@@ -1942,9 +1942,9 @@ static char *playlist_request(app_t *a, const char *request)
  * { lamps, display, marks, power }, with remote (scemu_remote_leds) on a machine with a port for the RC-100 and floppy
  * (a disk in the drive) on one with a drive, card and protect (a card in the slot, its switch at PROTECT) on one with a card slot, pcm (a PCM card in its slot) on one with that, and on a glass with a row of segment digits (the SC-880's) segments, a byte a digit as
  * scemu_segments has them); "mode" (the sound mode as the firmware keeps it in RAM, scemu_mode: { mode: patch,
- * performance, rhythm, gm, multitimbre or null where the firmware is not one scemu knows, patch and performance: the
- * patch mode's patch and the performance mode's performance where the unit reports neither over MIDI, scemu_slot,
- * else null }); "timeline" and lines "MS NAME 0|1" (panel keys pressed and let go on the machine's
+ * performance, rhythm, gm, multitimbre or null where the firmware is not one scemu knows, patch, performance and
+ * rhythm: the patch mode's patch, the performance mode's performance and the rhythm mode's set where the unit reports
+ * none of them over MIDI, scemu_slot, else null }); "timeline" and lines "MS NAME 0|1" (panel keys pressed and let go on the machine's
  * clock, MS from now); "power [0|1]" (the power switch: { power: on, off or booting }; switched on, the body a line
  * "hold NAME ..." of keys held through the boot and a timeline as "timeline" has it, from the boot's end); "combos"
  * (the panel's button combinations: { combos }); "volume [N]" (the VOLUME knob, 0 to 127 with 64 the machine's own level, kept in the profile: { volume }); "view
