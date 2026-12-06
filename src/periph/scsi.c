@@ -86,7 +86,7 @@ const char *scsi_target_insert(scsi_target_t *t, const media_t *media, bool chan
 	if (changed && t->kind == SCSI_CDROM)
 	{
 		t->opened = 2;
-		t->head = t->next = 0;
+		t->head = t->next = t->kept = 0;
 		t->head_ns = t->now_ns + t->seek_ns;
 	}
 	return NULL;
@@ -255,11 +255,16 @@ static void transfer(scsi_target_t *t, uint64_t block, uint32_t count, bool writ
 		if (t->kind == SCSI_CDROM && t->byte_ns)
 		{
 			const uint64_t from = block * t->media.block_size;
-			if (from < t->next || from > drive_head(t))
+			const uint64_t at = drive_head(t);
+			const uint64_t kept = t->next > t->buffer_bytes && t->next - t->buffer_bytes > t->kept ? t->next - t->buffer_bytes : t->kept;
+			if (from < kept || from > at)
 			{
 				t->head = from;
 				t->head_ns = t->now_ns + t->seek_ns;
+				t->kept = from;
 			}
+			else
+				t->kept = kept;
 			t->next = from;
 		}
 	}
@@ -875,4 +880,5 @@ void scsi_target_state(scsi_target_t *t, struct state_registry *reg)
 	state_var(reg, 24, t->format_start_ns);
 	state_var(reg, 25, t->format_end_ns);
 	state_bool(reg, 26, t->format_immediate);
+	state_var(reg, STATE_HINT(27), t->kept);
 }

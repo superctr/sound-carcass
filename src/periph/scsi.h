@@ -47,6 +47,7 @@ typedef struct scsi_target
 	uint64_t head;
 	uint64_t head_ns;
 	uint64_t next;
+	uint64_t kept;
 
 	uint8_t phase;
 	uint8_t cdb[12];
