@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-typedef struct scemu scemu_t;
+typedef struct scemu_machine scemu_t;
 
 
 #define SCEMU_WAVE_CHIPS 8
@@ -29,7 +29,9 @@ typedef struct scemu scemu_t;
  * XV-5080 likewise, with the SH7042A's mask ROM; the Fantom its 4 MB program flash and the same wave set (its IC48 and
  * IC51); the SD-80 and SD-90 their program flash and their own 32 MB wave set (IC28 and IC29).  The JV-1080: the
  * SH7034's 64 kB mask ROM, the 1 MB program ROM, and the four 2 MB wave ROMs IC29, IC28, IC27 and IC26.  The JV-880:
- * the H8/532's 32 kB mask ROM, the 256 kB program ROM, and the two 2 MB wave ROMs IC27 and IC25.  The SP-700: its two
+ * the H8/532's 32 kB mask ROM, the 256 kB program ROM, and the two 2 MB wave ROMs IC27 and IC25.  The JD-990: its
+ * 512 kB program ROM IC31, each word's high byte first as the CPU reads it (a dump of the 16-bit part in the host's
+ * order has each pair of bytes swapped first), and the three 2 MB wave ROMs IC15, IC14 and IC13.  The SP-700: its two
  * EPROMs, IC54 (256 kB, with the boot block) as boot_rom and IC55 (128 kB) as program_rom, and no wave ROM.  The S-760:
  * its 32 kB boot ROM IC15 as program_rom (boot_rom is taken too), and no wave ROM; its system comes from a disk.  The
  * S-770 and S-750 likewise: the boot ROM (the S-770's 1.12 or 1.00, 16 kB; the S-750's 1.02, 32 kB, or its Turbo Kit's
@@ -89,11 +91,18 @@ typedef struct scemu_config
  * where the walk loops), and a write the same way can damage the sample memory.  Mended, the word transfers take no
  * interrupt between the request and the words. */
 #define SCEMU_FIX_XFER_MASKED (1u << 1)
+/* SCEMU_FIX_DT1_DP, the JD-990's version 1.05: a Data Set of three data bytes or more, taken while the panel is on
+ * an edit page (a tone's WG, TVF or TVA, a performance part, the rhythm effects, UTILITY), puts the receive message
+ * into the timer of the task that walks the voices.  Its period goes from 10 ms to 21 ms, and the envelopes, the
+ * tone delay and whatever else the walk times run about twice as slow until the unit is switched off.  Mended, the
+ * message goes to the display as the firmware means it to. */
+#define SCEMU_FIX_DT1_DP (1u << 2)
 
 /* Wave expansion boards.  An SR-JV80 board is a 2 to 8 MB mask ROM, a multiple of
  * 512 kB, in one of four sockets (EXP A to EXP D); an SRX board is 32 MB, in
  * one of two (EXP E and EXP F); an SO-PCM1 PCM card, in the JV-1080's one card slot,
- * is 1 or 2 MB.  The JV-880 has one SR-JV80 socket (slot 0, its EXP board) and one PCM card slot.
+ * is 1 or 2 MB.  The JV-880 has one SR-JV80 socket (slot 0, its EXP board) and one PCM card slot, and the JD-990 the same
+ * (its PCM card an SO-PCM1 or an SO-JD80).
  * Boards and cards are given as the ROM was dumped, with its address and data lines in the board's
  * order: the library undoes them. */
 typedef enum scemu_slot_kind
@@ -138,6 +147,8 @@ typedef struct scemu_pair
 	const char *key;                 /* a short word for a host's settings and bus ids, unique among the model's
 	                                  * outputs or inputs: "a", "out2", "digital" */
 	bool mixed;
+	bool digital;                    /* a digital connection (S/PDIF, optical); an input of these is declared with
+	                                  * scemu_set_digital_input */
 } scemu_pair_t;
 
 /* A MIDI port of a machine's, an input or an output, as scemu_midi_write's and the MIDI out callback's port numbers
@@ -176,6 +187,17 @@ typedef struct scemu_model_info
 	 * has no model of the stage */
 	const char *const *analog_variants;
 	int analog_variant_count;
+	/* what kind of machine it is, for a list of models to group by beside its series: NULL for an instrument, the
+	 * default, and "Samplers" for a sampler */
+	const char *category;
+	/* the mends of its firmware the library knows (SCEMU_FIX_*), which a host may offer; zero for none */
+	uint32_t fixes;
+	/* a computer on its USB connector, as its computer switch is set by default (SCEMU_COMPUTER_MAC), and how many of
+	 * its MIDI inputs, the last in port order, it has only over USB (the SC-8850's C and D) */
+	bool usb;
+	int usb_midi_inputs;
+	/* the host's CD player may play into its inputs: a sampler's, or a machine whose programs hear them */
+	bool cd_input;
 } scemu_model_info_t;
 
 /* every model, in series order, and how many in *count */
@@ -191,7 +213,7 @@ enum
 	SCEMU_OUTPUT_B = 1, SCEMU_OUTPUT_C = 2, SCEMU_OUTPUT_D = 3
 };
 #define SCEMU_MAX_OUTPUTS 5
-#define SCEMU_MAX_INPUTS 4
+#define SCEMU_MAX_INPUTS 5
 
 /* Front panel switches of the XV machines; a machine ignores the ones it does not have.  The XV-5080 has the one
  * SYSTEM/UTILITY key, and VALUE is the encoder's push.  The JV-1080 maps the keys of the same names and adds the ones
@@ -208,7 +230,8 @@ typedef enum scemu_button
 	SCEMU_BUTTON_RHYTHM,
 	SCEMU_BUTTON_PATCH,
 	SCEMU_BUTTON_PERFORM,
-	SCEMU_BUTTON_PART_1,          /* the eight part keys, 1/9 to 8/16; the tone switches and selects in the tone editor */
+	SCEMU_BUTTON_PART_1,          /* the eight part keys, 1/9 to 8/16; the tone switches and selects in the tone editor; the
+	                               * JD-990's TONE SWITCH 1 to 4 and, PART_5 on, its TONE SELECT 1 to 4 */
 	SCEMU_BUTTON_PART_2,
 	SCEMU_BUTTON_PART_3,
 	SCEMU_BUTTON_PART_4,
@@ -252,7 +275,7 @@ typedef enum scemu_button
 	SCEMU_BUTTON_F7,
 	SCEMU_BUTTON_F8,
 	SCEMU_BUTTON_PARAMETER,
-	SCEMU_BUTTON_SOUND_A,
+	SCEMU_BUTTON_SOUND_A,         /* the JD-990's PRESET A and, SOUND_B, PRESET B; its USER INT is USER */
 	SCEMU_BUTTON_SOUND_B,
 	SCEMU_BUTTON_SOUND_C,
 	SCEMU_BUTTON_SOUND_D,
@@ -357,6 +380,10 @@ typedef enum scemu_button
 	SCEMU_BUTTON_GRAPHIC,
 	SCEMU_BUTTON_SOUND,
 	SCEMU_BUTTON_SOUND_PLAY,
+	/* the JV-2080's own; the numbers between them are free */
+	SCEMU_BUTTON_REVERB = 148,
+	SCEMU_BUTTON_CHORUS = 200,
+	SCEMU_BUTTON_RX,              /* the JV-2080's RX; its A to H are PART_1 to PART_8, CATEGORY is PATCH_FINDER, EFX is EFFECTS */
 	SCEMU_BUTTON_COUNT
 } scemu_button_t;
 
@@ -408,14 +435,15 @@ const scemu_pair_t *scemu_inputs(const scemu_t *m, int *count);
 /* Put a board in a socket, or take it out with a NULL image.  The firmware looks for expansion boards at
  * power-on only, so those belong before the first run or before scemu_reset.  The JVs' firmware watches the PCM
  * card's sense line, so a PCM card may change while the machine runs; one put in where another is has the slot
- * read empty for half a second first, for the firmware to see the change.  A board that
+ * read empty for half a second first, for the firmware to see the change.  The JD-990 looks for both at power-on
+ * alone: a change of its board or its PCM card resets the machine, if it has run.  A board that
  * is not valid for its socket is refused and scemu_error says why.  The boards are part of
  * the ROM set as far as a state is concerned: scemu_rom_id changes with them. */
 bool scemu_set_board(scemu_t *m, scemu_slot_kind_t kind, int slot, const void *image, size_t size);
 bool scemu_has_board(const scemu_t *m, scemu_slot_kind_t kind, int slot);
 
 /* The card slot: the JV-1080's DATA card, an M-256E (32 KB) or M-512E (64 KB) RAM card, and the JV-880's,
- * an M-256E, given as its memory; the XVs' MEMORY CARD, a SmartMedia of 2 to 128 MB, given as MAME's card
+ * an M-256E, as the JD-990's is, given as its memory; the XVs' MEMORY CARD, a SmartMedia of 2 to 128 MB, given as MAME's card
  * image (a 1024-byte header with the maker and device codes, then every page with its spare area).  In or out
  * (a NULL image); write_protected is the card's switch or sticker.  The firmware watches the card's sense
  * lines, so a card may be changed while the machine runs.  A state holds a JV's RAM card as it is then, and loading
@@ -434,8 +462,8 @@ size_t scemu_data_card_get(const scemu_t *m, void *buffer, size_t size);
 uint32_t scemu_data_card_writes(const scemu_t *m);
 /* The size of the card in the slot, 0 with none. */
 size_t scemu_data_card_size(const scemu_t *m);
-/* A blank card of the model's kind, made with malloc (a SmartMedia of 32 MB on the XVs), for the machine to
- * format; NULL where the model has no card slot. */
+/* A blank card of the model's kind, made with malloc (a SmartMedia of 32 MB on the XVs), for the machine to format;
+ * NULL where the model has no card slot. */
 void *scemu_data_card_blank(const char *model, size_t *size);
 
 /* The XV-5080's sample memory: two 72-pin SIMM slots (A is 0, B is 1), each 16, 32 or 64 MB, or 0 for none.  The
@@ -449,14 +477,16 @@ void *scemu_data_card_blank(const char *model, size_t *size);
 bool scemu_set_simm(scemu_t *m, int slot, unsigned mb);
 unsigned scemu_simm(const scemu_t *m, int slot);
 
-/* The signal at a sampler's digital input (the S-770's, and the S-760's with its OP-760-1; the DIGITAL IN pair of
- * scemu_process): its sampling rate, 44100, 48000 or 32000, and whether it is marked as recorded with pre-emphasis;
- * rate 0 is nothing plugged in, as at first.  The receiver reports a signal as locked, with its rate and emphasis,
- * and while the firmware takes its clock from the input (sampling from it) the machine's own rate
- * (scemu_sample_rate) is the signal's, so a host follows it and gives the pair's frames at that rate.  The frames
- * are the host's to give: a signal declared and a NULL pair is digital silence.  No state holds it; it stays as it
- * was set through a load.  False with scemu_error on a machine without the input or for another rate. */
-bool scemu_set_digital_input(scemu_t *m, uint32_t rate, bool emphasis);
+/* The signal at one of a machine's digital inputs, `pair` an input pair of scemu_process whose scemu_pair_t has
+ * `digital` set (the S-770's DIGITAL IN, the S-760's with its OP-760-1): its
+ * sampling rate and whether it is marked as recorded with pre-emphasis; rate 0 is nothing plugged in, as at first.
+ * The receiver reports a signal as locked, with its rate and emphasis.  The host gives the pair's frames at the
+ * machine's own rate (scemu_sample_rate), converted from the signal's where they differ; on a machine that takes its
+ * clock from the input while it samples (the S-7xx), that rate is the signal's, and the host follows it.  A signal
+ * declared and a NULL pair is digital silence.  No state holds it; it stays as it was set through a load.  False with
+ * scemu_error for a pair that is not a digital input or a rate its receiver does not take (the S-7xx take 32000,
+ * 44100 and 48000). */
+bool scemu_set_digital_input(scemu_t *m, int pair, uint32_t rate, bool emphasis);
 
 /* The option board of a model's sockets (option_board): the S-760's OP-760-1, its CRT (a video output), its mouse and
  * remote port (scemu_set_ext_port) and its digital input (scemu_set_digital_input), all emulated.  None is fitted at first.  The firmware looks for
@@ -583,16 +613,16 @@ void scemu_set_drive_events(scemu_t *m, scemu_drive_event_fn fn, void *user);
 
 /* A machine's drives and the media in them.  The drives are numbered across the machine: a unit at SCSI ID n is drive
  * n (0 to scsi_ids - 1 of the model's sockets), its floppy drives drives SCEMU_DRIVE_FLOPPY(0) on, and the XVs'
- * MEMORY CARD slot SCEMU_DRIVE_CARD.  A medium is a store of whole blocks the caller keeps, reads and (where it is not
- * read-only) writes a number of blocks at a time, and it must outlive the machine or its replacement: a SCSI fixed
- * disk of 512-byte blocks, a CD-ROM of 2048-byte ones, a floppy of 512-byte sectors, 720 KB (1440 blocks) or 1.44 MB
- * (2880), 80 cylinders or 81; a SmartMedia as MAME's card image (scemu_set_data_card's), a block a byte.  The card
- * slot's medium is the other way to give it a card, kept by the caller where scemu_set_data_card's is the library's.
+ * MEMORY CARD slot SCEMU_DRIVE_CARD.  A medium is a store of whole blocks the caller
+ * keeps, reads and (where it is not read-only) writes a number of blocks at a time, and it must outlive the machine or
+ * its replacement: a SCSI fixed disk of 512-byte blocks, a CD-ROM of 2048-byte ones, a floppy of 512-byte sectors,
+ * 720 KB (1440 blocks) or 1.44 MB (2880), 80 cylinders or 81; a SmartMedia as MAME's card image (scemu_set_data_card's),
+ * a block a byte.  The card slot's medium is the other way to give it a card, kept by the
+ * caller where scemu_set_data_card's is the library's.
  *
  * scemu_set_medium puts a medium in a drive, swaps it or takes it out: on a SCSI ID the kind attaches a unit of that
  * kind (a CD-ROM drive with a NULL disk is an empty one) and SCEMU_MEDIUM_NONE takes the unit away; a floppy drive
- * takes SCEMU_MEDIUM_FLOPPY and the card slot SCEMU_MEDIUM_SMARTMEDIA, NULL taking the disk or card out.  The
- * firmware looks for SCSI units at power-on and polls the ones it found, and watches a floppy drive's change line and
+ * takes SCEMU_MEDIUM_FLOPPY and the XVs' card slot SCEMU_MEDIUM_SMARTMEDIA, NULL taking the disk or card out.  The firmware looks for SCSI units at power-on and polls the ones it found, and watches a floppy drive's change line and
  * the card's sense line, so a disc, a disk or a card may change while the machine runs.  A disc changed in a CD-ROM
  * drive that was there before is reported as one changed by hand: the next command finds the drive open (not ready),
  * the one after it a unit attention; a firmware may still keep the old disc's directory where it does not poll.  A state
@@ -694,13 +724,16 @@ void scemu_set_cd_speed(scemu_t *m, int drive, unsigned speed);
  * number of frames it took. */
 void scemu_reset(scemu_t *m);
 uint64_t scemu_boot(scemu_t *m);
+/* called from scemu_boot, and from a factory reset's boot, every tenth of a second of the machine's time: a host that
+ * runs the boot on a thread of its own can let another look at the machine there, its display for one */
+void scemu_set_boot_hook(scemu_t *m, void (*hook)(void *user), void *user);
 /* whether the firmware has settled, as scemu_boot waits for: until then a Sound Canvas holds its analog mute */
 bool scemu_idle(const scemu_t *m);
 
 /* Render `frames` frames.  out[pair] points at interleaved stereo, one 32-bit
  * word per channel holding the DAC's 24-bit sample, sign extended, for each of the
  * scemu_output_count pairs the machine has (3 on the XV-3080 and the JV-1080, 4 on the
- * XV-5080, the SP-700, the S-760 and the S-750, 5 on the S-770, 1 on the JV-880); the array need be no longer than that.  An out pointer may be NULL.  MIDI queued with an offset inside the range is delivered on its frame.
+ * XV-5080, the JD-990, the SP-700, the S-760 and the S-750, 5 on the S-770, 1 on the JV-880); the array need be no longer than that.  An out pointer may be NULL.  MIDI queued with an offset inside the range is delivered on its frame.
  * scemu_process takes the input pairs as well, in[pair] for each of the scemu_input_count the machine has, in the
  * same form (24-bit words, interleaved stereo), frame n heard on the machine's frame n; a NULL array or pointer is
  * silence.  scemu_render is scemu_process with no inputs. */
@@ -725,6 +758,10 @@ void scemu_process(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_
  * sender with more than the wire takes in time writes again later.  A port that holds nothing takes any write, so a
  * message longer than the whole of its queue still goes (its excess lost). */
 bool scemu_midi_write(scemu_t *m, int port, const uint8_t *bytes, size_t count, uint32_t frame_offset);
+/* For a player that can hold its song's clock: false while the port's wire is more than a tenth of a second behind an
+ * event due frame_offset frames from now, so that the song waits out a long exclusive instead of running ahead and
+ * sending the notes after it at once.  Always true where the board takes the bytes as fast as it can (the USB). */
+bool scemu_midi_due(const scemu_t *m, int port, uint32_t frame_offset);
 void scemu_set_midi_out(scemu_t *m, scemu_midi_out_fn fn, void *user);
 void scemu_set_midi_rate(scemu_t *m, uint32_t baud);
 /* the machine's MIDI ports by name, as its model's scemu_model_info has them; the count in *count */
@@ -748,7 +785,7 @@ void scemu_set_active_sensing(scemu_t *m, bool on);
 bool scemu_active_sensing(const scemu_t *m);
 
 /* The sound mode the machine is in, as its firmware keeps it in RAM: read, not asked (no message reaches the
- * machine).  Known for the firmware a table in modes.c names (the JV-880, JV-1080, XV-3080, XV-5080, Fantom, SD-80,
+ * machine).  Known for the firmware a table in modes.c names (the JV-880, JV-1080, JD-990, XV-3080, XV-5080, Fantom, SD-80,
  * SD-90 and SC-880 as dumped); SCEMU_MODE_UNKNOWN for any other, or a value the table does not name.  The Fantom's GM
  * modes are its multitimbre's; a Studio Canvas's native mode is SCEMU_MODE_MULTITIMBRE, its GM1, GM2, GS and XG
  * alike SCEMU_MODE_GM. */
@@ -762,9 +799,10 @@ typedef enum scemu_mode
 	SCEMU_MODE_MULTITIMBRE,
 } scemu_mode_t;
 scemu_mode_t scemu_mode(scemu_t *m);
-/* The patch mode's patch (SCEMU_MODE_PATCH) or the performance mode's performance (SCEMU_MODE_PERFORMANCE), as the
- * firmware keeps it in RAM, where its unit reports none over MIDI: the JV-880's, 0-255 (64 each the internal memory,
- * the card, preset A and preset B, a performance among the first 16 of its 64); -1 for any other firmware or mode. */
+/* The patch mode's patch (SCEMU_MODE_PATCH), the performance mode's performance (SCEMU_MODE_PERFORMANCE) or the rhythm
+ * mode's set (SCEMU_MODE_RHYTHM), as the firmware keeps it in RAM, where its unit reports none over MIDI: the JV-880's
+ * and the JD-990's, 0-255 (64 each the internal memory, the card, preset A and preset B; a performance among the
+ * first 16 of its 64, a rhythm set the first); -1 for any other firmware or mode. */
 int scemu_slot(scemu_t *m, scemu_mode_t mode);
 /* The program ROM's hash, as modes.c's table names the firmware by (tools/find_mode_byte.py prints it). */
 uint64_t scemu_program_id(const scemu_t *m);
@@ -774,7 +812,10 @@ void scemu_button(scemu_t *m, scemu_button_t button, bool down);
 /* The 32 lamp drives as the gate array's four registers hold them, register 0x10 in bits 0-7.  The JV-1080
  * drives three; its bit 24 is the MIDI MESSAGE lamp.  The JV-880 scans ten lamps on two commons, each lit through its
  * last scan: bits 0-4 UTILITY, RHYTHM, SYSTEM, EDIT and MIDI MESSAGE, bits 5-9 TONE 4 to TONE 1 and PATCH/PERFORM
- * (lit in Patch mode). */
+ * (lit in Patch mode).  The JD-990's are the lamp latch's four lines on each of the panel's five columns, bit
+ * 4 * column + line, each lamp at its key's place in the switch matrix: bits 0-2 PERFORM, PATCH and RHYTHM, 5 and 6
+ * SYSTEM SETUP and EFFECTS ON/OFF, 7 the MIDI MESSAGE bar, 8-11 USER INT, USER CARD, PRESET A and PRESET B, 12-15
+ * TONE SWITCH 1 to 4, 16-19 TONE SELECT 1 to 4. */
 uint32_t scemu_leds(const scemu_t *m);
 
 /* The Sound Canvases' lamps, as bits of scemu_leds. */
@@ -996,7 +1037,7 @@ int scemu_knob_count(const scemu_t *m);
  * state of a blank SRAM on the XV-3080, in which no part takes a note.  The JV-1080's firmware reports
  * nothing; it counts as damaged when its SRAM was all zero at the last reset or scemu_nvram_set, until
  * scemu_factory_reset fills it: from a blank SRAM it settles on the empty USER:001 and takes no note.  The JV-880 the same,
- * on the empty performance I-01.  On the XV-5080
+ * on the empty performance I-01; the JD-990 the same, which stops at its Factory Preset page.  On the XV-5080
  * (a blank SRAM too: `User Memory Damaged`, from its text layer) the parts take no note either. */
 bool scemu_memory_damaged(const scemu_t *m);
 /* Initialize the user memory the way a user does, from the panel: on the XV-3080 UTILITY, UTIL 2,
@@ -1004,7 +1045,8 @@ bool scemu_memory_damaged(const scemu_t *m);
  * internal memory switched off, then menu 2's F7 (FACTORY PRESET) and ENTER; on the JV-880 UTILITY, the DATA dial to
  * Memory protect and its value to OFF, the dial on to Factory preset and ENTER twice; on the XV-5080 SYSTEM/UTILITY
  * twice, F6 twice, F1 (Factory), F6 for the write protect warning, DEC, and F6 three times, each key but the
- * last shown to move the display.  All run until the machine is back on a play page.  It runs the machine (about
+ * last shown to move the display; on the JD-990, at the Factory Preset page a blank memory boots to, F6 (Execute)
+ * and F5 (YES).  All run until the machine is back on a play page.  It runs the machine (about
  * 11 seconds of its time on the JV-1080, 25 on the XV-5080), after scemu_boot;
  * false if the firmware's pages are not the ones the sequence expects. */
 bool scemu_factory_reset(scemu_t *m);
@@ -1040,7 +1082,8 @@ bool scemu_nvram_fits(const scemu_t *m, size_t size);
 size_t scemu_nvram_get(const scemu_t *m, void *buffer, size_t size);
 bool scemu_nvram_set(scemu_t *m, const void *buffer, size_t size);
 /* An SRAM image between the CPU's order and MAME's nvram file's, either way: MAME keeps an SH machine's SRAM as
- * long words in the host's byte order, each four bytes reversed; the JV-880's, on an 8-bit bus, as its bytes. */
+ * long words in the host's byte order, each four bytes reversed; the JV-880's, on an 8-bit bus, as its bytes; the
+ * JD-990's as 16-bit words in the host's order, each pair reversed. */
 void scemu_nvram_mame_order(const scemu_t *m, void *buffer, size_t size);
 
 /* Reads of the machine's memory that change nothing, for a host reading the firmware's tables (the editor): the

@@ -7,9 +7,14 @@
 
 #include "scemu_internal.h"
 
-uint64_t scemu_program_hash(const void *data, size_t size)
+using namespace scemu;
+using namespace scemu::board;
+using namespace scemu::core;
+using namespace scemu::cpu;
+
+uint64_t scemu::scemu_program_hash(const void *data, size_t size)
 {
-	const uint8_t *p = data;
+	const uint8_t *p = static_cast<const uint8_t *>(data);
 	uint64_t h = 0xcbf29ce484222325ull;
 	for (size_t n = 0; p && n < size; n++)
 		h = (h ^ p[n]) * 0x100000001b3ull;
@@ -21,6 +26,7 @@ uint64_t scemu_program_hash(const void *data, size_t size)
 #define R SCEMU_MODE_RHYTHM
 #define G SCEMU_MODE_GM
 #define M SCEMU_MODE_MULTITIMBRE
+#define U SCEMU_MODE_UNKNOWN
 
 typedef struct mode_byte
 {
@@ -41,29 +47,37 @@ static const mode_byte_t MODE_BYTES[] =
 	/* the JV-1080: the halfword the mode lamps are drawn from (its low byte), RHYTHM apart from PERFORM (its Panel
 	 * mode parameter has the two as one) and a performance part's patch (3, PERFORM and PATCH lit) apart from both */
 	{ 0x64d05f27c18ee14full, 0x0101f295, { F, P, R, F, G } },
+	/* the JD-990 1.05: the sound mode in the battery RAM, which the mode keys' lamps follow */
+	{ 0x09b1679f0b7e6a4cull, 0x08ccd5, { P, F, R } },
 	/* the XVs: the play screens' mode byte, a static the mode lamps are lit by (4 and 5 a performance part's patch or
 	 * rhythm set); the XV-3080 1.11's and the XV-5080 1.30's and 1.28's (the same address) */
-	{ 0x110218e155d3d15cull, 0x0101be78, { 0, F, P, R, F, F, G } },
-	{ 0x356d75dd1e4e9822ull, 0x01256414, { 0, F, P, R, F, F, G } },
-	{ 0xe0ac5fe3a497579bull, 0x01256414, { 0, F, P, R, F, F, G } },
+	{ 0x110218e155d3d15cull, 0x0101be78, { U, F, P, R, F, F, G } },
+	{ 0x356d75dd1e4e9822ull, 0x01256414, { U, F, P, R, F, F, G } },
+	{ 0xe0ac5fe3a497579bull, 0x01256414, { U, F, P, R, F, F, G } },
 	/* the Fantom: its Sound Mode parameter (the top three bits of the Setup block's first byte, which its RQ1 answers
 	 * with; GM1, GM2 and GS the multitimbre's), and in patch mode the kind of sound the mode switch sets, which on a
 	 * part's Patch Edit screen is the part's, not the mode; the 1.20's and the 1.18's (0x30 lower) */
-	{ 0x6847d541495128dcull, 0x0c5f8ac0, { F, P, M, M, M, M }, 0x0c58214e, { 0, 0, 0, P, 0, 0, R }, 13 },
-	{ 0x66b13c70a0965796ull, 0x0c5f8a90, { F, P, M, M, M, M }, 0x0c58211e, { 0, 0, 0, P, 0, 0, R }, 13 },
+	{ 0x6847d541495128dcull, 0x0c5f8ac0, { F, P, M, M, M, M }, 0x0c58214e, { U, U, U, P, U, U, R }, 13 },
+	{ 0x66b13c70a0965796ull, 0x0c5f8a90, { F, P, M, M, M, M }, 0x0c58211e, { U, U, U, P, U, U, R }, 13 },
 	/* the Studio Canvases: the system's mode parameter, the one the SD-90's display draws its mode mark from (1 native,
 	 * 2 GM1, 3 GM2, 4 GS and XG, which a bit beside it tells apart; their own is also in the multitimbre's name) */
-	{ 0x18831cef1f15db8cull, 0x08260d34, { 0, M, G, G, G }, 0, { 0 }, 6 },
-	{ 0x56490b51a5089f65ull, 0x082119b8, { 0, M, G, G, G }, 0, { 0 }, 6 },
+	{ 0x18831cef1f15db8cull, 0x08260d34, { U, M, G, G, G }, 0, { U }, 6 },
+	{ 0x56490b51a5089f65ull, 0x082119b8, { U, M, G, G, G }, 0, { U }, 6 },
 	/* the SC-880 1.04: a performance loaded or a patch, the same after a GS reset (whose setup bank reads 00 in either) */
 	{ 0xa92b42d08f67af05ull, 0xc04a41, { P, F } },
 };
 
-/* the performance mode's performance and the patch mode's patch, bytes in the battery SRAM beside Panel mode */
-static const struct { uint64_t program; scemu_mode_t mode; uint32_t address; } SLOT_BYTES[] =
+/* the performance mode's performance, the patch mode's patch and the rhythm mode's set, bytes in the battery RAM
+ * beside the mode: each its bank in the bits from bank_shift up and its number below them, given as 64 a bank */
+static const struct { uint64_t program; scemu_mode_t mode; uint32_t address; uint8_t bank_shift; } SLOT_BYTES[] =
 {
-	{ 0xf148f1e41ffa6098ull, SCEMU_MODE_PERFORMANCE, 0x0c000e },
-	{ 0xf148f1e41ffa6098ull, SCEMU_MODE_PATCH, 0x0c000f },
+	/* the JV-880: 64 a bank, a performance among the first 16 */
+	{ 0xf148f1e41ffa6098ull, SCEMU_MODE_PERFORMANCE, 0x0c000e, 6 },
+	{ 0xf148f1e41ffa6098ull, SCEMU_MODE_PATCH, 0x0c000f, 6 },
+	/* the JD-990 1.05: a performance 16 a bank, a patch 64, the rhythm set the bank alone (INT, CARD, PR-A, PR-B) */
+	{ 0x09b1679f0b7e6a4cull, SCEMU_MODE_PERFORMANCE, 0x08ccd2, 4 },
+	{ 0x09b1679f0b7e6a4cull, SCEMU_MODE_PATCH, 0x08ccd3, 6 },
+	{ 0x09b1679f0b7e6a4cull, SCEMU_MODE_RHYTHM, 0x08ccd4, 0 },
 };
 
 int scemu_slot(scemu_t *m, scemu_mode_t mode)
@@ -73,7 +87,8 @@ int scemu_slot(scemu_t *m, scemu_mode_t mode)
 		{
 			uint8_t v = 0;
 			scemu_read(m, SCEMU_SPACE_PROGRAM, SLOT_BYTES[n].address, &v, 1, 8);
-			return v;
+			const unsigned s = SLOT_BYTES[n].bank_shift;
+			return (v >> s) * 64 + (v & ((1u << s) - 1));
 		}
 	return -1;
 }
@@ -95,7 +110,7 @@ scemu_mode_t scemu_mode(scemu_t *m)
 		{
 			uint8_t h[2] = { 0xff, 0xff };
 			scemu_read(m, SCEMU_SPACE_PROGRAM, e->address, h, 2, 8);
-			v = (uint8_t)((((unsigned)h[0] << 8 | h[1]) >> e->shift) & 7);
+			v = (((unsigned)h[0] << 8 | h[1]) >> e->shift) & 7;
 		}
 		else
 			scemu_read(m, SCEMU_SPACE_PROGRAM, e->address, &v, 1, 8);

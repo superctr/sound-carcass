@@ -1,29 +1,36 @@
-#include <string.h>
+#include <type_traits>
+#include <cstring>
 #include "scemu/midi_map.h"
 #include "core/midi.h"
 
-void midi_map_reset(midi_map_t *f, uint8_t map)
+namespace scemu
 {
-	memset(f, 0, sizeof(*f));
-	f->map = map;
+using namespace scemu::core;
+
+static_assert(std::is_standard_layout_v<MidiMap> && std::is_trivially_copyable_v<MidiMap>, "the map is plain data");
+
+void MidiMap::reset(uint8_t which)
+{
+	*this = MidiMap{};
+	map = which;
 }
 
-static size_t select_part(const midi_map_t *f, int channel, uint8_t *out)
+static size_t select_part(const MidiMap *f, int channel, uint8_t *out)
 {
-	out[0] = (uint8_t)(0xb0 | channel);
+	out[0] = 0xb0 | channel;
 	out[1] = 0x20;
 	out[2] = f->map;
 	return 3;
 }
 
-size_t midi_map_preset(midi_map_t *f, int port, uint8_t *out)
+size_t MidiMap::preset(int number, uint8_t *out)
 {
 	size_t n = 0;
-	midi_map_port_t *p = &f->port[port & (MIDI_MAP_PORTS - 1)];
+	Port *p = &port[number & (MIDI_MAP_PORTS - 1)];
 	for (int channel = 0; channel < 16; channel++)
 	{
-		n += select_part(f, channel, out + n);
-		out[n++] = (uint8_t)(0xc0 | channel);
+		n += select_part(this, channel, out + n);
+		out[n++] = 0xc0 | channel;
 		out[n++] = 0x00;
 	}
 	p->selected = 0xffff;
@@ -46,7 +53,7 @@ static bool is_reset(const uint8_t *x, int len)
 	return false;
 }
 
-static size_t channel_message(midi_map_t *f, midi_map_port_t *p, int port, uint8_t *out)
+static size_t channel_message(MidiMap *f, MidiMap::Port *p, int port, uint8_t *out)
 {
 	const int kind = p->status & 0xf0;
 	const int channel = p->status & 0x0f;
@@ -55,12 +62,12 @@ static size_t channel_message(midi_map_t *f, midi_map_port_t *p, int port, uint8
 	if (kind == 0xb0 && p->data[0] == 0x20)
 	{
 		p->data[1] = f->map;
-		p->selected |= (uint16_t)(1u << channel);
+		p->selected |= 1u << channel;
 	}
 	else if (kind == 0xc0 && !(p->selected & (1u << channel)))
 	{
 		n += select_part(f, channel, out);
-		p->selected |= (uint16_t)(1u << channel);
+		p->selected |= 1u << channel;
 	}
 
 	out[n++] = p->status;
@@ -70,9 +77,9 @@ static size_t channel_message(midi_map_t *f, midi_map_port_t *p, int port, uint8
 	return n;
 }
 
-size_t midi_map_filter(midi_map_t *f, int port, uint8_t byte, uint8_t *out)
+size_t MidiMap::filter(int number, uint8_t byte, uint8_t *out)
 {
-	midi_map_port_t *p = &f->port[port & (MIDI_MAP_PORTS - 1)];
+	Port *p = &port[number & (MIDI_MAP_PORTS - 1)];
 
 	if (byte >= 0xf8)
 	{
@@ -87,7 +94,7 @@ size_t midi_map_filter(midi_map_t *f, int port, uint8_t byte, uint8_t *out)
 		{
 			p->in_sysex = false;
 			if (is_reset(p->sysex, p->sysex_len))
-				return 1 + midi_map_preset(f, port, out + 1);
+				return 1 + preset(number, out + 1);
 			return 1;
 		}
 		if (byte & 0x80)
@@ -122,7 +129,7 @@ size_t midi_map_filter(midi_map_t *f, int port, uint8_t byte, uint8_t *out)
 		}
 		p->status = byte;
 		p->have = 0;
-		p->need = (uint8_t)(midi_message_length(byte) - 1);
+		p->need = midi_message_length(byte) - 1;
 		return 0;
 	}
 
@@ -133,5 +140,6 @@ size_t midi_map_filter(midi_map_t *f, int port, uint8_t byte, uint8_t *out)
 	if (p->have < p->need)
 		return 0;
 	p->have = 0;
-	return channel_message(f, p, port, out);
+	return channel_message(this, p, number, out);
+}
 }
