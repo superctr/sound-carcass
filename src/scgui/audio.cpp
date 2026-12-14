@@ -500,7 +500,9 @@ static int input_callback(const void *input, void *output, unsigned long frames,
  * short latency cannot keep up with.  The lock is lifted unless the user's environment says otherwise. */
 static PaError pa_start(void)
 {
+#ifndef _WIN32
 	setenv("PIPEWIRE_PROPS", "{ node.lock-quantum = false }", 0);
+#endif
 	return Pa_Initialize();
 }
 
