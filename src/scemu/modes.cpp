@@ -47,6 +47,8 @@ static const mode_byte_t MODE_BYTES[] =
 	/* the JV-1080: the halfword the mode lamps are drawn from (its low byte), RHYTHM apart from PERFORM (its Panel
 	 * mode parameter has the two as one) and a performance part's patch (3, PERFORM and PATCH lit) apart from both */
 	{ 0x64d05f27c18ee14full, 0x0101f295, { F, P, R, F, G } },
+	/* the JV-2080: the same, PATCH and PERFORM the other way round */
+	{ 0xeb79c166ef6375bbull, 0x01019ba2, { P, F, R, F, G } },
 	/* the JD-990 1.05: the sound mode in the battery RAM, which the mode keys' lamps follow */
 	{ 0x09b1679f0b7e6a4cull, 0x08ccd5, { P, F, R } },
 	/* the XVs: the play screens' mode byte, a static the mode lamps are lit by (4 and 5 a performance part's patch or

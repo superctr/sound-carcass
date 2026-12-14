@@ -43,6 +43,17 @@
 			["P", ["perform"]], ["P", ["effects"]], ["P", ["exit"]], ["Q", ["perform+patch"]], ["P", ["exit"]], ["T", ["patch"]], ["Q", ["perform+patch"]]
 		]
 	},
+	"jv2080": {
+		"ranges": [["0x01000000", "0x80000"], ["0x02000000", "0x10000"]],
+		"labels": { "P": "performance", "Q": "performance", "T": "patch", "R": "rhythm", "G": "gm" },
+		"variants": [["--board", "srjv80:A={roms}/roland_srjv80/srjv8004/sr-jv80-04.ic1", "--board", "srjv80:B={roms}/roland_srjv80/srjv8008/sr-jv80-08.ic1"]],
+		"noise": true,
+		"steps": [
+			["P", ["perform"]], ["R", ["rhythm"]], ["T", ["patch"]], ["P", ["perform"]], ["G", ["shift+perform"]], ["P", ["perform"]],
+			["R", ["rhythm"]], ["R", ["system"]], ["R", ["exit"]], ["T", ["patch"]], ["T", ["utility"]], ["T", ["exit"]],
+			["P", ["perform"]], ["P", ["effects"]], ["P", ["exit"]], ["Q", ["perform+patch"]], ["P", ["exit"]], ["T", ["patch"]], ["Q", ["perform+patch"]]
+		]
+	},
 	"xv3080": {
 		"ranges": [["0x01000000", "0x200000"], ["0x800000", "0x40000"]],
 		"labels": { "T": "patch", "P": "performance", "Q": "performance", "R": "rhythm", "G": "gm" },
