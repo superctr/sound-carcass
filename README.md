@@ -22,6 +22,7 @@ scemu can emulate the following targets:
 - **SP-700**
 - **JV-880**
 - **JV-1080**
+- **JV-2080**
 - **XV-3080**
 - **XV-5080**
 - **Fantom** (FA-76)
@@ -51,7 +52,7 @@ A desktop player and CLAP plugin featuring the following:
 	- CD-ROM images in ISO and BIN/CUE format
 - Sampling and audio effects:
 	- Sampling from sound card or CDDA output (S-700 series only)
-	- Audio effects from sound card or CDDA output (SD-90 only)
+	- Audio effects from sound card or CDDA output (SD-90)
 - MIDI player supporting Standard MIDI Files and Recomposer formats
 - Savestates
 

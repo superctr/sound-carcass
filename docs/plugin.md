@@ -16,7 +16,8 @@ player and the plugin alike.  An instrument whose set is not there says so in it
 
 ## What the host sees
 
-- **The unit's outputs** as stereo ports, as many as its rear panel has, and the SD-90's audio inputs as input ports.
+- **The unit's outputs** as stereo ports, as many as its rear panel has, and the SD-90's audio inputs as input
+  ports.
 - **Its MIDI INs** as note ports taking MIDI (channel messages and sysex alike; CLAP note events become note on and
   off), and **its MIDI OUT** as a note port out: the answer to a data request, for instance, comes back as events.
   The input is paced at the cable's speed, as on the unit.

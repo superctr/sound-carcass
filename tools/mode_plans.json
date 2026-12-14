@@ -20,6 +20,18 @@
 			["P", ["dt1:46:00000000:00"]], ["T", ["dt1:46:00000000:01"]]
 		]
 	},
+	"jd990": {
+		"ranges": [["0x80000", "0x10000"]],
+		"labels": { "P": "performance", "T": "patch", "R": "rhythm" },
+		"variants": [["--press", "1", "system-setup", "--press", "2", "exit", "--press", "3", "utility", "--press", "4", "exit", "--press", "5", "perform", "--press", "6", "rhythm"], ["--board", "srjv80:A={roms}/roland_srjv80/srjv8004/sr-jv80-04.ic1", "--pcm-card", "{roms}/roland_sopcm1/sopcm101/so-pcm1-01.ic1"]],
+		"noise": true,
+		"steps": [
+			["T", ["patch"]], ["P", ["perform"]], ["P", ["system-setup"]], ["P", ["exit"]], ["R", ["rhythm"]], ["R", ["utility"]],
+			["R", ["exit"]], ["T", ["patch"]], ["T", ["f1"]], ["T", ["exit"]], ["T", ["effects"]], ["T", ["exit"]],
+			["P", ["perform"]], ["P", ["f2"]], ["P", ["exit"]], ["R", ["rhythm"]], ["R", ["f3"]], ["R", ["exit"]],
+			["T", ["patch"]], ["R", ["rhythm"]], ["P", ["perform"]], ["P", ["utility"]], ["P", ["exit"]], ["T", ["patch"]]
+		]
+	},
 	"jv1080": {
 		"ranges": [["0x01000000", "0x20000"], ["0x02380000", "0x10000"]],
 		"labels": { "P": "performance", "Q": "performance", "T": "patch", "R": "rhythm", "G": "gm" },

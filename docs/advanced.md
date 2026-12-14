@@ -23,17 +23,18 @@ int32_t *out[SCEMU_MAX_OUTPUTS] = { output1, output2 };
 scemu_render(m, out, frames);
 ```
 
-`scemu_models` lists the models.  Panel keys, lamps, knobs and the display are exposed for a front end; the machine
+`scemu_models` lists the models, and marks the ones the library was built with as emulated.  Panel keys, lamps, knobs and the display are exposed for a front end; the machine
 state, the battery-backed memory and the cards can be saved and restored.
 
-The outputs are the D/A converters' words.  The library has a model of each machine's analog output stage, and
-`scemu_set_analog` puts it after them: the hold, the filters and whatever the stage distorts, at the same rate and
-level.  A model's `scemu_model_info` names the variants of its stage, and `scemu-cli --analog[=VARIANT]` renders with
-it.  In the library and `scemu-cli` it is off unless asked for.  The player and the plugin have it on: in `scgui` it
-is switched on MACHINE → Hardware (ANALOG OUTPUT, with the variant beside it where a machine has more than one) or
-from the VOLUME knob's menu (a right click), and kept in the profile (`analog = no`, `analog_variant = NAME`);
-`scgui --no-analog` leaves it out whatever a profile says.  In the plugin it is the parameter Analog output stage,
-with Analog output variant where there is a choice.
+The outputs are the D/A converters' words.  Where the library has a model of a machine's analog output stage (the
+JD-990, the JV-880, the JV-1080, the Sound Canvases, the XV racks, the SD-80, the Fantom, the S-7xx samplers, and the
+S-770, S-750 and S-760 with their input side as well), `scemu_set_analog` puts it after them: the hold, the
+filters and whatever the stage distorts, at the same rate and level.  A model's `scemu_model_info` names the variants
+of its stage, and `scemu-cli --analog[=VARIANT]` renders with it.  In the library and `scemu-cli` it is off unless
+asked for.  The player and the plugin have it on: in `scgui` it is switched on MACHINE → Hardware (ANALOG OUTPUT, with
+the variant beside it where a machine has more than one) or from the VOLUME knob's menu (a right click), and kept in
+the profile (`analog = no`, `analog_variant = NAME`); `scgui --no-analog` leaves it out whatever a profile says.  In
+the plugin it is the parameter Analog output stage, with Analog output variant where there is a choice.
 
 ## Tools
 

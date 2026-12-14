@@ -25,6 +25,7 @@ Families are not set against each other: their sounds differ too much for one to
 | | JV-1080 | −30.48 | +6.02 dB | 74 | +7.28 dB |
 | Studio Canvas | SD-80, SD-90 | −23.35 | | 64 | 0 dB |
 | JV-880 | JV-880 | −7.17 | | 64 | 0 dB |
+| JD-990 | JD-990 | −26.28 | | 64 | 0 dB |
 | S-7xx samplers | S-760, SP-700 | −9.14 | | 64 | 0 dB |
 | | S-770, S-750 | −15.30 | +6.02 dB | 64 | +6.02 dB |
 
@@ -42,6 +43,12 @@ Each machine plays a sine on one part, at full level and velocity, with no rever
   the XVs and the Fantom convert.
 - **SD-80, SD-90**: Native On, then an SD-80 patch of the same kind sent to part 1's temporary patch.
 - **JV-880**: PATCH mode, then a JV-880 patch of the same kind sent to the patch mode's temporary patch.
+- **JD-990**: Patch mode, then the temporary patch set a parameter at a time to one tone (A alone in the layer) playing
+  internal waveform 12, the sine: patch level and TVA level 100, the TVA's envelope at 100 from the start with no
+  velocity sensitivity, the filter open, the EQ flat, and the effects switched off in the patch and in the system
+  (chorus, delay, reverb and group A).  The level is the same with the filter as a high-pass at 0 and with the
+  velocity sensitivity at its top.  Eight-note chords on five factory patches peak between 0.46 and 1.00 of full
+  scale, so the machine has no fixed gain.
 - **S-7xx samplers**: computed, not rendered, since they hold no wave of their own: a full-scale sine at the partial's
   top level (TVA `7FFF`), pan centre, through each board's word scales to its D/A, the S-760 at its power-on Digital
   Booster (−6 dB).  The S-770's D/A word is the MIX's 20 bits, its individual outputs 22/39 of the stereo pair as

@@ -4,6 +4,21 @@ project(scemu C CXX)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+# the library's C++ throws nothing and asks no type at run time
+function(scemu_library_options target)
+	if(MSVC)
+		target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GR->)
+	else()
+		target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
+	endif()
+endfunction()
+# C++ warns of every member a designated initializer leaves out, which C does not; the C kept them out on purpose
+if(NOT MSVC)
+	add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-missing-field-initializers>)
+endif()
 if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
@@ -36,66 +51,74 @@ endif()
 # what the library is built from: the CPU cores, the chips, the peripherals, the state stream, the JIT's memory
 # and the MIDI queue; internal, reached through scemu
 add_library(scemu_core STATIC
-	src/cpu/h8500.c
-	src/cpu/i80c196kb.c
-	src/cpu/sh2.c
-	src/cpu/sh7042.c
-	src/cpu/sh7034.c
-	src/cpu/sh7709.c
-	src/cpu/sh2_jit.c
-	src/dsp/xp.c
-	src/dsp/xv.c
-	src/dsp/xv_drc.c
-	src/dsp/gp.c
-	src/dsp/lsp.c
-	src/dsp/mr.c
-	src/dsp/meq.c
-	src/dsp/mix.c
-	src/dsp/sp.c
-	src/dsp/tvf.c
-	src/analog/analog.c
-	src/analog/jv880_out.c
-	src/analog/sc55_out.c
-	src/analog/jd800_out.c
-	src/analog/xv_out.c
-	src/analog/jv1080_out.c
-	src/analog/sc88_out.c
-	src/analog/s770_out.c
-	src/periph/uipc.c
-	src/periph/sc88_hle.c
-	src/periph/sc55_hle.c
-	src/periph/usb_midi.c
-	src/periph/i8251.c
-	src/periph/lcd.c
-	src/periph/glcd.c
-	src/periph/flash.c
-	src/periph/m66273.c
-	src/periph/fdc37c78.c
-	src/periph/i2c_eeprom.c
-	src/periph/sed1335.c
-	src/periph/t6963c.c
-	src/periph/rf5c16.c
-	src/periph/msx_mouse.c
-	src/periph/rc100_hle.c
-	src/periph/st7565.c
-	src/periph/t6a04.c
-	src/periph/esp53c9x.c
-	src/periph/smartmedia.c
-	src/periph/scsi.c
-	src/periph/upd765.c
-	src/periph/ee93c46.c
-	src/periph/mb89352.c
-	src/core/state.c
-	src/core/midi_queue.c
-	src/core/jit.c
-	src/core/bus.c
+	src/cpu/h8500.cpp
+	src/cpu/i80c196kb.cpp
+	src/cpu/sh2.cpp
+	src/cpu/sh7042.cpp
+	src/cpu/sh7034.cpp
+	src/cpu/sh7709.cpp
+	src/cpu/sh2_jit.cpp
+	src/dsp/xp.cpp
+	src/dsp/xv.cpp
+	src/dsp/xv_drc.cpp
+	src/dsp/gp.cpp
+	src/dsp/lsp.cpp
+	src/dsp/csp.cpp
+	src/dsp/mr.cpp
+	src/dsp/meq.cpp
+	src/dsp/mix.cpp
+	src/dsp/sp.cpp
+	src/dsp/tvf.cpp
+	src/dsp/ep.cpp
+	src/analog/analog.cpp
+	src/analog/jd990_out.cpp
+	src/analog/jv880_out.cpp
+	src/analog/sc55_out.cpp
+	src/analog/jd800_out.cpp
+	src/analog/xv_out.cpp
+	src/analog/jv1080_out.cpp
+	src/analog/sc88_out.cpp
+	src/analog/s770_out.cpp
+	src/analog/s7_in.cpp
+	src/periph/uipc.cpp
+	src/periph/sc88_hle.cpp
+	src/periph/sc55_hle.cpp
+	src/periph/jd990_hle.cpp
+	src/periph/usb_midi.cpp
+	src/periph/i8251.cpp
+	src/periph/lcd.cpp
+	src/periph/glcd.cpp
+	src/periph/flash.cpp
+	src/periph/m66273.cpp
+	src/periph/fdc37c78.cpp
+	src/periph/i2c_eeprom.cpp
+	src/periph/sed1335.cpp
+	src/periph/t6963c.cpp
+	src/periph/rf5c16.cpp
+	src/periph/msx_mouse.cpp
+	src/periph/rc100_hle.cpp
+	src/periph/st7565.cpp
+	src/periph/t6a04.cpp
+	src/periph/esp53c9x.cpp
+	src/periph/smartmedia.cpp
+	src/periph/scsi.cpp
+	src/periph/upd765.cpp
+	src/periph/ee93c46.cpp
+	src/periph/mb89352.cpp
+	src/periph/cs8427.cpp
+	src/core/state.cpp
+	src/core/midi_queue.cpp
+	src/core/jit.cpp
+	src/core/bus.cpp
 )
 if(SCEMU_H8500_JIT)
-	target_sources(scemu_core PRIVATE src/cpu/h8500_jit.c)
+	target_sources(scemu_core PRIVATE src/cpu/h8500_jit.cpp)
 	target_compile_definitions(scemu_core PUBLIC SCEMU_H8500_JIT=1)
 endif()
 target_compile_definitions(scemu_core PRIVATE SCEMU_SP_ONE_SHOT_MUTE=$<BOOL:${SCEMU_SP_ONE_SHOT_MUTE}>)
 target_include_directories(scemu_core PUBLIC src)
+target_compile_definitions(scemu_core PUBLIC SCEMU_CPP=1)
+scemu_library_options(scemu_core)
 target_link_libraries(scemu_core PRIVATE sljit)
 if(NOT MSVC)
 	target_link_libraries(scemu_core PUBLIC m)
@@ -136,31 +159,29 @@ if(PUGL_FOUND)
 	endif()
 endif()
 
-# scemu, the library: every machine on its board
-add_library(scemu STATIC
-	src/scemu/scemu.c
-	src/scemu/midi_map.c
-	src/scemu/modes.c
-	src/periph/wave_rom.c
-	src/periph/xv_ga.c
-	src/board/sc88.c
-	src/board/sc8850.c
-	src/board/sc8820.c
-	src/board/sc55.c
-	src/board/sc55mk2.c
-	src/board/xv3080.c
-	src/board/jv1080.c
-	src/board/xv5080.c
-	src/board/jv880.c
-	src/board/sd.c
-	src/board/fantom.c
-	src/periph/s7_ga.c
-	src/periph/s7_ext.c
-	src/board/sp700.c
-	src/board/s760.c
-	src/board/s770.c
+# the library: every machine's board on the shared CPUs, chips and peripherals
+add_library(scemu STATIC src/scemu/scemu.cpp src/scemu/midi_map.cpp src/scemu/modes.cpp src/board/models.cpp src/periph/wave_rom.cpp src/periph/tc160g22af.cpp
+	src/board/sc88.cpp
+	src/board/sc8850.cpp
+	src/board/sc8820.cpp
+	src/board/sc55.cpp
+	src/board/sc55mk2.cpp
+	src/board/xv3080.cpp
+	src/board/jv1080.cpp
+	src/board/jv2080.cpp
+	src/board/xv5080.cpp
+	src/board/jv880.cpp
+	src/board/jd990.cpp
+	src/board/sd.cpp
+	src/periph/s7_ga.cpp
+	src/periph/s7_ext.cpp
+	src/board/sp700.cpp
+	src/board/s760.cpp
+	src/board/s770.cpp
+	src/board/fantom.cpp
 )
 target_include_directories(scemu PUBLIC src)
+scemu_library_options(scemu)
 target_link_libraries(scemu PUBLIC scemu_core)
 target_link_libraries(scemu PRIVATE sljit)
 if(NOT MSVC)
@@ -189,9 +210,9 @@ foreach(f ${SYNTHFS_MAPS})
 	list(APPEND EDITOR_FILE_PATHS ${f})
 endforeach()
 string(REPLACE ";" "," EDITOR_FILE_LIST "${EDITOR_FILES}")
-add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.c
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.cpp
 	COMMAND ${CMAKE_COMMAND} -DBASE=${CMAKE_CURRENT_SOURCE_DIR}/src/editor "-DFILES=${EDITOR_FILE_LIST}"
-	        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.c -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+	        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
 	DEPENDS ${EDITOR_FILE_PATHS} ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
 	COMMENT "the editor's files")
 # quickdom: the editor's document and window, styles, layout, fonts, input and drawing (with GL and the window
@@ -209,14 +230,16 @@ if(TARGET pugl)
 	set(QUICKDOM_PUGL_TARGET pugl CACHE STRING "" FORCE)
 endif()
 add_subdirectory(${QUICKDOM_DIR} ${CMAKE_CURRENT_BINARY_DIR}/quickdom EXCLUDE_FROM_ALL)
-add_library(editor_host STATIC src/editor/host.c ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.c)
+add_library(editor_host STATIC src/editor/host.cpp ${CMAKE_CURRENT_BINARY_DIR}/editor_bundle.cpp)
 target_include_directories(editor_host PUBLIC src)
+scemu_library_options(editor_host)
 target_link_libraries(editor_host PUBLIC quickdom PRIVATE qjs m)
 
 
 # Standard MIDI Files, and the text in their names
-add_library(scemu_smf STATIC src/smf/smf.c src/smf/sjis.c)
+add_library(scemu_smf STATIC src/smf/smf.cpp src/smf/sjis.cpp)
 target_include_directories(scemu_smf PUBLIC src)
+scemu_library_options(scemu_smf)
 if(NOT MSVC)
 	target_compile_options(scemu_smf PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
@@ -225,12 +248,13 @@ endif()
 set(RCM_FILES rcm_converter.js rcm_ctrl_converter.js)
 list(TRANSFORM RCM_FILES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rcm2smf/ OUTPUT_VARIABLE RCM_FILE_PATHS)
 string(REPLACE ";" "," RCM_FILE_LIST "${RCM_FILES}")
-add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/rcm_bundle.c
-	COMMAND ${CMAKE_COMMAND} -DBASE=${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rcm2smf "-DFILES=${RCM_FILE_LIST}" -DNAME=rcm_bundle
-	        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/rcm_bundle.c -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/rcm_bundle.cpp
+	COMMAND ${CMAKE_COMMAND} -DBASE=${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rcm2smf "-DFILES=${RCM_FILE_LIST}" -DNAME=rcm_bundle -DNAMESPACE=scemu::smf
+	        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/rcm_bundle.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
 	DEPENDS ${RCM_FILE_PATHS} ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
 	COMMENT "rcm2smf's modules")
-add_library(scemu_rcm STATIC src/smf/rcm.c ${CMAKE_CURRENT_BINARY_DIR}/rcm_bundle.c)
+add_library(scemu_rcm STATIC src/smf/rcm.cpp ${CMAKE_CURRENT_BINARY_DIR}/rcm_bundle.cpp)
+scemu_library_options(scemu_rcm)
 target_link_libraries(scemu_rcm PUBLIC scemu_smf PRIVATE qjs)
 if(NOT MSVC)
 	target_compile_options(scemu_rcm PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -294,35 +318,13 @@ endif()
 
 # what the player, the plugin and the renderer share around the library: the ROM sets found by content and read
 # from zips, the machines' files, the glass, the resampler, the Sound Canvases' key combinations, and the player's
-# settings and machine
-if(TARGET samplerate)
-	add_library(scemu_host STATIC src/host/roms.c src/host/keys.c src/host/build.c src/host/volume.c src/host/resample.c
-		src/host/files.c src/host/glass.c src/host/lcd_font.c src/host/combos.c src/host/conf.c src/host/machine.c src/host/states.c src/host/auxmix.c src/host/drive_sound.c src/host/library.c src/host/contents.c)
-	target_include_directories(scemu_host PUBLIC src)
-	target_link_libraries(scemu_host PUBLIC scemu scemu_smf ZLIB::ZLIB samplerate)
-	target_link_libraries(scemu_host PUBLIC synthfs)
-	find_package(Threads REQUIRED)
-	target_link_libraries(scemu_host PUBLIC Threads::Threads)
-	if(WIN32)
-		target_link_libraries(scemu_host PUBLIC shell32)
-	endif()
-	if(NOT MSVC)
-		target_compile_options(scemu_host PRIVATE -Wall -Wextra -Wno-unused-parameter)
-	endif()
-endif()
-
-# the renderer, and what a Sound Canvas calls its sounds for the editor's name files (docs/editor/web/make_names.py)
-if(SCEMU_BUILD_TOOLS)
-	add_executable(scemu-cli src/cli/cli.c)
-	target_link_libraries(scemu-cli PRIVATE scemu_host editor_host scemu_rcm)
-	add_executable(scemu-names src/cli/names.c)
-	target_link_libraries(scemu-names PRIVATE scemu_host)
-endif()
-
-# the editor in a window of its own: quickdom's PUGL view
+# settings and machine; then the renderer, the player (the machine live, its editor in the window) and the plugin
+# (one instrument per model, the player's machine and editor).  Each product has its own of all four.
 if(TARGET quickdom_pugl)
-	add_library(editor_window STATIC src/editor/window.c)
+	# the editor in a window of its own: quickdom's PUGL view
+	add_library(editor_window STATIC src/editor/window.cpp)
 	target_include_directories(editor_window PUBLIC src)
+	scemu_library_options(editor_window)
 	target_link_libraries(editor_window PUBLIC editor_host quickdom_pugl m)
 	if(NOT MSVC)
 		target_compile_options(editor_window PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -346,32 +348,63 @@ if(TARGET quickdom_pugl)
 	endif()
 endif()
 
-# scgui, the player: the machine live, its editor in the window
-if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET portaudio)
-	add_executable(scgui src/scgui/scgui.c src/scgui/routes.c src/scgui/midi_io.c src/scgui/playlist.c src/scgui/audio.c
-	               src/scgui/song.c src/scgui/brush.c src/scgui/convert.c)
-	target_link_libraries(scgui PRIVATE scemu_host editor_window scemu_rcm portaudio portmidi)
-	target_include_directories(scgui PRIVATE thirdparty/portmidi/porttime)
-	if(NOT MSVC)
-		target_compile_options(scgui PRIVATE -Wall -Wextra -Wno-unused-parameter)
+function(scemu_front_ends lib gui)
+	if(NOT TARGET samplerate)
+		return()
 	endif()
-endif()
+	add_library(${lib}_host STATIC src/host/roms.cpp src/host/keys.cpp src/host/build.cpp src/host/volume.cpp src/host/resample.cpp
+		src/host/files.cpp src/host/glass.cpp src/host/lcd_font.cpp src/host/combos.cpp src/host/conf.cpp src/host/machine.cpp
+		src/host/states.cpp src/host/auxmix.cpp src/host/drive_sound.cpp src/host/library.cpp src/host/contents.cpp)
+	target_include_directories(${lib}_host PUBLIC src)
+	scemu_library_options(${lib}_host)
+	target_link_libraries(${lib}_host PUBLIC ${lib} scemu_smf ZLIB::ZLIB samplerate)
+	target_link_libraries(${lib}_host PUBLIC synthfs)
+	find_package(Threads REQUIRED)
+	target_link_libraries(${lib}_host PUBLIC Threads::Threads)
+	if(WIN32)
+		target_link_libraries(${lib}_host PUBLIC shell32)
+	endif()
+	if(NOT MSVC)
+		target_compile_options(${lib}_host PRIVATE -Wall -Wextra -Wno-unused-parameter)
+	endif()
 
-# scemu.clap, the plugin: one instrument per model, scgui's machine and editor
-if(SCEMU_BUILD_PLUGIN AND TARGET editor_window AND TARGET scemu_host)
-	add_library(scemu_clap MODULE src/plugin/clap.c)
-	set_target_properties(scemu_clap PROPERTIES OUTPUT_NAME scemu PREFIX "" SUFFIX ".clap"
-		C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-	target_include_directories(scemu_clap PRIVATE thirdparty/clap/include)
-	target_link_libraries(scemu_clap PRIVATE scemu_host editor_window)
-	if(NOT MSVC)
-		target_compile_options(scemu_clap PRIVATE -Wall -Wextra -Wno-unused-parameter)
-		target_link_options(scemu_clap PRIVATE -static-libstdc++ -static-libgcc)
+	if(SCEMU_BUILD_TOOLS)
+		add_executable(${lib}-cli src/cli/cli.cpp src/cli/run.cpp)
+		target_link_libraries(${lib}-cli PRIVATE ${lib}_host editor_host scemu_rcm)
 	endif()
-	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")   # only clap_entry leaves the shared object
-		target_link_options(scemu_clap PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined
-			-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/clap_exports.map)
+
+	if(SCEMU_BUILD_TOOLS AND TARGET editor_window AND TARGET portaudio)
+		add_executable(${gui} src/scgui/scgui.cpp src/scgui/routes.cpp src/scgui/midi_io.cpp src/scgui/playlist.cpp src/scgui/audio.cpp
+		               src/scgui/song.cpp src/scgui/brush.cpp src/scgui/convert.cpp src/scgui/control.cpp)
+		target_link_libraries(${gui} PRIVATE ${lib}_host editor_window scemu_rcm portaudio portmidi)
+		target_include_directories(${gui} PRIVATE thirdparty/portmidi/porttime)
+		if(NOT MSVC)
+			target_compile_options(${gui} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+		endif()
 	endif()
+
+	if(SCEMU_BUILD_PLUGIN AND TARGET editor_window)
+		add_library(${lib}_clap MODULE src/plugin/clap.cpp)
+		set_target_properties(${lib}_clap PROPERTIES OUTPUT_NAME ${lib} PREFIX "" SUFFIX ".clap"
+			C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+		target_include_directories(${lib}_clap PRIVATE thirdparty/clap/include)
+		target_link_libraries(${lib}_clap PRIVATE ${lib}_host editor_window)
+		if(NOT MSVC)
+			target_compile_options(${lib}_clap PRIVATE -Wall -Wextra -Wno-unused-parameter)
+			target_link_options(${lib}_clap PRIVATE -static-libstdc++ -static-libgcc)
+		endif()
+		if(CMAKE_SYSTEM_NAME STREQUAL "Linux")   # only clap_entry leaves the shared object
+			target_link_options(${lib}_clap PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined
+				-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/plugin/clap_exports.map)
+		endif()
+	endif()
+endfunction()
+scemu_front_ends(scemu scgui)
+
+# what a Sound Canvas calls its sounds, for the editor's name files (docs/editor/web/make_names.py)
+if(SCEMU_BUILD_TOOLS AND TARGET scemu_host)
+	add_executable(scemu-names src/cli/names.cpp)
+	target_link_libraries(scemu-names PRIVATE scemu_host)
 endif()
 
 # the editor's ABOUT page: the build's version, and the licences of what the binaries have built in
@@ -407,11 +440,11 @@ if(TARGET editor_host)
 	string(REPLACE ";" "," ABOUT_FILE_LIST "${ABOUT_FILES}")
 	string(REGEX REPLACE "(^|,)[^=,]+=" "\\1" ABOUT_FILE_PATHS "${ABOUT_FILE_LIST}")
 	string(REPLACE "," ";" ABOUT_FILE_PATHS "${ABOUT_FILE_PATHS}")
-	add_custom_command(OUTPUT ${B}/about_bundle.c
+	add_custom_command(OUTPUT ${B}/about_bundle.cpp
 		COMMAND ${CMAKE_COMMAND} -DBASE=/ "-DFILES=${ABOUT_FILE_LIST}" -DNAME=about_bundle
-		        -DOUTPUT=${B}/about_bundle.c -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+		        -DOUTPUT=${B}/about_bundle.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
 		DEPENDS ${ABOUT_FILE_PATHS} ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
 		COMMENT "the ABOUT page's files")
-	target_sources(editor_host PRIVATE ${B}/about_bundle.c)
+	target_sources(editor_host PRIVATE ${B}/about_bundle.cpp)
 	add_dependencies(editor_host about_version)
 endif()

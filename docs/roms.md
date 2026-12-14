@@ -213,6 +213,23 @@ an SRX board is; the descrambled file above is the same set, as Roland Cloud's X
 
 These are MAME's `jv880` and `jv1080` sets.
 
+## The JD-990
+
+| image | size | CRC32 |
+|---|---|---|
+| program ROM 1.05, IC31 | 512 KiB | `2555146f` |
+| wave ROM A, IC15 | 2 MiB | `ac55642d` |
+| wave ROM B, IC14 | 2 MiB | `63a2f96e` |
+| wave ROM C, IC13 | 2 MiB | `2b5e790c` |
+
+This is MAME's `jd990` set.  The program ROM is the dump as MAME takes it, each 16-bit word with its low byte first.
+
+The JD-990 takes one SR-JV80 board, a PCM card and a DATA card.  The PCM card is an SO-PCM1 (the JV-80's, 1 or 2 MiB)
+or an SO-JD80 (the JD-800's, 1 MiB), each as dumped.  The DATA card is an M-256E, 32 KiB: a file that is not there
+yet is a blank card, which the unit formats from UTILITY, Card, Format.  The machine looks for a board and a PCM card
+when it is switched on, so putting one in or taking it out starts the machine again; the DATA card goes in and out
+while it runs.  A board's patches are not chosen but loaded, one at a time, from UTILITY, Card, Ld PRM.
+
 ## The SD-80 and SD-90
 
 | image | size | CRC32 |
