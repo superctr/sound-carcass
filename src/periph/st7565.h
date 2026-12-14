@@ -1,21 +1,49 @@
 #ifndef SCEMU_ST7565_H
 #define SCEMU_ST7565_H
 
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
+#include <array>
+#include <cstdint>
+#include <cstddef>
+
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::periph
+{
 
 /* Sitronix ST7565 LCD controller and driver: 65 x 132 dots of display data RAM on the chip, written over its
  * parallel interface.  The panel it drives is a window of its segments and commons: `width` dots across from
  * SEG `first_segment` in steps of `segment_step` (1 or -1), `height` commons from COM0. */
 
-#define ST7565_COLUMNS 132u
-#define ST7565_PAGES 9u
-#define ST7565_LAST_COLUMN 0x83u
+constexpr uint32_t ST7565_COLUMNS = 132u;
+constexpr uint32_t ST7565_PAGES = 9u;
+constexpr uint32_t ST7565_LAST_COLUMN = 0x83u;
 
-typedef struct st7565
+class St7565
 {
-	uint8_t ram[ST7565_PAGES * ST7565_COLUMNS];
+public:
+	void init(unsigned across, unsigned down, int first, int step);
+	/* the /RES pin: everything but the display data RAM */
+	void reset();
+	/* A0 low is the command register and the status, A0 high the display data */
+	void write(unsigned a0, uint8_t data);
+	uint8_t read(unsigned a0);
+	void command(uint8_t data);
+	void data_write(uint8_t data);
+	uint8_t data_read();
+	uint8_t status() const;
+	/* What the glass shows: the panel's dots, one byte a dot, rows `stride` bytes apart, 255 a dark dot and 0 a clear
+	 * one. */
+	void render(uint8_t *dots, size_t stride) const;
+	/* one dot of the panel */
+	bool dot(unsigned x, unsigned y) const;
+	void state(core::StateRegistry *reg);
+	/* display off and all points on: the power saver */
+	bool power_saver() const { return !display_on && all_on; }
+
+	std::array<uint8_t, ST7565_PAGES * ST7565_COLUMNS> ram;
 
 	uint8_t page;
 	uint8_t column;
@@ -42,31 +70,7 @@ typedef struct st7565
 	uint16_t height;
 	int16_t first_segment;
 	int16_t segment_step;
-} st7565_t;
-
-void st7565_init(st7565_t *s, unsigned width, unsigned height, int first_segment, int segment_step);
-/* the /RES pin: everything but the display data RAM */
-void st7565_reset(st7565_t *s);
-
-/* A0 low is the command register and the status, A0 high the display data */
-void st7565_write(st7565_t *s, unsigned a0, uint8_t data);
-uint8_t st7565_read(st7565_t *s, unsigned a0);
-
-void st7565_command(st7565_t *s, uint8_t data);
-void st7565_data_write(st7565_t *s, uint8_t data);
-uint8_t st7565_data_read(st7565_t *s);
-uint8_t st7565_status(const st7565_t *s);
-
-/* display off and all points on: the power saver */
-static inline bool st7565_power_saver(const st7565_t *s) { return !s->display_on && s->all_on; }
-
-/* What the glass shows: the panel's dots, one byte a dot, rows `stride` bytes apart, 255 a dark dot and 0 a clear
- * one. */
-void st7565_render(const st7565_t *s, uint8_t *dots, size_t stride);
-/* one dot of the panel */
-bool st7565_dot(const st7565_t *s, unsigned x, unsigned y);
-
-struct state_registry;
-void st7565_state(st7565_t *s, struct state_registry *reg);
+};
+}
 
 #endif

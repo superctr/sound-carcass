@@ -1,53 +1,77 @@
 #ifndef PERIPH_SC88_HLE_H
 #define PERIPH_SC88_HLE_H
 
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
+#include <array>
+#include <cstdint>
+#include <cstddef>
+
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::periph
+{
 
 /* M38881 sub-CPU, high-level: MIDI IN A/B and the computer port into the IPC
  * window on /CS5, the panel matrix, MIDI OUT. */
 
-#define SC88_HLE_SOURCES 3
-#define SC88_HLE_MAX_EXCLUSIVE 0x8a
-#define SC88_HLE_SYSEX_MAX (SC88_HLE_MAX_EXCLUSIVE + 9)
-#define SC88_HLE_BLOCK_SIZE 0x24
-#define SC88_HLE_QUEUE_SIZE 64
+constexpr int SC88_HLE_SOURCES = 3;
+constexpr int SC88_HLE_MAX_EXCLUSIVE = 0x8a;
+constexpr int SC88_HLE_SYSEX_MAX = SC88_HLE_MAX_EXCLUSIVE + 9;
+constexpr int SC88_HLE_BLOCK_SIZE = 0x24;
+constexpr int SC88_HLE_QUEUE_SIZE = 64;
 
-/* one 31.25 us frame per sc88_hle_frame() call */
-#define SC88_HLE_DELIVER_FRAMES 1
-#define SC88_HLE_BLOCK_RETRY_FRAMES 3
-#define SC88_HLE_BLOCK_TIMEOUT_FRAMES 32
-#define SC88_HLE_TX_BYTE_FRAMES 10
+/* one 31.25 us frame per frame() call */
+constexpr int SC88_HLE_DELIVER_FRAMES = 1;
+constexpr int SC88_HLE_BLOCK_RETRY_FRAMES = 3;
+constexpr int SC88_HLE_BLOCK_TIMEOUT_FRAMES = 32;
+constexpr int SC88_HLE_TX_BYTE_FRAMES = 10;
 /* the unit of a pause packet, FF hi lo: 1 ms */
-#define SC88_HLE_PAUSE_UNIT_FRAMES 32
-#define SC88_HLE_SENSE_PERIOD_FRAMES 1280
-#define SC88_HLE_SENSE_PERIODS 12
-#define SC88_HLE_SENSE_OUT_FRAMES 7680
-#define SC88_HLE_LOST_ERROR 0
-#define SC88_HLE_LOST_SENSING 1
-#define SC88_HLE_LOST_QUEUE 2
+constexpr int SC88_HLE_PAUSE_UNIT_FRAMES = 32;
+constexpr int SC88_HLE_SENSE_PERIOD_FRAMES = 1280;
+constexpr int SC88_HLE_SENSE_PERIODS = 12;
+constexpr int SC88_HLE_SENSE_OUT_FRAMES = 7680;
+constexpr int SC88_HLE_LOST_ERROR = 0;
+constexpr int SC88_HLE_LOST_SENSING = 1;
+constexpr int SC88_HLE_LOST_QUEUE = 2;
 
-typedef struct sub_message
+class Sc88Hle
 {
-	uint8_t code, flags, d1, d2;
-	uint8_t block_size;
-	uint8_t block[SC88_HLE_BLOCK_SIZE];
-} sub_message_t;
+public:
+	struct Message
+	{
+		uint8_t code, flags, d1, d2;
+		uint8_t block_size;
+		std::array<uint8_t, SC88_HLE_BLOCK_SIZE> block;
+	};
 
-typedef struct sub_source
-{
-	uint8_t status;
-	uint8_t data[2];
-	uint8_t count;
-	uint8_t sysex[SC88_HLE_SYSEX_MAX];
-	uint16_t sysex_size;
-	bool in_sysex;
-} sub_source_t;
+	struct Source
+	{
+		uint8_t status;
+		uint8_t data[2];
+		uint8_t count;
+		uint8_t sysex[SC88_HLE_SYSEX_MAX];
+		uint16_t sysex_size;
+		bool in_sysex;
+	};
 
-typedef struct sc88_hle
-{
-	uint8_t dpram[0xd8];
+	void init(void (*on_irq)(void *user, bool state), void (*on_midi_out)(void *user, uint8_t byte), void *owner);
+	void reset();
+	/* Room for the messages one more byte can produce. */
+	bool ready() const;
+	/* /RST from the main CPU's P4-0 (SC-88VL); active low */
+	void reset_w(bool state);
+	uint8_t read(uint32_t offset);
+	void write(uint32_t offset, uint8_t data);
+	void midi_byte(int source, uint8_t byte);
+	void midi_error(int source);
+	void set_key(int row, int bit, bool down);
+	void set_unpaced(bool on);
+	void frame();
+	void state(core::StateRegistry *reg);
+
+	std::array<uint8_t, 0xd8> dpram;
 	uint8_t ipcm[4];
 	uint8_t ipcer[4];
 	uint8_t flags[0x1b];
@@ -60,8 +84,8 @@ typedef struct sc88_hle
 	bool strobes_low;   /* the matrix row is selected by a low strobe (SC-880) */
 	bool raw_45;   /* passes model 45H exclusive on unsorted, code EB (SC-880) */
 
-	sub_source_t src[SC88_HLE_SOURCES];
-	sub_message_t queue[SC88_HLE_QUEUE_SIZE];
+	std::array<Source, SC88_HLE_SOURCES> src;
+	Message queue[SC88_HLE_QUEUE_SIZE];
 	uint8_t queue_head, queue_count;
 	bool busy;
 	uint32_t deliver_frames;
@@ -88,26 +112,11 @@ typedef struct sc88_hle
 
 	void (*irq)(void *user, bool state);
 	void (*midi_out)(void *user, uint8_t byte);
-	/* whether the main CPU takes the interrupt yet; messages wait for it (NULL: always) */
+	/* whether the main CPU takes the interrupt yet; messages wait for it (nullptr: always) */
 	bool (*listening)(void *user);
 	void *user;
-} sc88_hle_t;
+};
 
-void sc88_hle_init(sc88_hle_t *sub, void (*irq)(void *user, bool state), void (*midi_out)(void *user, uint8_t byte), void *user);
-void sc88_hle_reset(sc88_hle_t *sub);
-/* /RST from the main CPU's P4-0 (SC-88VL); active low */
-/* Room for the messages one more byte can produce. */
-bool sc88_hle_ready(const sc88_hle_t *sub);
-void sc88_hle_reset_w(sc88_hle_t *sub, bool state);
-uint8_t sc88_hle_read(sc88_hle_t *sub, uint32_t offset);
-void sc88_hle_write(sc88_hle_t *sub, uint32_t offset, uint8_t data);
-void sc88_hle_midi_byte(sc88_hle_t *sub, int source, uint8_t byte);
-void sc88_hle_midi_error(sc88_hle_t *sub, int source);
-void sc88_hle_set_key(sc88_hle_t *sub, int row, int bit, bool down);
-void sc88_hle_set_unpaced(sc88_hle_t *sub, bool on);
-void sc88_hle_frame(sc88_hle_t *sub);
-
-struct state_registry;
-void sc88_hle_state(sc88_hle_t *sub, struct state_registry *reg);
+}
 
 #endif

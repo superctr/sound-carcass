@@ -1,6 +1,14 @@
-#include <string.h>
+#include <type_traits>
+#include <cstring>
 #include "periph/mb89352.h"
 #include "core/state.h"
+
+namespace scemu::periph
+{
+
+static_assert(std::is_standard_layout_v<Mb89352> && std::is_trivially_copyable_v<Mb89352>, "the chip is plain data");
+using namespace scemu::core;
+
 
 enum { REG_BDID, REG_SCTL, REG_SCMD, REG_TMOD, REG_INTS, REG_PSNS, REG_SSTS, REG_SERR, REG_PCTL, REG_MBC, REG_DREG,
 	REG_TEMP, REG_TCH, REG_TCM, REG_TCL, REG_EXBF };
@@ -35,33 +43,33 @@ enum { PSNS_REQ = 0x80, PSNS_ACK = 0x40, PSNS_ATN = 0x20, PSNS_SEL = 0x10, PSNS_
  * time-out raised and held until the program resets it */
 enum { SEL_NONE, SEL_ARBITRATE, SEL_WAIT, SEL_TIMED_OUT };
 
-#define BYTE_CLOCKS 3u
+constexpr uint32_t BYTE_CLOCKS = 3u;
 
-static uint64_t spc_clocks(const mb89352_t *m, uint64_t clocks)
+static uint64_t spc_clocks(const Mb89352 *m, uint64_t clocks)
 {
 	return clocks * m->clock / m->spc_clock;
 }
 
 /* ---------------------------------------------------------------- the bus */
 
-static scsi_target_t *target(const mb89352_t *m)
+static ScsiTarget *selected_target(const Mb89352 *m)
 {
-	return m->connected >= 0 ? m->target[m->connected] : NULL;
+	return m->connected >= 0 ? m->target[m->connected] : nullptr;
 }
 
-static uint8_t bus_phase(const mb89352_t *m)
+static uint8_t bus_phase(const Mb89352 *m)
 {
-	const scsi_target_t *t = target(m);
-	return t ? (uint8_t)scsi_target_phase(t) : SCSI_BUS_FREE;
+	const ScsiTarget *t = selected_target(m);
+	return t ? (uint8_t)t->bus_phase() : (uint8_t)ScsiTarget::Phase::BUS_FREE;
 }
 
-static bool requesting(const mb89352_t *m, uint64_t now)
+static bool requesting(const Mb89352 *m, uint64_t now)
 {
-	return target(m) && !m->ack && !m->hold && bus_phase(m) != SCSI_BUS_FREE && now >= m->req_at;
+	return selected_target(m) && !m->ack && !m->hold && bus_phase(m) != ScsiTarget::Phase::BUS_FREE && now >= m->req_at;
 }
 
 /* the targets' time follows the board's */
-static void pass(mb89352_t *m, uint64_t now)
+static void pass(Mb89352 *m, uint64_t now)
 {
 	if (now <= m->last)
 		return;
@@ -71,20 +79,20 @@ static void pass(mb89352_t *m, uint64_t now)
 	m->last = now;
 	for (unsigned id = 0; id < MB89352_TARGETS; id++)
 		if (m->target[id])
-			scsi_target_advance(m->target[id], ns);
+			m->target[id]->advance(ns);
 }
 
-static void await_req(mb89352_t *m, uint64_t now)
+static void await_req(Mb89352 *m, uint64_t now)
 {
-	const scsi_target_t *t = target(m);
-	const uint64_t wait = t ? (uint64_t)scsi_target_wait_ns(t) * m->clock / 1000000000u : 0;
+	const ScsiTarget *t = selected_target(m);
+	const uint64_t wait = t ? (uint64_t)t->wait_ns() * m->clock / 1000000000u : 0;
 	const uint64_t least = spc_clocks(m, BYTE_CLOCKS);
 	m->req_at = now + (wait > least ? wait : least);
 }
 
 /* ---------------------------------------------------------------- the lines */
 
-static void lines(mb89352_t *m)
+static void lines(Mb89352 *m)
 {
 	const bool intr = m->ints && (m->sctl & SCTL_INT) && !(m->sctl & SCTL_RESET);
 	if (intr != m->intr)
@@ -111,7 +119,7 @@ static void lines(mb89352_t *m)
 
 /* ---------------------------------------------------------------- the FIFO */
 
-static void fifo_push(mb89352_t *m, uint8_t data)
+static void fifo_push(Mb89352 *m, uint8_t data)
 {
 	if (m->fifo_count == MB89352_FIFO)
 		return;
@@ -119,19 +127,19 @@ static void fifo_push(mb89352_t *m, uint8_t data)
 	m->fifo_count++;
 }
 
-static uint8_t fifo_pop(mb89352_t *m)
+static uint8_t fifo_pop(Mb89352 *m)
 {
 	if (!m->fifo_count)
 		return 0;
 	const uint8_t data = m->fifo[m->fifo_head];
-	m->fifo_head = (uint8_t)((m->fifo_head + 1) % MB89352_FIFO);
+	m->fifo_head = (m->fifo_head + 1) % MB89352_FIFO;
 	m->fifo_count--;
 	return data;
 }
 
 /* ---------------------------------------------------------------- reset */
 
-static void disconnect(mb89352_t *m)
+static void disconnect(Mb89352 *m)
 {
 	m->connected = -1;
 	m->ack = false;
@@ -139,7 +147,7 @@ static void disconnect(mb89352_t *m)
 	m->transfer = false;
 }
 
-static void chip_reset(mb89352_t *m)
+static void chip_reset(Mb89352 *m)
 {
 	m->ints = 0;
 	m->serr = 0;
@@ -149,40 +157,40 @@ static void chip_reset(mb89352_t *m)
 	disconnect(m);
 }
 
-void mb89352_init(mb89352_t *m, uint32_t clock, uint32_t spc_clock, const mb89352_link_t *link)
+void Mb89352::init(uint32_t clock_hz, uint32_t spc_hz, const Mb89352::Link *wiring)
 {
-	memset(m, 0, sizeof(*m));
-	m->clock = clock;
-	m->spc_clock = spc_clock ? spc_clock : 8000000u;
-	if (link)
-		m->link = *link;
-	m->connected = -1;
-	m->sctl = SCTL_RESET;
-	chip_reset(m);
+	*this = Mb89352{};
+	clock = clock_hz;
+	spc_clock = spc_hz ? spc_hz : 8000000u;
+	if (wiring)
+		link = *wiring;
+	connected = -1;
+	sctl = SCTL_RESET;
+	chip_reset(this);
 }
 
-void mb89352_reset(mb89352_t *m, uint64_t now)
+void Mb89352::reset(uint64_t now)
 {
-	pass(m, now);
-	m->sctl = SCTL_RESET;
-	m->scmd = 0;
-	chip_reset(m);
-	lines(m);
+	pass(this, now);
+	sctl = SCTL_RESET;
+	scmd = 0;
+	chip_reset(this);
+	lines(this);
 }
 
-void mb89352_attach(mb89352_t *m, unsigned id, scsi_target_t *t)
+void Mb89352::attach(unsigned id, ScsiTarget *t)
 {
-	if (id >= MB89352_TARGETS || m->target[id] == t)
+	if (id >= MB89352_TARGETS || target[id] == t)
 		return;
-	if (m->connected == (int8_t)id)
-		disconnect(m);
-	m->target[id] = t;
+	if (connected == (int8_t)id)
+		disconnect(this);
+	target[id] = t;
 }
 
 /* ---------------------------------------------------------------- selection */
 
 /* the time-out: (N × 256 + 15) × 2 clocks for TCH:TCM = N, none for N = 0; a restart after a time-out, N × 2 */
-static uint64_t selection_time(const mb89352_t *m, bool restart)
+static uint64_t selection_time(const Mb89352 *m, bool restart)
 {
 	if (restart)
 		return spc_clocks(m, (uint64_t)m->tc * 2);
@@ -190,28 +198,28 @@ static uint64_t selection_time(const mb89352_t *m, bool restart)
 	return n ? spc_clocks(m, (n * 256 + 15) * 2) : UINT64_MAX;
 }
 
-static int selected_id(const mb89352_t *m)
+static int selected_id(const Mb89352 *m)
 {
-	const uint8_t ids = (uint8_t)(m->temp_out & ~(1u << m->bdid));
+	const uint8_t ids = m->temp_out & ~(1u << m->bdid);
 	for (int id = 0; id < MB89352_TARGETS; id++)
 		if ((ids >> id) & 1)
 			return id;
 	return -1;
 }
 
-static void select_step(mb89352_t *m, uint64_t now)
+static void select_step(Mb89352 *m, uint64_t now)
 {
 	if (m->select == SEL_ARBITRATE)
 	{
 		const int id = selected_id(m);
 		if (id >= 0 && m->target[id])
 		{
-			scsi_target_t *t = m->target[id];
+			ScsiTarget *t = m->target[id];
 			m->select = SEL_NONE;
-			m->connected = (int8_t)id;
-			scsi_target_select(t);
+			m->connected = id;
+			t->select();
 			if (m->atn)
-				t->phase = SCSI_MESSAGE_OUT;
+				t->phase = ScsiTarget::Phase::MESSAGE_OUT;
 			m->ints |= INT_COMPLETE;
 			await_req(m, now);
 			return;
@@ -230,7 +238,7 @@ static void select_step(mb89352_t *m, uint64_t now)
 	}
 }
 
-static void start_select(mb89352_t *m, uint64_t now)
+static void start_select(Mb89352 *m, uint64_t now)
 {
 	if (m->connected >= 0 || m->select != SEL_NONE)
 		return;
@@ -241,7 +249,7 @@ static void start_select(mb89352_t *m, uint64_t now)
 
 /* ---------------------------------------------------------------- transfers */
 
-static void transfer_end(mb89352_t *m, uint8_t interrupt)
+static void transfer_end(Mb89352 *m, uint8_t interrupt)
 {
 	m->transfer = false;
 	m->ints |= interrupt;
@@ -249,13 +257,13 @@ static void transfer_end(mb89352_t *m, uint8_t interrupt)
 
 /* the last byte of an input transfer is acknowledged once the FIFO is read empty: the target keeps its phase until
  * then */
-static void release_hold(mb89352_t *m, uint64_t now)
+static void release_hold(Mb89352 *m, uint64_t now)
 {
 	if (!m->hold || m->fifo_count)
 		return;
 	m->hold = false;
 	transfer_end(m, INT_COMPLETE);
-	if (bus_phase(m) == SCSI_BUS_FREE)
+	if (bus_phase(m) == ScsiTarget::Phase::BUS_FREE)
 	{
 		disconnect(m);
 		m->ints |= INT_DISCONNECTED;
@@ -265,9 +273,9 @@ static void release_hold(mb89352_t *m, uint64_t now)
 }
 
 /* one REQ answered by the Transfer command, if it can be */
-static bool transfer_step(mb89352_t *m, uint64_t now)
+static bool transfer_step(Mb89352 *m, uint64_t now)
 {
-	scsi_target_t *t = target(m);
+	ScsiTarget *t = selected_target(m);
 	if (!m->transfer || !t || !requesting(m, now))
 		return false;
 	const uint8_t phase = bus_phase(m);
@@ -282,18 +290,18 @@ static bool transfer_step(mb89352_t *m, uint64_t now)
 		{
 			if (!m->padding)
 				return false;
-			(void)scsi_target_get(t);
+			(void)t->get();
 		}
 		else
 		{
 			if (m->fifo_count == MB89352_FIFO)
 				return false;
 			m->held_phase = phase;
-			fifo_push(m, scsi_target_get(t));
+			fifo_push(m, t->get());
 			m->tc--;
 			if (!m->tc && !m->padding)
 			{
-				if (phase == SCSI_MESSAGE_IN)
+				if (phase == ScsiTarget::Phase::MESSAGE_IN)
 				{
 					m->ack = true;
 					transfer_end(m, INT_COMPLETE);
@@ -310,19 +318,19 @@ static bool transfer_step(mb89352_t *m, uint64_t now)
 		{
 			if (!m->padding)
 				return false;
-			scsi_target_put(t, 0);
+			t->put(0);
 		}
 		else
 		{
 			if (!m->fifo_count)
 				return false;
-			scsi_target_put(t, fifo_pop(m));
+			t->put(fifo_pop(m));
 			m->tc--;
 			if (!m->tc && !m->padding)
 				transfer_end(m, INT_COMPLETE);
 		}
 	}
-	if (bus_phase(m) == SCSI_BUS_FREE)
+	if (bus_phase(m) == ScsiTarget::Phase::BUS_FREE)
 	{
 		disconnect(m);
 		m->ints |= INT_DISCONNECTED;
@@ -332,9 +340,9 @@ static bool transfer_step(mb89352_t *m, uint64_t now)
 	return true;
 }
 
-static void set_ack(mb89352_t *m, uint64_t now)
+static void set_ack(Mb89352 *m, uint64_t now)
 {
-	scsi_target_t *t = target(m);
+	ScsiTarget *t = selected_target(m);
 	if (!t || m->ack)
 		return;
 	if (requesting(m, now))
@@ -342,21 +350,21 @@ static void set_ack(mb89352_t *m, uint64_t now)
 		const uint8_t phase = bus_phase(m);
 		m->held_phase = phase;
 		if (phase & 1)
-			m->temp_in = scsi_target_get(t);
+			m->temp_in = t->get();
 		else
-			scsi_target_put(t, m->temp_out);
+			t->put(m->temp_out);
 	}
 	else
 		m->held_phase = bus_phase(m);
 	m->ack = true;
 }
 
-static void reset_ack(mb89352_t *m, uint64_t now)
+static void reset_ack(Mb89352 *m, uint64_t now)
 {
 	if (!m->ack)
 		return;
 	m->ack = false;
-	if (target(m) && bus_phase(m) == SCSI_BUS_FREE)
+	if (selected_target(m) && bus_phase(m) == ScsiTarget::Phase::BUS_FREE)
 	{
 		disconnect(m);
 		m->ints |= INT_DISCONNECTED;
@@ -365,16 +373,16 @@ static void reset_ack(mb89352_t *m, uint64_t now)
 	await_req(m, now);
 }
 
-static void bus_reset(mb89352_t *m)
+static void bus_reset(Mb89352 *m)
 {
 	for (unsigned id = 0; id < MB89352_TARGETS; id++)
 		if (m->target[id])
-			scsi_target_reset(m->target[id]);
+			m->target[id]->reset();
 	m->select = SEL_NONE;
 	disconnect(m);
 }
 
-static void command(mb89352_t *m, uint8_t data, uint64_t now)
+static void command(Mb89352 *m, uint8_t data, uint64_t now)
 {
 	const uint8_t old = m->scmd;
 	m->scmd = data;
@@ -404,7 +412,7 @@ static void command(mb89352_t *m, uint8_t data, uint64_t now)
 	case CMD_TRANSFER:
 		if (m->connected < 0)
 			break;
-		m->ints &= (uint8_t)~INT_SERVICE;
+		m->ints &= ~INT_SERVICE;
 		m->transfer = true;
 		m->transfer_phase = m->pctl & 7;
 		m->program = (data & SCMD_PROGRAM) != 0;
@@ -423,10 +431,10 @@ static void command(mb89352_t *m, uint8_t data, uint64_t now)
 
 /* ---------------------------------------------------------------- time */
 
-static uint64_t due(const mb89352_t *m)
+static uint64_t due(const Mb89352 *m)
 {
 	uint64_t at = m->select == SEL_ARBITRATE || m->select == SEL_WAIT ? m->select_at : UINT64_MAX;
-	if (m->transfer && target(m) && !m->ack && !m->hold && bus_phase(m) != SCSI_BUS_FREE)
+	if (m->transfer && selected_target(m) && !m->ack && !m->hold && bus_phase(m) != ScsiTarget::Phase::BUS_FREE)
 	{
 		const bool in = m->transfer_phase & 1;
 		const bool can = bus_phase(m) != m->transfer_phase || m->padding ||
@@ -437,34 +445,34 @@ static uint64_t due(const mb89352_t *m)
 	return at;
 }
 
-void mb89352_advance(mb89352_t *m, uint64_t now)
+void Mb89352::advance(uint64_t now)
 {
 	for (;;)
 	{
-		const uint64_t at = due(m);
+		const uint64_t at = due(this);
 		if (at > now)
 			break;
-		pass(m, at);
-		if ((m->select == SEL_ARBITRATE || m->select == SEL_WAIT) && m->select_at <= at)
-			select_step(m, at);
-		else if (!transfer_step(m, at))
+		pass(this, at);
+		if ((select == SEL_ARBITRATE || select == SEL_WAIT) && select_at <= at)
+			select_step(this, at);
+		else if (!transfer_step(this, at))
 			break;
 	}
-	pass(m, now);
-	lines(m);
+	pass(this, now);
+	lines(this);
 }
 
-uint64_t mb89352_next_event(const mb89352_t *m)
+uint64_t Mb89352::next_event() const
 {
-	const uint64_t at = due(m);
-	if (target(m) && !m->ack && !m->hold && bus_phase(m) != SCSI_BUS_FREE && m->req_at > m->last && m->req_at < at)
-		return m->req_at;
+	const uint64_t at = due(this);
+	if (selected_target(this) && !ack && !hold && bus_phase(this) != ScsiTarget::Phase::BUS_FREE && req_at > last && req_at < at)
+		return req_at;
 	return at;
 }
 
 /* ---------------------------------------------------------------- the registers */
 
-static uint8_t ssts(const mb89352_t *m, uint64_t now)
+static uint8_t ssts(const Mb89352 *m, uint64_t now)
 {
 	uint8_t s = 0;
 	if (m->connected >= 0 || m->select == SEL_WAIT || m->select == SEL_TIMED_OUT)
@@ -484,179 +492,180 @@ static uint8_t ssts(const mb89352_t *m, uint64_t now)
 	return s;
 }
 
-static uint8_t psns(const mb89352_t *m, uint64_t now)
+static uint8_t psns(const Mb89352 *m, uint64_t now)
 {
 	if (m->sctl & SCTL_DIAGNOSTIC)
-		return (uint8_t)((m->sdgc & 0xc0) | (m->sdgc & 0x0f));
+		return (m->sdgc & 0xc0) | (m->sdgc & 0x0f);
 	uint8_t p = m->atn ? PSNS_ATN : 0;
 	if (m->select == SEL_WAIT || m->select == SEL_TIMED_OUT)
-		return (uint8_t)(p | PSNS_SEL);
-	if (!target(m))
+		return p | PSNS_SEL;
+	if (!selected_target(m))
 		return 0;
 	if (m->ack || m->hold)
-		return (uint8_t)(p | PSNS_ACK | PSNS_BSY | (m->held_phase & 7));
-	if (bus_phase(m) == SCSI_BUS_FREE)
+		return p | PSNS_ACK | PSNS_BSY | (m->held_phase & 7);
+	if (bus_phase(m) == ScsiTarget::Phase::BUS_FREE)
 		return 0;
-	p |= (uint8_t)(PSNS_BSY | (bus_phase(m) & 7));
+	p |= PSNS_BSY | (bus_phase(m) & 7);
 	if (requesting(m, now))
 		p |= PSNS_REQ;
 	return p;
 }
 
-static uint8_t host_read(mb89352_t *m, uint64_t now)
+static uint8_t host_read(Mb89352 *m, uint64_t now)
 {
 	if (!m->fifo_count)
 		return 0;
 	const uint8_t data = fifo_pop(m);
-	m->mbc = (uint8_t)((m->mbc - 1) & 0x0f);
+	m->mbc = (m->mbc - 1) & 0x0f;
 	release_hold(m, now);
 	return data;
 }
 
-static void host_write(mb89352_t *m, uint8_t data)
+static void host_write(Mb89352 *m, uint8_t data)
 {
 	if (!m->transfer || (m->transfer_phase & 1) || m->fifo_count == MB89352_FIFO || m->tc <= m->fifo_count)
 		return;
 	fifo_push(m, data);
-	m->mbc = (uint8_t)((m->mbc - 1) & 0x0f);
+	m->mbc = (m->mbc - 1) & 0x0f;
 }
 
-uint8_t mb89352_read(mb89352_t *m, unsigned reg, uint64_t now)
+uint8_t Mb89352::read(unsigned reg, uint64_t now)
 {
-	mb89352_advance(m, now);
+	advance(now);
 	uint8_t data;
 	switch (reg & 15)
 	{
-	case REG_BDID: data = (uint8_t)(1u << m->bdid); break;
-	case REG_SCTL: data = m->sctl; break;
-	case REG_SCMD: data = m->scmd; break;
-	case REG_INTS: data = m->ints; break;
-	case REG_PSNS: data = psns(m, now); break;
-	case REG_SSTS: data = ssts(m, now); break;
-	case REG_SERR: data = m->serr; break;
-	case REG_PCTL: data = m->pctl & 0x87; break;
-	case REG_MBC: data = m->mbc & 0x0f; break;
-	case REG_DREG: data = host_read(m, now); break;
-	case REG_TEMP: data = m->temp_in; break;
-	case REG_TCH: data = (uint8_t)(m->tc >> 16); break;
-	case REG_TCM: data = (uint8_t)(m->tc >> 8); break;
-	case REG_TCL: data = (uint8_t)m->tc; break;
+	case REG_BDID: data = 1u << bdid; break;
+	case REG_SCTL: data = sctl; break;
+	case REG_SCMD: data = scmd; break;
+	case REG_INTS: data = ints; break;
+	case REG_PSNS: data = psns(this, now); break;
+	case REG_SSTS: data = ssts(this, now); break;
+	case REG_SERR: data = serr; break;
+	case REG_PCTL: data = pctl & 0x87; break;
+	case REG_MBC: data = mbc & 0x0f; break;
+	case REG_DREG: data = host_read(this, now); break;
+	case REG_TEMP: data = temp_in; break;
+	case REG_TCH: data = tc >> 16; break;
+	case REG_TCM: data = tc >> 8; break;
+	case REG_TCL: data = tc; break;
 	default: data = 0xff; break;
 	}
-	mb89352_advance(m, now);
+	advance(now);
 	return data;
 }
 
-void mb89352_write(mb89352_t *m, unsigned reg, uint8_t data, uint64_t now)
+void Mb89352::write(unsigned reg, uint8_t data, uint64_t now)
 {
-	mb89352_advance(m, now);
+	advance(now);
 	switch (reg & 15)
 	{
 	case REG_BDID:
-		m->bdid = data & 7;
+		bdid = data & 7;
 		break;
 	case REG_SCTL:
-		m->sctl = data;
+		sctl = data;
 		if (data & SCTL_RESET)
-			chip_reset(m);
+			chip_reset(this);
 		else if (data & SCTL_CONTROL_RESET)
 		{
-			m->transfer = false;
-			m->hold = false;
-			m->fifo_head = m->fifo_count = 0;
-			m->serr = 0;
-			m->ints &= (uint8_t)~INT_HARDWARE;
+			transfer = false;
+			hold = false;
+			fifo_head = fifo_count = 0;
+			serr = 0;
+			ints &= ~INT_HARDWARE;
 		}
 		break;
 	case REG_SCMD:
-		command(m, data, now);
+		command(this, data, now);
 		break;
 	case REG_INTS:
-		m->ints &= (uint8_t)~data;
-		if ((data & INT_TIME_OUT) && m->select == SEL_TIMED_OUT)
+		ints &= ~data;
+		if ((data & INT_TIME_OUT) && select == SEL_TIMED_OUT)
 		{
-			if (m->tc)
+			if (tc)
 			{
-				m->select = SEL_WAIT;
-				m->select_at = now + selection_time(m, true);
+				select = SEL_WAIT;
+				select_at = now + selection_time(this, true);
 			}
 			else
-				m->select = SEL_NONE;
+				select = SEL_NONE;
 		}
 		break;
 	case REG_PSNS:
-		m->sdgc = data;
+		sdgc = data;
 		break;
 	case REG_PCTL:
-		m->pctl = data;
+		pctl = data;
 		break;
 	case REG_DREG:
-		host_write(m, data);
+		host_write(this, data);
 		break;
 	case REG_TEMP:
-		m->temp_out = data;
+		temp_out = data;
 		break;
 	case REG_TCH:
-		m->tc = (m->tc & 0x00ffffu) | (uint32_t)data << 16;
+		tc = (tc & 0x00ffffu) | (uint32_t)data << 16;
 		break;
 	case REG_TCM:
-		m->tc = (m->tc & 0xff00ffu) | (uint32_t)data << 8;
+		tc = (tc & 0xff00ffu) | (uint32_t)data << 8;
 		break;
 	case REG_TCL:
-		m->tc = (m->tc & 0xffff00u) | data;
-		m->mbc = data & 0x0f;
+		tc = (tc & 0xffff00u) | data;
+		mbc = data & 0x0f;
 		break;
 	default:
 		break;
 	}
-	mb89352_advance(m, now);
+	advance(now);
 }
 
-uint8_t mb89352_dma_read(mb89352_t *m, uint64_t now)
+uint8_t Mb89352::dma_read(uint64_t now)
 {
-	mb89352_advance(m, now);
-	const uint8_t data = host_read(m, now);
-	mb89352_advance(m, now);
+	advance(now);
+	const uint8_t data = host_read(this, now);
+	advance(now);
 	return data;
 }
 
-void mb89352_dma_write(mb89352_t *m, uint8_t data, uint64_t now)
+void Mb89352::dma_write(uint8_t data, uint64_t now)
 {
-	mb89352_advance(m, now);
-	host_write(m, data);
-	mb89352_advance(m, now);
+	advance(now);
+	host_write(this, data);
+	advance(now);
 }
 
-void mb89352_state(mb89352_t *m, state_registry_t *reg)
+void Mb89352::state(StateRegistry *reg)
 {
-	state_var(reg, 1, m->bdid);
-	state_var(reg, 2, m->sctl);
-	state_var(reg, 3, m->scmd);
-	state_var(reg, 4, m->ints);
-	state_var(reg, 5, m->sdgc);
-	state_var(reg, 6, m->serr);
-	state_var(reg, 7, m->pctl);
-	state_var(reg, 8, m->mbc);
-	state_var(reg, 9, m->temp_in);
-	state_var(reg, 10, m->temp_out);
-	state_var(reg, 11, m->tc);
-	state_array(reg, 12, m->fifo);
-	state_var(reg, 13, m->fifo_head);
-	state_var(reg, 14, m->fifo_count);
-	state_bool(reg, 15, m->atn);
-	state_var(reg, 16, m->select);
-	state_var(reg, 17, m->select_at);
-	state_var(reg, 18, m->connected);
-	state_var(reg, 19, m->held_phase);
-	state_bool(reg, 20, m->ack);
-	state_bool(reg, 21, m->hold);
-	state_var(reg, 22, m->req_at);
-	state_bool(reg, 23, m->transfer);
-	state_var(reg, 24, m->transfer_phase);
-	state_bool(reg, 25, m->program);
-	state_bool(reg, 26, m->padding);
-	state_bool(reg, 27, m->intr);
-	state_bool(reg, 28, m->dreq);
-	state_var(reg, 29, m->last);
-	state_var(reg, 30, m->ns_rest);
+	reg->var(1, bdid);
+	reg->var(2, sctl);
+	reg->var(3, scmd);
+	reg->var(4, ints);
+	reg->var(5, sdgc);
+	reg->var(6, serr);
+	reg->var(7, pctl);
+	reg->var(8, mbc);
+	reg->var(9, temp_in);
+	reg->var(10, temp_out);
+	reg->var(11, tc);
+	reg->array(12, fifo);
+	reg->var(13, fifo_head);
+	reg->var(14, fifo_count);
+	reg->flag(15, atn);
+	reg->var(16, select);
+	reg->var(17, select_at);
+	reg->var(18, connected);
+	reg->var(19, held_phase);
+	reg->flag(20, ack);
+	reg->flag(21, hold);
+	reg->var(22, req_at);
+	reg->flag(23, transfer);
+	reg->var(24, transfer_phase);
+	reg->flag(25, program);
+	reg->flag(26, padding);
+	reg->flag(27, intr);
+	reg->flag(28, dreq);
+	reg->var(29, last);
+	reg->var(30, ns_rest);
+}
 }

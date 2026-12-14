@@ -1,6 +1,14 @@
-#include <string.h>
+#include <type_traits>
+#include <cstring>
 #include "periph/fdc37c78.h"
 #include "core/state.h"
+
+namespace scemu::periph
+{
+
+static_assert(std::is_standard_layout_v<Fdc37c78> && std::is_trivially_copyable_v<Fdc37c78>, "the chip is plain data");
+using namespace scemu::core;
+
 
 enum { PHASE_IDLE, PHASE_COMMAND, PHASE_EXECUTION, PHASE_RESULT };
 enum { STILL, RECALIBRATE, SEEK };
@@ -16,26 +24,26 @@ enum { ST0_ABNORMAL = 0x40, ST0_INVALID = 0x80, ST0_SEEK_END = 0x20 };
 enum { ST1_MISSING_AM = 0x01, ST1_NOT_WRITABLE = 0x02, ST1_NO_DATA = 0x04, ST1_DATA_ERROR = 0x20, ST1_END_OF_CYLINDER = 0x80 };
 enum { ST2_DATA_ERROR = 0x20, ST2_WRONG_CYLINDER = 0x10 };
 
-#define TRACKS 84
-#define RECALIBRATE_STEPS 80
-#define MSR_RQM 0x80
-#define MSR_DIO 0x40
-#define MSR_NON_DMA 0x20
-#define MSR_BUSY 0x10
-#define DOR_RESET 0x04
-#define DOR_DMA 0x08
-#define SECTOR_SIZE_CODE 2
+constexpr int TRACKS = 84;
+constexpr int RECALIBRATE_STEPS = 80;
+constexpr int MSR_RQM = 0x80;
+constexpr int MSR_DIO = 0x40;
+constexpr int MSR_NON_DMA = 0x20;
+constexpr int MSR_BUSY = 0x10;
+constexpr int DOR_RESET = 0x04;
+constexpr int DOR_DMA = 0x08;
+constexpr int SECTOR_SIZE_CODE = 2;
 
 static const uint32_t RATES[4] = { 500000, 300000, 250000, 1000000 };
 
-static uint64_t poll_first(const fdc37c78_t *f) { return f->clock / 10000u; }
-static uint64_t poll_period(const fdc37c78_t *f) { return (uint64_t)(f->clock / 1000000u) * 1024u; }
-static uint64_t step_pulse(const fdc37c78_t *f) { return f->clock / 400000u; }
-static uint64_t recalibrate_end(const fdc37c78_t *f) { return f->clock / 50000u; }
-static uint64_t seek_end(const fdc37c78_t *f) { return f->clock / 100000u; }
-static uint64_t data_delay(const fdc37c78_t *f) { return f->clock / 10000u; }
+static uint64_t poll_first(const Fdc37c78 *f) { return f->clock / 10000u; }
+static uint64_t poll_period(const Fdc37c78 *f) { return (uint64_t)(f->clock / 1000000u) * 1024u; }
+static uint64_t step_pulse(const Fdc37c78 *f) { return f->clock / 400000u; }
+static uint64_t recalibrate_end(const Fdc37c78 *f) { return f->clock / 50000u; }
+static uint64_t seek_end(const Fdc37c78 *f) { return f->clock / 100000u; }
+static uint64_t data_delay(const Fdc37c78 *f) { return f->clock / 10000u; }
 
-static uint64_t step_time(const fdc37c78_t *f)
+static uint64_t step_time(const Fdc37c78 *f)
 {
 	return step_pulse(f) + (uint64_t)f->clock * 500u * (16u - (f->spec >> 12)) / f->rate;
 }
@@ -69,7 +77,7 @@ static unsigned command_length(uint8_t command)
 
 /* ---------------------------------------------------------------- the lines */
 
-static void lines(fdc37c78_t *f)
+static void lines(Fdc37c78 *f)
 {
 	const bool line = f->irq && (f->dor & (DOR_RESET | DOR_DMA)) == (DOR_RESET | DOR_DMA);
 	if (line != f->line)
@@ -89,21 +97,21 @@ static void lines(fdc37c78_t *f)
 
 /* ---------------------------------------------------------------- reset */
 
-static void end_reset(fdc37c78_t *f, uint64_t now)
+static void end_reset(Fdc37c78 *f, uint64_t now)
 {
 	f->phase = PHASE_COMMAND;
 	f->poll_at = now + poll_first(f);
 }
 
-static void soft_reset(fdc37c78_t *f, uint64_t now)
+static void soft_reset(Fdc37c78 *f, uint64_t now)
 {
 	f->phase = PHASE_IDLE;
 	for (int n = 0; n < 4; n++)
 	{
-		fdc37c78_drive_t *d = &f->drive[n];
+		Fdc37c78::Drive *d = &f->drive[n];
 		d->busy = STILL;
 		d->ready = false;
-		d->st0 = (uint8_t)n;
+		d->st0 = n;
 		d->filled = false;
 		d->seek = false;
 	}
@@ -119,56 +127,56 @@ static void soft_reset(fdc37c78_t *f, uint64_t now)
 		end_reset(f, now);
 }
 
-void fdc37c78_init(fdc37c78_t *f, uint32_t clock, const fdc37c78_link_t *link)
+void Fdc37c78::init(uint32_t clock_hz, const Fdc37c78::Link *wiring)
 {
-	memset(f, 0, sizeof(*f));
-	f->clock = clock;
-	if (link)
-		f->link = *link;
-	f->changed = true;
+	*this = Fdc37c78{};
+	clock = clock_hz;
+	if (wiring)
+		link = *wiring;
+	changed = true;
 }
 
-void fdc37c78_reset(fdc37c78_t *f, uint64_t now)
+void Fdc37c78::reset(uint64_t now)
 {
-	const uint32_t clock = f->clock;
-	const fdc37c78_link_t link = f->link;
-	const media_t media = f->media;
-	const bool present = f->present;
-	const uint8_t cylinders = f->cylinders, sectors = f->sectors;
-	memset(f, 0, sizeof(*f));
-	f->clock = clock;
-	f->link = link;
-	f->media = media;
-	f->present = present;
-	f->cylinders = cylinders;
-	f->sectors = sectors;
-	f->changed = true;
-	f->rate = 250000;
-	f->configure[1] = 0x20;
-	soft_reset(f, now);
+	const uint32_t hz = clock;
+	const Link wiring = link;
+	const Media medium = media;
+	const bool loaded = present;
+	const uint8_t tracks = cylinders, per_track = sectors;
+	*this = Fdc37c78{};
+	clock = hz;
+	link = wiring;
+	media = medium;
+	present = loaded;
+	cylinders = tracks;
+	sectors = per_track;
+	changed = true;
+	rate = 250000;
+	configure[1] = 0x20;
+	soft_reset(this, now);
 }
 
 /* ---------------------------------------------------------------- recalibrate and seek */
 
-static void command_end(fdc37c78_t *f, int n)
+static void command_end(Fdc37c78 *f, int n)
 {
-	fdc37c78_drive_t *d = &f->drive[n];
+	Fdc37c78::Drive *d = &f->drive[n];
 	d->busy = STILL;
 	d->filled = true;
 	d->seek = true;
 	f->irq = true;
-	f->drive_busy |= (uint8_t)(1u << n);
+	f->drive_busy |= 1u << n;
 }
 
 /* each step checked at `at`, then the pulse and the step time; the end a while after the last */
-static void drive_advance(fdc37c78_t *f, int n, uint64_t now)
+static void drive_advance(Fdc37c78 *f, int n, uint64_t now)
 {
-	fdc37c78_drive_t *d = &f->drive[n];
+	Fdc37c78::Drive *d = &f->drive[n];
 	while (d->busy != STILL && d->at <= now)
 	{
 		if (d->done_wait)
 		{
-			d->st0 |= (uint8_t)(ST0_SEEK_END | n);
+			d->st0 |= ST0_SEEK_END | n;
 			command_end(f, n);
 			break;
 		}
@@ -181,7 +189,7 @@ static void drive_advance(fdc37c78_t *f, int n, uint64_t now)
 				d->pcn = 0;
 			else if (!d->counter)
 			{
-				d->st0 |= (uint8_t)(0x70 | n);
+				d->st0 |= 0x70 | n;
 				command_end(f, n);
 				break;
 			}
@@ -203,19 +211,19 @@ static void drive_advance(fdc37c78_t *f, int n, uint64_t now)
 				f->cyl++;
 		}
 		if (d->busy == SEEK)
-			d->pcn = (uint8_t)(out ? d->pcn - 1 : d->pcn + 1);
+			d->pcn = out ? d->pcn - 1 : d->pcn + 1;
 		d->at += step_time(f);
 	}
 }
 
-static void move(fdc37c78_t *f, int busy, uint64_t now)
+static void move(Fdc37c78 *f, int busy, uint64_t now)
 {
 	const int n = f->command[1] & 3;
-	fdc37c78_drive_t *d = &f->drive[n];
-	d->busy = (uint8_t)busy;
+	Fdc37c78::Drive *d = &f->drive[n];
+	d->busy = busy;
 	d->done_wait = false;
 	d->ready = true;
-	d->st0 = (uint8_t)n;
+	d->st0 = n;
 	d->counter = RECALIBRATE_STEPS;
 	d->target = f->command[2];
 	d->at = now;
@@ -226,23 +234,23 @@ static void move(fdc37c78_t *f, int busy, uint64_t now)
 
 /* ---------------------------------------------------------------- results */
 
-static void result(fdc37c78_t *f, const uint8_t *bytes, unsigned count)
+static void result(Fdc37c78 *f, const uint8_t *bytes, unsigned count)
 {
 	memcpy(f->result, bytes, count);
-	f->result_count = (uint8_t)count;
+	f->result_count = count;
 	f->result_pos = 0;
 	f->phase = PHASE_RESULT;
 	f->drq = false;
 	f->xfer_at = UINT64_MAX;
 }
 
-static uint8_t head_unit(const fdc37c78_t *f)
+static uint8_t head_unit(const Fdc37c78 *f)
 {
-	return (uint8_t)(f->command[1] & 7);
+	return f->command[1] & 7;
 }
 
 /* the end of a transfer: ST0-ST2 and the ID the transfer reached; INTRQ */
-static void transfer_end(fdc37c78_t *f, uint8_t st0, uint8_t st1, uint8_t st2, uint8_t c, uint8_t h, uint8_t r)
+static void transfer_end(Fdc37c78 *f, uint8_t st0, uint8_t st1, uint8_t st2, uint8_t c, uint8_t h, uint8_t r)
 {
 	const uint8_t n = (f->command[0] & 0x1f) == CMD_FORMAT ? f->command[2] : f->command[5];
 	const uint8_t bytes[7] = { (uint8_t)(st0 | head_unit(f)), st1, st2, c, h, r, n };
@@ -250,7 +258,7 @@ static void transfer_end(fdc37c78_t *f, uint8_t st0, uint8_t st1, uint8_t st2, u
 	f->irq = true;
 }
 
-static void invalid(fdc37c78_t *f)
+static void invalid(Fdc37c78 *f)
 {
 	const uint8_t bytes[1] = { ST0_INVALID };
 	result(f, bytes, 1);
@@ -258,29 +266,29 @@ static void invalid(fdc37c78_t *f)
 
 /* ---------------------------------------------------------------- the medium */
 
-static uint32_t disk_rate(const fdc37c78_t *f)
+static uint32_t disk_rate(const Fdc37c78 *f)
 {
 	return f->sectors == 18 ? 500000u : 250000u;
 }
 
 /* the drive on the unit has a disk whose address marks the controller can read at this rate */
-static bool readable(const fdc37c78_t *f)
+static bool readable(const Fdc37c78 *f)
 {
 	return (f->command[1] & 3) == FDC37C78_DRIVE && f->present && f->rate == disk_rate(f) && (f->command[0] & 0x40);
 }
 
-static uint8_t physical_head(const fdc37c78_t *f)
+static uint8_t physical_head(const Fdc37c78 *f)
 {
-	return (uint8_t)((f->command[1] >> 2) & 1);
+	return (f->command[1] >> 2) & 1;
 }
 
-static uint64_t block_of(const fdc37c78_t *f, uint8_t r)
+static uint64_t block_of(const Fdc37c78 *f, uint8_t r)
 {
 	return ((uint64_t)f->cyl * 2 + physical_head(f)) * f->sectors + r - 1u;
 }
 
 /* the sector the transfer asks for is under the head: the track exists, the ID's cylinder, head, record and size match */
-static uint8_t find_sector(const fdc37c78_t *f, uint8_t c, uint8_t h, uint8_t r, uint8_t *st2)
+static uint8_t find_sector(const Fdc37c78 *f, uint8_t c, uint8_t h, uint8_t r, uint8_t *st2)
 {
 	*st2 = 0;
 	if (f->cyl >= f->cylinders)
@@ -297,13 +305,13 @@ static uint8_t find_sector(const fdc37c78_t *f, uint8_t c, uint8_t h, uint8_t r,
 
 /* ---------------------------------------------------------------- the execution phase */
 
-static uint8_t op(const fdc37c78_t *f)
+static uint8_t op(const Fdc37c78 *f)
 {
 	return f->command[0] & 0x1f;
 }
 
 /* the sector at xfer_c/h/r begins: read into the buffer, or its bytes asked for; a verify runs through to the end */
-static void begin_sector(fdc37c78_t *f)
+static void begin_sector(Fdc37c78 *f)
 {
 	for (;;)
 	{
@@ -323,7 +331,7 @@ static void begin_sector(fdc37c78_t *f)
 		f->xfer_at = UINT64_MAX;
 		if (op(f) == CMD_READ)
 		{
-			if (!f->media.read || !f->media.read(f->media.user, block_of(f, f->xfer_r), 1, f->buffer))
+			if (!f->media.read || !f->media.read(f->media.user, block_of(f, f->xfer_r), 1, f->buffer.data()))
 			{
 				transfer_end(f, ST0_ABNORMAL, ST1_DATA_ERROR, ST2_DATA_ERROR, f->xfer_c, f->xfer_h, f->xfer_r);
 				return;
@@ -336,7 +344,7 @@ static void begin_sector(fdc37c78_t *f)
 		}
 		if (f->xfer_r == f->command[6])
 		{
-			transfer_end(f, 0, 0, 0, (uint8_t)(f->xfer_c + 1), f->xfer_h, 1);
+			transfer_end(f, 0, 0, 0, f->xfer_c + 1, f->xfer_h, 1);
 			return;
 		}
 		f->xfer_r++;
@@ -344,12 +352,12 @@ static void begin_sector(fdc37c78_t *f)
 }
 
 /* a sector's bytes all moved: the next, or the end of the cylinder at EOT, where TC never comes */
-static void sector_done(fdc37c78_t *f)
+static void sector_done(Fdc37c78 *f)
 {
 	f->drq = false;
 	if (f->xfer_r == f->command[6])
 	{
-		transfer_end(f, ST0_ABNORMAL, ST1_END_OF_CYLINDER, 0, (uint8_t)(f->xfer_c + 1), f->xfer_h, 1);
+		transfer_end(f, ST0_ABNORMAL, ST1_END_OF_CYLINDER, 0, f->xfer_c + 1, f->xfer_h, 1);
 		return;
 	}
 	f->xfer_r++;
@@ -357,7 +365,7 @@ static void sector_done(fdc37c78_t *f)
 }
 
 /* FORMAT TRACK: an ID of four bytes a sector, each sector filled */
-static void format_id(fdc37c78_t *f)
+static void format_id(Fdc37c78 *f)
 {
 	const uint8_t r = f->buffer[2];
 	if (r >= 1 && r <= f->sectors && f->cyl < f->cylinders)
@@ -379,7 +387,7 @@ static void format_id(fdc37c78_t *f)
 	}
 }
 
-static void start_execution(fdc37c78_t *f, uint64_t now)
+static void start_execution(Fdc37c78 *f, uint64_t now)
 {
 	f->phase = PHASE_EXECUTION;
 	f->xfer_pos = 0;
@@ -387,7 +395,7 @@ static void start_execution(fdc37c78_t *f, uint64_t now)
 }
 
 /* the execution phase's first data: the address marks found, or not */
-static void execution_due(fdc37c78_t *f)
+static void execution_due(Fdc37c78 *f)
 {
 	f->xfer_at = UINT64_MAX;
 	const uint8_t c = f->command[2], h = f->command[3], r = f->command[4];
@@ -424,7 +432,7 @@ static void execution_due(fdc37c78_t *f)
 		{
 			const uint8_t bytes[7] = { head_unit(f), 0, 0, f->cyl, physical_head(f), (uint8_t)(f->next_id + 1), SECTOR_SIZE_CODE };
 			result(f, bytes, 7);
-			f->next_id = (uint8_t)((f->next_id + 1) % f->sectors);
+			f->next_id = (f->next_id + 1) % f->sectors;
 		}
 		f->irq = true;
 		break;
@@ -449,7 +457,7 @@ static void execution_due(fdc37c78_t *f)
 }
 
 /* DACK ends the request for a byte; the next byte's is a new one, which an edge-sensing DMA sees as a new edge */
-static void next_request(fdc37c78_t *f)
+static void next_request(Fdc37c78 *f)
 {
 	if (f->drq && f->drq_line && f->link.drq)
 	{
@@ -458,7 +466,7 @@ static void next_request(fdc37c78_t *f)
 	}
 }
 
-static uint8_t data_read(fdc37c78_t *f)
+static uint8_t data_read(Fdc37c78 *f)
 {
 	if (f->phase != PHASE_EXECUTION || !f->drq || op(f) != CMD_READ)
 		return 0xff;
@@ -469,7 +477,7 @@ static uint8_t data_read(fdc37c78_t *f)
 	return data;
 }
 
-static void data_write(fdc37c78_t *f, uint8_t data)
+static void data_write(Fdc37c78 *f, uint8_t data)
 {
 	if (f->phase != PHASE_EXECUTION || !f->drq)
 		return;
@@ -484,7 +492,7 @@ static void data_write(fdc37c78_t *f, uint8_t data)
 		f->buffer[f->xfer_pos++] = data;
 		if (f->xfer_pos == FDC37C78_SECTOR)
 		{
-			if (!f->present || !f->media.write || !f->media.write(f->media.user, block_of(f, f->xfer_r), 1, f->buffer))
+			if (!f->present || !f->media.write || !f->media.write(f->media.user, block_of(f, f->xfer_r), 1, f->buffer.data()))
 				transfer_end(f, ST0_ABNORMAL, ST1_DATA_ERROR, 0, f->xfer_c, f->xfer_h, f->xfer_r);
 			else
 				sector_done(f);
@@ -496,54 +504,54 @@ static void data_write(fdc37c78_t *f, uint8_t data)
 /* ---------------------------------------------------------------- the ready poll */
 
 /* the drives' ready lines, polled while the controller waits for a command: each found ready says so once */
-void fdc37c78_advance(fdc37c78_t *f, uint64_t now)
+void Fdc37c78::advance(uint64_t now)
 {
 	for (int n = 0; n < 4; n++)
-		drive_advance(f, n, now);
-	if (f->phase == PHASE_EXECUTION && f->xfer_at <= now)
-		execution_due(f);
-	if (f->poll_at <= now)
+		drive_advance(this, n, now);
+	if (phase == PHASE_EXECUTION && xfer_at <= now)
+		execution_due(this);
+	if (poll_at <= now)
 	{
-		if (f->phase == PHASE_COMMAND && !f->command_pos)
+		if (phase == PHASE_COMMAND && !command_pos)
 			for (int n = 0; n < 4; n++)
 			{
-				fdc37c78_drive_t *d = &f->drive[n];
+				Fdc37c78::Drive *d = &drive[n];
 				if (!d->ready)
 				{
 					d->ready = true;
 					if (!d->filled)
 					{
-						d->st0 = (uint8_t)(0xc0 | n);
+						d->st0 = 0xc0 | n;
 						d->filled = true;
 						d->seek = false;
-						f->irq = true;
+						irq = true;
 					}
 				}
 			}
-		f->poll_at += (now - f->poll_at) / poll_period(f) * poll_period(f) + poll_period(f);
+		poll_at += (now - poll_at) / poll_period(this) * poll_period(this) + poll_period(this);
 	}
-	lines(f);
+	lines(this);
 }
 
 /* when the controller next does something of its own: a step, a seek's end, a transfer's data, or a poll that finds a
  * drive */
-uint64_t fdc37c78_next_event(const fdc37c78_t *f)
+uint64_t Fdc37c78::next_event() const
 {
-	uint64_t next = f->phase == PHASE_EXECUTION ? f->xfer_at : UINT64_MAX;
+	uint64_t next = phase == PHASE_EXECUTION ? xfer_at : UINT64_MAX;
 	for (int n = 0; n < 4; n++)
 	{
-		const fdc37c78_drive_t *d = &f->drive[n];
+		const Fdc37c78::Drive *d = &drive[n];
 		if (d->busy != STILL && d->at < next)
 			next = d->at;
-		if (!d->ready && f->poll_at < next)
-			next = f->poll_at;
+		if (!d->ready && poll_at < next)
+			next = poll_at;
 	}
 	return next;
 }
 
 /* ---------------------------------------------------------------- commands */
 
-static void execute(fdc37c78_t *f, uint64_t now)
+static void execute(Fdc37c78 *f, uint64_t now)
 {
 	f->command_pos = 0;
 	f->result_pos = 0;
@@ -552,7 +560,7 @@ static void execute(fdc37c78_t *f, uint64_t now)
 	switch (op(f))
 	{
 	case CMD_SPECIFY:
-		f->spec = (uint16_t)(f->command[1] << 8 | f->command[2]);
+		f->spec = f->command[1] << 8 | f->command[2];
 		break;
 	case CMD_CONFIGURE:
 		memcpy(f->configure, f->command + 1, 3);
@@ -577,7 +585,7 @@ static void execute(fdc37c78_t *f, uint64_t now)
 	{
 		uint8_t st3 = head_unit(f);
 		if ((f->command[1] & 3) == FDC37C78_DRIVE)
-			st3 |= (uint8_t)(0x28 | (f->cyl == 0 ? 0x10 : 0) | (!f->present || f->media.read_only || !f->media.write ? 0x40 : 0));
+			st3 |= 0x28 | (f->cyl == 0 ? 0x10 : 0) | (!f->present || f->media.read_only || !f->media.write ? 0x40 : 0);
 		result(f, &st3, 1);
 		break;
 	}
@@ -606,7 +614,7 @@ static void execute(fdc37c78_t *f, uint64_t now)
 	}
 }
 
-static void fifo_write(fdc37c78_t *f, uint8_t data, uint64_t now)
+static void fifo_write(Fdc37c78 *f, uint8_t data, uint64_t now)
 {
 	f->irq = false;
 	if (f->phase == PHASE_EXECUTION)
@@ -627,11 +635,11 @@ static void fifo_write(fdc37c78_t *f, uint8_t data, uint64_t now)
 		execute(f, now);
 }
 
-static uint8_t msr(const fdc37c78_t *f)
+static uint8_t msr(const Fdc37c78 *f)
 {
 	uint8_t msr = f->drive_busy;
 	if (f->phase == PHASE_COMMAND)
-		msr |= (uint8_t)(MSR_RQM | (f->command_pos ? MSR_BUSY : 0));
+		msr |= MSR_RQM | (f->command_pos ? MSR_BUSY : 0);
 	else if (f->phase == PHASE_RESULT)
 		msr |= MSR_RQM | MSR_DIO | MSR_BUSY;
 	else if (f->phase == PHASE_EXECUTION)
@@ -642,11 +650,11 @@ static uint8_t msr(const fdc37c78_t *f)
 	}
 	for (int n = 0; n < 4; n++)
 		if (f->drive[n].busy != STILL)
-			msr |= (uint8_t)(1u << n);
+			msr |= 1u << n;
 	return msr;
 }
 
-static uint8_t fifo_read(fdc37c78_t *f, uint64_t now)
+static uint8_t fifo_read(Fdc37c78 *f, uint64_t now)
 {
 	f->irq = false;
 	if (f->phase == PHASE_EXECUTION)
@@ -669,188 +677,189 @@ static uint8_t fifo_read(fdc37c78_t *f, uint64_t now)
 	return r;
 }
 
-uint8_t fdc37c78_read(fdc37c78_t *f, unsigned offset, uint64_t now)
+uint8_t Fdc37c78::read(unsigned offset, uint64_t now)
 {
-	fdc37c78_advance(f, now);
+	advance(now);
 	uint8_t data;
 	switch (offset)
 	{
 	case 0:
-		data = f->config_mode ? f->config_index : 0xff;
+		data = config_mode ? config_index : 0xff;
 		break;
 	case 1:
-		data = f->config_mode && f->config_index < sizeof(f->config_regs) ? f->config_regs[f->config_index] : 0xff;
+		data = config_mode && config_index < sizeof(config_regs) ? config_regs[config_index] : 0xff;
 		break;
 	case 2:
-		data = f->dor;
+		data = dor;
 		break;
 	case 4:
-		data = msr(f);
+		data = msr(this);
 		break;
 	case 5:
-		data = fifo_read(f, now);
+		data = fifo_read(this, now);
 		break;
 	case 7:
 		/* the change line of the drive selected, while its motor runs: set with no disk, and from a disk's insertion
 		 * to the next seek or recalibrate */
-		data = (f->dor & 3) == FDC37C78_DRIVE && (f->dor >> (4 + FDC37C78_DRIVE)) & 1 && (f->changed || !f->present) ? 0x80 : 0x00;
+		data = (dor & 3) == FDC37C78_DRIVE && (dor >> (4 + FDC37C78_DRIVE)) & 1 && (changed || !present) ? 0x80 : 0x00;
 		break;
 	default:
 		data = 0;
 		break;
 	}
-	lines(f);
+	lines(this);
 	return data;
 }
 
-void fdc37c78_write(fdc37c78_t *f, unsigned offset, uint8_t data, uint64_t now)
+void Fdc37c78::write(unsigned offset, uint8_t data, uint64_t now)
 {
-	fdc37c78_advance(f, now);
+	advance(now);
 	switch (offset)
 	{
 	case 0:
 		/* the configuration port: 55 twice enters, AA leaves, and in it this is the index */
-		if (!f->config_mode)
+		if (!config_mode)
 		{
-			f->config_mode = f->config_key == 0x55 && data == 0x55;
-			f->config_key = f->config_mode ? 0 : data;
+			config_mode = config_key == 0x55 && data == 0x55;
+			config_key = config_mode ? 0 : data;
 		}
 		else if (data == 0xaa)
-			f->config_mode = false;
+			config_mode = false;
 		else
-			f->config_index = data;
+			config_index = data;
 		break;
 	case 1:
-		if (f->config_mode && f->config_index < sizeof(f->config_regs))
-			f->config_regs[f->config_index] = data;
+		if (config_mode && config_index < sizeof(config_regs))
+			config_regs[config_index] = data;
 		break;
 	case 2:
 	{
-		const uint8_t diff = f->dor ^ data;
-		f->dor = data;
+		const uint8_t diff = dor ^ data;
+		dor = data;
 		if (diff & DOR_RESET)
 		{
 			if (data & DOR_RESET)
-				end_reset(f, now);
+				end_reset(this, now);
 			else
-				soft_reset(f, now);
+				soft_reset(this, now);
 		}
 		break;
 	}
 	case 4:
 		if (data & 0x80)
-			soft_reset(f, now);
-		f->rate = RATES[data & 3];
+			soft_reset(this, now);
+		rate = RATES[data & 3];
 		break;
 	case 5:
-		fifo_write(f, data, now);
+		fifo_write(this, data, now);
 		break;
 	case 7:
-		f->rate = RATES[data & 3];
+		rate = RATES[data & 3];
 		break;
 	default:
 		break;
 	}
-	lines(f);
+	lines(this);
 }
 
-uint8_t fdc37c78_dma_read(fdc37c78_t *f, uint64_t now)
+uint8_t Fdc37c78::dma_read(uint64_t now)
 {
 	(void)now;
-	const uint8_t data = data_read(f);
-	lines(f);
+	const uint8_t data = data_read(this);
+	lines(this);
 	return data;
 }
 
-void fdc37c78_dma_write(fdc37c78_t *f, uint8_t data, uint64_t now)
+void Fdc37c78::dma_write(uint8_t data, uint64_t now)
 {
 	(void)now;
-	data_write(f, data);
-	lines(f);
+	data_write(this, data);
+	lines(this);
 }
 
-const char *fdc37c78_insert(fdc37c78_t *f, const media_t *media, uint64_t now)
+const char *Fdc37c78::insert(const Media *medium, uint64_t now)
 {
-	floppy_geometry_t g;
-	if (media && !floppy_geometry(media, &g))
+	const std::optional<FloppyGeometry> g = medium ? medium->geometry() : std::nullopt;
+	if (medium && !g)
 		return "a floppy image is 1.44 MB or 720 KB of 512-byte sectors, 80 cylinders (1 474 560 or 737 280 bytes) or 81";
-	fdc37c78_advance(f, now);
-	if (media)
+	advance(now);
+	if (medium)
 	{
-		f->media = *media;
-		if (!media_writable(&f->media))
+		media = *medium;
+		if (!media.writable())
 		{
-			f->media.read_only = true;
-			f->media.write = NULL;
+			media.read_only = true;
+			media.write = nullptr;
 		}
-		f->present = true;
-		f->cylinders = g.cylinders;
-		f->sectors = g.sectors;
+		present = true;
+		cylinders = g->cylinders;
+		sectors = g->sectors;
 	}
 	else
 	{
-		memset(&f->media, 0, sizeof(f->media));
-		f->present = false;
-		f->cylinders = 0;
-		f->sectors = 0;
+		memset(&media, 0, sizeof(media));
+		present = false;
+		cylinders = 0;
+		sectors = 0;
 	}
-	f->next_id = 0;
-	f->changed = true;
-	return NULL;
+	next_id = 0;
+	changed = true;
+	return nullptr;
 }
 
-static void change_put(state_writer_t *w, void *user)
+static void change_put(StateWriter *w, void *user)
 {
 	(void)w;
 	(void)user;
 }
 
-static void change_get(state_reader_t *r, void *user)
+static void change_get(StateReader *r, void *user)
 {
 	(void)r;
-	((fdc37c78_t *)user)->changed = true;
+	(static_cast<Fdc37c78 *>(user))->changed = true;
 }
 
-void fdc37c78_state(fdc37c78_t *f, state_registry_t *reg)
+void Fdc37c78::state(StateRegistry *reg)
 {
-	state_var(reg, 1, f->dor);
-	state_var(reg, 2, f->config_key);
-	state_bool(reg, 3, f->config_mode);
-	state_var(reg, 4, f->config_index);
-	state_array(reg, 5, f->config_regs);
-	state_var(reg, 6, f->phase);
-	state_array(reg, 7, f->command);
-	state_var(reg, 8, f->command_pos);
-	state_array(reg, 9, f->result);
-	state_var(reg, 10, f->result_pos);
-	state_var(reg, 11, f->result_count);
-	state_var(reg, 12, f->spec);
-	state_array(reg, 13, f->configure);
-	state_var(reg, 14, f->rate);
-	state_var(reg, 15, f->drive_busy);
-	state_var(reg, 16, f->cyl);
-	state_var(reg, 17, f->poll_at);
-	state_bool(reg, 18, f->irq);
-	state_bool(reg, 19, f->line);
-	state_field(reg, 20, f->drive, 4, st0);
-	state_field(reg, 21, f->drive, 4, pcn);
-	state_bool_field(reg, 22, f->drive, 4, filled);
-	state_bool_field(reg, 23, f->drive, 4, seek);
-	state_bool_field(reg, 24, f->drive, 4, ready);
-	state_field(reg, 25, f->drive, 4, busy);
-	state_bool_field(reg, 26, f->drive, 4, done_wait);
-	state_field(reg, 27, f->drive, 4, counter);
-	state_field(reg, 28, f->drive, 4, target);
-	state_field(reg, 29, f->drive, 4, at);
-	state_bool(reg, 30, f->changed);
-	state_var(reg, 31, f->next_id);
-	state_var(reg, 32, f->xfer_c);
-	state_var(reg, 33, f->xfer_h);
-	state_var(reg, 34, f->xfer_r);
-	state_var(reg, 35, f->xfer_pos);
-	state_var(reg, 36, f->xfer_at);
-	state_bool(reg, 37, f->drq);
-	state_bool(reg, 38, f->drq_line);
-	state_array(reg, 39, f->buffer);
-	state_custom(reg, 40, change_put, change_get, f);
+	reg->var(1, dor);
+	reg->var(2, config_key);
+	reg->flag(3, config_mode);
+	reg->var(4, config_index);
+	reg->array(5, config_regs);
+	reg->var(6, phase);
+	reg->array(7, command);
+	reg->var(8, command_pos);
+	reg->array(9, result);
+	reg->var(10, result_pos);
+	reg->var(11, result_count);
+	reg->var(12, spec);
+	reg->array(13, configure);
+	reg->var(14, rate);
+	reg->var(15, drive_busy);
+	reg->var(16, cyl);
+	reg->var(17, poll_at);
+	reg->flag(18, irq);
+	reg->flag(19, line);
+	reg->field(20, drive, 4, &drive[0].st0);
+	reg->field(21, drive, 4, &drive[0].pcn);
+	reg->flag_field(22, drive, 4, &drive[0].filled);
+	reg->flag_field(23, drive, 4, &drive[0].seek);
+	reg->flag_field(24, drive, 4, &drive[0].ready);
+	reg->field(25, drive, 4, &drive[0].busy);
+	reg->flag_field(26, drive, 4, &drive[0].done_wait);
+	reg->field(27, drive, 4, &drive[0].counter);
+	reg->field(28, drive, 4, &drive[0].target);
+	reg->field(29, drive, 4, &drive[0].at);
+	reg->flag(30, changed);
+	reg->var(31, next_id);
+	reg->var(32, xfer_c);
+	reg->var(33, xfer_h);
+	reg->var(34, xfer_r);
+	reg->var(35, xfer_pos);
+	reg->var(36, xfer_at);
+	reg->flag(37, drq);
+	reg->flag(38, drq_line);
+	reg->array(39, buffer);
+	reg->custom(40, change_put, change_get, this);
+}
 }

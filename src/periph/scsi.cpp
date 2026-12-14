@@ -1,6 +1,15 @@
-#include <string.h>
+#include <algorithm>
+#include <type_traits>
+#include <cstring>
 #include "periph/scsi.h"
 #include "core/state.h"
+
+namespace scemu::periph
+{
+
+static_assert(std::is_standard_layout_v<ScsiTarget> && std::is_trivially_copyable_v<ScsiTarget>, "the chip is plain data");
+using namespace scemu::core;
+
 
 enum
 {
@@ -18,97 +27,97 @@ enum
 	KEY_PROTECT = 0x7
 };
 
-#define CD_BYTES_PER_SPEED 153600u
-#define CD_READ_DELAY_NS 100000u
-#define CD_BUS_NS 100u
-#define CD_SEEK_NS 100000000u
-#define CD_BUFFER_BYTES (256u << 10)
-#define FORMAT_NS 2000000000u
+constexpr uint32_t CD_BYTES_PER_SPEED = 153600u;
+constexpr uint32_t CD_READ_DELAY_NS = 100000u;
+constexpr uint32_t CD_BUS_NS = 100u;
+constexpr uint32_t CD_SEEK_NS = 100000000u;
+constexpr uint32_t CD_BUFFER_BYTES = 256u << 10;
+constexpr uint32_t FORMAT_NS = 2000000000u;
 
 static const char VENDOR[8] = { 'X', 'V', 'E', 'M', 'U', ' ', ' ', ' ' };
 static const char PRODUCT_DISK[16] = { 'H', 'A', 'R', 'D', ' ', 'D', 'I', 'S', 'K', ' ', ' ', ' ', ' ', ' ', ' ', ' ' };
 static const char PRODUCT_CD[16] = { 'C', 'D', '-', 'R', 'O', 'M', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ' };
 static const char REVISION[4] = { '1', '.', '0', ' ' };
 
-#define AUDIO_PLAYING 0x11
-#define AUDIO_PAUSED 0x12
-#define AUDIO_DONE 0x13
-#define AUDIO_NONE 0x15
+constexpr int AUDIO_PLAYING = 0x11;
+constexpr int AUDIO_PAUSED = 0x12;
+constexpr int AUDIO_DONE = 0x13;
+constexpr int AUDIO_NONE = 0x15;
 
-void scsi_target_set_identity(scsi_target_t *t, const char *identity)
+void ScsiTarget::set_identity(const char *text)
 {
-	memset(t->identity, 0, sizeof(t->identity));
-	for (size_t k = 0; identity && identity[k] && k < sizeof(t->identity); k++)
-		t->identity[k] = identity[k];
+	std::ranges::fill(identity, 0);
+	for (size_t k = 0; text && text[k] && k < sizeof(identity); k++)
+		identity[k] = text[k];
 }
 
-void scsi_target_init(scsi_target_t *t, scsi_kind_t kind)
+void ScsiTarget::init(ScsiTarget::Kind unit_kind)
 {
-	memset(t, 0, sizeof(*t));
-	t->kind = kind;
-	t->audio = AUDIO_NONE;
-	if (kind == SCSI_CDROM)
+	*this = ScsiTarget{};
+	kind = unit_kind;
+	audio = AUDIO_NONE;
+	if (unit_kind == ScsiTarget::Kind::CDROM)
 	{
-		scsi_target_set_speed(t, 2);
-		t->read_delay_ns = CD_READ_DELAY_NS;
-		t->bus_ns = CD_BUS_NS;
-		t->seek_ns = CD_SEEK_NS;
-		t->buffer_bytes = CD_BUFFER_BYTES;
+		set_speed(2);
+		read_delay_ns = CD_READ_DELAY_NS;
+		bus_ns = CD_BUS_NS;
+		seek_ns = CD_SEEK_NS;
+		buffer_bytes = CD_BUFFER_BYTES;
 	}
-	scsi_target_reset(t);
+	reset();
 }
 
-void scsi_target_set_speed(scsi_target_t *t, unsigned speed)
+void ScsiTarget::set_speed(unsigned speed)
 {
-	if (t->kind == SCSI_CDROM && speed)
-		t->byte_ns = (uint32_t)(1000000000u / ((uint64_t)CD_BYTES_PER_SPEED * speed));
+	if (kind == ScsiTarget::Kind::CDROM && speed)
+		byte_ns = 1000000000u / ((uint64_t)CD_BYTES_PER_SPEED * speed);
 }
 
-const char *scsi_target_insert(scsi_target_t *t, const media_t *media, bool changed)
+const char *ScsiTarget::insert(const Media *medium, bool changed)
 {
-	t->audio = AUDIO_NONE;
-	t->play_frame = t->play_end = t->heard = 0;
-	if (!media)
+	audio = AUDIO_NONE;
+	play_frame = play_end = heard = 0;
+	if (!medium)
 	{
-		memset(&t->media, 0, sizeof(t->media));
-		t->present = false;
-		return NULL;
+		memset(&media, 0, sizeof(media));
+		present = false;
+		return nullptr;
 	}
-	const uint32_t want = t->kind == SCSI_CDROM ? 2048u : 512u;
-	if (media->block_size != want)
-		return t->kind == SCSI_CDROM ? "a CD-ROM's blocks are 2048 bytes" : "a disk's blocks are 512 bytes";
-	if (!media->read || !media->blocks)
+	const uint32_t want = kind == ScsiTarget::Kind::CDROM ? 2048u : 512u;
+	if (medium->block_size != want)
+		return kind == ScsiTarget::Kind::CDROM ? "a CD-ROM's blocks are 2048 bytes" : "a disk's blocks are 512 bytes";
+	if (!medium->read || !medium->blocks)
 		return "the disk has no blocks to read";
-	t->media = *media;
-	if (t->kind == SCSI_CDROM || !t->media.write)
-		t->media.read_only = true;
-	t->present = true;
-	if (changed && t->kind == SCSI_CDROM)
+	media = *medium;
+	if (kind == ScsiTarget::Kind::CDROM || !media.write)
+		media.read_only = true;
+	present = true;
+	if (changed && kind == ScsiTarget::Kind::CDROM)
 	{
-		t->opened = 2;
-		t->head = t->next = t->kept = 0;
-		t->head_ns = t->now_ns + t->seek_ns;
+		opened = 2;
+		head = next = kept = 0;
+		head_ns = now_ns + seek_ns;
 	}
-	return NULL;
+	return nullptr;
 }
 
-void scsi_target_reset(scsi_target_t *t)
+void ScsiTarget::reset()
 {
-	if (t->audio == AUDIO_PLAYING || t->audio == AUDIO_PAUSED)
-		t->audio = AUDIO_NONE;
-	t->phase = SCSI_BUS_FREE;
-	t->cdb_count = 0;
-	t->status = STATUS_GOOD;
-	t->sense_key = KEY_NONE;
-	t->asc = t->ascq = 0;
-	t->length = t->position = 0;
-	t->blocks_left = 0;
-	t->writing = false;
-	t->first_byte = false;
-	t->format_end_ns = 0;
+	if (audio == AUDIO_PLAYING || audio == AUDIO_PAUSED)
+		audio = AUDIO_NONE;
+	phase = ScsiTarget::Phase::BUS_FREE;
+	cdb_count = 0;
+	status = STATUS_GOOD;
+	sense_key = KEY_NONE;
+	asc = ascq = 0;
+	length = position = 0;
+	blocks_left = 0;
+	writing = false;
+	first_byte = false;
+	format_end_ns = 0;
 }
 
-static bool formatting(const scsi_target_t *t)
+static bool formatting(const ScsiTarget *t)
 {
 	return t->format_end_ns > t->now_ns;
 }
@@ -125,20 +134,20 @@ static unsigned cdb_length(uint8_t op)
 	}
 }
 
-static void finish(scsi_target_t *t, uint8_t status)
+static void finish(ScsiTarget *t, uint8_t status)
 {
 	t->status = status;
-	t->phase = SCSI_STATUS;
+	t->phase = ScsiTarget::Phase::STATUS;
 }
 
-static void good(scsi_target_t *t)
+static void good(ScsiTarget *t)
 {
 	t->sense_key = KEY_NONE;
 	t->asc = t->ascq = 0;
 	finish(t, STATUS_GOOD);
 }
 
-static void check(scsi_target_t *t, uint8_t key, uint8_t asc, uint8_t ascq)
+static void check(ScsiTarget *t, uint8_t key, uint8_t asc, uint8_t ascq)
 {
 	t->sense_key = key;
 	t->asc = asc;
@@ -146,7 +155,7 @@ static void check(scsi_target_t *t, uint8_t key, uint8_t asc, uint8_t ascq)
 	finish(t, STATUS_CHECK);
 }
 
-static void format_start(scsi_target_t *t, bool immediate)
+static void format_start(ScsiTarget *t, bool immediate)
 {
 	t->format_start_ns = t->now_ns;
 	t->format_end_ns = t->now_ns + FORMAT_NS;
@@ -154,7 +163,7 @@ static void format_start(scsi_target_t *t, bool immediate)
 	good(t);
 }
 
-static void reply(scsi_target_t *t, uint32_t length, uint32_t allocation)
+static void reply(ScsiTarget *t, uint32_t length, uint32_t allocation)
 {
 	t->length = length < allocation ? length : allocation;
 	t->position = 0;
@@ -163,29 +172,29 @@ static void reply(scsi_target_t *t, uint32_t length, uint32_t allocation)
 	t->asc = t->ascq = 0;
 	if (t->length)
 	{
-		t->phase = SCSI_DATA_IN;
+		t->phase = ScsiTarget::Phase::DATA_IN;
 		t->first_byte = true;
 	}
 	else
 		finish(t, STATUS_GOOD);
 }
 
-static void receive(scsi_target_t *t, uint32_t length)
+static void receive(ScsiTarget *t, uint32_t length)
 {
 	t->length = length;
 	t->position = 0;
 	if (length)
 	{
-		t->phase = SCSI_DATA_OUT;
+		t->phase = ScsiTarget::Phase::DATA_OUT;
 		t->first_byte = true;
 	}
 	else
 		good(t);
 }
 
-static bool load_block(scsi_target_t *t)
+static bool load_block(ScsiTarget *t)
 {
-	if (!t->present || !t->media.read(t->media.user, t->block, 1, t->buffer))
+	if (!t->present || !t->media.read(t->media.user, t->block, 1, t->buffer.data()))
 	{
 		check(t, KEY_MEDIUM_ERROR, 0x11, 0x00);
 		return false;
@@ -198,7 +207,7 @@ static bool load_block(scsi_target_t *t)
 static void put_be(uint8_t *p, uint64_t v, unsigned n)
 {
 	for (unsigned i = 0; i < n; i++)
-		p[i] = (uint8_t)(v >> (8 * (n - 1 - i)));
+		p[i] = v >> (8 * (n - 1 - i));
 }
 
 static uint32_t get_be(const uint8_t *p, unsigned n)
@@ -209,7 +218,7 @@ static uint32_t get_be(const uint8_t *p, unsigned n)
 	return v;
 }
 
-static uint64_t drive_head(const scsi_target_t *t)
+static uint64_t drive_head(const ScsiTarget *t)
 {
 	if (t->now_ns <= t->head_ns)
 		return t->head;
@@ -218,7 +227,7 @@ static uint64_t drive_head(const scsi_target_t *t)
 	return read < full ? read : full;
 }
 
-static void transfer(scsi_target_t *t, uint64_t block, uint32_t count, bool write)
+static void transfer(ScsiTarget *t, uint64_t block, uint32_t count, bool write)
 {
 	if (!t->present)
 	{
@@ -250,9 +259,9 @@ static void transfer(scsi_target_t *t, uint64_t block, uint32_t count, bool writ
 	}
 	if (load_block(t))
 	{
-		t->phase = SCSI_DATA_IN;
+		t->phase = ScsiTarget::Phase::DATA_IN;
 		t->first_byte = true;
-		if (t->kind == SCSI_CDROM && t->byte_ns)
+		if (t->kind == ScsiTarget::Kind::CDROM && t->byte_ns)
 		{
 			const uint64_t from = block * t->media.block_size;
 			const uint64_t at = drive_head(t);
@@ -270,29 +279,29 @@ static void transfer(scsi_target_t *t, uint64_t block, uint32_t count, bool writ
 	}
 }
 
-static void inquiry(scsi_target_t *t)
+static void inquiry(ScsiTarget *t)
 {
-	uint8_t *r = t->buffer;
+	uint8_t *r = t->buffer.data();
 	memset(r, 0, 36);
 	if (t->cdb[1] >> 5)
 		r[0] = 0x7f;
 	else
-		r[0] = t->kind == SCSI_CDROM ? 0x05 : 0x00;
-	r[1] = t->kind == SCSI_CDROM ? 0x80 : 0x00;
+		r[0] = t->kind == ScsiTarget::Kind::CDROM ? 0x05 : 0x00;
+	r[1] = t->kind == ScsiTarget::Kind::CDROM ? 0x80 : 0x00;
 	r[2] = 0x02;
 	r[3] = 0x02;
 	r[4] = 31;
 	memcpy(r + 8, VENDOR, 8);
-	memcpy(r + 16, t->kind == SCSI_CDROM ? PRODUCT_CD : PRODUCT_DISK, 16);
+	memcpy(r + 16, t->kind == ScsiTarget::Kind::CDROM ? PRODUCT_CD : PRODUCT_DISK, 16);
 	if (t->identity[0])
 		memcpy(r + 8, t->identity, sizeof(t->identity));
 	memcpy(r + 32, REVISION, 4);
 	reply(t, 36, t->cdb[4]);
 }
 
-static void request_sense(scsi_target_t *t)
+static void request_sense(ScsiTarget *t)
 {
-	uint8_t *r = t->buffer;
+	uint8_t *r = t->buffer.data();
 	const uint8_t key = t->sense_key, asc = t->asc, ascq = t->ascq;
 	memset(r, 0, 18);
 	r[0] = 0x70;
@@ -310,9 +319,9 @@ static void request_sense(scsi_target_t *t)
 	reply(t, 18, t->cdb[4]);
 }
 
-static void mode_sense(scsi_target_t *t)
+static void mode_sense(ScsiTarget *t)
 {
-	uint8_t *r = t->buffer;
+	uint8_t *r = t->buffer.data();
 	memset(r, 0, 12);
 	r[0] = 11;
 	r[2] = t->media.read_only ? 0x80 : 0x00;
@@ -323,7 +332,7 @@ static void mode_sense(scsi_target_t *t)
 	reply(t, 12, t->cdb[4]);
 }
 
-static void read_capacity(scsi_target_t *t)
+static void read_capacity(ScsiTarget *t)
 {
 	if (!t->present)
 	{
@@ -331,8 +340,8 @@ static void read_capacity(scsi_target_t *t)
 		return;
 	}
 	const uint64_t last = t->media.blocks - 1;
-	put_be(t->buffer, last > 0xffffffffu ? 0xffffffffu : last, 4);
-	put_be(t->buffer + 4, t->media.block_size, 4);
+	put_be(t->buffer.data(), last > 0xffffffffu ? 0xffffffffu : last, 4);
+	put_be(t->buffer.data() + 4, t->media.block_size, 4);
 	reply(t, 8, 8);
 }
 
@@ -345,12 +354,12 @@ static void put_address(uint8_t *p, uint64_t lba, bool msf)
 	}
 	const uint64_t frames = lba + 150;
 	p[0] = 0;
-	p[1] = (uint8_t)(frames / (75 * 60));
-	p[2] = (uint8_t)(frames / 75 % 60);
-	p[3] = (uint8_t)(frames % 75);
+	p[1] = frames / (75 * 60);
+	p[2] = frames / 75 % 60;
+	p[3] = frames % 75;
 }
 
-static void read_toc(scsi_target_t *t)
+static void read_toc(ScsiTarget *t)
 {
 	if (!t->present)
 	{
@@ -361,14 +370,14 @@ static void read_toc(scsi_target_t *t)
 	const uint8_t track = t->cdb[6];
 	if (t->media.track_count)
 	{
-		const media_track_t *tr = t->media.tracks;
+		const Media::Track *tr = t->media.tracks;
 		const unsigned count = t->media.track_count < 99 ? t->media.track_count : 99;
 		if (track > tr[count - 1].number && track != 0xaa)
 		{
 			check(t, KEY_ILLEGAL, 0x24, 0x00);
 			return;
 		}
-		uint8_t *r = t->buffer;
+		uint8_t *r = t->buffer.data();
 		uint32_t n = 4;
 		memset(r, 0, 4 + 8 * 100);
 		r[2] = tr[0].number;
@@ -376,12 +385,12 @@ static void read_toc(scsi_target_t *t)
 		for (unsigned k = 0; k < count; k++)
 			if (tr[k].number >= track && track != 0xaa)
 			{
-				r[n + 1] = (uint8_t)(0x10 | tr[k].control);
+				r[n + 1] = 0x10 | tr[k].control;
 				r[n + 2] = tr[k].number;
 				put_address(r + n + 4, tr[k].start, msf);
 				n += 8;
 			}
-		r[n + 1] = (uint8_t)(0x10 | tr[count - 1].control);
+		r[n + 1] = 0x10 | tr[count - 1].control;
 		r[n + 2] = 0xaa;
 		put_address(r + n + 4, t->media.lead_out, msf);
 		n += 8;
@@ -394,7 +403,7 @@ static void read_toc(scsi_target_t *t)
 		check(t, KEY_ILLEGAL, 0x24, 0x00);
 		return;
 	}
-	uint8_t *r = t->buffer;
+	uint8_t *r = t->buffer.data();
 	uint32_t n = 4;
 	memset(r, 0, 20);
 	r[2] = 1;
@@ -414,7 +423,7 @@ static void read_toc(scsi_target_t *t)
 	reply(t, n, get_be(t->cdb + 7, 2));
 }
 
-static uint64_t play_now(scsi_target_t *t)
+static uint64_t play_now(ScsiTarget *t)
 {
 	if (t->audio != AUDIO_PLAYING)
 		return t->play_frame;
@@ -426,15 +435,15 @@ static uint64_t play_now(scsi_target_t *t)
 	return t->play_end;
 }
 
-static const media_track_t *track_at(const scsi_target_t *t, uint32_t sector)
+static const Media::Track *track_at(const ScsiTarget *t, uint32_t sector)
 {
-	const media_track_t *found = NULL;
+	const Media::Track *found = nullptr;
 	for (unsigned k = 0; k < t->media.track_count && t->media.tracks[k].start <= sector; k++)
 		found = &t->media.tracks[k];
-	return found ? found : t->media.track_count ? &t->media.tracks[0] : NULL;
+	return found ? found : t->media.track_count ? &t->media.tracks[0] : nullptr;
 }
 
-static void read_subchannel(scsi_target_t *t)
+static void read_subchannel(ScsiTarget *t)
 {
 	if (!t->present)
 	{
@@ -447,9 +456,9 @@ static void read_subchannel(scsi_target_t *t)
 		return;
 	}
 	const bool msf = (t->cdb[1] & 0x02) != 0;
-	const uint32_t sector = (uint32_t)(play_now(t) / MEDIA_SECTOR_FRAMES);
-	const media_track_t *tr = track_at(t, sector);
-	uint8_t *r = t->buffer;
+	const uint32_t sector = play_now(t) / MEDIA_SECTOR_FRAMES;
+	const Media::Track *tr = track_at(t, sector);
+	uint8_t *r = t->buffer.data();
 	memset(r, 0, 16);
 	r[1] = t->audio;
 	if (t->audio == AUDIO_DONE)
@@ -461,25 +470,25 @@ static void read_subchannel(scsi_target_t *t)
 	}
 	r[3] = 12;
 	r[4] = 0x01;
-	r[5] = (uint8_t)(0x10 | (tr ? tr->control : MEDIA_TRACK_DATA));
+	r[5] = 0x10 | (tr ? tr->control : MEDIA_TRACK_DATA);
 	r[6] = tr ? tr->number : 1;
 	r[7] = 1;
 	put_address(r + 8, sector, msf);
 	const uint32_t within = tr && sector > tr->start ? sector - tr->start : 0;
 	if (msf)
 	{
-		r[13] = (uint8_t)(within / (75 * 60));
-		r[14] = (uint8_t)(within / 75 % 60);
-		r[15] = (uint8_t)(within % 75);
+		r[13] = within / (75 * 60);
+		r[14] = within / 75 % 60;
+		r[15] = within % 75;
 	}
 	else
 		put_be(r + 12, within, 4);
 	reply(t, 16, get_be(t->cdb + 7, 2));
 }
 
-static uint8_t play_from(scsi_target_t *t, uint32_t from, uint32_t to)
+static uint8_t play_from(ScsiTarget *t, uint32_t from, uint32_t to)
 {
-	const media_track_t *tr = track_at(t, from);
+	const Media::Track *tr = track_at(t, from);
 	if (from >= t->media.lead_out)
 		return 0x21;
 	if (!tr || (tr->control & MEDIA_TRACK_DATA) || !t->media.read_audio)
@@ -496,7 +505,7 @@ static uint8_t play_from(scsi_target_t *t, uint32_t from, uint32_t to)
 	return 0;
 }
 
-static void play(scsi_target_t *t, uint32_t from, uint32_t to)
+static void play(ScsiTarget *t, uint32_t from, uint32_t to)
 {
 	const uint8_t asc = t->present ? play_from(t, from, to) : 0x3a;
 	if (asc)
@@ -505,9 +514,9 @@ static void play(scsi_target_t *t, uint32_t from, uint32_t to)
 		good(t);
 }
 
-static void play_tracks(scsi_target_t *t, uint8_t first, uint8_t last)
+static void play_tracks(ScsiTarget *t, uint8_t first, uint8_t last)
 {
-	const media_track_t *tr = t->media.tracks;
+	const Media::Track *tr = t->media.tracks;
 	const unsigned count = t->media.track_count;
 	unsigned at = 0;
 	while (at < count && tr[at].number < first)
@@ -523,48 +532,48 @@ static void play_tracks(scsi_target_t *t, uint8_t first, uint8_t last)
 	play(t, tr[at].start, end < count && end > at ? tr[end].start : t->media.lead_out);
 }
 
-static void pause(scsi_target_t *t, bool resume)
+static void pause(ScsiTarget *t, bool resume)
 {
-	scsi_target_cd_pause(t, !resume);
+	t->cd_pause(!resume);
 	good(t);
 }
 
-void scsi_target_cd_pause(scsi_target_t *t, bool paused)
+void ScsiTarget::cd_pause(bool paused)
 {
 	const bool resume = !paused;
-	if (resume && t->audio == AUDIO_PAUSED)
+	if (resume && audio == AUDIO_PAUSED)
 	{
-		t->play_ns = t->now_ns;
-		t->audio = AUDIO_PLAYING;
+		play_ns = now_ns;
+		audio = AUDIO_PLAYING;
 	}
-	else if (!resume && t->audio == AUDIO_PLAYING)
+	else if (!resume && audio == AUDIO_PLAYING)
 	{
-		t->play_frame = play_now(t);
-		if (t->audio == AUDIO_PLAYING)
-			t->audio = AUDIO_PAUSED;
-	}
-}
-
-bool scsi_target_cd_play(scsi_target_t *t, uint32_t sector)
-{
-	return t->kind == SCSI_CDROM && t->present && !play_from(t, sector, t->media.lead_out);
-}
-
-void scsi_target_cd_stop(scsi_target_t *t)
-{
-	if (t->audio == AUDIO_PLAYING || t->audio == AUDIO_PAUSED)
-	{
-		t->play_frame = play_now(t);
-		t->audio = AUDIO_NONE;
+		play_frame = play_now(this);
+		if (audio == AUDIO_PLAYING)
+			audio = AUDIO_PAUSED;
 	}
 }
 
-int scsi_target_cd_state(scsi_target_t *t, uint32_t *sector)
+bool ScsiTarget::cd_play(uint32_t sector)
 {
-	const uint64_t now = play_now(t);
+	return kind == ScsiTarget::Kind::CDROM && present && !play_from(this, sector, media.lead_out);
+}
+
+void ScsiTarget::cd_stop()
+{
+	if (audio == AUDIO_PLAYING || audio == AUDIO_PAUSED)
+	{
+		play_frame = play_now(this);
+		audio = AUDIO_NONE;
+	}
+}
+
+int ScsiTarget::cd_state(uint32_t *sector)
+{
+	const uint64_t now = play_now(this);
 	if (sector)
-		*sector = (uint32_t)(now / MEDIA_SECTOR_FRAMES);
-	return t->audio == AUDIO_PLAYING ? 1 : t->audio == AUDIO_PAUSED ? 2 : 0;
+		*sector = now / MEDIA_SECTOR_FRAMES;
+	return audio == AUDIO_PLAYING ? 1 : audio == AUDIO_PAUSED ? 2 : 0;
 }
 
 static uint32_t msf_sector(const uint8_t *p)
@@ -573,12 +582,12 @@ static uint32_t msf_sector(const uint8_t *p)
 	return frames > 150 ? frames - 150 : 0;
 }
 
-static void stop_audio(scsi_target_t *t)
+static void stop_audio(ScsiTarget *t)
 {
-	scsi_target_cd_stop(t);
+	t->cd_stop();
 }
 
-static void execute(scsi_target_t *t)
+static void execute(ScsiTarget *t)
 {
 	const uint8_t *c = t->cdb;
 	t->blocks_left = 0;
@@ -616,7 +625,7 @@ static void execute(scsi_target_t *t)
 		break;
 	case 0x03: request_sense(t); break;
 	case 0x04:
-		if (t->kind == SCSI_CDROM)
+		if (t->kind == ScsiTarget::Kind::CDROM)
 			check(t, KEY_ILLEGAL, 0x20, 0x00);
 		else if (t->media.read_only)
 			check(t, KEY_PROTECT, 0x27, 0x00);
@@ -659,7 +668,7 @@ static void execute(scsi_target_t *t)
 	case 0x47:
 	case 0x48:
 	case 0x4b:
-		if (t->kind != SCSI_CDROM)
+		if (t->kind != ScsiTarget::Kind::CDROM)
 			check(t, KEY_ILLEGAL, 0x20, 0x00);
 		else if (c[0] == 0x42)
 			read_subchannel(t);
@@ -680,20 +689,20 @@ static void execute(scsi_target_t *t)
 	}
 }
 
-void scsi_target_select(scsi_target_t *t)
+void ScsiTarget::select()
 {
-	t->phase = SCSI_COMMAND;
-	t->cdb_count = 0;
-	t->length = t->position = 0;
-	t->blocks_left = 0;
-	t->first_byte = false;
+	phase = ScsiTarget::Phase::COMMAND;
+	cdb_count = 0;
+	length = position = 0;
+	blocks_left = 0;
+	first_byte = false;
 }
 
-static void data_out_done(scsi_target_t *t)
+static void data_out_done(ScsiTarget *t)
 {
 	if (t->blocks_left)
 	{
-		if (!t->present || !t->media.write(t->media.user, t->block, 1, t->buffer))
+		if (!t->present || !t->media.write(t->media.user, t->block, 1, t->buffer.data()))
 		{
 			check(t, KEY_MEDIUM_ERROR, 0x0c, 0x00);
 			return;
@@ -709,7 +718,7 @@ static void data_out_done(scsi_target_t *t)
 	}
 	if (t->cdb[0] == 0x04 && t->length == 4)
 	{
-		const uint32_t defects = get_be(t->buffer + 2, 2);
+		const uint32_t defects = get_be(t->buffer.data() + 2, 2);
 		if (defects)
 		{
 			t->length = 4 + (defects < sizeof(t->buffer) - 4 ? defects : (uint32_t)sizeof(t->buffer) - 4);
@@ -724,161 +733,162 @@ static void data_out_done(scsi_target_t *t)
 	good(t);
 }
 
-void scsi_target_put(scsi_target_t *t, uint8_t data)
+void ScsiTarget::put(uint8_t data)
 {
-	switch (t->phase)
+	switch (phase)
 	{
-	case SCSI_COMMAND:
-		if (t->cdb_count < sizeof(t->cdb))
-			t->cdb[t->cdb_count] = data;
-		t->cdb_count++;
-		if (t->cdb_count >= cdb_length(t->cdb[0]))
-			execute(t);
+	case ScsiTarget::Phase::COMMAND:
+		if (cdb_count < sizeof(cdb))
+			cdb[cdb_count] = data;
+		cdb_count++;
+		if (cdb_count >= cdb_length(cdb[0]))
+			execute(this);
 		break;
-	case SCSI_DATA_OUT:
-		t->first_byte = false;
-		if (t->position < sizeof(t->buffer))
-			t->buffer[t->position] = data;
-		if (++t->position >= t->length)
-			data_out_done(t);
+	case ScsiTarget::Phase::DATA_OUT:
+		first_byte = false;
+		if (position < sizeof(buffer))
+			buffer[position] = data;
+		if (++position >= length)
+			data_out_done(this);
 		break;
-	case SCSI_MESSAGE_OUT:
-		t->phase = SCSI_COMMAND;
+	case ScsiTarget::Phase::MESSAGE_OUT:
+		phase = ScsiTarget::Phase::COMMAND;
 		break;
 	default:
 		break;
 	}
 }
 
-uint8_t scsi_target_get(scsi_target_t *t)
+uint8_t ScsiTarget::get()
 {
-	switch (t->phase)
+	switch (phase)
 	{
-	case SCSI_DATA_IN:
+	case ScsiTarget::Phase::DATA_IN:
 	{
-		t->first_byte = false;
-		if (t->kind == SCSI_CDROM && t->byte_ns && (t->cdb[0] == 0x08 || t->cdb[0] == 0x28))
+		first_byte = false;
+		if (kind == ScsiTarget::Kind::CDROM && byte_ns && (cdb[0] == 0x08 || cdb[0] == 0x28))
 		{
-			const uint64_t head = drive_head(t);
-			if (t->now_ns > t->head_ns && head == t->next + t->buffer_bytes)
+			const uint64_t first = drive_head(this);
+			if (now_ns > head_ns && first == next + buffer_bytes)
 			{
-				t->head = head;
-				t->head_ns = t->now_ns;
+				head = first;
+				head_ns = now_ns;
 			}
-			t->next++;
+			next++;
 		}
-		const uint8_t data = t->position < t->length ? t->buffer[t->position] : 0;
-		if (++t->position < t->length)
+		const uint8_t data = position < length ? buffer[position] : 0;
+		if (++position < length)
 			return data;
-		if (t->blocks_left && --t->blocks_left)
+		if (blocks_left && --blocks_left)
 		{
-			t->block++;
-			load_block(t);
+			block++;
+			load_block(this);
 		}
 		else
-			good(t);
+			good(this);
 		return data;
 	}
-	case SCSI_STATUS:
-		t->phase = SCSI_MESSAGE_IN;
-		return t->status;
-	case SCSI_MESSAGE_IN:
-		t->phase = SCSI_BUS_FREE;
+	case ScsiTarget::Phase::STATUS:
+		phase = ScsiTarget::Phase::MESSAGE_IN;
+		return status;
+	case ScsiTarget::Phase::MESSAGE_IN:
+		phase = ScsiTarget::Phase::BUS_FREE;
 		return 0x00;
 	default:
 		return 0xff;
 	}
 }
 
-uint32_t scsi_target_wait_ns(const scsi_target_t *t)
+uint32_t ScsiTarget::wait_ns() const
 {
-	if (t->phase == SCSI_STATUS && !t->format_immediate && formatting(t))
-		return (uint32_t)(t->format_end_ns - t->now_ns);
-	if (t->phase != SCSI_DATA_IN && t->phase != SCSI_DATA_OUT)
+	if (phase == ScsiTarget::Phase::STATUS && !format_immediate && formatting(this))
+		return format_end_ns - now_ns;
+	if (phase != ScsiTarget::Phase::DATA_IN && phase != ScsiTarget::Phase::DATA_OUT)
 		return 0;
-	if (t->kind != SCSI_CDROM || !t->byte_ns)
-		return t->byte_ns;
-	if (t->phase == SCSI_DATA_IN && (t->cdb[0] == 0x08 || t->cdb[0] == 0x28))
+	if (kind != ScsiTarget::Kind::CDROM || !byte_ns)
+		return byte_ns;
+	if (phase == ScsiTarget::Phase::DATA_IN && (cdb[0] == 0x08 || cdb[0] == 0x28))
 	{
-		const uint64_t bs = t->media.block_size;
-		const uint64_t sector_end = (t->next / bs + 1) * bs;
-		const uint64_t ready = sector_end > t->head ? t->head_ns + (sector_end - t->head) * t->byte_ns : 0;
-		const uint64_t wait = ready > t->now_ns ? ready - t->now_ns : 0;
-		return (uint32_t)(wait > t->bus_ns ? wait : t->bus_ns);
+		const uint64_t bs = media.block_size;
+		const uint64_t sector_end = (next / bs + 1) * bs;
+		const uint64_t ready = sector_end > head ? head_ns + (sector_end - head) * byte_ns : 0;
+		const uint64_t wait = ready > now_ns ? ready - now_ns : 0;
+		return wait > bus_ns ? wait : bus_ns;
 	}
-	if (t->first_byte && t->cdb[0] == 0x43)
-		return t->read_delay_ns + t->bus_ns;
-	return t->bus_ns;
+	if (first_byte && cdb[0] == 0x43)
+		return read_delay_ns + bus_ns;
+	return bus_ns;
 }
 
-void scsi_target_advance(scsi_target_t *t, uint64_t ns)
+void ScsiTarget::advance(uint64_t ns)
 {
-	t->now_ns += ns;
+	now_ns += ns;
 }
 
-size_t scsi_target_audio(scsi_target_t *t, int16_t *out, size_t max)
+size_t ScsiTarget::audio_frames(int16_t *out, size_t max)
 {
-	if (t->kind != SCSI_CDROM || !t->present || !t->media.read_audio || !max)
+	if (kind != ScsiTarget::Kind::CDROM || !present || !media.read_audio || !max)
 		return 0;
-	const uint64_t now = play_now(t);
-	if (t->heard > now || now - t->heard > max)
-		t->heard = now > max ? now - max : 0;
+	const uint64_t now = play_now(this);
+	if (heard > now || now - heard > max)
+		heard = now > max ? now - max : 0;
 	uint8_t sector[MEDIA_SECTOR_BYTES];
 	size_t made = 0;
-	while (t->heard < now)
+	while (heard < now)
 	{
-		const uint32_t at = (uint32_t)(t->heard % MEDIA_SECTOR_FRAMES);
-		const size_t run = now - t->heard < MEDIA_SECTOR_FRAMES - at ? (size_t)(now - t->heard) : MEDIA_SECTOR_FRAMES - at;
-		if (!t->media.read_audio(t->media.user, (uint32_t)(t->heard / MEDIA_SECTOR_FRAMES), 1, sector))
-			memset(sector, 0, sizeof(sector));
+		const uint32_t at = heard % MEDIA_SECTOR_FRAMES;
+		const size_t run = now - heard < MEDIA_SECTOR_FRAMES - at ? (size_t)(now - heard) : MEDIA_SECTOR_FRAMES - at;
+		if (!media.read_audio(media.user, heard / MEDIA_SECTOR_FRAMES, 1, sector))
+			std::ranges::fill(sector, 0);
 		for (size_t k = 0; k < 2 * run; k++)
-			out[2 * made + k] = (int16_t)(sector[4 * at + 2 * k] | sector[4 * at + 2 * k + 1] << 8);
+			out[2 * made + k] = sector[4 * at + 2 * k] | sector[4 * at + 2 * k + 1] << 8;
 		made += run;
-		t->heard += run;
+		heard += run;
 	}
 	return made;
 }
 
-static void opened_put(state_writer_t *w, void *user)
+static void opened_put(StateWriter *w, void *user)
 {
 	(void)w;
 	(void)user;
 }
 
-static void opened_get(state_reader_t *r, void *user)
+static void opened_get(StateReader *r, void *user)
 {
 	(void)r;
-	scsi_target_t *t = user;
-	t->opened = t->kind == SCSI_CDROM ? 2 : 0;
+	ScsiTarget *t = static_cast<ScsiTarget *>(user);
+	t->opened = t->kind == ScsiTarget::Kind::CDROM ? 2 : 0;
 }
 
-void scsi_target_state(scsi_target_t *t, struct state_registry *reg)
+void ScsiTarget::state(StateRegistry *reg)
 {
-	state_var(reg, 1, t->phase);
-	state_array(reg, 2, t->cdb);
-	state_var(reg, 3, t->cdb_count);
-	state_var(reg, 4, t->status);
-	state_var(reg, 5, t->sense_key);
-	state_var(reg, 6, t->asc);
-	state_var(reg, 7, t->ascq);
-	state_bool(reg, 8, t->first_byte);
-	state_array(reg, 9, t->buffer);
-	state_var(reg, 10, t->length);
-	state_var(reg, 11, t->position);
-	state_var(reg, 12, t->block);
-	state_var(reg, 13, t->blocks_left);
-	state_bool(reg, 14, t->writing);
-	state_var(reg, 15, t->now_ns);
-	state_var(reg, 16, t->head);
-	state_var(reg, 17, t->head_ns);
-	state_var(reg, 18, t->next);
-	state_var(reg, 19, t->audio);
-	state_var(reg, 20, t->play_frame);
-	state_var(reg, 21, t->play_end);
-	state_var(reg, 22, t->play_ns);
-	state_custom(reg, 23, opened_put, opened_get, t);
-	state_var(reg, 24, t->format_start_ns);
-	state_var(reg, 25, t->format_end_ns);
-	state_bool(reg, 26, t->format_immediate);
-	state_var(reg, STATE_HINT(27), t->kept);
+	reg->var(1, phase);
+	reg->array(2, cdb);
+	reg->var(3, cdb_count);
+	reg->var(4, status);
+	reg->var(5, sense_key);
+	reg->var(6, asc);
+	reg->var(7, ascq);
+	reg->flag(8, first_byte);
+	reg->array(9, buffer);
+	reg->var(10, length);
+	reg->var(11, position);
+	reg->var(12, block);
+	reg->var(13, blocks_left);
+	reg->flag(14, writing);
+	reg->var(15, now_ns);
+	reg->var(16, head);
+	reg->var(17, head_ns);
+	reg->var(18, next);
+	reg->var(19, audio);
+	reg->var(20, play_frame);
+	reg->var(21, play_end);
+	reg->var(22, play_ns);
+	reg->custom(23, opened_put, opened_get, this);
+	reg->var(24, format_start_ns);
+	reg->var(25, format_end_ns);
+	reg->flag(26, format_immediate);
+	reg->var(core::state_hint(27), kept);
+}
 }

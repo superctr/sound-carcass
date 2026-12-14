@@ -1,6 +1,14 @@
-#include <string.h>
+#include <type_traits>
+#include <cstring>
 #include "periph/ee93c46.h"
 #include "core/state.h"
+
+namespace scemu::periph
+{
+
+static_assert(std::is_standard_layout_v<Ee93c46> && std::is_trivially_copyable_v<Ee93c46>, "the chip is plain data");
+using namespace scemu::core;
+
 
 enum
 {
@@ -24,7 +32,7 @@ static uint64_t ticks(uint32_t clock, unsigned us)
 	return ((uint64_t)us * clock + 999999u) / 1000000u;
 }
 
-static void compute_times(ee93c46_t *e, unsigned w, unsigned er, unsigned wa, unsigned ea)
+static void compute_times(Ee93c46 *e, unsigned w, unsigned er, unsigned wa, unsigned ea)
 {
 	e->write_ticks = ticks(e->clock, w);
 	e->erase_ticks = ticks(e->clock, er);
@@ -32,33 +40,33 @@ static void compute_times(ee93c46_t *e, unsigned w, unsigned er, unsigned wa, un
 	e->eral_ticks = ticks(e->clock, ea);
 }
 
-void ee93c46_init(ee93c46_t *e, uint32_t clock)
+void Ee93c46::init(uint32_t rate)
 {
-	memset(e, 0, sizeof(*e));
-	memset(e->data, 0xff, sizeof(e->data));
-	e->clock = clock;
-	compute_times(e, EE93C46_WRITE_US, EE93C46_ERASE_US, EE93C46_WRAL_US, EE93C46_ERAL_US);
-	e->dout = 1;
+	*this = Ee93c46{};
+	data.fill(0xffff);
+	clock = rate;
+	compute_times(this, EE93C46_WRITE_US, EE93C46_ERASE_US, EE93C46_WRAL_US, EE93C46_ERAL_US);
+	dout = 1;
 }
 
-void ee93c46_set_times(ee93c46_t *e, unsigned write_us, unsigned erase_us, unsigned wral_us, unsigned eral_us)
+void Ee93c46::set_times(unsigned write_us, unsigned erase_us, unsigned wral_us, unsigned eral_us)
 {
-	compute_times(e, write_us, erase_us, wral_us, eral_us);
+	compute_times(this, write_us, erase_us, wral_us, eral_us);
 }
 
-void ee93c46_reset(ee93c46_t *e)
+void Ee93c46::reset()
 {
-	e->cs = e->sk = e->di = 0;
-	e->phase = PHASE_IDLE;
-	e->bits = 0;
-	e->armed = false;
-	e->status = false;
-	e->enabled = false;
-	e->busy_until = 0;
-	e->dout = 1;
+	cs = sk = di = 0;
+	phase = PHASE_IDLE;
+	bits = 0;
+	armed = false;
+	status = false;
+	enabled = false;
+	busy_until = 0;
+	dout = 1;
 }
 
-static void decode(ee93c46_t *e)
+static void decode(Ee93c46 *e)
 {
 	e->op = e->command >> 6 & 3;
 	e->addr = e->command & 0x3f;
@@ -106,7 +114,7 @@ static void decode(ee93c46_t *e)
 	}
 }
 
-static void clock_bit(ee93c46_t *e, bool di, uint64_t now)
+static void clock_bit(Ee93c46 *e, bool di, uint64_t now)
 {
 	switch (e->phase)
 	{
@@ -122,7 +130,7 @@ static void clock_bit(ee93c46_t *e, bool di, uint64_t now)
 		e->dout = 1;
 		break;
 	case PHASE_COMMAND:
-		e->command = (uint8_t)(e->command << 1 | di);
+		e->command = e->command << 1 | di;
 		if (++e->bits == 8)
 			decode(e);
 		break;
@@ -138,7 +146,7 @@ static void clock_bit(ee93c46_t *e, bool di, uint64_t now)
 		e->rdpos++;
 		break;
 	case PHASE_DATA:
-		e->shift = (uint16_t)(e->shift << 1 | di);
+		e->shift = e->shift << 1 | di;
 		if (++e->bits == 16)
 		{
 			e->phase = PHASE_DONE;
@@ -150,7 +158,7 @@ static void clock_bit(ee93c46_t *e, bool di, uint64_t now)
 	}
 }
 
-static void program(ee93c46_t *e, uint64_t now)
+static void program(Ee93c46 *e, uint64_t now)
 {
 	if (!e->armed)
 		return;
@@ -169,13 +177,11 @@ static void program(ee93c46_t *e, uint64_t now)
 		duration = e->erase_ticks;
 		break;
 	case OP_WRAL:
-		for (unsigned i = 0; i < EE93C46_WORDS; i++)
-			e->data[i] = e->shift;
+		e->data.fill(e->shift);
 		duration = e->wral_ticks;
 		break;
 	default:
-		for (unsigned i = 0; i < EE93C46_WORDS; i++)
-			e->data[i] = 0xffff;
+		e->data.fill(0xffff);
 		duration = e->eral_ticks;
 		break;
 	}
@@ -184,60 +190,61 @@ static void program(ee93c46_t *e, uint64_t now)
 	e->busy_until = now + duration;
 }
 
-void ee93c46_write_pins(ee93c46_t *e, bool cs, bool sk, bool di, uint64_t now)
+void Ee93c46::write_pins(bool cs_pin, bool sk_pin, bool di_pin, uint64_t now)
 {
-	bool rising = sk && !e->sk;
-	e->sk = sk;
-	e->di = di;
-	if (!cs)
+	bool rising = sk_pin && !sk;
+	sk = sk_pin;
+	di = di_pin;
+	if (!cs_pin)
 	{
-		if (e->cs)
+		if (cs)
 		{
-			e->cs = 0;
-			program(e, now);
-			e->phase = PHASE_IDLE;
-			e->bits = 0;
-			e->dout = 1;
+			cs = 0;
+			program(this, now);
+			phase = PHASE_IDLE;
+			bits = 0;
+			dout = 1;
 		}
 		return;
 	}
-	if (!e->cs)
+	if (!cs)
 	{
-		e->cs = 1;
-		e->phase = PHASE_IDLE;
-		e->bits = 0;
+		cs = 1;
+		phase = PHASE_IDLE;
+		bits = 0;
 		return;
 	}
 	if (rising)
-		clock_bit(e, di, now);
+		clock_bit(this, di_pin, now);
 }
 
-bool ee93c46_do(const ee93c46_t *e, uint64_t now)
+bool Ee93c46::data_out(uint64_t now) const
 {
-	if (!e->cs)
+	if (!cs)
 		return true;
-	if (e->phase == PHASE_IDLE && e->status)
-		return now >= e->busy_until;
-	return e->dout;
+	if (phase == PHASE_IDLE && status)
+		return now >= busy_until;
+	return dout;
 }
 
-void ee93c46_state(ee93c46_t *e, state_registry_t *reg)
+void Ee93c46::state(StateRegistry *reg)
 {
-	state_array(reg, 1, e->data);
-	state_var(reg, 2, e->busy_until);
-	state_var(reg, 3, e->cs);
-	state_var(reg, 4, e->sk);
-	state_var(reg, 5, e->di);
-	state_var(reg, 6, e->phase);
-	state_var(reg, 7, e->bits);
-	state_var(reg, 8, e->command);
-	state_var(reg, 9, e->addr);
-	state_var(reg, 10, e->op);
-	state_var(reg, 11, e->shift);
-	state_var(reg, 12, e->rdpos);
-	state_var(reg, 13, e->dummy);
-	state_var(reg, 14, e->dout);
-	state_bool(reg, 15, e->enabled);
-	state_bool(reg, 16, e->armed);
-	state_bool(reg, 17, e->status);
+	reg->array(1, data);
+	reg->var(2, busy_until);
+	reg->var(3, cs);
+	reg->var(4, sk);
+	reg->var(5, di);
+	reg->var(6, phase);
+	reg->var(7, bits);
+	reg->var(8, command);
+	reg->var(9, addr);
+	reg->var(10, op);
+	reg->var(11, shift);
+	reg->var(12, rdpos);
+	reg->var(13, dummy);
+	reg->var(14, dout);
+	reg->flag(15, enabled);
+	reg->flag(16, armed);
+	reg->flag(17, status);
+}
 }

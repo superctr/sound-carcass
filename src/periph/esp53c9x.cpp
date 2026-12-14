@@ -1,6 +1,15 @@
-#include <string.h>
+#include <algorithm>
+#include <type_traits>
+#include <cstring>
 #include "periph/esp53c9x.h"
 #include "core/state.h"
+
+namespace scemu::periph
+{
+
+static_assert(std::is_standard_layout_v<Esp53c9x> && std::is_trivially_copyable_v<Esp53c9x>, "the chip is plain data");
+using namespace scemu::core;
+
 
 enum
 {
@@ -67,34 +76,34 @@ enum
 	OP_ACCEPTED
 };
 
-#define FAMILY_ID 4u
-#define REVISION 2u
+constexpr uint32_t FAMILY_ID = 4u;
+constexpr uint32_t REVISION = 2u;
 
-void esp53c9x_init(esp53c9x_t *e, uint32_t clock, esp53c9x_irq_fn irq_fn, void *user)
+void Esp53c9x::init(uint32_t clock_hz, Esp53c9x::IrqFn on_irq, void *owner)
 {
-	memset(e, 0, sizeof(*e));
-	e->clock = clock;
-	e->irq_fn = irq_fn;
-	e->user = user;
-	e->connected = -1;
-	esp53c9x_reset(e);
+	*this = Esp53c9x{};
+	clock = clock_hz;
+	irq_fn = on_irq;
+	user = owner;
+	connected = -1;
+	reset();
 }
 
-void esp53c9x_set_drq(esp53c9x_t *e, esp53c9x_drq_fn drq_fn)
+void Esp53c9x::set_drq(Esp53c9x::DrqFn on_drq)
 {
-	e->drq_fn = drq_fn;
+	drq_fn = on_drq;
 }
 
-void esp53c9x_attach(esp53c9x_t *e, unsigned id, scsi_target_t *target)
+void Esp53c9x::attach(unsigned id, ScsiTarget *unit)
 {
-	if (id >= ESP53C9X_TARGETS || e->target[id] == target)
+	if (id >= ESP53C9X_TARGETS || target[id] == unit)
 		return;
-	if (e->connected == (int8_t)id)
-		e->connected = -1;
-	e->target[id] = target;
+	if (connected == (int8_t)id)
+		connected = -1;
+	target[id] = unit;
 }
 
-static void check_irq(esp53c9x_t *e)
+static void check_irq(Esp53c9x *e)
 {
 	const bool irq = e->interrupt != 0;
 	if (irq != e->irq)
@@ -105,15 +114,15 @@ static void check_irq(esp53c9x_t *e)
 	}
 }
 
-static void update_drq(esp53c9x_t *e);
+static void update_drq(Esp53c9x *e);
 
-static void chip_reset(esp53c9x_t *e)
+static void chip_reset(Esp53c9x *e)
 {
 	e->config4 = 0;
 	e->config3 = 0;
 	e->config2 = 0;
 	e->counter_high_written = false;
-	memset(e->fifo, 0, sizeof(e->fifo));
+	std::ranges::fill(e->fifo, 0);
 	e->fifo_count = 0;
 	e->clock_factor = 2;
 	e->sync_period = 5;
@@ -137,33 +146,33 @@ static void chip_reset(esp53c9x_t *e)
 	update_drq(e);
 }
 
-void esp53c9x_reset(esp53c9x_t *e)
+void Esp53c9x::reset()
 {
-	e->config1 = 0;
-	e->bus_id = 0;
-	e->select_timeout = 0;
-	e->fifo_align = 0;
-	e->connected = -1;
-	e->req = false;
-	chip_reset(e);
+	config1 = 0;
+	bus_id = 0;
+	select_timeout = 0;
+	fifo_align = 0;
+	connected = -1;
+	req = false;
+	chip_reset(this);
 }
 
-static uint64_t delay(const esp53c9x_t *e, unsigned units)
+static uint64_t delay(const Esp53c9x *e, unsigned units)
 {
 	return (uint64_t)units * (e->clock_factor ? e->clock_factor : 8);
 }
 
-static void set_timer(esp53c9x_t *e, uint8_t phase, uint64_t clocks)
+static void set_timer(Esp53c9x *e, uint8_t phase, uint64_t clocks)
 {
 	e->phase = phase;
 	e->timer = clocks ? clocks : 1;
 }
 
-static void pop_and_chain(esp53c9x_t *e);
+static void pop_and_chain(Esp53c9x *e);
 
-static void start_command(esp53c9x_t *e);
+static void start_command(Esp53c9x *e);
 
-static uint8_t fifo_pop(esp53c9x_t *e)
+static uint8_t fifo_pop(Esp53c9x *e)
 {
 	uint8_t data = 0;
 	if (e->fifo_count)
@@ -175,15 +184,15 @@ static uint8_t fifo_pop(esp53c9x_t *e)
 	return data;
 }
 
-static void fifo_push(esp53c9x_t *e, uint8_t data)
+static void fifo_push(Esp53c9x *e, uint8_t data)
 {
 	if (e->fifo_count != ESP53C9X_FIFO_SIZE)
 		e->fifo[e->fifo_count++] = data;
 }
 
-static scsi_target_t *current(const esp53c9x_t *e)
+static ScsiTarget *current(const Esp53c9x *e)
 {
-	return e->connected >= 0 ? e->target[e->connected] : NULL;
+	return e->connected >= 0 ? e->target[e->connected] : nullptr;
 }
 
 static bool phase_in(uint8_t phase)
@@ -191,7 +200,7 @@ static bool phase_in(uint8_t phase)
 	return (phase & 1) != 0;
 }
 
-static void update_drq(esp53c9x_t *e)
+static void update_drq(Esp53c9x *e)
 {
 	bool want = false;
 	if (e->operation == OP_TRANSFER && e->dma_command && e->dma_moved < e->dma_length)
@@ -204,22 +213,22 @@ static void update_drq(esp53c9x_t *e)
 	}
 }
 
-static void show_phase(esp53c9x_t *e)
+static void show_phase(Esp53c9x *e)
 {
-	const scsi_target_t *t = current(e);
-	if (t && scsi_target_phase(t) != SCSI_BUS_FREE)
-		e->status = (uint8_t)((e->status & ~7) | (scsi_target_phase(t) & 7));
+	const ScsiTarget *t = current(e);
+	if (t && t->bus_phase() != ScsiTarget::Phase::BUS_FREE)
+		e->status = (e->status & ~7) | (t->bus_phase() & 7);
 }
 
-static uint64_t clocks_ns(const esp53c9x_t *e, uint32_t ns)
+static uint64_t clocks_ns(const Esp53c9x *e, uint32_t ns)
 {
 	return (uint64_t)ns * e->clock / 1000000000u;
 }
 
-static void await_req(esp53c9x_t *e, uint64_t least)
+static void await_req(Esp53c9x *e, uint64_t least)
 {
-	const scsi_target_t *t = current(e);
-	uint64_t c = t ? clocks_ns(e, scsi_target_wait_ns(t)) : 0;
+	const ScsiTarget *t = current(e);
+	uint64_t c = t ? clocks_ns(e, t->wait_ns()) : 0;
 	if (c < least)
 		c = least;
 	e->req = false;
@@ -227,7 +236,7 @@ static void await_req(esp53c9x_t *e, uint64_t least)
 	e->timer = c ? c : 1;
 }
 
-static void finish(esp53c9x_t *e, uint8_t interrupt)
+static void finish(Esp53c9x *e, uint8_t interrupt)
 {
 	e->operation = OP_NONE;
 	e->phase = PHASE_IDLE;
@@ -236,12 +245,12 @@ static void finish(esp53c9x_t *e, uint8_t interrupt)
 	check_irq(e);
 }
 
-static void transfer_step(esp53c9x_t *e)
+static void transfer_step(Esp53c9x *e)
 {
-	scsi_target_t *t = current(e);
+	ScsiTarget *t = current(e);
 	if (!t || !e->req || e->operation != OP_TRANSFER)
 		return;
-	const uint8_t phase = (uint8_t)scsi_target_phase(t);
+	const uint8_t phase = t->bus_phase();
 	const bool in = phase_in(e->transfer_phase);
 	const bool ended = phase != e->transfer_phase || (e->dma_command ? e->counter == 0 : e->dma_moved != 0);
 	if (ended)
@@ -256,13 +265,13 @@ static void transfer_step(esp53c9x_t *e)
 	{
 		if (e->fifo_count >= ESP53C9X_FIFO_SIZE)
 			return;
-		fifo_push(e, scsi_target_get(t));
+		fifo_push(e, t->get());
 	}
 	else
 	{
 		if (e->dma_command && !e->fifo_count)
 			return;
-		scsi_target_put(t, fifo_pop(e));
+		t->put(fifo_pop(e));
 	}
 	if (e->dma_command)
 	{
@@ -276,12 +285,12 @@ static void transfer_step(esp53c9x_t *e)
 	await_req(e, 1);
 }
 
-static void connect(esp53c9x_t *e)
+static void connect(Esp53c9x *e)
 {
-	scsi_target_t *t = e->target[e->bus_id];
+	ScsiTarget *t = e->target[e->bus_id];
 	const uint8_t command = e->command[0] & 0x7f;
-	e->connected = (int8_t)e->bus_id;
-	scsi_target_select(t);
+	e->connected = e->bus_id;
+	t->select();
 	if (command == CMD_SELECT_ATN || command == CMD_SELECT_ATN_STOP || command == CMD_SELECT_ATN3)
 	{
 		const unsigned messages = command == CMD_SELECT_ATN3 ? 3 : 1;
@@ -298,16 +307,16 @@ static void connect(esp53c9x_t *e)
 		finish(e, INT_FUNCTION | INT_BUS_SERVICE);
 		return;
 	}
-	while (scsi_target_phase(t) == SCSI_COMMAND && e->fifo_count)
-		scsi_target_put(t, fifo_pop(e));
-	e->sequence = scsi_target_phase(t) == SCSI_COMMAND ? 3 : 4;
+	while (t->bus_phase() == ScsiTarget::Phase::COMMAND && e->fifo_count)
+		t->put(fifo_pop(e));
+	e->sequence = t->bus_phase() == ScsiTarget::Phase::COMMAND ? 3 : 4;
 	e->operation = OP_SELECT;
 	await_req(e, delay(e, 2));
 }
 
-static void on_req(esp53c9x_t *e)
+static void on_req(Esp53c9x *e)
 {
-	scsi_target_t *t = current(e);
+	ScsiTarget *t = current(e);
 	e->req = true;
 	e->phase = PHASE_IDLE;
 	if (e->operation == OP_COMPLETE)
@@ -315,7 +324,7 @@ static void on_req(esp53c9x_t *e)
 		finish(e, INT_FUNCTION);
 		return;
 	}
-	if (!t || scsi_target_phase(t) == SCSI_BUS_FREE)
+	if (!t || t->bus_phase() == ScsiTarget::Phase::BUS_FREE)
 	{
 		e->connected = -1;
 		finish(e, INT_DISCONNECT);
@@ -338,29 +347,29 @@ static void on_req(esp53c9x_t *e)
 	}
 }
 
-static void initiator_command(esp53c9x_t *e, uint8_t command)
+static void initiator_command(Esp53c9x *e, uint8_t command)
 {
-	scsi_target_t *t = current(e);
+	ScsiTarget *t = current(e);
 	switch (command)
 	{
 	case CMD_TRANSFER:
 	case CMD_TRANSFER_PAD:
 		e->operation = OP_TRANSFER;
-		e->transfer_phase = (uint8_t)scsi_target_phase(t);
+		e->transfer_phase = t->bus_phase();
 		e->dma_length = e->dma_command ? e->counter : 1;
 		e->dma_moved = 0;
-		e->status &= (uint8_t)~STATUS_COUNT_ZERO;
+		e->status &= ~STATUS_COUNT_ZERO;
 		update_drq(e);
 		transfer_step(e);
 		break;
 	case CMD_COMPLETE:
 		e->operation = OP_COMPLETE;
-		if (scsi_target_phase(t) == SCSI_STATUS)
-			fifo_push(e, scsi_target_get(t));
-		if (scsi_target_phase(t) == SCSI_MESSAGE_IN)
+		if (t->bus_phase() == ScsiTarget::Phase::STATUS)
+			fifo_push(e, t->get());
+		if (t->bus_phase() == ScsiTarget::Phase::MESSAGE_IN)
 		{
-			e->status = (uint8_t)((e->status & ~7) | SCSI_MESSAGE_IN);
-			fifo_push(e, scsi_target_get(t));
+			e->status = (e->status & ~7) | ScsiTarget::Phase::MESSAGE_IN;
+			fifo_push(e, t->get());
 		}
 		e->phase = PHASE_REQ;
 		e->timer = delay(e, 4);
@@ -376,15 +385,15 @@ static void initiator_command(esp53c9x_t *e, uint8_t command)
 	}
 }
 
-static void load_counter(esp53c9x_t *e)
+static void load_counter(Esp53c9x *e)
 {
 	e->counter = e->transfer_count & e->counter_mask;
-	e->status &= (uint8_t)~STATUS_COUNT_ZERO;
+	e->status &= ~STATUS_COUNT_ZERO;
 	if (!e->counter_high_written && (e->config2 & CONFIG2_FEATURES) && (e->command[0] & 0x7f) == CMD_NOP)
 		e->counter = (1u << 23) | (FAMILY_ID << 19) | (REVISION << 16) | (e->counter & 0xffff);
 }
 
-static void pop_and_chain(esp53c9x_t *e)
+static void pop_and_chain(Esp53c9x *e)
 {
 	if (!e->command_count)
 		return;
@@ -396,7 +405,7 @@ static void pop_and_chain(esp53c9x_t *e)
 	}
 }
 
-static bool valid_command(const esp53c9x_t *e, uint8_t command)
+static bool valid_command(const Esp53c9x *e, uint8_t command)
 {
 	const unsigned sub = command & 15;
 	switch ((command >> 4) & 7)
@@ -408,13 +417,13 @@ static bool valid_command(const esp53c9x_t *e, uint8_t command)
 	}
 }
 
-static void begin_selection(esp53c9x_t *e)
+static void begin_selection(Esp53c9x *e)
 {
 	e->sequence = 0;
 	set_timer(e, PHASE_ARBITRATE, delay(e, 11));
 }
 
-static void start_command(esp53c9x_t *e)
+static void start_command(Esp53c9x *e)
 {
 	const uint8_t command = e->command[0] & 0x7f;
 	if (!valid_command(e, command))
@@ -465,7 +474,7 @@ static void start_command(esp53c9x_t *e)
 	}
 }
 
-static void phase_done(esp53c9x_t *e)
+static void phase_done(Esp53c9x *e)
 {
 	switch (e->phase)
 	{
@@ -473,7 +482,7 @@ static void phase_done(esp53c9x_t *e)
 		e->phase = PHASE_IDLE;
 		for (unsigned id = 0; id < ESP53C9X_TARGETS; id++)
 			if (e->target[id])
-				scsi_target_reset(e->target[id]);
+				e->target[id]->reset();
 		e->connected = -1;
 		e->operation = OP_NONE;
 		update_drq(e);
@@ -519,53 +528,53 @@ static void phase_done(esp53c9x_t *e)
 	}
 }
 
-static void pass(esp53c9x_t *e, uint64_t clocks)
+static void pass(Esp53c9x *e, uint64_t clocks)
 {
 	const uint64_t scaled = clocks * 1000000000u + e->ns_rest;
 	const uint64_t ns = scaled / e->clock;
 	e->ns_rest = scaled % e->clock;
 	for (int id = 0; id < ESP53C9X_TARGETS; id++)
 		if (e->target[id])
-			scsi_target_advance(e->target[id], ns);
+			e->target[id]->advance(ns);
 }
 
-void esp53c9x_advance(esp53c9x_t *e, uint64_t clocks)
+void Esp53c9x::advance(uint64_t clocks)
 {
-	while (e->phase != PHASE_IDLE && clocks)
+	while (phase != PHASE_IDLE && clocks)
 	{
-		if (clocks < e->timer)
+		if (clocks < timer)
 		{
-			e->timer -= clocks;
-			pass(e, clocks);
+			timer -= clocks;
+			pass(this, clocks);
 			return;
 		}
-		clocks -= e->timer;
-		pass(e, e->timer);
-		e->timer = 0;
-		phase_done(e);
+		clocks -= timer;
+		pass(this, timer);
+		timer = 0;
+		phase_done(this);
 	}
-	pass(e, clocks);
+	pass(this, clocks);
 }
 
-uint64_t esp53c9x_next_event(const esp53c9x_t *e)
+uint64_t Esp53c9x::next_event() const
 {
-	return e->phase != PHASE_IDLE ? e->timer : UINT64_MAX;
+	return phase != PHASE_IDLE ? timer : UINT64_MAX;
 }
 
-void esp53c9x_set_fast_selection_timeout(esp53c9x_t *e, bool fast)
+void Esp53c9x::set_fast_selection_timeout(bool fast)
 {
-	e->fast_selection_timeout = fast;
+	fast_selection_timeout = fast;
 }
 
 
-static uint8_t read_register(const esp53c9x_t *e, unsigned reg)
+static uint8_t read_register(const Esp53c9x *e, unsigned reg)
 {
 	switch (reg)
 	{
-	case 0: return (uint8_t)e->counter;
-	case 1: return (uint8_t)(e->counter >> 8);
+	case 0: return e->counter;
+	case 1: return e->counter >> 8;
 	case 3: return e->command[0];
-	case 4: return (uint8_t)((e->irq ? STATUS_INTERRUPT : 0) | e->status);
+	case 4: return (e->irq ? STATUS_INTERRUPT : 0) | e->status;
 	case 5: return e->interrupt;
 	case 6: return e->sequence;
 	case 7: return e->fifo_count;
@@ -573,103 +582,103 @@ static uint8_t read_register(const esp53c9x_t *e, unsigned reg)
 	case 0xb: return e->config2;
 	case 0xc: return e->config3;
 	case 0xd: return e->config4;
-	case 0xe: return (uint8_t)(e->counter >> 16);
+	case 0xe: return e->counter >> 16;
 	default: return 0;
 	}
 }
 
-uint8_t esp53c9x_peek(const esp53c9x_t *e, unsigned reg)
+uint8_t Esp53c9x::peek(unsigned reg) const
 {
 	reg &= 15;
-	return reg == 2 ? (e->fifo_count ? e->fifo[0] : 0) : read_register(e, reg);
+	return reg == 2 ? (fifo_count ? fifo[0] : 0) : read_register(this, reg);
 }
 
-uint8_t esp53c9x_read(esp53c9x_t *e, unsigned reg)
+uint8_t Esp53c9x::read(unsigned reg)
 {
 	reg &= 15;
 	switch (reg)
 	{
 	case 2:
 	{
-		const uint8_t data = fifo_pop(e);
-		update_drq(e);
+		const uint8_t data = fifo_pop(this);
+		update_drq(this);
 		return data;
 	}
 	case 4:
 	{
-		const uint8_t data = read_register(e, reg);
-		if (e->irq)
-			e->status &= (uint8_t)~(STATUS_GROSS_ERROR | STATUS_PARITY | STATUS_COUNT_TERMINATED);
+		const uint8_t data = read_register(this, reg);
+		if (irq)
+			status &= (uint8_t)~(STATUS_GROSS_ERROR | STATUS_PARITY | STATUS_COUNT_TERMINATED);
 		return data;
 	}
 	case 5:
 	{
-		const uint8_t data = e->interrupt;
-		if (e->irq)
+		const uint8_t data = interrupt;
+		if (irq)
 		{
-			e->status &= (uint8_t)~(STATUS_GROSS_ERROR | STATUS_PARITY | STATUS_COUNT_TERMINATED);
-			e->interrupt = 0;
-			e->sequence = 0;
+			status &= (uint8_t)~(STATUS_GROSS_ERROR | STATUS_PARITY | STATUS_COUNT_TERMINATED);
+			interrupt = 0;
+			sequence = 0;
 		}
-		check_irq(e);
+		check_irq(this);
 		if (data)
-			pop_and_chain(e);
+			pop_and_chain(this);
 		return data;
 	}
 	default:
-		return read_register(e, reg);
+		return read_register(this, reg);
 	}
 }
 
-void esp53c9x_write(esp53c9x_t *e, unsigned reg, uint8_t data)
+void Esp53c9x::write(unsigned reg, uint8_t data)
 {
 	switch (reg & 15)
 	{
-	case 0: e->transfer_count = (e->transfer_count & ~0xffu) | data; break;
-	case 1: e->transfer_count = (e->transfer_count & ~0xff00u) | ((uint32_t)data << 8); break;
+	case 0: transfer_count = (transfer_count & ~0xffu) | data; break;
+	case 1: transfer_count = (transfer_count & ~0xff00u) | ((uint32_t)data << 8); break;
 	case 2:
-		fifo_push(e, data);
-		update_drq(e);
+		fifo_push(this, data);
+		update_drq(this);
 		break;
 	case 3:
-		if (e->command_count == 2)
+		if (command_count == 2)
 		{
-			e->status |= STATUS_GROSS_ERROR;
-			check_irq(e);
+			status |= STATUS_GROSS_ERROR;
+			check_irq(this);
 			break;
 		}
 		if ((data & 0x7f) == CMD_RESET || (data & 0x7f) == CMD_RESET_BUS)
-			e->command_count = 0;
-		e->command[e->command_count++] = data;
-		if (e->command_count == 1)
-			start_command(e);
+			command_count = 0;
+		command[command_count++] = data;
+		if (command_count == 1)
+			start_command(this);
 		break;
-	case 4: e->bus_id = data & 7; break;
-	case 5: e->select_timeout = data; break;
-	case 6: e->sync_period = data & 0x1f; break;
-	case 7: e->sync_offset = data & 0x0f; break;
+	case 4: bus_id = data & 7; break;
+	case 5: select_timeout = data; break;
+	case 6: sync_period = data & 0x1f; break;
+	case 7: sync_offset = data & 0x0f; break;
 	case 8:
-		e->config1 = data;
+		config1 = data;
 		if (data & 8)
-			e->test_mode = true;
+			test_mode = true;
 		break;
-	case 9: e->clock_factor = data & 7; break;
+	case 9: clock_factor = data & 7; break;
 	case 0xa: break;
 	case 0xb:
-		e->config2 = data;
-		e->counter_mask = (data & CONFIG2_FEATURES) ? 0xffffffu : 0xffffu;
+		config2 = data;
+		counter_mask = (data & CONFIG2_FEATURES) ? 0xffffffu : 0xffffu;
 		break;
-	case 0xc: e->config3 = data; break;
-	case 0xd: e->config4 = data; break;
+	case 0xc: config3 = data; break;
+	case 0xd: config4 = data; break;
 	case 0xe:
-		e->transfer_count = (e->transfer_count & ~0xff0000u) | ((uint32_t)data << 16);
-		e->counter_high_written = true;
+		transfer_count = (transfer_count & ~0xff0000u) | ((uint32_t)data << 16);
+		counter_high_written = true;
 		break;
-	case 0xf: e->fifo_align = data; break;
+	case 0xf: fifo_align = data; break;
 	}
 }
 
-static void dma_moved(esp53c9x_t *e)
+static void count_dma(Esp53c9x *e)
 {
 	if (e->operation == OP_TRANSFER && e->dma_command)
 	{
@@ -680,53 +689,54 @@ static void dma_moved(esp53c9x_t *e)
 	update_drq(e);
 }
 
-uint8_t esp53c9x_dma_read(esp53c9x_t *e)
+uint8_t Esp53c9x::dma_read()
 {
-	const uint8_t data = fifo_pop(e);
-	dma_moved(e);
+	const uint8_t data = fifo_pop(this);
+	count_dma(this);
 	return data;
 }
 
-void esp53c9x_dma_write(esp53c9x_t *e, uint8_t data)
+void Esp53c9x::dma_write(uint8_t data)
 {
-	fifo_push(e, data);
-	dma_moved(e);
+	fifo_push(this, data);
+	count_dma(this);
 }
 
-void esp53c9x_state(esp53c9x_t *e, state_registry_t *reg)
+void Esp53c9x::state(StateRegistry *reg)
 {
-	state_array(reg, 1, e->command);
-	state_var(reg, 2, e->command_count);
-	state_var(reg, 3, e->config1);
-	state_var(reg, 4, e->config2);
-	state_var(reg, 5, e->config3);
-	state_var(reg, 6, e->config4);
-	state_var(reg, 7, e->status);
-	state_var(reg, 8, e->interrupt);
-	state_var(reg, 9, e->sequence);
-	state_var(reg, 10, e->clock_factor);
-	state_var(reg, 11, e->sync_period);
-	state_var(reg, 12, e->sync_offset);
-	state_var(reg, 13, e->bus_id);
-	state_var(reg, 14, e->select_timeout);
-	state_var(reg, 15, e->fifo_align);
-	state_array(reg, 16, e->fifo);
-	state_var(reg, 17, e->fifo_count);
-	state_var(reg, 18, e->transfer_count);
-	state_var(reg, 19, e->counter);
-	state_var(reg, 20, e->counter_mask);
-	state_bool(reg, 21, e->counter_high_written);
-	state_bool(reg, 22, e->irq);
-	state_bool(reg, 23, e->test_mode);
-	state_bool(reg, 24, e->dma_command);
-	state_var(reg, 25, e->phase);
-	state_var(reg, 26, e->timer);
-	state_var(reg, 27, e->connected);
-	state_var(reg, 28, e->operation);
-	state_var(reg, 29, e->transfer_phase);
-	state_bool(reg, 30, e->req);
-	state_bool(reg, 31, e->drq);
-	state_var(reg, 32, e->dma_length);
-	state_var(reg, 33, e->dma_moved);
-	state_var(reg, 34, e->ns_rest);
+	reg->array(1, command);
+	reg->var(2, command_count);
+	reg->var(3, config1);
+	reg->var(4, config2);
+	reg->var(5, config3);
+	reg->var(6, config4);
+	reg->var(7, status);
+	reg->var(8, interrupt);
+	reg->var(9, sequence);
+	reg->var(10, clock_factor);
+	reg->var(11, sync_period);
+	reg->var(12, sync_offset);
+	reg->var(13, bus_id);
+	reg->var(14, select_timeout);
+	reg->var(15, fifo_align);
+	reg->array(16, fifo);
+	reg->var(17, fifo_count);
+	reg->var(18, transfer_count);
+	reg->var(19, counter);
+	reg->var(20, counter_mask);
+	reg->flag(21, counter_high_written);
+	reg->flag(22, irq);
+	reg->flag(23, test_mode);
+	reg->flag(24, dma_command);
+	reg->var(25, phase);
+	reg->var(26, timer);
+	reg->var(27, connected);
+	reg->var(28, operation);
+	reg->var(29, transfer_phase);
+	reg->flag(30, req);
+	reg->flag(31, drq);
+	reg->var(32, dma_length);
+	reg->var(33, dma_moved);
+	reg->var(34, ns_rest);
+}
 }

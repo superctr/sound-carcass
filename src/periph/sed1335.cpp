@@ -1,24 +1,33 @@
-#include <string.h>
+#include <algorithm>
+#include <type_traits>
+#include <cstring>
 #include "periph/sed1335.h"
 #include "core/state.h"
 
-#define COMMAND_SYSTEM_SET 0x40
-#define COMMAND_MWRITE 0x42
-#define COMMAND_MREAD 0x43
-#define COMMAND_SCROLL 0x44
-#define COMMAND_CSRW 0x46
-#define COMMAND_CSRR 0x47
-#define COMMAND_CSRDIR 0x4c
-#define COMMAND_SLEEP_IN 0x53
-#define COMMAND_DISP_OFF 0x58
-#define COMMAND_DISP_ON 0x59
-#define COMMAND_HDOT_SCR 0x5a
-#define COMMAND_OVLAY 0x5b
-#define COMMAND_CGRAM_ADR 0x5c
-#define COMMAND_CSRFORM 0x5d
+namespace scemu::periph
+{
 
-#define MAX_LINE_PIXELS 2048
-#define FONT_FIRST 0x10
+constexpr int COMMAND_SYSTEM_SET = 0x40;
+constexpr int COMMAND_MWRITE = 0x42;
+constexpr int COMMAND_MREAD = 0x43;
+constexpr int COMMAND_SCROLL = 0x44;
+constexpr int COMMAND_CSRW = 0x46;
+constexpr int COMMAND_CSRR = 0x47;
+constexpr int COMMAND_CSRDIR = 0x4c;
+constexpr int COMMAND_SLEEP_IN = 0x53;
+constexpr int COMMAND_DISP_OFF = 0x58;
+constexpr int COMMAND_DISP_ON = 0x59;
+constexpr int COMMAND_HDOT_SCR = 0x5a;
+constexpr int COMMAND_OVLAY = 0x5b;
+constexpr int COMMAND_CGRAM_ADR = 0x5c;
+constexpr int COMMAND_CSRFORM = 0x5d;
+
+constexpr int MAX_LINE_PIXELS = 2048;
+constexpr int FONT_FIRST = 0x10;
+
+static_assert(std::is_standard_layout_v<Sed1335> && std::is_trivially_copyable_v<Sed1335>, "the chip is plain data");
+using namespace scemu::core;
+
 
 static const uint8_t FONT[][8] =
 {
@@ -232,209 +241,209 @@ static const uint8_t FONT[][8] =
 	{ 0xe0, 0xa0, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00 },
 };
 
-void sed1335_init(sed1335_t *s)
+void Sed1335::init()
 {
-	memset(s, 0, sizeof(*s));
-	s->mask = SED1335_MEMORY_SIZE - 1;
-	sed1335_reset(s);
+	memset(this, 0, sizeof(*this));
+	mask = SED1335_MEMORY_SIZE - 1;
+	reset();
 }
 
-void sed1335_set_memory_size(sed1335_t *s, unsigned size)
+void Sed1335::set_memory_size(unsigned size)
 {
-	s->mask = (uint16_t)(size - 1);
+	mask = size - 1;
 }
 
-void sed1335_reset(sed1335_t *s)
+void Sed1335::reset()
 {
-	memset(s->memory, 0, sizeof(s->memory));
-	s->command = 0;
-	s->index = 0;
-	s->staged = 0;
-	s->display_on = false;
-	s->sleeping = false;
-	s->m0 = s->m1 = s->m2 = s->ws = s->iv = s->wf = 0;
-	s->fx = s->fy = 1;
-	s->cr = s->tcr = s->lf = 0;
-	s->ap = 0;
-	memset(s->sad, 0, sizeof(s->sad));
-	s->sl[0] = s->sl[1] = 0;
-	s->sag = 0;
-	s->hdot = 0;
-	s->cursor = 0;
-	s->direction = 0;
-	s->crx = s->cry = s->cm = 0;
-	s->fc = 0;
-	s->fp = 0;
-	s->mx = s->dm = s->ov = 0;
-	s->generation++;
+	memory = {};
+	command = 0;
+	index = 0;
+	staged = 0;
+	display_on = false;
+	sleeping = false;
+	m0 = m1 = m2 = ws = iv = wf = 0;
+	fx = fy = 1;
+	cr = tcr = lf = 0;
+	ap = 0;
+	memset(sad, 0, sizeof(sad));
+	sl[0] = sl[1] = 0;
+	sag = 0;
+	hdot = 0;
+	cursor = 0;
+	direction = 0;
+	crx = cry = cm = 0;
+	fc = 0;
+	fp = 0;
+	mx = dm = ov = 0;
+	generation++;
 }
 
-static void step_cursor(sed1335_t *s)
+static void step_cursor(Sed1335 *s)
 {
 	switch (s->direction)
 	{
 	case 0: s->cursor++; break;
 	case 1: s->cursor--; break;
-	case 2: s->cursor = (uint16_t)(s->cursor - s->ap); break;
-	default: s->cursor = (uint16_t)(s->cursor + s->ap); break;
+	case 2: s->cursor = s->cursor - s->ap; break;
+	default: s->cursor = s->cursor + s->ap; break;
 	}
 }
 
-void sed1335_command(sed1335_t *s, uint8_t data)
+void Sed1335::write_command(uint8_t data)
 {
-	s->command = data;
-	s->index = 0;
+	command = data;
+	index = 0;
 	switch (data)
 	{
 	case COMMAND_SYSTEM_SET:
-		s->display_on = false;
-		s->sleeping = false;
-		s->generation++;
+		display_on = false;
+		sleeping = false;
+		generation++;
 		break;
 	case COMMAND_SLEEP_IN:
-		s->sleeping = true;
-		s->generation++;
+		sleeping = true;
+		generation++;
 		break;
 	case COMMAND_DISP_OFF:
 	case COMMAND_DISP_ON:
-		s->display_on = (data & 1) != 0;
-		s->generation++;
+		display_on = (data & 1) != 0;
+		generation++;
 		break;
 	case COMMAND_CSRDIR + 0:
 	case COMMAND_CSRDIR + 1:
 	case COMMAND_CSRDIR + 2:
 	case COMMAND_CSRDIR + 3:
-		s->direction = data & 3;
+		direction = data & 3;
 		break;
 	default:
 		break;
 	}
 }
 
-static void put_low(sed1335_t *s, uint8_t data)
+static void put_low(Sed1335 *s, uint8_t data)
 {
 	s->staged = data;
 }
 
-static uint16_t take_high(sed1335_t *s, uint8_t data)
+static uint16_t take_high(Sed1335 *s, uint8_t data)
 {
-	return (uint16_t)(((unsigned)data << 8) | s->staged);
+	return ((unsigned)data << 8) | s->staged;
 }
 
-void sed1335_data_write(sed1335_t *s, uint8_t data)
+void Sed1335::data_write(uint8_t data)
 {
-	const unsigned n = s->index++;
-	switch (s->command)
+	const unsigned n = index++;
+	switch (command)
 	{
 	case COMMAND_SYSTEM_SET:
 		switch (n)
 		{
 		case 0:
-			s->m0 = data & 1;
-			s->m1 = (data >> 1) & 1;
-			s->m2 = (data >> 2) & 1;
-			s->ws = (data >> 3) & 1;
-			s->iv = (data >> 5) & 1;
+			m0 = data & 1;
+			m1 = (data >> 1) & 1;
+			m2 = (data >> 2) & 1;
+			ws = (data >> 3) & 1;
+			iv = (data >> 5) & 1;
 			break;
 		case 1:
-			s->fx = (uint8_t)((data & 15) + 1);
-			s->wf = data >> 7;
+			fx = (data & 15) + 1;
+			wf = data >> 7;
 			break;
-		case 2: s->fy = (uint8_t)((data & 15) + 1); break;
-		case 3: s->cr = data; break;
-		case 4: s->tcr = data; break;
-		case 5: s->lf = data; break;
-		case 6: s->ap = (uint16_t)((s->ap & 0xff00) | data); break;
-		case 7: s->ap = (uint16_t)((s->ap & 0x00ff) | (data << 8)); break;
+		case 2: fy = (data & 15) + 1; break;
+		case 3: cr = data; break;
+		case 4: tcr = data; break;
+		case 5: lf = data; break;
+		case 6: ap = (ap & 0xff00) | data; break;
+		case 7: ap = (ap & 0x00ff) | (data << 8); break;
 		default: return;
 		}
-		s->generation++;
+		generation++;
 		break;
 	case COMMAND_SCROLL:
 		switch (n)
 		{
 		case 0: case 3: case 6: case 8:
-			put_low(s, data);
+			put_low(this, data);
 			return;
 		case 1: case 4: case 7: case 9:
-			s->sad[n == 1 ? 0 : n == 4 ? 1 : n == 7 ? 2 : 3] = take_high(s, data);
+			sad[n == 1 ? 0 : n == 4 ? 1 : n == 7 ? 2 : 3] = take_high(this, data);
 			break;
-		case 2: s->sl[0] = data; break;
-		case 5: s->sl[1] = data; break;
+		case 2: sl[0] = data; break;
+		case 5: sl[1] = data; break;
 		default: return;
 		}
-		s->generation++;
+		generation++;
 		break;
 	case COMMAND_CSRFORM:
 		if (n == 0)
-			s->crx = data & 15;
+			crx = data & 15;
 		else if (n == 1)
 		{
-			s->cry = data & 15;
-			s->cm = data >> 7;
+			cry = data & 15;
+			cm = data >> 7;
 		}
 		else
 			return;
-		s->generation++;
+		generation++;
 		break;
 	case COMMAND_CGRAM_ADR:
 		if (n == 0)
 		{
-			put_low(s, data);
+			put_low(this, data);
 			return;
 		}
 		if (n != 1)
 			return;
-		s->sag = take_high(s, data);
-		s->generation++;
+		sag = take_high(this, data);
+		generation++;
 		break;
 	case COMMAND_HDOT_SCR:
 		if (n == 0)
 		{
-			s->hdot = data & 7;
-			s->generation++;
+			hdot = data & 7;
+			generation++;
 		}
 		break;
 	case COMMAND_OVLAY:
 		if (n == 0)
 		{
-			s->mx = data & 3;
-			s->dm = (data >> 2) & 3;
-			s->ov = (data >> 4) & 1;
-			s->generation++;
+			mx = data & 3;
+			dm = (data >> 2) & 3;
+			ov = (data >> 4) & 1;
+			generation++;
 		}
 		break;
 	case COMMAND_DISP_OFF:
 	case COMMAND_DISP_ON:
 		if (n == 0)
 		{
-			s->fc = data & 3;
-			s->fp = data >> 2;
-			s->generation++;
+			fc = data & 3;
+			fp = data >> 2;
+			generation++;
 		}
 		break;
 	case COMMAND_CSRW:
 		if (n == 0)
-			s->cursor = (uint16_t)((s->cursor & 0xff00) | data);
+			cursor = (cursor & 0xff00) | data;
 		else if (n == 1)
-			s->cursor = (uint16_t)((s->cursor & 0x00ff) | (data << 8));
+			cursor = (cursor & 0x00ff) | (data << 8);
 		else
 			return;
-		if (s->fc)
-			s->generation++;
+		if (fc)
+			generation++;
 		break;
 	case COMMAND_MWRITE:
 	{
-		uint8_t *p = &s->memory[s->cursor & s->mask];
+		uint8_t *p = &memory[cursor & mask];
 		if (*p != data)
 		{
 			*p = data;
-			s->generation++;
+			generation++;
 		}
-		s->index = 0;
-		step_cursor(s);
-		if (s->fc)
-			s->generation++;
+		index = 0;
+		step_cursor(this);
+		if (fc)
+			generation++;
 		break;
 	}
 	default:
@@ -442,41 +451,41 @@ void sed1335_data_write(sed1335_t *s, uint8_t data)
 	}
 }
 
-uint8_t sed1335_data_read(sed1335_t *s)
+uint8_t Sed1335::data_read()
 {
-	switch (s->command)
+	switch (command)
 	{
 	case COMMAND_MREAD:
 	{
-		const uint8_t data = s->memory[s->cursor & s->mask];
-		step_cursor(s);
+		const uint8_t data = memory[cursor & mask];
+		step_cursor(this);
 		return data;
 	}
 	case COMMAND_CSRR:
 	{
-		const unsigned n = s->index;
+		const unsigned n = index;
 		if (n > 1)
 			return 0;
-		s->index++;
-		return n == 0 ? (uint8_t)s->cursor : (uint8_t)(s->cursor >> 8);
+		index++;
+		return n == 0 ? (uint8_t)cursor : (uint8_t)(cursor >> 8);
 	}
 	default:
 		return 0;
 	}
 }
 
-uint8_t sed1335_status(const sed1335_t *s)
+uint8_t Sed1335::status() const
 {
-	(void)s;
+	(void)this;
 	return 0x40;
 }
 
-static uint8_t memory_at(const sed1335_t *s, unsigned address)
+static uint8_t memory_at(const Sed1335 *s, unsigned address)
 {
 	return s->memory[address & s->mask];
 }
 
-static uint8_t glyph_row(const sed1335_t *s, unsigned code, unsigned row)
+static uint8_t glyph_row(const Sed1335 *s, unsigned code, unsigned row)
 {
 	if (s->m0)
 		return memory_at(s, 0xf000u + (code << 3) + (row & 7));
@@ -492,7 +501,7 @@ static uint8_t glyph_row(const sed1335_t *s, unsigned code, unsigned row)
 	return 0;
 }
 
-static unsigned block_attribute(const sed1335_t *s, int block)
+static unsigned block_attribute(const Sed1335 *s, int block)
 {
 	switch (block)
 	{
@@ -502,7 +511,7 @@ static unsigned block_attribute(const sed1335_t *s, int block)
 	}
 }
 
-static void graphics_line(const sed1335_t *s, uint8_t *line, unsigned address)
+static void graphics_line(const Sed1335 *s, uint8_t *line, unsigned address)
 {
 	const unsigned columns = (unsigned)s->cr + 1;
 	const unsigned bits = s->fx < 8 ? s->fx : 8;
@@ -514,7 +523,7 @@ static void graphics_line(const sed1335_t *s, uint8_t *line, unsigned address)
 	}
 }
 
-static void text_line(const sed1335_t *s, uint8_t *line, unsigned address, unsigned row)
+static void text_line(const Sed1335 *s, uint8_t *line, unsigned address, unsigned row)
 {
 	const unsigned columns = (unsigned)s->cr + 1;
 	const unsigned width = s->fx < 8 ? s->fx : 8;
@@ -526,7 +535,7 @@ static void text_line(const sed1335_t *s, uint8_t *line, unsigned address, unsig
 	}
 }
 
-static void cursor_line(const sed1335_t *s, uint8_t *line, unsigned address, unsigned row)
+static void cursor_line(const Sed1335 *s, uint8_t *line, unsigned address, unsigned row)
 {
 	const unsigned columns = (unsigned)s->cr + 1;
 	if (s->cm ? row > s->cry : row != s->cry)
@@ -537,62 +546,62 @@ static void cursor_line(const sed1335_t *s, uint8_t *line, unsigned address, uns
 				line[c * s->fx + b] = 1;
 }
 
-void sed1335_render(const sed1335_t *s, uint8_t *dots, unsigned width, unsigned height)
+void Sed1335::render(uint8_t *dots, unsigned width, unsigned height) const
 {
 	memset(dots, 0, (size_t)width * height);
-	if (!s->display_on || s->sleeping)
+	if (!display_on || sleeping)
 		return;
 
-	const unsigned lines = (unsigned)s->lf + 1 < height ? (unsigned)s->lf + 1 : height;
-	const unsigned first_lines = (unsigned)s->sl[0] + 1;
-	const unsigned second_lines = (unsigned)s->sl[1] + 1;
-	const bool text = (s->dm & 1) == 0;
+	const unsigned lines = (unsigned)lf + 1 < height ? (unsigned)lf + 1 : height;
+	const unsigned first_lines = (unsigned)sl[0] + 1;
+	const unsigned second_lines = (unsigned)sl[1] + 1;
+	const bool text = (dm & 1) == 0;
 	uint8_t l1[MAX_LINE_PIXELS], l2[MAX_LINE_PIXELS], l3[MAX_LINE_PIXELS];
 
 	for (unsigned y = 0; y < lines; y++)
 	{
-		memset(l1, 0, sizeof(l1));
-		memset(l2, 0, sizeof(l2));
-		memset(l3, 0, sizeof(l3));
+		std::ranges::fill(l1, 0);
+		std::ranges::fill(l2, 0);
+		std::ranges::fill(l3, 0);
 
 		const int block1 = y < first_lines ? 0 : 2;
 		const unsigned origin1 = block1 == 0 ? 0 : first_lines;
-		const unsigned attr1 = block_attribute(s, block1);
-		if (attr1 && (!s->ov || block1 == 0))
+		const unsigned attr1 = block_attribute(this, block1);
+		if (attr1 && (!ov || block1 == 0))
 		{
 			if (text)
 			{
-				const int line = (int)(y - origin1) - (s->iv ? 0 : 1);
+				const int line = (int)(y - origin1) - (iv ? 0 : 1);
 				if (line >= 0)
 				{
-					const unsigned cell = (unsigned)line / s->fy;
-					const unsigned row = (unsigned)line % s->fy;
-					const unsigned address = s->sad[block1] + cell * s->ap;
-					text_line(s, l1, address, row);
-					if (s->fc)
-						cursor_line(s, l1, address, row);
+					const unsigned cell = (unsigned)line / fy;
+					const unsigned row = (unsigned)line % fy;
+					const unsigned address = sad[block1] + cell * ap;
+					text_line(this, l1, address, row);
+					if (fc)
+						cursor_line(this, l1, address, row);
 				}
 			}
 			else
-				graphics_line(s, l1, s->sad[block1] + (y - origin1) * s->ap);
+				graphics_line(this, l1, sad[block1] + (y - origin1) * ap);
 		}
-		if (s->ov && y >= first_lines && block_attribute(s, 2))
-			graphics_line(s, l3, s->sad[2] + (y - first_lines) * s->ap);
+		if (ov && y >= first_lines && block_attribute(this, 2))
+			graphics_line(this, l3, sad[2] + (y - first_lines) * ap);
 
-		const unsigned attr2 = block_attribute(s, 1);
+		const unsigned attr2 = block_attribute(this, 1);
 		if (attr2 && y < second_lines)
-			graphics_line(s, l2, s->sad[1] + y * s->ap);
+			graphics_line(this, l2, sad[1] + y * ap);
 
-		const unsigned span = ((unsigned)s->cr + 1) * s->fx;
+		const unsigned span = ((unsigned)cr + 1) * fx;
 		const unsigned limit = span < MAX_LINE_PIXELS ? span : MAX_LINE_PIXELS;
 		uint8_t *out = dots + (size_t)y * width;
 		for (unsigned x = 0; x < width; x++)
 		{
-			const unsigned source = x + s->hdot;
+			const unsigned source = x + hdot;
 			if (source >= limit)
 				break;
 			uint8_t pixel;
-			switch (s->mx)
+			switch (mx)
 			{
 			case 1: pixel = l1[source] ^ l2[source]; break;
 			case 2: pixel = l1[source] & l2[source]; break;
@@ -604,39 +613,40 @@ void sed1335_render(const sed1335_t *s, uint8_t *dots, unsigned width, unsigned 
 	}
 }
 
-void sed1335_state(sed1335_t *s, state_registry_t *reg)
+void Sed1335::state(StateRegistry *reg)
 {
-	state_array(reg, 1, s->memory);
-	state_var(reg, 2, s->command);
-	state_var(reg, 3, s->index);
-	state_var(reg, 4, s->staged);
-	state_bool(reg, 5, s->display_on);
-	state_bool(reg, 6, s->sleeping);
-	state_var(reg, 7, s->m0);
-	state_var(reg, 8, s->m1);
-	state_var(reg, 9, s->m2);
-	state_var(reg, 10, s->ws);
-	state_var(reg, 11, s->iv);
-	state_var(reg, 12, s->wf);
-	state_var(reg, 13, s->fx);
-	state_var(reg, 14, s->fy);
-	state_var(reg, 15, s->cr);
-	state_var(reg, 16, s->tcr);
-	state_var(reg, 17, s->lf);
-	state_var(reg, 18, s->ap);
-	state_array(reg, 19, s->sad);
-	state_array(reg, 20, s->sl);
-	state_var(reg, 21, s->sag);
-	state_var(reg, 22, s->hdot);
-	state_var(reg, 23, s->cursor);
-	state_var(reg, 24, s->direction);
-	state_var(reg, 25, s->crx);
-	state_var(reg, 26, s->cry);
-	state_var(reg, 27, s->cm);
-	state_var(reg, 28, s->fc);
-	state_var(reg, 29, s->fp);
-	state_var(reg, 30, s->mx);
-	state_var(reg, 31, s->dm);
-	state_var(reg, 32, s->ov);
-	state_var(reg, 33, s->generation);
+	reg->array(1, memory);
+	reg->var(2, command);
+	reg->var(3, index);
+	reg->var(4, staged);
+	reg->flag(5, display_on);
+	reg->flag(6, sleeping);
+	reg->var(7, m0);
+	reg->var(8, m1);
+	reg->var(9, m2);
+	reg->var(10, ws);
+	reg->var(11, iv);
+	reg->var(12, wf);
+	reg->var(13, fx);
+	reg->var(14, fy);
+	reg->var(15, cr);
+	reg->var(16, tcr);
+	reg->var(17, lf);
+	reg->var(18, ap);
+	reg->array(19, sad);
+	reg->array(20, sl);
+	reg->var(21, sag);
+	reg->var(22, hdot);
+	reg->var(23, cursor);
+	reg->var(24, direction);
+	reg->var(25, crx);
+	reg->var(26, cry);
+	reg->var(27, cm);
+	reg->var(28, fc);
+	reg->var(29, fp);
+	reg->var(30, mx);
+	reg->var(31, dm);
+	reg->var(32, ov);
+	reg->var(33, generation);
+}
 }

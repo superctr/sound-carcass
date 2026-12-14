@@ -1,122 +1,130 @@
-#include <string.h>
+#include <type_traits>
+#include <cstring>
 #include "periph/flash.h"
 #include "core/state.h"
 
-#define STATUS_READY 0x80
-#define STATUS_PROGRAM_ERROR 0x10
-
-void flash_init(flash_t *f, uint8_t *data, uint32_t size, uint16_t device)
+namespace scemu::periph
 {
-	memset(f, 0, sizeof(*f));
-	f->data = data;
-	f->size = size;
-	f->device = device;
-	f->status = STATUS_READY;
-	f->family = FLASH_SHARP;
-	f->manufacturer = FLASH_MANUFACTURER;
+
+constexpr int STATUS_READY = 0x80;
+constexpr int STATUS_PROGRAM_ERROR = 0x10;
+
+static_assert(std::is_standard_layout_v<Flash> && std::is_trivially_copyable_v<Flash>, "the chip is plain data");
+using namespace scemu::core;
+
+
+void Flash::init(uint8_t *array, uint32_t bytes, uint16_t id)
+{
+	*this = Flash{};
+	data = array;
+	size = bytes;
+	device = id;
+	status = STATUS_READY;
+	family = FLASH_SHARP;
+	manufacturer = FLASH_MANUFACTURER;
 }
 
-void flash_init_amd(flash_t *f, uint8_t *data, uint32_t size, uint16_t manufacturer, uint16_t device)
+void Flash::init_amd(uint8_t *array, uint32_t bytes, uint16_t maker, uint16_t id)
 {
-	flash_init(f, data, size, device);
-	f->family = FLASH_AMD;
-	f->manufacturer = manufacturer;
+	init(array, bytes, id);
+	family = FLASH_AMD;
+	manufacturer = maker;
 }
 
-void flash_init_28f010(flash_t *f, uint8_t *data, uint32_t size)
+void Flash::init_28f010(uint8_t *array, uint32_t bytes)
 {
-	flash_init(f, data, size, FLASH_28F010);
-	f->family = FLASH_I28F010;
-	f->manufacturer = FLASH_INTEL;
-	f->status = 0;
+	init(array, bytes, FLASH_28F010);
+	family = FLASH_I28F010;
+	manufacturer = FLASH_INTEL;
+	status = 0;
 }
 
-void flash_set_parameter_blocks(flash_t *f, uint32_t end)
+void Flash::set_parameter_blocks(uint32_t end)
 {
-	f->parameter_end = end;
+	parameter_end = end;
 }
 
-void flash_reset(flash_t *f)
+void Flash::reset()
 {
-	if (f->family == FLASH_I28F010)
+	if (family == FLASH_I28F010)
 		return;
-	f->mode = FLASH_READ_ARRAY;
-	f->pending = 0;
-	f->status = f->family == FLASH_I28F010 ? 0 : STATUS_READY;
-	f->erased = false;
-	f->bypass = false;
-	f->busy_ns = 0;
-	f->vid = false;
-	f->protecting = false;
+	mode = FLASH_READ_ARRAY;
+	pending = 0;
+	status = family == FLASH_I28F010 ? 0 : STATUS_READY;
+	erased = false;
+	bypass = false;
+	busy_ns = 0;
+	vid = false;
+	protecting = false;
 }
 
-static uint16_t array_word(const flash_t *f, uint32_t offset)
+static uint16_t array_word(const Flash *f, uint32_t offset)
 {
-	return (uint16_t)((f->data[offset] << 8) | f->data[offset + 1]);
+	return (f->data[offset] << 8) | f->data[offset + 1];
 }
 
-static uint16_t amd_read(flash_t *f, uint32_t offset);
-static void amd_write(flash_t *f, uint32_t offset, uint16_t data);
+static uint16_t amd_read(Flash *f, uint32_t offset);
+static void amd_write(Flash *f, uint32_t offset, uint16_t data);
 
-uint16_t flash_read(flash_t *f, uint32_t offset)
+uint16_t Flash::read(uint32_t offset)
 {
-	offset &= f->size - 1;
+	offset &= size - 1;
 	offset &= ~1u;
-	if (f->family == FLASH_AMD)
-		return amd_read(f, offset);
-	switch (f->mode)
+	if (family == FLASH_AMD)
+		return amd_read(this, offset);
+	switch (mode)
 	{
 	case FLASH_READ_ID:
 		if (offset == 0)
 			return FLASH_MANUFACTURER;
 		if (offset == 2)
-			return f->device;
+			return device;
 		return 0;
 	case FLASH_READ_STATUS:
-		return f->status;
+		return status;
 	default:
-		return array_word(f, offset);
+		return array_word(this, offset);
 	}
 }
 
-void flash_write(flash_t *f, uint32_t offset, uint16_t data)
+void Flash::write(uint32_t offset, uint16_t value)
 {
-	offset &= f->size - 1;
+	offset &= size - 1;
 	offset &= ~1u;
-	if (f->family == FLASH_AMD)
+	if (family == FLASH_AMD)
 	{
-		amd_write(f, offset, data);
+		amd_write(this, offset, value);
 		return;
 	}
-	const uint8_t command = (uint8_t)data;
-	const uint8_t pending = f->pending;
-	f->pending = 0;
+	const uint8_t command = value;
+	const uint8_t prior = pending;
+	pending = 0;
 
-	switch (pending)
+	switch (prior)
 	{
 	case 0x40:
-		f->data[offset] &= (uint8_t)(data >> 8);
-		f->data[offset + 1] &= (uint8_t)data;
-		if (f->data[offset] != (uint8_t)(data >> 8) || f->data[offset + 1] != (uint8_t)data)
-			f->status |= STATUS_PROGRAM_ERROR;
-		f->mode = FLASH_READ_STATUS;
+		data[offset] &= value >> 8;
+		data[offset + 1] &= value;
+		if (data[offset] != (uint8_t)(value >> 8) || data[offset + 1] != (uint8_t)value)
+			status |= STATUS_PROGRAM_ERROR;
+		mode = FLASH_READ_STATUS;
 		return;
 	case 0x20:
 		if (command == 0xd0)
 		{
-			if (offset < f->parameter_end)
-				memset(f->data + (offset & ~(FLASH_PARAMETER_BLOCK_SIZE - 1)), 0xff, FLASH_PARAMETER_BLOCK_SIZE);
+			if (offset < parameter_end)
+				memset(data + (offset & ~(FLASH_PARAMETER_BLOCK_SIZE - 1)), 0xff, FLASH_PARAMETER_BLOCK_SIZE);
 			else
-				memset(f->data + (offset & ~(FLASH_BLOCK_SIZE - 1)), 0xff, FLASH_BLOCK_SIZE);
-			f->erased = true;
-			f->mode = FLASH_READ_STATUS;
+				memset(data + (offset & ~(FLASH_BLOCK_SIZE - 1)), 0xff, FLASH_BLOCK_SIZE);
+			erased = true;
+			mode = FLASH_READ_STATUS;
 			return;
 		}
 		break;
 	case 0x60:
 		if (command == 0xd0 || command == 0x01)
 		{
-			f->mode = FLASH_READ_STATUS;
+			mode = FLASH_READ_STATUS;
 			return;
 		}
 		break;
@@ -126,14 +134,14 @@ void flash_write(flash_t *f, uint32_t offset, uint16_t data)
 
 	switch (command)
 	{
-	case 0xff: f->mode = FLASH_READ_ARRAY; break;
-	case 0x90: f->mode = FLASH_READ_ID; break;
-	case 0x70: f->mode = FLASH_READ_STATUS; break;
-	case 0x50: f->status = STATUS_READY; f->mode = FLASH_READ_STATUS; break;
-	case 0x40: case 0x10: f->pending = 0x40; break;
-	case 0x20: f->pending = 0x20; break;
-	case 0x60: f->pending = 0x60; break;
-	case 0xb0: case 0xd0: f->mode = FLASH_READ_STATUS; break;
+	case 0xff: mode = FLASH_READ_ARRAY; break;
+	case 0x90: mode = FLASH_READ_ID; break;
+	case 0x70: mode = FLASH_READ_STATUS; break;
+	case 0x50: status = STATUS_READY; mode = FLASH_READ_STATUS; break;
+	case 0x40: case 0x10: pending = 0x40; break;
+	case 0x20: pending = 0x20; break;
+	case 0x60: pending = 0x60; break;
+	case 0xb0: case 0xd0: mode = FLASH_READ_STATUS; break;
 	default: break;
 	}
 }
@@ -153,43 +161,43 @@ enum
 	AMD_BYPASS_RESET
 };
 
-#define AMD_DQ7 0x80
-#define AMD_DQ6 0x40
-#define AMD_DQ3 0x08
-#define AMD_DQ2 0x04
+constexpr int AMD_DQ7 = 0x80;
+constexpr int AMD_DQ6 = 0x40;
+constexpr int AMD_DQ3 = 0x08;
+constexpr int AMD_DQ2 = 0x04;
 
 /* MAME's erase times */
-#define AMD_SECTOR_ERASE_NS 1000000000ull
-#define AMD_PARAMETER_ERASE_NS 250000000ull
-#define AMD_CHIP_ERASE_NS 16000000000ull
+constexpr unsigned long long AMD_SECTOR_ERASE_NS = 1000000000ull;
+constexpr unsigned long long AMD_PARAMETER_ERASE_NS = 250000000ull;
+constexpr unsigned long long AMD_CHIP_ERASE_NS = 16000000000ull;
 
-static unsigned sector_of(const flash_t *f, uint32_t offset)
+static unsigned sector_of(const Flash *f, uint32_t offset)
 {
 	if (offset < f->parameter_end)
 		return offset / FLASH_PARAMETER_BLOCK_SIZE;
 	return f->parameter_end / FLASH_PARAMETER_BLOCK_SIZE + (offset - f->parameter_end) / FLASH_BLOCK_SIZE;
 }
 
-bool flash_protected(const flash_t *f, uint32_t offset)
+bool Flash::sector_protected(uint32_t offset) const
 {
-	const unsigned sector = sector_of(f, offset & (f->size - 1));
-	return sector < 128 && ((f->protect[sector >> 6] >> (sector & 63)) & 1);
+	const unsigned sector = sector_of(this, offset & (size - 1));
+	return sector < 128 && ((protect[sector >> 6] >> (sector & 63)) & 1);
 }
 
 /* a protected sector takes no program or erase but while RESET# is at the high voltage */
-static bool locked(const flash_t *f, uint32_t offset)
+static bool locked(const Flash *f, uint32_t offset)
 {
-	return !f->vid && flash_protected(f, offset);
+	return !f->vid && f->sector_protected(offset);
 }
 
-void flash_set_vid(flash_t *f, bool vid)
+void Flash::set_vid(bool high)
 {
-	f->vid = vid;
-	if (!vid)
-		f->protecting = false;
+	vid = high;
+	if (!high)
+		protecting = false;
 }
 
-static uint16_t amd_read(flash_t *f, uint32_t offset)
+static uint16_t amd_read(Flash *f, uint32_t offset)
 {
 	switch (f->mode)
 	{
@@ -198,11 +206,11 @@ static uint16_t amd_read(flash_t *f, uint32_t offset)
 		{
 		case 0: return f->manufacturer;
 		case 1: return f->device;
-		case 2: return flash_protected(f, offset);
+		case 2: return f->sector_protected(offset);
 		default: return 0;
 		}
 	case FLASH_READ_PROTECT:
-		return flash_protected(f, offset);
+		return f->sector_protected(offset);
 	case FLASH_READ_STATUS:
 		/* while an erase runs: DQ7 low, DQ6 and DQ2 toggling at every read inside what it erases */
 		if (offset >= f->busy_start && offset < f->busy_end)
@@ -217,7 +225,7 @@ static uint16_t amd_read(flash_t *f, uint32_t offset)
 }
 
 /* a chip erase leaves the protected sectors as they were */
-static void amd_erase_chip(flash_t *f)
+static void amd_erase_chip(Flash *f)
 {
 	for (uint32_t at = 0; at < f->size;)
 	{
@@ -228,7 +236,7 @@ static void amd_erase_chip(flash_t *f)
 	}
 }
 
-static void amd_erase(flash_t *f, uint32_t start, uint32_t size, uint64_t ns)
+static void amd_erase(Flash *f, uint32_t start, uint32_t size, uint64_t ns)
 {
 	if (size == f->size)
 		amd_erase_chip(f);
@@ -244,7 +252,7 @@ static void amd_erase(flash_t *f, uint32_t start, uint32_t size, uint64_t ns)
 
 /* the protect cycle under the high voltage: a first 60, then 60 at the sector's word 2 (A6 low) marks the sector and
  * 40 there reads its mark back */
-static bool amd_protect_cycle(flash_t *f, uint32_t offset, uint8_t command)
+static bool amd_protect_cycle(Flash *f, uint32_t offset, uint8_t command)
 {
 	const uint32_t word = offset >> 1;
 	if (!f->protecting)
@@ -275,13 +283,13 @@ static bool amd_protect_cycle(flash_t *f, uint32_t offset, uint8_t command)
 	}
 }
 
-static void amd_write(flash_t *f, uint32_t offset, uint16_t data)
+static void amd_write(Flash *f, uint32_t offset, uint16_t data)
 {
 	if (f->busy_ns)
 		return;
 
 	const uint32_t word = (offset >> 1) & 0x7ff;
-	const uint8_t command = (uint8_t)data;
+	const uint8_t command = data;
 	const uint8_t pending = f->pending;
 	f->pending = AMD_IDLE;
 
@@ -335,8 +343,8 @@ static void amd_write(flash_t *f, uint32_t offset, uint16_t data)
 	case AMD_PROGRAM:
 		if (!locked(f, offset))
 		{
-			f->data[offset] &= (uint8_t)(data >> 8);
-			f->data[offset + 1] &= (uint8_t)data;
+			f->data[offset] &= data >> 8;
+			f->data[offset + 1] &= data;
 		}
 		f->mode = FLASH_READ_ARRAY;
 		return;
@@ -380,18 +388,18 @@ static void amd_write(flash_t *f, uint32_t offset, uint16_t data)
 	}
 }
 
-bool flash_advance(flash_t *f, uint64_t ns)
+bool Flash::advance(uint64_t ns)
 {
-	if (!f->busy_ns)
+	if (!busy_ns)
 		return false;
-	if (ns < f->busy_ns)
+	if (ns < busy_ns)
 	{
-		f->busy_ns -= ns;
+		busy_ns -= ns;
 		return false;
 	}
-	f->busy_ns = 0;
-	f->status = STATUS_READY;
-	f->mode = FLASH_READ_ARRAY;
+	busy_ns = 0;
+	status = STATUS_READY;
+	mode = FLASH_READ_ARRAY;
 	return true;
 }
 
@@ -404,68 +412,68 @@ enum
 	I28_READ, I28_ID, I28_ERASE_SETUP, I28_ERASE, I28_ERASE_VERIFY, I28_PROGRAM_SETUP, I28_PROGRAM, I28_PROGRAM_VERIFY
 };
 
-static void i28_enter(flash_t *f, uint8_t state)
+static void i28_enter(Flash *f, uint8_t state)
 {
 	f->pending = state;
 	f->mode = state == I28_READ ? FLASH_READ_ARRAY : FLASH_READ_STATUS;
 }
 
-uint8_t flash_read8(const flash_t *f, uint32_t offset)
+uint8_t Flash::read8(uint32_t offset) const
 {
-	offset &= f->size - 1;
-	switch (f->pending)
+	offset &= size - 1;
+	switch (pending)
 	{
-	case I28_READ: return f->data[offset];
-	case I28_ID: return offset == 0 ? (uint8_t)f->manufacturer : offset == 1 ? (uint8_t)f->device : 0;
+	case I28_READ: return data[offset];
+	case I28_ID: return offset == 0 ? (uint8_t)manufacturer : offset == 1 ? (uint8_t)device : 0;
 	case I28_ERASE_VERIFY:
-	case I28_PROGRAM_VERIFY: return f->data[f->latch];
+	case I28_PROGRAM_VERIFY: return data[latch];
 	default: return 0;
 	}
 }
 
-void flash_write8(flash_t *f, uint32_t offset, uint8_t data)
+void Flash::write8(uint32_t offset, uint8_t value)
 {
-	offset &= f->size - 1;
-	switch (f->pending)
+	offset &= size - 1;
+	switch (pending)
 	{
 	case I28_ERASE_SETUP:
-		if (data == 0x20)
+		if (value == 0x20)
 		{
-			memset(f->data, 0xff, f->size);
-			f->erased = true;
-			i28_enter(f, I28_ERASE);
+			memset(data, 0xff, size);
+			erased = true;
+			i28_enter(this, I28_ERASE);
 		}
-		else if (data == 0xff)
-			i28_enter(f, I28_READ);
+		else if (value == 0xff)
+			i28_enter(this, I28_READ);
 		return;
 	case I28_ERASE:
-		if (data == 0xa0)
+		if (value == 0xa0)
 		{
-			f->latch = offset;
-			i28_enter(f, I28_ERASE_VERIFY);
+			latch = offset;
+			i28_enter(this, I28_ERASE_VERIFY);
 		}
 		return;
 	case I28_PROGRAM_SETUP:
-		f->latch = offset;
-		f->data[offset] &= data;
-		i28_enter(f, I28_PROGRAM);
+		latch = offset;
+		data[offset] &= value;
+		i28_enter(this, I28_PROGRAM);
 		return;
 	case I28_PROGRAM:
-		if (data == 0xc0)
-			i28_enter(f, I28_PROGRAM_VERIFY);
-		else if (data == 0xff)
-			i28_enter(f, I28_READ);
+		if (value == 0xc0)
+			i28_enter(this, I28_PROGRAM_VERIFY);
+		else if (value == 0xff)
+			i28_enter(this, I28_READ);
 		return;
 	default:
 		break;
 	}
-	switch (data)
+	switch (value)
 	{
-	case 0x00: case 0xff: i28_enter(f, I28_READ); break;
-	case 0x80: case 0x90: i28_enter(f, I28_ID); break;
-	case 0x20: i28_enter(f, I28_ERASE_SETUP); break;
-	case 0xa0: f->latch = offset; i28_enter(f, I28_ERASE_VERIFY); break;
-	case 0x40: i28_enter(f, I28_PROGRAM_SETUP); break;
+	case 0x00: case 0xff: i28_enter(this, I28_READ); break;
+	case 0x80: case 0x90: i28_enter(this, I28_ID); break;
+	case 0x20: i28_enter(this, I28_ERASE_SETUP); break;
+	case 0xa0: latch = offset; i28_enter(this, I28_ERASE_VERIFY); break;
+	case 0x40: i28_enter(this, I28_PROGRAM_SETUP); break;
 	default: break;
 	}
 }
@@ -474,27 +482,28 @@ void flash_write8(flash_t *f, uint32_t offset, uint8_t data)
 
 static bool state_restored(void *user)
 {
-	flash_t *f = user;
+	Flash *f = static_cast<Flash *>(user);
 	f->erased = false;
 	return true;
 }
 
-void flash_state(flash_t *f, state_registry_t *reg)
+void Flash::state(StateRegistry *reg)
 {
-	state_var(reg, 1, f->mode);
-	state_var(reg, 2, f->pending);
-	state_var(reg, 3, f->status);
-	if (f->family == FLASH_AMD)
+	reg->var(1, mode);
+	reg->var(2, pending);
+	reg->var(3, status);
+	if (family == FLASH_AMD)
 	{
-		state_bool(reg, 4, f->bypass);
-		state_var(reg, 5, f->busy_start);
-		state_var(reg, 6, f->busy_end);
-		state_var(reg, 7, f->busy_ns);
-		state_bool(reg, STATE_HINT(8), f->vid);
-		state_bool(reg, STATE_HINT(9), f->protecting);
-		state_block(reg, STATE_HINT(10), f->protect, 2);
+		reg->flag(4, bypass);
+		reg->var(5, busy_start);
+		reg->var(6, busy_end);
+		reg->var(7, busy_ns);
+		reg->flag(state_hint(8), vid);
+		reg->flag(state_hint(9), protecting);
+		reg->block(state_hint(10), protect, 2);
 	}
-	if (f->family == FLASH_I28F010)
-		state_var(reg, STATE_HINT(11), f->latch);
-	state_after_load(reg, state_restored, f);
+	if (family == FLASH_I28F010)
+		reg->var(state_hint(11), latch);
+	reg->after_load(state_restored, this);
+}
 }
