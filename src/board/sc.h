@@ -10,19 +10,17 @@
 #ifndef BOARD_SC_H
 #define BOARD_SC_H
 
-#include <stddef.h>
-#include <stdint.h>
-#include <stdbool.h>
+#include <cstddef>
+#include <cstdint>
 #include "scemu/scemu.h"
 #include "core/state.h"
 #include "core/midi_queue.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+namespace scemu::board
+{
 
 /* The machines by number, as the boards tell them apart. */
-typedef enum sc_model
+enum ScModel
 {
 	SC_MODEL_SC88,
 	SC_MODEL_SC88VL,
@@ -34,7 +32,7 @@ typedef enum sc_model
 	SC_MODEL_SC55,
 	SC_MODEL_SC880,
 	SC_MODEL_COUNT
-} sc_model_t;
+};
 
 /* MIDI ports.  The Pro's front panel jack is a switch onto port B.  The SC-8850 adds C and D, which only its USB port
  * carries.  The SC-8820 has one MIDI IN jack, port A; its USB carries A and B. */
@@ -46,8 +44,7 @@ static inline scemu_button_t sc_button(scemu_button_t button)
 	return button == SCEMU_BUTTON_EFFECTS_ON_OFF ? SCEMU_BUTTON_EFFECTS : button;
 }
 
-#ifdef __cplusplus
+
 }
-#endif
 
 #endif

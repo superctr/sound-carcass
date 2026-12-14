@@ -1,10 +1,11 @@
 #ifndef SCEMU_XV3080_H
 #define SCEMU_XV3080_H
 
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
+#include <cstdint>
+#include <cstddef>
 #include "scemu/scemu.h"
+#include "board/board.h"
+#include "board/kit.h"
 #include "scemu/scemu.h"
 #include "cpu/sh2.h"
 #include "dsp/xp.h"
@@ -13,8 +14,18 @@
 #include "periph/smartmedia.h"
 #include "core/midi_queue.h"
 #include "core/jit.h"
-#include "periph/xv_ga.h"
+#include "periph/tc160g22af.h"
 #include "analog/xv_out.h"
+
+namespace scemu::core
+{
+class StateRegistry;
+class StateWriter;
+class StateReader;
+}
+
+namespace scemu::board
+{
 
 /* The XV-3080 board.  One frame of the XPs' sample clock is the unit of time: the SH7042A
  * runs its 1031 and a quarter cycles, the gate array ticks, XP #0 produces its sample and
@@ -42,68 +53,119 @@
 #define XV3080_SRX_SIZE 0x2000000u
 
 #define XV3080_DISPLAY_REQUEST_CYCLES 1320u
-#define XV3080_TICK_FRAMES 32u
-#define XV3080_SENSING_FRAMES 3200u
-#define XV3080_SCAN_HZ 120u
 
-typedef xv_ga_t xv3080_ga_t;
-
-typedef struct xv3080
+class Xv3080 final : public Board, public Slots, public DataCard, public Drives
 {
-	jit_alloc_t jit;
-	uint32_t fixes;              /* SCEMU_FIX_* made to the program */
-	uint64_t base_id;
-	uint64_t rom_id;
+public:
+	static const BoardType type;
+	static const char *validate_roms(const scemu_roms_t *roms);
+	static uint32_t fixes_known(const void *rom, size_t size);
+	static std::unique_ptr<Board> create(const scemu_roms_t *roms, const scemu_config_t *config, const char **error);
+	Xv3080(const Xv3080 &) = delete;
+	Xv3080 &operator=(const Xv3080 &) = delete;
 
-	uint8_t *boot_rom;
-	uint8_t *program_rom;
-	uint8_t *wave;
-	uint64_t board_id[SCEMU_SRJV80_SLOTS + SCEMU_SRX_SLOTS];
-	bool board_present[SCEMU_SRJV80_SLOTS + SCEMU_SRX_SLOTS];
-	uint8_t *ram;
-	uint8_t *dram;
-	uint8_t *sram;
+	const char *set_board(scemu_slot_kind_t kind, int slot, const void *image, size_t size) override;
+	bool has_board(scemu_slot_kind_t kind, int slot) const override;
+	void reset() override;
+	void run_frame() override;
+	bool idle() const override;
+	void button(scemu_button_t button, bool down) override;
+	void dial(int steps) override;
+	uint32_t leds() const override;
+	bool has_factory_reset() const override { return true; }
+	bool factory_reset() override;
+	void state_register(core::StateRegistry *reg) override;
+	uint64_t frame() const override;
+	uint64_t rom_id() const override;
+	uint32_t fixes() const override;
+	uint32_t sample_rate() const override;
+	int output_count() const override;
+	int32_t output(int pair, int channel) const override;
+	analog::Stage *analog() override;
+	const char *set_data_card(const void *image, size_t size, bool write_protected) override;
+	void set_data_card_protect(bool write_protected) override;
+	bool has_data_card() const override;
+	bool data_card_protected() const override;
+	uint32_t data_card_writes() const override;
+	size_t data_card_get(void *buffer, size_t size) const override;
+	const char *set_medium(int drive, scemu_medium_kind_t kind, const core::Media *media) override;
+	scemu_medium_kind_t medium(int drive) const override;
+	core::MidiQueue *midi() override;
+	void set_midi_out(scemu_midi_out_fn fn, void *user) override;
+	const scemu_lcd_t *lcd() override;
+	void lcd_ack() override;
+	scemu_display_kind_t display_kind() const override;
+	bool memory_damaged() const override;
+	size_t nvram_size() const override;
+	size_t nvram_get(void *buffer, size_t size) const override;
+	bool nvram_set(const void *buffer, size_t size) override;
+	void read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t count, int width) override;
+	Slots *slots() override { return this; }
+	DataCard *data_card() override { return this; }
+	Drives *drives() override { return this; }
 
-	sh2_t cpu;
-	uint32_t cpu_overshoot;
-	uint32_t cycle_quarters;
-	uint32_t display_cycles;
-	space_t wave_space;              /* the wave ROMs' bus as the board answers it */
-	xp_t master;
-	xp_t slave;
-	lcd_t lcd;
-	scemu_lcd_t lcd_view;
-	xv3080_ga_t ga;
-	smartmedia_t card;
-	uint64_t card_back;                 /* the CPU's cycle the card is sensed again after a state's load or a swap */
-	uint8_t card_latch;
+	std::unique_ptr<uint8_t[]> boot_rom;
+	std::unique_ptr<uint8_t[]> program_rom;
+	std::unique_ptr<uint8_t[]> wave;
+	std::unique_ptr<uint8_t[]> ram;
+	std::unique_ptr<uint8_t[]> dram;
+	std::unique_ptr<uint8_t[]> sram;
+	cpu::Sh2 cpu{};
+	core::Space wave_space{};              /* the wave ROMs' bus as the board answers it */
+	dsp::Xp master{};
+	dsp::Xp slave{};
+	periph::Lcd hd44780{};
+	periph::Tc160g22af ga{};
+	periph::Smartmedia card{};
+	analog::Stage analog_out{};
 
-	uint64_t frame;
-	analog_linear_t analog_model;
-	analog_stage_t analog;
-	uint64_t stable_since;
-	uint8_t lcd_seen[80];
-	bool damaged;
-	midi_queue_t midi;
-	scemu_midi_out_fn midi_out;
-	void *midi_out_user;
-} xv3080_t;
+private:
+	Xv3080() = default;
+	bool init(const scemu_roms_t *roms, const scemu_config_t *config);
+	void ga_write(uint32_t reg, uint8_t data);
+	uint8_t card_lines() const;
+	void card_write(uint8_t data);
+	void update_rom_id();
+	void apply_fixes(uint32_t wanted);
+	const char *card_insert(const core::Media *media, const void *image, size_t size, bool write_protected);
+	static void master_irq(void *user, bool state);
+	static void slave_irq(void *user, bool state);
+	static int32_t master_link_in(void *user, int strobe);
+	static int32_t slave_link_in(void *user, int strobe);
+	static uint8_t bus_read8(void *user, uint32_t address);
+	static uint16_t bus_read16(void *user, uint32_t address);
+	static void bus_write8(void *user, uint32_t address, uint8_t data);
+	static void bus_write16(void *user, uint32_t address, uint16_t data);
+	static void bus_sci_tx(void *user, int channel, uint8_t byte);
+	static bool state_restored(void *user);
+	static void card_back_put(core::StateWriter *w, void *user);
+	static void card_back_get(core::StateReader *r, void *user);
 
-const char *xv3080_validate_roms(const scemu_roms_t *roms);
-bool xv3080_init(xv3080_t *b, const scemu_roms_t *roms, const scemu_config_t *config);
-uint32_t xv3080_fixes_known(const uint8_t *program_rom, size_t size);
-void xv3080_release(xv3080_t *b);
-void xv3080_reset(xv3080_t *b);
-void xv3080_run_frame(xv3080_t *b);
-bool xv3080_idle(const xv3080_t *b);
-const char *xv3080_set_board(xv3080_t *b, scemu_slot_kind_t kind, int slot, const void *image, size_t size);
-bool xv3080_has_board(const xv3080_t *b, scemu_slot_kind_t kind, int slot);
-void xv3080_button(xv3080_t *b, scemu_button_t button, bool down);
-void xv3080_dial(xv3080_t *b, int steps);
-uint32_t xv3080_leds(const xv3080_t *b);
-bool xv3080_factory_reset(xv3080_t *b);
+	core::JitAlloc jit_{};
+	uint32_t fixes_{};              /* SCEMU_FIX_* made to the program */
+	uint64_t base_id_{};
+	uint64_t rom_id_{};
 
-struct state_registry;
-void xv3080_state_register(xv3080_t *b, struct state_registry *reg);
+	uint64_t board_id_[SCEMU_SRJV80_SLOTS + SCEMU_SRX_SLOTS]{};
+	bool board_present_[SCEMU_SRJV80_SLOTS + SCEMU_SRX_SLOTS]{};
+
+	uint32_t cpu_overshoot_{};
+	uint32_t cycle_quarters_{};
+	uint32_t display_cycles_{};
+	scemu_lcd_t lcd_view_{};
+	uint64_t card_back_{};                 /* the CPU's cycle the card is sensed again after a state's load or a swap */
+	uint8_t card_latch_{};
+
+	uint64_t frame_{};
+	analog::Linear analog_model_{};
+	uint64_t stable_since_{};
+	uint8_t lcd_seen_[80]{};
+	bool damaged_{};
+	Sh2Midi midi_{};
+};
+
+
+
+}
 
 #endif
