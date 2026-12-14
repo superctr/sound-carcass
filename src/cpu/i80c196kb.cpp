@@ -1,21 +1,33 @@
-#include <string.h>
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <type_traits>
 #include "cpu/i80c196kb.h"
 #include "core/state.h"
 
-#define F_Z  0x8000u
-#define F_N  0x4000u
-#define F_V  0x2000u
-#define F_VT 0x1000u
-#define F_C  0x0800u
-#define F_I  0x0200u
-#define F_ST 0x0100u
+namespace scemu::cpu
+{
 
-#define SP 0x18
+constexpr uint32_t F_Z = 0x8000u;
+constexpr uint32_t F_N = 0x4000u;
+constexpr uint32_t F_V = 0x2000u;
+constexpr uint32_t F_VT = 0x1000u;
+constexpr uint32_t F_C = 0x0800u;
+constexpr uint32_t F_I = 0x0200u;
+constexpr uint32_t F_ST = 0x0100u;
+
+constexpr int SP = 0x18;
 
 #define NEVER UINT64_MAX
 
+static_assert(std::is_standard_layout_v<I80c196kb> && std::is_trivially_copyable_v<I80c196kb>, "the chip is plain data");
+using namespace scemu::core;
+
+
 enum { M_DIR, M_IMM, M_IND, M_INC, M_SHORT, M_LONG };
 
+namespace
+{
 typedef struct ea
 {
 	uint16_t addr;
@@ -23,6 +35,7 @@ typedef struct ea
 	uint8_t ptr;
 	bool ext;
 } ea_t;
+}
 
 typedef uint8_t timing_t[6][2];
 
@@ -48,30 +61,30 @@ static inline int tm_md(int d, const ea_t *e, int byte)
 	return d + add[e->mode][e->ext];
 }
 
-static void sfr_write8(i80c196kb_t *c, uint8_t a, uint8_t v);
-static uint8_t sfr_read8(i80c196kb_t *c, uint8_t a);
-static uint16_t sfr_read16(i80c196kb_t *c, uint8_t a);
-static void sfr_write16(i80c196kb_t *c, uint8_t a, uint16_t v);
-static void recalc(i80c196kb_t *c);
-static void service(i80c196kb_t *c);
-static void chip_reset(i80c196kb_t *c);
+static void sfr_write8(I80c196kb *c, uint8_t a, uint8_t v);
+static uint8_t sfr_read8(I80c196kb *c, uint8_t a);
+static uint16_t sfr_read16(I80c196kb *c, uint8_t a);
+static void sfr_write16(I80c196kb *c, uint8_t a, uint16_t v);
+static void recalc(I80c196kb *c);
+static void service(I80c196kb *c);
+static void chip_reset(I80c196kb *c);
 
 /* ------------------------------------------------------------------ */
 /* the register space and memory                                      */
 /* ------------------------------------------------------------------ */
 
-static inline uint8_t rr8(i80c196kb_t *c, uint8_t a)
+static inline uint8_t rr8(I80c196kb *c, uint8_t a)
 {
 	return a >= 0x18 ? c->reg[a] : sfr_read8(c, a);
 }
 
-static inline uint16_t rr16(i80c196kb_t *c, uint8_t a)
+static inline uint16_t rr16(I80c196kb *c, uint8_t a)
 {
 	a &= 0xfe;
 	return a >= 0x18 ? (uint16_t)(c->reg[a] | (c->reg[a + 1] << 8)) : sfr_read16(c, a);
 }
 
-static inline void rw8(i80c196kb_t *c, uint8_t a, uint8_t v)
+static inline void rw8(I80c196kb *c, uint8_t a, uint8_t v)
 {
 	if (a >= 0x18)
 		c->reg[a] = v;
@@ -79,62 +92,62 @@ static inline void rw8(i80c196kb_t *c, uint8_t a, uint8_t v)
 		sfr_write8(c, a, v);
 }
 
-static inline void rw16(i80c196kb_t *c, uint8_t a, uint16_t v)
+static inline void rw16(I80c196kb *c, uint8_t a, uint16_t v)
 {
 	a &= 0xfe;
 	if (a >= 0x18)
 	{
-		c->reg[a] = (uint8_t)v;
-		c->reg[a + 1] = (uint8_t)(v >> 8);
+		c->reg[a] = v;
+		c->reg[a + 1] = v >> 8;
 	}
 	else
 		sfr_write16(c, a, v);
 }
 
-static inline uint32_t rr32(i80c196kb_t *c, uint8_t a)
+static inline uint32_t rr32(I80c196kb *c, uint8_t a)
 {
-	return rr16(c, a) | ((uint32_t)rr16(c, (uint8_t)(a + 2)) << 16);
+	return rr16(c, a) | ((uint32_t)rr16(c, a + 2) << 16);
 }
 
-static inline void rw32(i80c196kb_t *c, uint8_t a, uint32_t v)
+static inline void rw32(I80c196kb *c, uint8_t a, uint32_t v)
 {
-	rw16(c, a, (uint16_t)v);
-	rw16(c, (uint8_t)(a + 2), (uint16_t)(v >> 16));
+	rw16(c, a, v);
+	rw16(c, a + 2, v >> 16);
 }
 
-static uint8_t mr8(i80c196kb_t *c, uint16_t a)
+static uint8_t mr8(I80c196kb *c, uint16_t a)
 {
 	const uint8_t *p;
 	if (a < 0x100)
-		return rr8(c, (uint8_t)a);
+		return rr8(c, a);
 	p = c->read_page[a >> 8];
 	if (p)
 		return p[a & 0xff];
 	return c->bus.read8 ? c->bus.read8(c->bus.user, a) : 0xff;
 }
 
-static uint16_t mr16(i80c196kb_t *c, uint16_t a)
+static uint16_t mr16(I80c196kb *c, uint16_t a)
 {
 	const uint8_t *p;
 	a &= 0xfffe;
 	if (a < 0x100)
-		return rr16(c, (uint8_t)a);
+		return rr16(c, a);
 	p = c->read_page[a >> 8];
 	if (p)
-		return (uint16_t)(p[a & 0xff] | (p[(a & 0xff) + 1] << 8));
+		return p[a & 0xff] | (p[(a & 0xff) + 1] << 8);
 	if (c->bus.read16)
 		return c->bus.read16(c->bus.user, a);
 	if (c->bus.read8)
-		return (uint16_t)(c->bus.read8(c->bus.user, a) | (c->bus.read8(c->bus.user, (uint16_t)(a + 1)) << 8));
+		return c->bus.read8(c->bus.user, a) | (c->bus.read8(c->bus.user, a + 1) << 8);
 	return 0xffff;
 }
 
-static void mw8(i80c196kb_t *c, uint16_t a, uint8_t v)
+static void mw8(I80c196kb *c, uint16_t a, uint8_t v)
 {
 	uint8_t *p;
 	if (a < 0x100)
 	{
-		rw8(c, (uint8_t)a, v);
+		rw8(c, a, v);
 		return;
 	}
 	p = c->write_page[a >> 8];
@@ -144,31 +157,31 @@ static void mw8(i80c196kb_t *c, uint16_t a, uint8_t v)
 		c->bus.write8(c->bus.user, a, v);
 }
 
-static void mw16(i80c196kb_t *c, uint16_t a, uint16_t v)
+static void mw16(I80c196kb *c, uint16_t a, uint16_t v)
 {
 	uint8_t *p;
 	a &= 0xfffe;
 	if (a < 0x100)
 	{
-		rw16(c, (uint8_t)a, v);
+		rw16(c, a, v);
 		return;
 	}
 	p = c->write_page[a >> 8];
 	if (p)
 	{
-		p[a & 0xff] = (uint8_t)v;
-		p[(a & 0xff) + 1] = (uint8_t)(v >> 8);
+		p[a & 0xff] = v;
+		p[(a & 0xff) + 1] = v >> 8;
 	}
 	else if (c->bus.write16)
 		c->bus.write16(c->bus.user, a, v);
 	else if (c->bus.write8)
 	{
-		c->bus.write8(c->bus.user, a, (uint8_t)v);
-		c->bus.write8(c->bus.user, (uint16_t)(a + 1), (uint8_t)(v >> 8));
+		c->bus.write8(c->bus.user, a, v);
+		c->bus.write8(c->bus.user, a + 1, v >> 8);
 	}
 }
 
-static inline uint8_t fetch8(i80c196kb_t *c)
+static inline uint8_t fetch8(I80c196kb *c)
 {
 	uint16_t pc = c->pc++;
 	const uint8_t *p = c->fetch_page[pc >> 8];
@@ -177,39 +190,39 @@ static inline uint8_t fetch8(i80c196kb_t *c)
 	return c->bus.fetch ? c->bus.fetch(c->bus.user, pc) : 0xff;
 }
 
-static inline uint16_t fetch16(i80c196kb_t *c)
+static inline uint16_t fetch16(I80c196kb *c)
 {
 	uint16_t lo = fetch8(c);
-	return (uint16_t)(lo | (fetch8(c) << 8));
+	return lo | (fetch8(c) << 8);
 }
 
-static inline uint16_t sp_get(i80c196kb_t *c)
+static inline uint16_t sp_get(I80c196kb *c)
 {
-	return (uint16_t)(c->reg[SP] | (c->reg[SP + 1] << 8));
+	return c->reg[SP] | (c->reg[SP + 1] << 8);
 }
 
-static inline void sp_set(i80c196kb_t *c, uint16_t v)
+static inline void sp_set(I80c196kb *c, uint16_t v)
 {
-	c->reg[SP] = (uint8_t)v;
-	c->reg[SP + 1] = (uint8_t)(v >> 8);
+	c->reg[SP] = v;
+	c->reg[SP + 1] = v >> 8;
 }
 
-static void push16(i80c196kb_t *c, uint16_t v)
+static void push16(I80c196kb *c, uint16_t v)
 {
-	uint16_t sp = (uint16_t)(sp_get(c) - 2);
+	uint16_t sp = sp_get(c) - 2;
 	sp_set(c, sp);
 	mw16(c, sp, v);
 }
 
-static uint16_t pop16(i80c196kb_t *c)
+static uint16_t pop16(I80c196kb *c)
 {
 	uint16_t sp = sp_get(c);
-	sp_set(c, (uint16_t)(sp + 2));
+	sp_set(c, sp + 2);
 	return mr16(c, sp);
 }
 
 /* the stack is external once SP leaves the register file */
-static inline int ext_stack(i80c196kb_t *c)
+static inline int ext_stack(I80c196kb *c)
 {
 	return sp_get(c) >= 0x100;
 }
@@ -220,7 +233,7 @@ static inline int ext_stack(i80c196kb_t *c)
 
 /* indirect (aa 2) and indexed (aa 3): the address, and the register an
  * auto-increment updates */
-static void ea_mem(i80c196kb_t *c, int aa, ea_t *e)
+static void ea_mem(I80c196kb *c, int aa, ea_t *e)
 {
 	uint8_t r = fetch8(c);
 	if (aa == 2)
@@ -243,18 +256,18 @@ static void ea_mem(i80c196kb_t *c, int aa, ea_t *e)
 			e->mode = M_SHORT;
 		}
 		e->ptr = r & 0xfe;
-		e->addr = (uint16_t)(rr16(c, e->ptr) + d);
+		e->addr = rr16(c, e->ptr) + d;
 	}
 	e->ext = e->addr >= 0x100;
 }
 
-static inline void post(i80c196kb_t *c, const ea_t *e, int size)
+static inline void post(I80c196kb *c, const ea_t *e, int size)
 {
 	if (e->mode == M_INC)
-		rw16(c, e->ptr, (uint16_t)(e->addr + size));
+		rw16(c, e->ptr, e->addr + size);
 }
 
-static uint16_t src16(i80c196kb_t *c, int aa, ea_t *e)
+static uint16_t src16(I80c196kb *c, int aa, ea_t *e)
 {
 	switch (aa)
 	{
@@ -262,7 +275,7 @@ static uint16_t src16(i80c196kb_t *c, int aa, ea_t *e)
 		e->mode = M_DIR;
 		e->ext = false;
 		e->addr = fetch8(c);
-		return rr16(c, (uint8_t)e->addr);
+		return rr16(c, e->addr);
 	case 1:
 		e->mode = M_IMM;
 		e->ext = false;
@@ -273,7 +286,7 @@ static uint16_t src16(i80c196kb_t *c, int aa, ea_t *e)
 	}
 }
 
-static uint8_t src8(i80c196kb_t *c, int aa, ea_t *e)
+static uint8_t src8(I80c196kb *c, int aa, ea_t *e)
 {
 	switch (aa)
 	{
@@ -281,7 +294,7 @@ static uint8_t src8(i80c196kb_t *c, int aa, ea_t *e)
 		e->mode = M_DIR;
 		e->ext = false;
 		e->addr = fetch8(c);
-		return rr8(c, (uint8_t)e->addr);
+		return rr8(c, e->addr);
 	case 1:
 		e->mode = M_IMM;
 		e->ext = false;
@@ -293,7 +306,7 @@ static uint8_t src8(i80c196kb_t *c, int aa, ea_t *e)
 }
 
 /* the destination of ST, POP and XCH: a register or an address */
-static void dst_ea(i80c196kb_t *c, int aa, ea_t *e)
+static void dst_ea(I80c196kb *c, int aa, ea_t *e)
 {
 	if (aa == 0)
 	{
@@ -305,28 +318,28 @@ static void dst_ea(i80c196kb_t *c, int aa, ea_t *e)
 		ea_mem(c, aa, e);
 }
 
-static inline uint16_t ea_read16(i80c196kb_t *c, const ea_t *e)
+static inline uint16_t ea_read16(I80c196kb *c, const ea_t *e)
 {
-	return e->mode == M_DIR ? rr16(c, (uint8_t)e->addr) : mr16(c, e->addr);
+	return e->mode == M_DIR ? rr16(c, e->addr) : mr16(c, e->addr);
 }
 
-static inline uint8_t ea_read8(i80c196kb_t *c, const ea_t *e)
+static inline uint8_t ea_read8(I80c196kb *c, const ea_t *e)
 {
-	return e->mode == M_DIR ? rr8(c, (uint8_t)e->addr) : mr8(c, e->addr);
+	return e->mode == M_DIR ? rr8(c, e->addr) : mr8(c, e->addr);
 }
 
-static inline void ea_write16(i80c196kb_t *c, const ea_t *e, uint16_t v)
+static inline void ea_write16(I80c196kb *c, const ea_t *e, uint16_t v)
 {
 	if (e->mode == M_DIR)
-		rw16(c, (uint8_t)e->addr, v);
+		rw16(c, e->addr, v);
 	else
 		mw16(c, e->addr, v);
 }
 
-static inline void ea_write8(i80c196kb_t *c, const ea_t *e, uint8_t v)
+static inline void ea_write8(I80c196kb *c, const ea_t *e, uint8_t v)
 {
 	if (e->mode == M_DIR)
-		rw8(c, (uint8_t)e->addr, v);
+		rw8(c, e->addr, v);
 	else
 		mw8(c, e->addr, v);
 }
@@ -335,7 +348,7 @@ static inline void ea_write8(i80c196kb_t *c, const ea_t *e, uint8_t v)
 /* arithmetic                                                         */
 /* ------------------------------------------------------------------ */
 
-static inline void flags_nz(i80c196kb_t *c, uint32_t r, uint32_t sign)
+static inline void flags_nz(I80c196kb *c, uint32_t r, uint32_t sign)
 {
 	c->psw &= (uint16_t)~(F_Z | F_N | F_C | F_V);
 	if (!r)
@@ -346,7 +359,7 @@ static inline void flags_nz(i80c196kb_t *c, uint32_t r, uint32_t sign)
 
 /* add and subtract, any width up to 32 bits: N is the sign of the true
  * result, VT sticks; keep_z leaves Z set only if it already was */
-static uint32_t do_add(i80c196kb_t *c, uint32_t a, uint32_t b, uint32_t cin, int bits, int keep_z)
+static uint32_t do_add(I80c196kb *c, uint32_t a, uint32_t b, uint32_t cin, int bits, int keep_z)
 {
 	uint32_t mask = bits == 32 ? 0xffffffffu : ((1u << bits) - 1);
 	uint32_t sign = 1u << (bits - 1);
@@ -372,7 +385,7 @@ static uint32_t do_add(i80c196kb_t *c, uint32_t a, uint32_t b, uint32_t cin, int
 }
 
 /* a - b - borrow; C is the complement of the borrow */
-static uint32_t do_sub(i80c196kb_t *c, uint32_t a, uint32_t b, uint32_t borrow, int bits, int keep_z)
+static uint32_t do_sub(I80c196kb *c, uint32_t a, uint32_t b, uint32_t borrow, int bits, int keep_z)
 {
 	uint32_t mask = bits == 32 ? 0xffffffffu : ((1u << bits) - 1);
 	uint32_t sign = 1u << (bits - 1);
@@ -397,7 +410,7 @@ static uint32_t do_sub(i80c196kb_t *c, uint32_t a, uint32_t b, uint32_t borrow, 
 	return r;
 }
 
-static inline uint32_t carry(const i80c196kb_t *c)
+static inline uint32_t carry(const I80c196kb *c)
 {
 	return (c->psw & F_C) ? 1 : 0;
 }
@@ -406,7 +419,7 @@ static inline uint32_t carry(const i80c196kb_t *c)
  * the 2-operand OR, XOR, CMP, ADDC, SUBC */
 enum { L_AND, L_ADD, L_SUB, L_OR, L_XOR, L_CMP, L_ADDC, L_SUBC };
 
-static uint32_t alu(i80c196kb_t *c, int op, uint32_t d, uint32_t a, int bits)
+static uint32_t alu(I80c196kb *c, int op, uint32_t d, uint32_t a, int bits)
 {
 	uint32_t sign = 1u << (bits - 1), r;
 	switch (op)
@@ -427,7 +440,7 @@ static uint32_t alu(i80c196kb_t *c, int op, uint32_t d, uint32_t a, int bits)
  * ST a one that went through C and on out on the way right */
 enum { SH_RIGHT, SH_LEFT, SH_ARITH };
 
-static uint32_t do_shift(i80c196kb_t *c, uint32_t v, int bits, int count, int kind)
+static uint32_t do_shift(I80c196kb *c, uint32_t v, int bits, int count, int kind)
 {
 	uint32_t sign = 1u << (bits - 1);
 	uint32_t mask = bits == 32 ? 0xffffffffu : ((1u << bits) - 1);
@@ -474,24 +487,24 @@ static inline int shift_states(int base, int count)
 /* time and the peripherals                                           */
 /* ------------------------------------------------------------------ */
 
-static inline uint64_t t1_count(const i80c196kb_t *c, uint64_t t)
+static inline uint64_t t1_count(const I80c196kb *c, uint64_t t)
 {
 	return (t - c->t1_origin) >> 3;
 }
 
-static inline uint16_t timer1_at(const i80c196kb_t *c, uint64_t t)
+static inline uint16_t timer1_at(const I80c196kb *c, uint64_t t)
 {
-	return (uint16_t)(t1_count(c, t) + c->t1_add);
+	return t1_count(c, t) + c->t1_add;
 }
 
 /* the state of Timer1's next increment after t */
-static inline uint64_t t1_next(const i80c196kb_t *c, uint64_t t)
+static inline uint64_t t1_next(const I80c196kb *c, uint64_t t)
 {
 	return c->t1_origin + ((t1_count(c, t) + 1) << 3);
 }
 
 /* the state Timer1 next changes to `value`, from the increment at b on */
-static uint64_t t1_reach(const i80c196kb_t *c, uint64_t b, uint16_t value)
+static uint64_t t1_reach(const I80c196kb *c, uint64_t b, uint16_t value)
 {
 	uint32_t d = (uint16_t)(value - timer1_at(c, b));
 	if (!d)
@@ -499,49 +512,49 @@ static uint64_t t1_reach(const i80c196kb_t *c, uint64_t b, uint16_t value)
 	return b + ((uint64_t)d << 3);
 }
 
-uint16_t i80c196kb_timer1(const i80c196kb_t *c)
+uint16_t I80c196kb::timer1_count() const
 {
-	return timer1_at(c, c->states);
+	return timer1_at(this, states);
 }
 
-uint16_t i80c196kb_timer2(const i80c196kb_t *c)
+uint16_t I80c196kb::timer2_count() const
 {
-	return c->timer2;
+	return timer2;
 }
 
-static inline void irq(i80c196kb_t *c, int source)
+static inline void irq(I80c196kb *c, int source)
 {
 	if (source < 8)
-		c->int_pend |= (uint8_t)(1u << source);
+		c->int_pend |= 1u << source;
 	else
-		c->int_pend1 |= (uint8_t)(1u << (source - 8));
+		c->int_pend1 |= 1u << (source - 8);
 }
 
 /* HSO */
 
-static void hso_pins(i80c196kb_t *c, uint8_t set, uint8_t clear)
+static void hso_pins(I80c196kb *c, uint8_t set, uint8_t clear)
 {
 	uint8_t old = c->ios0 & 0x3f;
-	uint8_t pins = (uint8_t)((old | (set & ~clear)) & ~(clear & ~set));
-	c->ios2 |= (uint8_t)((set | clear) & 0x3f);
+	uint8_t pins = (old | (set & ~clear)) & ~(clear & ~set);
+	c->ios2 |= (set | clear) & 0x3f;
 	if (pins != old)
 	{
-		c->ios0 = (uint8_t)((c->ios0 & 0xc0) | pins);
+		c->ios0 = (c->ios0 & 0xc0) | pins;
 		if (c->bus.hso)
 			c->bus.hso(c->bus.user, pins);
 	}
 }
 
-static void ad_start(i80c196kb_t *c)
+static void ad_start(I80c196kb *c)
 {
 	c->ad_done = c->states + ((c->ioc2 & 0x10) ? 91 : 158);
 	c->ad_result |= 0x0008;
 }
 
-static void t2_reset(i80c196kb_t *c);
+static void t2_reset(I80c196kb *c);
 
 /* fire the entries in `which`; pins accumulate so opposite events cancel */
-static void cam_fire(i80c196kb_t *c, uint8_t which)
+static void cam_fire(I80c196kb *c, uint8_t which)
 {
 	uint8_t set = 0, clear = 0;
 	int i;
@@ -561,12 +574,12 @@ static void cam_fire(i80c196kb_t *c, uint8_t which)
 			else
 				clear |= m;
 			if (cmd & 0x10)
-				irq(c, I80C196KB_INT_HSO);
+				irq(c, I80c196kb::INT_HSO);
 		}
 		else
 		{
 			if (ch < 0x0c)
-				c->ios1 |= (uint8_t)(1u << (ch - 8));
+				c->ios1 |= 1u << (ch - 8);
 			else if (ch == 0x0e)
 			{
 				c->ios2 |= 0x40;
@@ -578,7 +591,7 @@ static void cam_fire(i80c196kb_t *c, uint8_t which)
 				ad_start(c);
 			}
 			if (cmd & 0x10)
-				irq(c, I80C196KB_INT_SWT);
+				irq(c, I80c196kb::INT_SWT);
 		}
 		if (!((cmd & 0x80) && (c->ioc2 & 0x40)))
 			c->cam_used &= (uint8_t)~(1u << i);
@@ -589,13 +602,13 @@ static void cam_fire(i80c196kb_t *c, uint8_t which)
 		hso_pins(c, set, clear);
 }
 
-static void hso_schedule_load(i80c196kb_t *c)
+static void hso_schedule_load(I80c196kb *c)
 {
 	if (c->hso_held && c->cam_used != 0xff && c->hso_load == NEVER)
 		c->hso_load = t1_next(c, c->states);
 }
 
-static void cam_load(i80c196kb_t *c, uint64_t b)
+static void cam_load(I80c196kb *c, uint64_t b)
 {
 	int i;
 	for (i = 0; i < 8; i++)
@@ -604,20 +617,20 @@ static void cam_load(i80c196kb_t *c, uint64_t b)
 	c->cam[i].command = c->hso_command;
 	c->cam[i].time = c->hso_time;
 	c->cam[i].due = (c->hso_command & 0x40) ? NEVER : t1_reach(c, b, c->hso_time);
-	c->cam_used |= (uint8_t)(1u << i);
+	c->cam_used |= 1u << i;
 	c->hso_held = false;
 	c->hso_load = NEVER;
 }
 
 /* Timer2 */
 
-static void t2_matched(i80c196kb_t *c)
+static void t2_matched(I80c196kb *c)
 {
 	uint8_t hit = 0;
 	int i;
 	for (i = 0; i < 8; i++)
 		if ((c->cam_used & (1u << i)) && (c->cam[i].command & 0x40) && c->cam[i].time == c->timer2)
-			hit |= (uint8_t)(1u << i);
+			hit |= 1u << i;
 	if (hit)
 	{
 		cam_fire(c, hit);
@@ -625,31 +638,31 @@ static void t2_matched(i80c196kb_t *c)
 	}
 }
 
-static void t2_reset(i80c196kb_t *c)
+static void t2_reset(I80c196kb *c)
 {
 	c->timer2 = 0;
 	t2_matched(c);
 }
 
-static void t2_clock(i80c196kb_t *c)
+static void t2_clock(I80c196kb *c)
 {
 	uint16_t old = c->timer2;
 	uint16_t edge = (c->ioc2 & 0x20) ? 0x8000 : 0x0000;
-	int down = (c->ioc2 & 0x02) && (c->pins & (1u << I80C196KB_T2UPDN));
-	c->timer2 = (uint16_t)(down ? old - 1 : old + 1);
+	int down = (c->ioc2 & 0x02) && (c->pins & (1u << I80c196kb::T2UPDN));
+	c->timer2 = down ? old - 1 : old + 1;
 	if ((!down && c->timer2 == edge) || (down && old == edge))
 	{
 		c->ios1 |= 0x10;
-		irq(c, I80C196KB_INT_T2OVF);
+		irq(c, I80c196kb::INT_T2OVF);
 		if (c->ioc1 & 0x08)
-			irq(c, I80C196KB_INT_TIMER);
+			irq(c, I80c196kb::INT_TIMER);
 	}
 	t2_matched(c);
 }
 
 /* HSI */
 
-static void hsi_push(i80c196kb_t *c, uint8_t bits, uint16_t time)
+static void hsi_push(I80c196kb *c, uint8_t bits, uint16_t time)
 {
 	if (!c->hsi_held)
 	{
@@ -657,7 +670,7 @@ static void hsi_push(i80c196kb_t *c, uint8_t bits, uint16_t time)
 		c->hsi_time = time;
 		c->hsi_status = bits;
 		if (!(c->ioc1 & 0x80))
-			irq(c, I80C196KB_INT_HSI_DATA);
+			irq(c, I80c196kb::INT_HSI_DATA);
 		return;
 	}
 	if (c->hsi_count >= 7)
@@ -666,16 +679,16 @@ static void hsi_push(i80c196kb_t *c, uint8_t bits, uint16_t time)
 	c->hsi_fifo_bits[c->hsi_count] = bits;
 	c->hsi_count++;
 	if (c->hsi_count == 4)
-		irq(c, I80C196KB_INT_HSI4);
+		irq(c, I80c196kb::INT_HSI4);
 	if (c->hsi_count == 6)
 	{
-		irq(c, I80C196KB_INT_HSI_FULL);
+		irq(c, I80c196kb::INT_HSI_FULL);
 		if (c->ioc1 & 0x80)
-			irq(c, I80C196KB_INT_HSI_DATA);
+			irq(c, I80c196kb::INT_HSI_DATA);
 	}
 }
 
-static void hsi_pop(i80c196kb_t *c)
+static void hsi_pop(I80c196kb *c)
 {
 	int i;
 	if (!c->hsi_count)
@@ -692,13 +705,13 @@ static void hsi_pop(i80c196kb_t *c)
 	}
 	c->hsi_count--;
 	if (!(c->ioc1 & 0x80))
-		irq(c, I80C196KB_INT_HSI_DATA);
+		irq(c, I80c196kb::INT_HSI_DATA);
 }
 
 /* the HSI pins take new levels at state t */
-static void hsi_levels(i80c196kb_t *c, uint8_t levels, uint64_t t)
+static void hsi_levels(I80c196kb *c, uint8_t levels, uint64_t t)
 {
-	uint8_t old = (uint8_t)((c->pins >> I80C196KB_HSI0) & 0x0f);
+	uint8_t old = (c->pins >> I80c196kb::HSI0) & 0x0f;
 	uint8_t rise, fall, bits = 0;
 	int p;
 	levels &= 0x0f;
@@ -706,10 +719,10 @@ static void hsi_levels(i80c196kb_t *c, uint8_t levels, uint64_t t)
 	fall = old & ~levels;
 	if (!(rise | fall))
 		return;
-	c->pins = (uint16_t)((c->pins & ~(0x0fu << I80C196KB_HSI0)) | ((unsigned)levels << I80C196KB_HSI0));
+	c->pins = (c->pins & ~(0x0fu << I80c196kb::HSI0)) | ((unsigned)levels << I80c196kb::HSI0);
 	if (rise & 1)
 	{
-		irq(c, I80C196KB_INT_HSI0);
+		irq(c, I80c196kb::INT_HSI0);
 		if ((c->ioc0 & 0x28) == 0x28)
 			t2_reset(c);
 	}
@@ -717,13 +730,13 @@ static void hsi_levels(i80c196kb_t *c, uint8_t levels, uint64_t t)
 		t2_clock(c);
 	for (p = 0; p < 4; p++)
 	{
-		uint8_t m = (uint8_t)(1u << p);
+		uint8_t m = 1u << p;
 		if (!(c->ioc0 & (1u << (p * 2))) || !((rise | fall) & m))
 			continue;
 		switch ((c->hsi_mode >> (p * 2)) & 3)
 		{
 		case 0:
-			if ((rise & m) && !(c->hsi_div[p] = (uint8_t)((c->hsi_div[p] + 1) & 7)))
+			if ((rise & m) && !(c->hsi_div[p] = (c->hsi_div[p] + 1) & 7))
 				bits |= m;
 			break;
 		case 1:
@@ -745,36 +758,36 @@ static void hsi_levels(i80c196kb_t *c, uint8_t levels, uint64_t t)
 
 /* PWM */
 
-static inline unsigned pwm_div(const i80c196kb_t *c)
+static inline unsigned pwm_div(const I80c196kb *c)
 {
 	return (c->ioc2 & 0x04) ? 2 : 1;
 }
 
 /* the start of the PWM period running at t */
-static inline uint64_t pwm_start(const i80c196kb_t *c, uint64_t t)
+static inline uint64_t pwm_start(const I80c196kb *c, uint64_t t)
 {
 	uint64_t period = 256u * pwm_div(c);
 	return t - (t - c->t1_origin) % period;
 }
 
-static inline uint8_t pwm_value(const i80c196kb_t *c, uint64_t t)
+static inline uint8_t pwm_value(const I80c196kb *c, uint64_t t)
 {
 	return pwm_start(c, t) > c->pwm_written ? c->pwm_control : c->pwm_latch;
 }
 
-static bool pwm_out_at(const i80c196kb_t *c, uint64_t t)
+static bool pwm_out_at(const I80c196kb *c, uint64_t t)
 {
 	unsigned cnt;
 	uint8_t v;
 	if (!(c->ioc1 & 0x01))
 		return (c->port2 >> 5) & 1;
-	cnt = (unsigned)(((t - c->t1_origin) / pwm_div(c)) & 0xff);
+	cnt = ((t - c->t1_origin) / pwm_div(c)) & 0xff;
 	v = pwm_value(c, t);
 	return v && cnt < v;
 }
 
 /* the next PWM edge after t */
-static uint64_t pwm_edge_after(const i80c196kb_t *c, uint64_t t)
+static uint64_t pwm_edge_after(const I80c196kb *c, uint64_t t)
 {
 	uint64_t s = pwm_start(c, t);
 	uint64_t period = 256u * pwm_div(c);
@@ -785,30 +798,30 @@ static uint64_t pwm_edge_after(const i80c196kb_t *c, uint64_t t)
 	return s + period;
 }
 
-static void pwm_apply(i80c196kb_t *c, uint64_t t)
+static void pwm_apply(I80c196kb *c, uint64_t t)
 {
 	uint8_t want, cur;
 	if (!c->pwm_hsi)
 		return;
-	cur = (uint8_t)((c->pins >> I80C196KB_HSI0) & 0x0f);
+	cur = (c->pins >> I80c196kb::HSI0) & 0x0f;
 	want = pwm_out_at(c, t) ? (uint8_t)(cur | c->pwm_hsi) : (uint8_t)(cur & ~c->pwm_hsi);
 	hsi_levels(c, want, t);
 }
 
-bool i80c196kb_pwm_level(const i80c196kb_t *c)
+bool I80c196kb::pwm_level() const
 {
-	return pwm_out_at(c, c->states);
+	return pwm_out_at(this, states);
 }
 
 /* serial port */
 
-static unsigned sp_bit_states(const i80c196kb_t *c)
+static unsigned sp_bit_states(const I80c196kb *c)
 {
 	unsigned b = (c->baud & 0x7fff) + 1u;
 	return (c->sp_con & 3) ? 8 * b : b;
 }
 
-static unsigned sp_frame_bits(const i80c196kb_t *c)
+static unsigned sp_frame_bits(const I80c196kb *c)
 {
 	switch (c->sp_con & 3)
 	{
@@ -818,28 +831,28 @@ static unsigned sp_frame_bits(const i80c196kb_t *c)
 	}
 }
 
-static void sp_tx_start(i80c196kb_t *c)
+static void sp_tx_start(I80c196kb *c)
 {
 	unsigned bit = sp_bit_states(c), n = sp_frame_bits(c);
 	c->tx_busy = true;
 	c->tx_ti = c->states + (uint64_t)bit * (n - 1);
 	c->tx_end = c->states + (uint64_t)bit * n;
-	c->tx_ninth = (c->sp_con & 0x04) ? (__builtin_popcount(c->sbuf_tx) & 1) : ((c->sp_con & 0x10) != 0);
+	c->tx_ninth = (c->sp_con & 0x04) ? (std::popcount(c->sbuf_tx) & 1) : ((c->sp_con & 0x10) != 0);
 	c->tx_shift = c->sbuf_tx;
-	c->sp_con &= (uint8_t)~0x10;
-	c->sp_stat &= (uint8_t)~0x08;
+	c->sp_con &= ~0x10;
+	c->sp_stat &= ~0x08;
 }
 
 /* ------------------------------------------------------------------ */
 /* the event loop                                                     */
 /* ------------------------------------------------------------------ */
 
-static inline uint64_t t1_last(const i80c196kb_t *c)
+static inline uint64_t t1_last(const I80c196kb *c)
 {
 	return t1_next(c, c->states) - 8;
 }
 
-static void recalc(i80c196kb_t *c)
+static void recalc(I80c196kb *c)
 {
 	uint64_t n = c->t1_ovf;
 	int i;
@@ -864,7 +877,7 @@ static void recalc(i80c196kb_t *c)
 	c->next_event = n;
 }
 
-static void service(i80c196kb_t *c)
+static void service(I80c196kb *c)
 {
 	uint64_t now = c->states;
 	while (c->next_event <= now)
@@ -879,11 +892,11 @@ static void service(i80c196kb_t *c)
 			c->t1_ovf += (uint64_t)0x10000 << 3;
 			c->ios1 |= 0x20;
 			if (c->ioc1 & 0x04)
-				irq(c, I80C196KB_INT_TIMER);
+				irq(c, I80c196kb::INT_TIMER);
 		}
 		for (i = 0; i < 8; i++)
 			if ((c->cam_used & (1u << i)) && c->cam[i].due == t)
-				hit |= (uint8_t)(1u << i);
+				hit |= 1u << i;
 		if (hit)
 		{
 			cam_fire(c, hit);
@@ -905,9 +918,9 @@ static void service(i80c196kb_t *c)
 		{
 			int ch = c->ad_command & 7;
 			uint16_t v = c->bus.read_adc ? (uint16_t)(c->bus.read_adc(c->bus.user, ch) & 0x3ff) : 0x3ff;
-			c->ad_result = (uint16_t)((v << 6) | ch);
+			c->ad_result = (v << 6) | ch;
 			c->ad_done = 0;
-			irq(c, I80C196KB_INT_AD);
+			irq(c, I80c196kb::INT_AD);
 		}
 		if (c->tx_busy)
 		{
@@ -915,8 +928,8 @@ static void service(i80c196kb_t *c)
 			{
 				c->tx_ti = 0;
 				c->sp_stat |= 0x20;
-				irq(c, I80C196KB_INT_SERIAL);
-				irq(c, I80C196KB_INT_TI);
+				irq(c, I80c196kb::INT_SERIAL);
+				irq(c, I80c196kb::INT_TI);
 				if (c->bus.serial_tx)
 					c->bus.serial_tx(c->bus.user, c->tx_shift, c->tx_ninth);
 			}
@@ -943,7 +956,7 @@ static void service(i80c196kb_t *c)
 	c->states = now;
 }
 
-static inline void tick(i80c196kb_t *c, unsigned n)
+static inline void tick(I80c196kb *c, unsigned n)
 {
 	c->states += n;
 	if (c->states >= c->next_event)
@@ -954,7 +967,7 @@ static inline void tick(i80c196kb_t *c, unsigned n)
 /* the SFRs                                                           */
 /* ------------------------------------------------------------------ */
 
-static inline int window(const i80c196kb_t *c)
+static inline int window(const I80c196kb *c)
 {
 	switch (c->wsr & 0x7f)
 	{
@@ -964,7 +977,7 @@ static inline int window(const i80c196kb_t *c)
 	}
 }
 
-static uint8_t port_read(i80c196kb_t *c, int port)
+static uint8_t port_read(I80c196kb *c, int port)
 {
 	uint8_t pins = c->bus.read_port ? c->bus.read_port(c->bus.user, port) : 0xff;
 	switch (port)
@@ -975,7 +988,7 @@ static uint8_t port_read(i80c196kb_t *c, int port)
 		return pins & (c->port1 | c->port_driven[1]);
 	default:
 	{
-		uint8_t v = (uint8_t)((pins & 0x1e) | (pins & (c->port2 | c->port_driven[2]) & 0xc0));
+		uint8_t v = (pins & 0x1e) | (pins & (c->port2 | c->port_driven[2]) & 0xc0);
 		if ((c->ioc1 & 0x20) || (c->port2 & 0x01))
 			v |= 0x01;
 		if (pwm_out_at(c, c->states))
@@ -986,7 +999,7 @@ static uint8_t port_read(i80c196kb_t *c, int port)
 }
 
 /* one SFR byte as a read sees it, side effects included */
-static uint8_t sfr_get(i80c196kb_t *c, uint8_t a)
+static uint8_t sfr_get(I80c196kb *c, uint8_t a)
 {
 	int w = window(c);
 	switch (a)
@@ -994,7 +1007,7 @@ static uint8_t sfr_get(i80c196kb_t *c, uint8_t a)
 	case 0x00: case 0x01:
 		return 0;
 	case 0x08:
-		return (uint8_t)c->psw;
+		return c->psw;
 	case 0x09:
 		return c->int_pend;
 	case 0x12:
@@ -1012,14 +1025,14 @@ static uint8_t sfr_get(i80c196kb_t *c, uint8_t a)
 		{
 		case 0x02: return c->ad_command;
 		case 0x03: return c->hsi_mode;
-		case 0x04: return (uint8_t)c->hso_time;
-		case 0x05: return (uint8_t)(c->hso_time >> 8);
+		case 0x04: return c->hso_time;
+		case 0x05: return c->hso_time >> 8;
 		case 0x06: return c->hso_command;
 		case 0x07: return c->sbuf_tx;
 		case 0x0a: return c->wdt_armed ? (uint8_t)((c->states - c->wdt_clear) >> 8) : 0;
 		case 0x0b: return c->ioc2 | 0x80;
-		case 0x0c: return (uint8_t)c->t2_capture;
-		case 0x0d: return (uint8_t)(c->t2_capture >> 8);
+		case 0x0c: return c->t2_capture;
+		case 0x0d: return c->t2_capture >> 8;
 		case 0x11: return c->sp_con;
 		case 0x15: return c->ioc0 | 0x02;
 		case 0x16: return c->ioc1;
@@ -1029,21 +1042,21 @@ static uint8_t sfr_get(i80c196kb_t *c, uint8_t a)
 	}
 	if (w == 14)
 	{
-		if (a == 0x0c) return (uint8_t)c->t2_capture;
-		if (a == 0x0d) return (uint8_t)(c->t2_capture >> 8);
+		if (a == 0x0c) return c->t2_capture;
+		if (a == 0x0d) return c->t2_capture >> 8;
 		return 0xff;
 	}
 	switch (a)
 	{
-	case 0x02: return (uint8_t)c->ad_result;
-	case 0x03: return (uint8_t)(c->ad_result >> 8);
+	case 0x02: return c->ad_result;
+	case 0x03: return c->ad_result >> 8;
 	case 0x04:
 	{
-		uint8_t v = (uint8_t)c->hsi_time;
+		uint8_t v = c->hsi_time;
 		hsi_pop(c);
 		return v;
 	}
-	case 0x05: return (uint8_t)(c->hsi_time >> 8);
+	case 0x05: return c->hsi_time >> 8;
 	case 0x06:
 	{
 		uint8_t st = 0;
@@ -1051,17 +1064,17 @@ static uint8_t sfr_get(i80c196kb_t *c, uint8_t a)
 		for (p = 0; p < 4; p++)
 		{
 			if (c->hsi_status & (1u << p))
-				st |= (uint8_t)(1u << (p * 2));
-			if (c->pins & (1u << (I80C196KB_HSI0 + p)))
-				st |= (uint8_t)(2u << (p * 2));
+				st |= 1u << (p * 2);
+			if (c->pins & (1u << (I80c196kb::HSI0 + p)))
+				st |= 2u << (p * 2);
 		}
 		return st;
 	}
 	case 0x07: return c->sbuf_rx;
-	case 0x0a: return (uint8_t)timer1_at(c, c->states);
-	case 0x0b: return (uint8_t)(timer1_at(c, c->states) >> 8);
-	case 0x0c: return (uint8_t)c->timer2;
-	case 0x0d: return (uint8_t)(c->timer2 >> 8);
+	case 0x0a: return timer1_at(c, c->states);
+	case 0x0b: return timer1_at(c, c->states) >> 8;
+	case 0x0c: return c->timer2;
+	case 0x0d: return c->timer2 >> 8;
 	case 0x0e: return port_read(c, 0);
 	case 0x0f: return port_read(c, 1);
 	case 0x10: return port_read(c, 2);
@@ -1072,10 +1085,10 @@ static uint8_t sfr_get(i80c196kb_t *c, uint8_t a)
 		return v;
 	}
 	case 0x15:
-		return (uint8_t)((c->ios0 & 0x3f) | (c->hso_held ? 0xc0 : 0) | (c->cam_used == 0xff ? 0x40 : 0));
+		return (c->ios0 & 0x3f) | (c->hso_held ? 0xc0 : 0) | (c->cam_used == 0xff ? 0x40 : 0);
 	case 0x16:
 	{
-		uint8_t v = (uint8_t)((c->ios1 & 0x3f) | (c->hsi_held ? 0x80 : 0) | (c->hsi_count >= 6 ? 0x40 : 0));
+		uint8_t v = (c->ios1 & 0x3f) | (c->hsi_held ? 0x80 : 0) | (c->hsi_count >= 6 ? 0x40 : 0);
 		c->ios1 &= 0xc0;
 		return v;
 	}
@@ -1090,7 +1103,7 @@ static uint8_t sfr_get(i80c196kb_t *c, uint8_t a)
 	}
 }
 
-static uint8_t sfr_read8(i80c196kb_t *c, uint8_t a)
+static uint8_t sfr_read8(I80c196kb *c, uint8_t a)
 {
 	uint8_t v = sfr_get(c, a);
 	if (c->bus.sfr_read)
@@ -1098,30 +1111,30 @@ static uint8_t sfr_read8(i80c196kb_t *c, uint8_t a)
 	return v;
 }
 
-static uint16_t sfr_read16(i80c196kb_t *c, uint8_t a)
+static uint16_t sfr_read16(I80c196kb *c, uint8_t a)
 {
 	uint8_t lo, hi;
 	if (a == 0x04 && window(c) == 0)
 	{
 		uint16_t v = c->hsi_time;
 		hsi_pop(c);
-		lo = (uint8_t)v;
-		hi = (uint8_t)(v >> 8);
+		lo = v;
+		hi = v >> 8;
 	}
 	else
 	{
 		lo = sfr_get(c, a);
-		hi = sfr_get(c, (uint8_t)(a + 1));
+		hi = sfr_get(c, a + 1);
 	}
 	if (c->bus.sfr_read)
 	{
 		lo = c->bus.sfr_read(c->bus.user, a, lo);
-		hi = c->bus.sfr_read(c->bus.user, (uint8_t)(a + 1), hi);
+		hi = c->bus.sfr_read(c->bus.user, a + 1, hi);
 	}
-	return (uint16_t)(lo | (hi << 8));
+	return lo | (hi << 8);
 }
 
-static void ioc2_write(i80c196kb_t *c, uint8_t v)
+static void ioc2_write(I80c196kb *c, uint8_t v)
 {
 	uint8_t old = c->ioc2;
 	c->ioc2 = v & 0x7f;
@@ -1137,24 +1150,24 @@ static void ioc2_write(i80c196kb_t *c, uint8_t v)
 	}
 }
 
-static void hso_commit(i80c196kb_t *c)
+static void hso_commit(I80c196kb *c)
 {
 	c->hso_held = true;
 	c->hso_load = NEVER;
 	hso_schedule_load(c);
 }
 
-static void t1_write(i80c196kb_t *c, uint16_t v)
+static void t1_write(I80c196kb *c, uint16_t v)
 {
 	int i;
-	c->t1_add = (uint16_t)(v - (uint16_t)t1_count(c, c->states));
+	c->t1_add = v - (uint16_t)t1_count(c, c->states);
 	c->t1_ovf = t1_reach(c, t1_last(c), 0);
 	for (i = 0; i < 8; i++)
 		if ((c->cam_used & (1u << i)) && !(c->cam[i].command & 0x40))
 			c->cam[i].due = t1_reach(c, t1_last(c), c->cam[i].time);
 }
 
-static void sfr_put(i80c196kb_t *c, uint8_t a, uint8_t v)
+static void sfr_put(I80c196kb *c, uint8_t a, uint8_t v)
 {
 	int w = window(c);
 	switch (a)
@@ -1162,7 +1175,7 @@ static void sfr_put(i80c196kb_t *c, uint8_t a, uint8_t v)
 	case 0x00: case 0x01:
 		return;
 	case 0x08:
-		c->psw = (uint16_t)((c->psw & 0xff00) | v);
+		c->psw = (c->psw & 0xff00) | v;
 		return;
 	case 0x09:
 		c->int_pend = v;
@@ -1183,45 +1196,45 @@ static void sfr_put(i80c196kb_t *c, uint8_t a, uint8_t v)
 	{
 		switch (a)
 		{
-		case 0x02: c->ad_result = (uint16_t)((c->ad_result & 0xff00) | v); return;
-		case 0x03: c->ad_result = (uint16_t)((c->ad_result & 0x00ff) | (v << 8)); return;
-		case 0x04: c->hsi_time = (uint16_t)((c->hsi_time & 0xff00) | v); return;
-		case 0x05: c->hsi_time = (uint16_t)((c->hsi_time & 0x00ff) | (v << 8)); return;
+		case 0x02: c->ad_result = (c->ad_result & 0xff00) | v; return;
+		case 0x03: c->ad_result = (c->ad_result & 0x00ff) | (v << 8); return;
+		case 0x04: c->hsi_time = (c->hsi_time & 0xff00) | v; return;
+		case 0x05: c->hsi_time = (c->hsi_time & 0x00ff) | (v << 8); return;
 		case 0x06:
 		{
 			int p;
 			c->hsi_status = 0;
 			for (p = 0; p < 4; p++)
 				if (v & (1u << (p * 2)))
-					c->hsi_status |= (uint8_t)(1u << p);
+					c->hsi_status |= 1u << p;
 			return;
 		}
 		case 0x07: c->sbuf_rx = v; return;
-		case 0x0a: t1_write(c, (uint16_t)((timer1_at(c, c->states) & 0xff00) | v)); return;
-		case 0x0b: t1_write(c, (uint16_t)((timer1_at(c, c->states) & 0x00ff) | (v << 8))); return;
-		case 0x0c: c->t2_capture = (uint16_t)((c->t2_capture & 0xff00) | v); return;
-		case 0x0d: c->t2_capture = (uint16_t)((c->t2_capture & 0x00ff) | (v << 8)); return;
-		case 0x11: c->sp_stat = (uint8_t)((c->sp_stat & 0x1f) | (v & 0xe0)); return;
+		case 0x0a: t1_write(c, (timer1_at(c, c->states) & 0xff00) | v); return;
+		case 0x0b: t1_write(c, (timer1_at(c, c->states) & 0x00ff) | (v << 8)); return;
+		case 0x0c: c->t2_capture = (c->t2_capture & 0xff00) | v; return;
+		case 0x0d: c->t2_capture = (c->t2_capture & 0x00ff) | (v << 8); return;
+		case 0x11: c->sp_stat = (c->sp_stat & 0x1f) | (v & 0xe0); return;
 		case 0x15:
 		{
 			uint8_t pins = v & 0x3f;
 			if (pins != (c->ios0 & 0x3f))
 			{
-				c->ios0 = (uint8_t)((c->ios0 & 0xc0) | pins);
+				c->ios0 = (c->ios0 & 0xc0) | pins;
 				if (c->bus.hso)
 					c->bus.hso(c->bus.user, pins);
 			}
 			return;
 		}
-		case 0x16: c->ios1 = (uint8_t)((c->ios1 & 0xc0) | (v & 0x3f)); return;
+		case 0x16: c->ios1 = (c->ios1 & 0xc0) | (v & 0x3f); return;
 		case 0x17: c->ios2 = v; return;
 		default: return;
 		}
 	}
 	if (w == 14)
 	{
-		if (a == 0x0c) c->t2_capture = (uint16_t)((c->t2_capture & 0xff00) | v);
-		if (a == 0x0d) c->t2_capture = (uint16_t)((c->t2_capture & 0x00ff) | (v << 8));
+		if (a == 0x0c) c->t2_capture = (c->t2_capture & 0xff00) | v;
+		if (a == 0x0d) c->t2_capture = (c->t2_capture & 0x00ff) | (v << 8);
 		return;
 	}
 	switch (a)
@@ -1235,10 +1248,10 @@ static void sfr_put(i80c196kb_t *c, uint8_t a, uint8_t v)
 		c->hsi_mode = v;
 		break;
 	case 0x04:
-		c->hso_time = (uint16_t)((c->hso_time & 0xff00) | v);
+		c->hso_time = (c->hso_time & 0xff00) | v;
 		break;
 	case 0x05:
-		c->hso_time = (uint16_t)((c->hso_time & 0x00ff) | (v << 8));
+		c->hso_time = (c->hso_time & 0x00ff) | (v << 8);
 		hso_commit(c);
 		break;
 	case 0x06:
@@ -1250,7 +1263,7 @@ static void sfr_put(i80c196kb_t *c, uint8_t a, uint8_t v)
 			c->tx_pending = true;
 		else
 			sp_tx_start(c);
-		c->sp_stat &= (uint8_t)~0x08;
+		c->sp_stat &= ~0x08;
 		break;
 	case 0x0a:
 		if (c->wdt_last == 0x1e && v == 0xe1)
@@ -1264,18 +1277,18 @@ static void sfr_put(i80c196kb_t *c, uint8_t a, uint8_t v)
 		ioc2_write(c, v);
 		break;
 	case 0x0c:
-		c->timer2 = (uint16_t)((c->timer2 & 0xff00) | v);
+		c->timer2 = (c->timer2 & 0xff00) | v;
 		t2_matched(c);
 		break;
 	case 0x0d:
-		c->timer2 = (uint16_t)((c->timer2 & 0x00ff) | (v << 8));
+		c->timer2 = (c->timer2 & 0x00ff) | (v << 8);
 		t2_matched(c);
 		break;
 	case 0x0e:
 		if (c->baud_high)
-			c->baud = (uint16_t)((c->baud & 0x00ff) | (v << 8));
+			c->baud = (c->baud & 0x00ff) | (v << 8);
 		else
-			c->baud = (uint16_t)((c->baud & 0xff00) | v);
+			c->baud = (c->baud & 0xff00) | v;
 		c->baud_high = !c->baud_high;
 		break;
 	case 0x0f:
@@ -1317,13 +1330,13 @@ static void sfr_put(i80c196kb_t *c, uint8_t a, uint8_t v)
 	c->wdt_last = 0;
 }
 
-static void sfr_write8(i80c196kb_t *c, uint8_t a, uint8_t v)
+static void sfr_write8(I80c196kb *c, uint8_t a, uint8_t v)
 {
 	sfr_put(c, a, v);
 	recalc(c);
 }
 
-static void sfr_write16(i80c196kb_t *c, uint8_t a, uint16_t v)
+static void sfr_write16(I80c196kb *c, uint8_t a, uint16_t v)
 {
 	if (a == 0x0a && window(c) == 15)
 		t1_write(c, v);
@@ -1334,130 +1347,130 @@ static void sfr_write16(i80c196kb_t *c, uint8_t a, uint16_t v)
 	}
 	else
 	{
-		sfr_put(c, a, (uint8_t)v);
-		sfr_put(c, (uint8_t)(a + 1), (uint8_t)(v >> 8));
+		sfr_put(c, a, v);
+		sfr_put(c, a + 1, v >> 8);
 	}
 	recalc(c);
 }
 
-uint8_t i80c196kb_sfr_read(i80c196kb_t *c, uint8_t a)
+uint8_t I80c196kb::sfr_read(uint8_t a)
 {
-	return rr8(c, a);
+	return rr8(this, a);
 }
 
-void i80c196kb_sfr_write(i80c196kb_t *c, uint8_t a, uint8_t v)
+void I80c196kb::sfr_write(uint8_t a, uint8_t v)
 {
-	rw8(c, a, v);
+	rw8(this, a, v);
 }
 
 /* ------------------------------------------------------------------ */
 /* pins                                                               */
 /* ------------------------------------------------------------------ */
 
-void i80c196kb_set_hsi(i80c196kb_t *c, uint8_t levels)
+void I80c196kb::set_hsi(uint8_t levels)
 {
-	if (c->states >= c->next_event)
-		service(c);
-	hsi_levels(c, levels & 0x0f, c->states);
-	recalc(c);
+	if (states >= next_event)
+		service(this);
+	hsi_levels(this, levels & 0x0f, states);
+	recalc(this);
 }
 
-void i80c196kb_set_pin(i80c196kb_t *c, int pin, bool level)
+void I80c196kb::set_pin(int pin, bool level)
 {
-	uint16_t m = (uint16_t)(1u << pin);
-	bool old = (c->pins & m) != 0;
-	if (pin >= I80C196KB_HSI0 && pin <= I80C196KB_HSI3)
+	uint16_t m = 1u << pin;
+	bool old = (pins & m) != 0;
+	if (pin >= I80c196kb::HSI0 && pin <= I80c196kb::HSI3)
 	{
-		uint8_t l = (uint8_t)((c->pins >> I80C196KB_HSI0) & 0x0f);
-		l = level ? (uint8_t)(l | (1u << (pin - I80C196KB_HSI0))) : (uint8_t)(l & ~(1u << (pin - I80C196KB_HSI0)));
-		i80c196kb_set_hsi(c, l);
+		uint8_t l = (pins >> I80c196kb::HSI0) & 0x0f;
+		l = level ? (uint8_t)(l | (1u << (pin - I80c196kb::HSI0))) : (uint8_t)(l & ~(1u << (pin - I80c196kb::HSI0)));
+		set_hsi(l);
 		return;
 	}
 	if (old == level)
 		return;
-	if (c->states >= c->next_event)
-		service(c);
-	c->pins = level ? (uint16_t)(c->pins | m) : (uint16_t)(c->pins & ~m);
+	if (states >= next_event)
+		service(this);
+	pins = level ? (uint16_t)(pins | m) : (uint16_t)(pins & ~m);
 	switch (pin)
 	{
-	case I80C196KB_EXTINT:
+	case I80c196kb::EXTINT:
 		if (level)
 		{
-			irq(c, I80C196KB_INT_EXTINT1);
-			if (!(c->ioc1 & 0x02))
-				irq(c, I80C196KB_INT_EXTINT);
-			c->powerdown = false;
+			irq(this, I80c196kb::INT_EXTINT1);
+			if (!(ioc1 & 0x02))
+				irq(this, I80c196kb::INT_EXTINT);
+			powerdown = false;
 		}
 		break;
-	case I80C196KB_ACH7:
-		if (level && (c->ioc1 & 0x02))
+	case I80c196kb::ACH7:
+		if (level && (ioc1 & 0x02))
 		{
-			irq(c, I80C196KB_INT_EXTINT);
-			c->powerdown = false;
+			irq(this, I80c196kb::INT_EXTINT);
+			powerdown = false;
 		}
 		break;
-	case I80C196KB_NMI:
+	case I80c196kb::NMI:
 		if (level)
 		{
-			irq(c, I80C196KB_INT_NMI);
-			c->powerdown = false;
+			irq(this, I80c196kb::INT_NMI);
+			powerdown = false;
 		}
 		break;
-	case I80C196KB_T2CLK:
-		if (!(c->ioc0 & 0x80))
-			t2_clock(c);
+	case I80c196kb::T2CLK:
+		if (!(ioc0 & 0x80))
+			t2_clock(this);
 		break;
-	case I80C196KB_T2RST:
-		if (level && (c->ioc0 & 0x28) == 0x08)
-			t2_reset(c);
+	case I80c196kb::T2RST:
+		if (level && (ioc0 & 0x28) == 0x08)
+			t2_reset(this);
 		break;
-	case I80C196KB_T2CAP:
+	case I80c196kb::T2CAP:
 		if (level)
 		{
-			c->t2_capture = c->timer2;
-			irq(c, I80C196KB_INT_T2CAP);
+			t2_capture = timer2;
+			irq(this, I80c196kb::INT_T2CAP);
 		}
 		break;
 	default:
 		break;
 	}
-	recalc(c);
+	recalc(this);
 }
 
-void i80c196kb_pwm_to_hsi(i80c196kb_t *c, uint8_t hsi_pins)
+void I80c196kb::pwm_to_hsi(uint8_t hsi_pins)
 {
-	c->pwm_hsi = hsi_pins & 0x0f;
-	if (c->pwm_hsi)
+	pwm_hsi = hsi_pins & 0x0f;
+	if (pwm_hsi)
 	{
-		pwm_apply(c, c->states);
-		c->pwm_next = pwm_edge_after(c, c->states);
+		pwm_apply(this, states);
+		pwm_next = pwm_edge_after(this, states);
 	}
-	recalc(c);
+	recalc(this);
 }
 
-void i80c196kb_serial_rx(i80c196kb_t *c, uint8_t data, bool ninth)
+void I80c196kb::serial_rx(uint8_t data, bool ninth)
 {
-	if (!(c->sp_con & 0x08) || !(c->sp_con & 3))
+	if (!(sp_con & 0x08) || !(sp_con & 3))
 		return;
-	if ((c->sp_con & 3) == 2 && !ninth)
+	if ((sp_con & 3) == 2 && !ninth)
 		return;
-	if (c->sp_stat & 0x40)
-		c->sp_stat |= 0x04;
-	c->sbuf_rx = data;
-	if (c->sp_con & 0x04)
+	if (sp_stat & 0x40)
+		sp_stat |= 0x04;
+	sbuf_rx = data;
+	if (sp_con & 0x04)
 	{
-		if ((__builtin_popcount(data) & 1) != ninth)
-			c->sp_stat |= 0x80;
+		if ((std::popcount(data) & 1) != ninth)
+			sp_stat |= 0x80;
 		else
-			c->sp_stat &= 0x7f;
+			sp_stat &= 0x7f;
 	}
 	else if (ninth)
-		c->sp_stat |= 0x80;
+		sp_stat |= 0x80;
 	else
-		c->sp_stat &= 0x7f;
-	c->sp_stat |= 0x40;
-	irq(c, I80C196KB_INT_SERIAL);
-	irq(c, I80C196KB_INT_RI);
+		sp_stat &= 0x7f;
+	sp_stat |= 0x40;
+	irq(this, I80c196kb::INT_SERIAL);
+	irq(this, I80c196kb::INT_RI);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1465,25 +1478,25 @@ void i80c196kb_serial_rx(i80c196kb_t *c, uint8_t data, bool ninth)
 /* ------------------------------------------------------------------ */
 
 /* the source the controller would take now, or -1 */
-static int irq_select(const i80c196kb_t *c)
+static int irq_select(const I80c196kb *c)
 {
 	unsigned p1 = c->int_pend1, p0;
 	if (p1 & 0x80)
-		return I80C196KB_INT_NMI;
+		return I80c196kb::INT_NMI;
 	if (!(c->psw & F_I))
 		return -1;
 	p1 &= c->int_mask1 & 0x7f;
 	if (p1)
-		return 8 + 31 - __builtin_clz(p1);
+		return 8 + std::bit_width(p1) - 1;
 	p0 = c->int_pend & (c->psw & 0xff);
 	if (p0)
-		return 31 - __builtin_clz(p0);
+		return std::bit_width(p0) - 1;
 	return -1;
 }
 
-static int take_interrupt(i80c196kb_t *c, int source)
+static int take_interrupt(I80c196kb *c, int source)
 {
-	uint16_t vec = (uint16_t)(source < 8 ? 0x2000 + 2 * source : 0x2030 + 2 * (source - 8));
+	uint16_t vec = source < 8 ? 0x2000 + 2 * source : 0x2030 + 2 * (source - 8);
 	int ext = ext_stack(c);
 	if (source < 8)
 		c->int_pend &= (uint8_t)~(1u << source);
@@ -1496,14 +1509,14 @@ static int take_interrupt(i80c196kb_t *c, int source)
 	return ext ? 18 : 16;
 }
 
-int i80c196kb_interrupt(i80c196kb_t *c, int source)
+int I80c196kb::interrupt(int source)
 {
-	int n = take_interrupt(c, source);
-	tick(c, (unsigned)n);
+	int n = take_interrupt(this, source);
+	tick(this, n);
 	return n;
 }
 
-static void chip_reset(i80c196kb_t *c)
+static void chip_reset(I80c196kb *c)
 {
 	c->pc = 0x2080;
 	c->psw = 0;
@@ -1528,14 +1541,14 @@ static void chip_reset(i80c196kb_t *c)
 	c->hsi_held = false;
 	c->hsi_count = 0;
 	memset(c->hsi_fifo_time, 0, sizeof(c->hsi_fifo_time));
-	memset(c->hsi_fifo_bits, 0, sizeof(c->hsi_fifo_bits));
-	memset(c->hsi_div, 0, sizeof(c->hsi_div));
+	std::ranges::fill(c->hsi_fifo_bits, 0);
+	std::ranges::fill(c->hsi_div, 0);
 
 	c->hso_command = 0;
 	c->hso_time = 0;
 	c->hso_held = false;
 	c->hso_load = NEVER;
-	memset(c->cam, 0, sizeof(c->cam));
+	c->cam = {};
 	c->cam_used = 0;
 
 	c->pwm_control = c->pwm_latch = 0;
@@ -1573,48 +1586,48 @@ static void chip_reset(i80c196kb_t *c)
 	recalc(c);
 }
 
-void i80c196kb_reset(i80c196kb_t *c)
+void I80c196kb::reset()
 {
-	chip_reset(c);
+	chip_reset(this);
 }
 
-void i80c196kb_init(i80c196kb_t *c, const i80c196kb_bus_t *bus)
+void I80c196kb::init(const I80c196kb::Bus *wiring)
 {
-	memset(c, 0, sizeof(*c));
-	c->bus = *bus;
-	c->hso_load = NEVER;
-	c->next_event = NEVER;
+	*this = I80c196kb{};
+	bus = *wiring;
+	hso_load = NEVER;
+	next_event = NEVER;
 }
 
-void i80c196kb_map_fetch(i80c196kb_t *c, uint16_t base, uint32_t size, const uint8_t *data)
+void I80c196kb::map_fetch(uint16_t base, uint32_t size, const uint8_t *data)
 {
 	uint32_t i;
-	for (i = 0; i < size >> 8 && (base >> 8) + i < I80C196KB_PAGES; i++)
-		c->fetch_page[(base >> 8) + i] = data + (i << 8);
+	for (i = 0; i < size >> 8 && (base >> 8) + i < I80c196kb::PAGES; i++)
+		fetch_page[(base >> 8) + i] = data + (i << 8);
 }
 
-void i80c196kb_map_data(i80c196kb_t *c, uint16_t base, uint32_t size, uint8_t *data, bool writable)
+void I80c196kb::map_data(uint16_t base, uint32_t size, uint8_t *data, bool writable)
 {
 	uint32_t i;
-	for (i = 0; i < size >> 8 && (base >> 8) + i < I80C196KB_PAGES; i++)
+	for (i = 0; i < size >> 8 && (base >> 8) + i < I80c196kb::PAGES; i++)
 	{
 		uint32_t p = (base >> 8) + i;
 		if (!p)
 			continue;
-		c->read_page[p] = data + (i << 8);
-		c->write_page[p] = writable ? data + (i << 8) : NULL;
+		read_page[p] = data + (i << 8);
+		write_page[p] = writable ? data + (i << 8) : nullptr;
 	}
 }
 
-void i80c196kb_unmap(i80c196kb_t *c, uint16_t base, uint32_t size)
+void I80c196kb::unmap(uint16_t base, uint32_t size)
 {
 	uint32_t i;
-	for (i = 0; i < size >> 8 && (base >> 8) + i < I80C196KB_PAGES; i++)
+	for (i = 0; i < size >> 8 && (base >> 8) + i < I80c196kb::PAGES; i++)
 	{
 		uint32_t p = (base >> 8) + i;
-		c->fetch_page[p] = NULL;
-		c->read_page[p] = NULL;
-		c->write_page[p] = NULL;
+		fetch_page[p] = nullptr;
+		read_page[p] = nullptr;
+		write_page[p] = nullptr;
 	}
 }
 
@@ -1622,17 +1635,17 @@ void i80c196kb_unmap(i80c196kb_t *c, uint16_t base, uint32_t size)
 /* the instructions                                                   */
 /* ------------------------------------------------------------------ */
 
-static int jump_if(i80c196kb_t *c, int cond, int8_t d, int nt, int t)
+static int jump_if(I80c196kb *c, int cond, int8_t d, int nt, int t)
 {
 	if (cond)
 	{
-		c->pc = (uint16_t)(c->pc + d);
+		c->pc = c->pc + d;
 		return t;
 	}
 	return nt;
 }
 
-static int cond_true(i80c196kb_t *c, uint8_t op)
+static int cond_true(I80c196kb *c, uint8_t op)
 {
 	uint16_t f = c->psw;
 	int r;
@@ -1642,7 +1655,7 @@ static int cond_true(i80c196kb_t *c, uint8_t op)
 	case 1: r = (f & F_C) && !(f & F_Z); break;
 	case 2: r = (f & (F_N | F_Z)) != 0; break;
 	case 3: r = (f & F_C) != 0; break;
-	case 4: r = (f & F_VT) != 0; c->psw &= (uint16_t)~F_VT; break;
+	case 4: r = (f & F_VT) != 0; c->psw &= ~F_VT; break;
 	case 5: r = (f & F_V) != 0; break;
 	case 6: r = (f & F_N) != 0; break;
 	default: r = (f & F_Z) != 0; break;
@@ -1650,7 +1663,7 @@ static int cond_true(i80c196kb_t *c, uint8_t op)
 	return (op & 8) ? r : !r;
 }
 
-static int mul_div(i80c196kb_t *c, uint8_t op, int sgn)
+static int mul_div(I80c196kb *c, uint8_t op, int sgn)
 {
 	ea_t e;
 	int aa = op & 3;
@@ -1684,7 +1697,7 @@ static int mul_div(i80c196kb_t *c, uint8_t op, int sgn)
 	{
 		uint16_t a = src16(c, aa, &e);
 		uint8_t d = fetch8(c) & 0xfc;
-		c->psw &= (uint16_t)~F_V;
+		c->psw &= ~F_V;
 		if (!a)
 			c->psw |= F_V | F_VT;
 		else
@@ -1697,15 +1710,15 @@ static int mul_div(i80c196kb_t *c, uint8_t op, int sgn)
 				int64_t qq = (int64_t)(int32_t)n / (int16_t)a;
 				int64_t rq = (int64_t)(int32_t)n % (int16_t)a;
 				ov = qq > 32767 || qq < -32767;
-				q = (uint16_t)qq;
-				r = (uint16_t)rq;
+				q = qq;
+				r = rq;
 			}
 			else
 			{
 				uint32_t qq = n / a;
 				ov = qq > 0xffff;
-				q = (uint16_t)qq;
-				r = (uint16_t)(n % a);
+				q = qq;
+				r = n % a;
 			}
 			if (ov)
 				c->psw |= F_V | F_VT;
@@ -1718,7 +1731,7 @@ static int mul_div(i80c196kb_t *c, uint8_t op, int sgn)
 	{
 		uint8_t a = src8(c, aa, &e);
 		uint8_t d = fetch8(c) & 0xfe;
-		c->psw &= (uint16_t)~F_V;
+		c->psw &= ~F_V;
 		if (!a)
 			c->psw |= F_V | F_VT;
 		else
@@ -1731,19 +1744,19 @@ static int mul_div(i80c196kb_t *c, uint8_t op, int sgn)
 				int32_t qq = (int16_t)n / (int8_t)a;
 				int32_t rq = (int16_t)n % (int8_t)a;
 				ov = qq > 127 || qq < -127;
-				q = (uint8_t)qq;
-				r = (uint8_t)rq;
+				q = qq;
+				r = rq;
 			}
 			else
 			{
 				uint32_t qq = n / a;
 				ov = qq > 0xff;
-				q = (uint8_t)qq;
-				r = (uint8_t)(n % a);
+				q = qq;
+				r = n % a;
 			}
 			if (ov)
 				c->psw |= F_V | F_VT;
-			rw16(c, d, (uint16_t)(q | (r << 8)));
+			rw16(c, d, q | (r << 8));
 		}
 		post(c, &e, 1);
 		return tm_md(sgn ? 18 : 16, &e, 1);
@@ -1751,7 +1764,7 @@ static int mul_div(i80c196kb_t *c, uint8_t op, int sgn)
 	}
 }
 
-static int unimplemented(i80c196kb_t *c)
+static int unimplemented(I80c196kb *c)
 {
 	int ext = ext_stack(c);
 	push16(c, c->pc);
@@ -1760,7 +1773,7 @@ static int unimplemented(i80c196kb_t *c)
 	return ext ? 18 : 16;
 }
 
-static int exec(i80c196kb_t *c)
+static int exec(I80c196kb *c)
 {
 	uint8_t op = fetch8(c);
 	ea_t e;
@@ -1772,10 +1785,10 @@ static int exec(i80c196kb_t *c)
 		fetch8(c);
 		return 3;
 
-	case 0x01: { uint8_t d = fetch8(c) & 0xfe; rw16(c, d, 0); c->psw = (uint16_t)((c->psw & ~(F_N | F_C | F_V)) | F_Z); return 3; }
-	case 0x11: { uint8_t d = fetch8(c); rw8(c, d, 0); c->psw = (uint16_t)((c->psw & ~(F_N | F_C | F_V)) | F_Z); return 3; }
-	case 0x02: { uint8_t d = fetch8(c) & 0xfe; uint16_t r = (uint16_t)~rr16(c, d); flags_nz(c, r, 0x8000); rw16(c, d, r); return 3; }
-	case 0x12: { uint8_t d = fetch8(c); uint8_t r = (uint8_t)~rr8(c, d); flags_nz(c, r, 0x80); rw8(c, d, r); return 3; }
+	case 0x01: { uint8_t d = fetch8(c) & 0xfe; rw16(c, d, 0); c->psw = (c->psw & ~(F_N | F_C | F_V)) | F_Z; return 3; }
+	case 0x11: { uint8_t d = fetch8(c); rw8(c, d, 0); c->psw = (c->psw & ~(F_N | F_C | F_V)) | F_Z; return 3; }
+	case 0x02: { uint8_t d = fetch8(c) & 0xfe; uint16_t r = ~rr16(c, d); flags_nz(c, r, 0x8000); rw16(c, d, r); return 3; }
+	case 0x12: { uint8_t d = fetch8(c); uint8_t r = ~rr8(c, d); flags_nz(c, r, 0x80); rw8(c, d, r); return 3; }
 	case 0x03: { uint8_t d = fetch8(c) & 0xfe; rw16(c, d, (uint16_t)do_sub(c, 0, rr16(c, d), 0, 16, 0)); return 3; }
 	case 0x13: { uint8_t d = fetch8(c); rw8(c, d, (uint8_t)do_sub(c, 0, rr8(c, d), 0, 8, 0)); return 3; }
 	case 0x05: { uint8_t d = fetch8(c) & 0xfe; rw16(c, d, (uint16_t)do_sub(c, rr16(c, d), 1, 0, 16, 0)); return 3; }
@@ -1787,7 +1800,7 @@ static int exec(i80c196kb_t *c)
 		uint8_t d = fetch8(c) & 0xfc;
 		uint32_t r = (uint32_t)(int32_t)(int16_t)rr16(c, d);
 		flags_nz(c, r, 0x80000000u);
-		rw16(c, (uint8_t)(d + 2), (uint16_t)(r >> 16));
+		rw16(c, d + 2, r >> 16);
 		return 4;
 	}
 	case 0x16: /* EXTB */
@@ -1865,7 +1878,7 @@ static int exec(i80c196kb_t *c)
 			c->psw |= F_Z;
 		if (v & 0x80000000u)
 			c->psw |= F_N;
-		rw8(c, b, (uint8_t)n);
+		rw8(c, b, n);
 		rw32(c, d, v);
 		return n ? 8 + n : 9;
 	}
@@ -1878,10 +1891,10 @@ static int exec(i80c196kb_t *c)
 		{
 			int ext = ext_stack(c);
 			push16(c, c->pc);
-			c->pc = (uint16_t)(c->pc + d);
+			c->pc = c->pc + d;
 			return ext ? 13 : 11;
 		}
-		c->pc = (uint16_t)(c->pc + d);
+		c->pc = c->pc + d;
 		return 7;
 	}
 
@@ -1889,7 +1902,7 @@ static int exec(i80c196kb_t *c)
 	case 0x38: case 0x39: case 0x3a: case 0x3b: case 0x3c: case 0x3d: case 0x3e: case 0x3f:
 	{
 		uint8_t r = fetch8(c);
-		int8_t d = (int8_t)fetch8(c);
+		int8_t d = fetch8(c);
 		int bit = (rr8(c, r) >> (op & 7)) & 1;
 		return jump_if(c, (op & 8) ? bit : !bit, d, 5, 9);
 	}
@@ -2016,20 +2029,20 @@ static int exec(i80c196kb_t *c)
 		uint8_t n = fetch8(c);
 		uint8_t p = fetch8(c) & 0xfe;
 		uint16_t cnt = rr16(c, n);
-		uint16_t src = rr16(c, p), dst = rr16(c, (uint8_t)(p + 2));
+		uint16_t src = rr16(c, p), dst = rr16(c, p + 2);
 		unsigned st = 6;
 		uint16_t i;
 		for (i = 0; i < cnt; i++)
 		{
 			int ext = (src >= 0x100) + (dst >= 0x100);
 			mw16(c, dst, mr16(c, src));
-			src = (uint16_t)(src + 2);
-			dst = (uint16_t)(dst + 2);
+			src = src + 2;
+			dst = dst + 2;
 			st += ext == 0 ? 8 : ext == 1 ? 11 : 14;
 		}
 		rw16(c, p, src);
-		rw16(c, (uint8_t)(p + 2), dst);
-		return (int)st;
+		rw16(c, p + 2, dst);
+		return st;
 	}
 	case 0xc5: /* CMPL */
 	{
@@ -2051,7 +2064,7 @@ static int exec(i80c196kb_t *c)
 		}
 		else
 			dst_ea(c, aa, &e);
-		sp = (uint16_t)(sp_get(c) - 2);
+		sp = sp_get(c) - 2;
 		sp_set(c, sp);
 		if (aa != 1)
 			v = ea_read16(c, &e);
@@ -2066,7 +2079,7 @@ static int exec(i80c196kb_t *c)
 		dst_ea(c, aa, &e);
 		v = pop16(c);
 		if (e.mode != M_DIR && e.ptr == SP)
-			e.addr = (uint16_t)(e.addr + 2);
+			e.addr = e.addr + 2;
 		e.ext = e.mode != M_DIR && e.addr >= 0x100;
 		ea_write16(c, &e, v);
 		post(c, &e, 2);
@@ -2076,23 +2089,23 @@ static int exec(i80c196kb_t *c)
 	case 0xd0: case 0xd1: case 0xd2: case 0xd3: case 0xd4: case 0xd5: case 0xd6: case 0xd7:
 	case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc: case 0xdd: case 0xde: case 0xdf:
 	{
-		int8_t d = (int8_t)fetch8(c);
+		int8_t d = fetch8(c);
 		return jump_if(c, cond_true(c, op), d, 4, 8);
 	}
 
 	case 0xe0: /* DJNZ */
 	{
 		uint8_t r = fetch8(c);
-		int8_t d = (int8_t)fetch8(c);
-		uint8_t v = (uint8_t)(rr8(c, r) - 1);
+		int8_t d = fetch8(c);
+		uint8_t v = rr8(c, r) - 1;
 		rw8(c, r, v);
 		return jump_if(c, v != 0, d, 5, 9);
 	}
 	case 0xe1: /* DJNZW */
 	{
 		uint8_t r = fetch8(c);
-		int8_t d = (int8_t)fetch8(c);
-		uint16_t v = (uint16_t)(rr16(c, r) - 1);
+		int8_t d = fetch8(c);
+		uint16_t v = rr16(c, r) - 1;
 		rw16(c, r, v);
 		return jump_if(c, v != 0, d, 5, 9);
 	}
@@ -2105,7 +2118,7 @@ static int exec(i80c196kb_t *c)
 	case 0xe7: /* LJMP */
 	{
 		uint16_t d = fetch16(c);
-		c->pc = (uint16_t)(c->pc + d);
+		c->pc = c->pc + d;
 		return 7;
 	}
 	case 0xef: /* LCALL */
@@ -2113,7 +2126,7 @@ static int exec(i80c196kb_t *c)
 		uint16_t d = fetch16(c);
 		int ext = ext_stack(c);
 		push16(c, c->pc);
-		c->pc = (uint16_t)(c->pc + d);
+		c->pc = c->pc + d;
 		return ext ? 13 : 11;
 	}
 	case 0xf0: /* RET */
@@ -2142,7 +2155,7 @@ static int exec(i80c196kb_t *c)
 		int ext = ext_stack(c);
 		push16(c, c->psw);
 		c->psw = 0;
-		push16(c, (uint16_t)(c->int_mask1 | (c->wsr << 8)));
+		push16(c, c->int_mask1 | (c->wsr << 8));
 		c->int_mask1 = 0;
 		c->no_irq = true;
 		return ext ? 18 : 12;
@@ -2151,8 +2164,8 @@ static int exec(i80c196kb_t *c)
 	{
 		int ext = ext_stack(c);
 		uint16_t v = pop16(c);
-		c->int_mask1 = (uint8_t)v;
-		c->wsr = (uint8_t)(v >> 8);
+		c->int_mask1 = v;
+		c->wsr = v >> 8;
 		c->psw = pop16(c);
 		c->no_irq = true;
 		return ext ? 18 : 12;
@@ -2183,11 +2196,11 @@ static int exec(i80c196kb_t *c)
 		c->no_irq = true;
 		return ext ? 18 : 16;
 	}
-	case 0xf8: c->psw &= (uint16_t)~F_C; return 2;
+	case 0xf8: c->psw &= ~F_C; return 2;
 	case 0xf9: c->psw |= F_C; return 2;
-	case 0xfa: c->psw &= (uint16_t)~F_I; c->no_irq = true; return 2;
+	case 0xfa: c->psw &= ~F_I; c->no_irq = true; return 2;
 	case 0xfb: c->psw |= F_I; c->no_irq = true; return 2;
-	case 0xfc: c->psw &= (uint16_t)~F_VT; return 2;
+	case 0xfc: c->psw &= ~F_VT; return 2;
 	case 0xfd: return 2;
 	case 0xfe: /* the signed prefix */
 	{
@@ -2215,7 +2228,7 @@ static int exec(i80c196kb_t *c)
 /* ------------------------------------------------------------------ */
 
 /* time passes outside the chip: everything it schedules moves with it */
-static void time_shift(i80c196kb_t *c, unsigned n)
+static void time_shift(I80c196kb *c, unsigned n)
 {
 	int i;
 	c->states += n;
@@ -2238,51 +2251,51 @@ static void time_shift(i80c196kb_t *c, unsigned n)
 	recalc(c);
 }
 
-int i80c196kb_step(i80c196kb_t *c)
+int I80c196kb::step()
 {
 	int n;
 
-	if (c->powerdown)
+	if (powerdown)
 	{
-		time_shift(c, 64);
+		time_shift(this, 64);
 		return 64;
 	}
 
-	if (!c->no_irq)
+	if (!no_irq)
 	{
-		int src = irq_select(c);
+		int src = irq_select(this);
 		if (src >= 0)
 		{
-			n = take_interrupt(c, src);
-			tick(c, (unsigned)n);
+			n = take_interrupt(this, src);
+			tick(this, n);
 			return n;
 		}
 	}
 
-	if (c->idle)
+	if (idle)
 	{
-		uint64_t to = c->next_event;
-		if ((c->int_pend & (c->psw & 0xff)) || (c->int_pend1 & (c->int_mask1 | 0x80)))
+		uint64_t to = next_event;
+		if ((int_pend & (psw & 0xff)) || (int_pend1 & (int_mask1 | 0x80)))
 		{
-			c->idle = false;
-			return i80c196kb_step(c);
+			idle = false;
+			return step();
 		}
-		n = to > c->states && to - c->states < 64 ? (int)(to - c->states) : 64;
-		tick(c, (unsigned)n);
+		n = to > states && to - states < 64 ? (int)(to - states) : 64;
+		tick(this, n);
 		return n;
 	}
 
-	c->no_irq = false;
-	n = exec(c);
-	tick(c, (unsigned)n);
+	no_irq = false;
+	n = exec(this);
+	tick(this, n);
 	return n;
 }
 
-int i80c196kb_run(i80c196kb_t *c, int states)
+int I80c196kb::run(int budget)
 {
 	int ran = 0;
-	while (ran < states)
-		ran += i80c196kb_step(c);
+	while (ran < budget)
+		ran += step();
 	return ran;
 }
 
@@ -2290,77 +2303,78 @@ int i80c196kb_run(i80c196kb_t *c, int states)
 
 static bool state_restored(void *user)
 {
-	i80c196kb_t *c = user;
+	I80c196kb *c = static_cast<I80c196kb *>(user);
 	recalc(c);
 	return true;
 }
 
-void i80c196kb_state(i80c196kb_t *c, state_registry_t *reg)
+void I80c196kb::state(StateRegistry *registry)
 {
-	state_var(reg, 1, c->pc);
-	state_var(reg, 2, c->psw);
-	state_array(reg, 3, c->reg);
-	state_var(reg, 4, c->wsr);
-	state_var(reg, 5, c->ccr);
-	state_var(reg, 6, c->int_pend);
-	state_var(reg, 7, c->int_pend1);
-	state_var(reg, 8, c->int_mask1);
-	state_bool(reg, 9, c->no_irq);
-	state_bool(reg, 10, c->idle);
-	state_bool(reg, 11, c->powerdown);
-	state_var(reg, 12, c->pins);
-	state_var(reg, 13, c->t1_origin);
-	state_var(reg, 14, c->t1_add);
-	state_var(reg, 15, c->t1_ovf);
-	state_var(reg, 16, c->timer2);
-	state_var(reg, 17, c->t2_capture);
-	state_var(reg, 18, c->ioc0);
-	state_var(reg, 19, c->ioc1);
-	state_var(reg, 20, c->ioc2);
-	state_var(reg, 21, c->ios0);
-	state_var(reg, 22, c->ios1);
-	state_var(reg, 23, c->ios2);
-	state_var(reg, 24, c->hsi_mode);
-	state_var(reg, 25, c->hsi_status);
-	state_var(reg, 26, c->hsi_time);
-	state_bool(reg, 27, c->hsi_held);
-	state_var(reg, 28, c->hsi_count);
-	state_array(reg, 29, c->hsi_fifo_time);
-	state_array(reg, 30, c->hsi_fifo_bits);
-	state_array(reg, 31, c->hsi_div);
-	state_var(reg, 32, c->hso_command);
-	state_var(reg, 33, c->hso_time);
-	state_bool(reg, 34, c->hso_held);
-	state_var(reg, 35, c->hso_load);
-	state_field(reg, 36, c->cam, 8, command);
-	state_field(reg, 37, c->cam, 8, time);
-	state_field(reg, 38, c->cam, 8, due);
-	state_var(reg, 39, c->cam_used);
-	state_var(reg, 40, c->pwm_control);
-	state_var(reg, 41, c->pwm_latch);
-	state_var(reg, 42, c->pwm_written);
-	state_var(reg, 43, c->pwm_hsi);
-	state_var(reg, 44, c->pwm_next);
-	state_var(reg, 45, c->ad_command);
-	state_var(reg, 46, c->ad_result);
-	state_var(reg, 47, c->ad_done);
-	state_var(reg, 48, c->sp_con);
-	state_var(reg, 49, c->sp_stat);
-	state_var(reg, 50, c->sbuf_rx);
-	state_var(reg, 51, c->sbuf_tx);
-	state_var(reg, 52, c->baud);
-	state_bool(reg, 53, c->baud_high);
-	state_var(reg, 54, c->tx_shift);
-	state_bool(reg, 55, c->tx_ninth);
-	state_bool(reg, 56, c->tx_busy);
-	state_bool(reg, 57, c->tx_pending);
-	state_var(reg, 58, c->tx_ti);
-	state_var(reg, 59, c->tx_end);
-	state_var(reg, 60, c->wdt_last);
-	state_bool(reg, 61, c->wdt_armed);
-	state_var(reg, 62, c->wdt_clear);
-	state_var(reg, 63, c->port1);
-	state_var(reg, 64, c->port2);
-	state_var(reg, 65, c->states);
-	state_after_load(reg, state_restored, c);
+	registry->var(1, pc);
+	registry->var(2, psw);
+	registry->array(3, reg);
+	registry->var(4, wsr);
+	registry->var(5, ccr);
+	registry->var(6, int_pend);
+	registry->var(7, int_pend1);
+	registry->var(8, int_mask1);
+	registry->flag(9, no_irq);
+	registry->flag(10, idle);
+	registry->flag(11, powerdown);
+	registry->var(12, pins);
+	registry->var(13, t1_origin);
+	registry->var(14, t1_add);
+	registry->var(15, t1_ovf);
+	registry->var(16, timer2);
+	registry->var(17, t2_capture);
+	registry->var(18, ioc0);
+	registry->var(19, ioc1);
+	registry->var(20, ioc2);
+	registry->var(21, ios0);
+	registry->var(22, ios1);
+	registry->var(23, ios2);
+	registry->var(24, hsi_mode);
+	registry->var(25, hsi_status);
+	registry->var(26, hsi_time);
+	registry->flag(27, hsi_held);
+	registry->var(28, hsi_count);
+	registry->array(29, hsi_fifo_time);
+	registry->array(30, hsi_fifo_bits);
+	registry->array(31, hsi_div);
+	registry->var(32, hso_command);
+	registry->var(33, hso_time);
+	registry->flag(34, hso_held);
+	registry->var(35, hso_load);
+	registry->field(36, cam.data(), 8, &cam[0].command);
+	registry->field(37, cam.data(), 8, &cam[0].time);
+	registry->field(38, cam.data(), 8, &cam[0].due);
+	registry->var(39, cam_used);
+	registry->var(40, pwm_control);
+	registry->var(41, pwm_latch);
+	registry->var(42, pwm_written);
+	registry->var(43, pwm_hsi);
+	registry->var(44, pwm_next);
+	registry->var(45, ad_command);
+	registry->var(46, ad_result);
+	registry->var(47, ad_done);
+	registry->var(48, sp_con);
+	registry->var(49, sp_stat);
+	registry->var(50, sbuf_rx);
+	registry->var(51, sbuf_tx);
+	registry->var(52, baud);
+	registry->flag(53, baud_high);
+	registry->var(54, tx_shift);
+	registry->flag(55, tx_ninth);
+	registry->flag(56, tx_busy);
+	registry->flag(57, tx_pending);
+	registry->var(58, tx_ti);
+	registry->var(59, tx_end);
+	registry->var(60, wdt_last);
+	registry->flag(61, wdt_armed);
+	registry->var(62, wdt_clear);
+	registry->var(63, port1);
+	registry->var(64, port2);
+	registry->var(65, states);
+	registry->after_load(state_restored, this);
+}
 }

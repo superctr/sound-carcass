@@ -1,15 +1,22 @@
-#include <string.h>
+#include <algorithm>
+#include <bit>
+#include <cstring>
 #include "cpu/sh2.h"
-#include "cpu/sh2_priv.h"
 #include "cpu/sh2_jit.h"
 #include "core/state.h"
 
-#define SR_MD 0x40000000u
-#define SR_RB 0x20000000u
-#define SR_BL 0x10000000u
-#define SR_I 0x000000f0u
+namespace scemu::cpu
+{
 
-/* the interrupt sources, in the default order: a bit each in sh7709_t.req */
+constexpr uint32_t SR_MD = 0x40000000u;
+constexpr uint32_t SR_RB = 0x20000000u;
+constexpr uint32_t SR_BL = 0x10000000u;
+constexpr uint32_t SR_I = 0x000000f0u;
+
+using namespace scemu::core;
+
+
+/* the interrupt sources, in the default order: a bit each in Sh7709.req */
 enum
 {
 	SRC_NMI = 0,
@@ -84,7 +91,7 @@ enum
 	FCR_TFRST = 0x04, FCR_RFRST = 0x02
 };
 
-static inline void set_req(sh2_t *cpu, int src, bool on)
+static inline void set_req(Sh2 *cpu, int src, bool on)
 {
 	if (on)
 		cpu->z.req |= 1ull << src;
@@ -97,27 +104,27 @@ static inline void set_req(sh2_t *cpu, int src, bool on)
 /* the interrupt controller                                           */
 /* ------------------------------------------------------------------ */
 
-static int src_level(const sh2_t *cpu, int src)
+static int src_level(const Sh2 *cpu, int src)
 {
 	if (src == SRC_NMI)
 		return 16;
 	if (src == SRC_IRL)
 	{
-		const unsigned irl = (unsigned)(~cpu->z.irq_pins & 15u);
+		const unsigned irl = ~cpu->z.irq_pins & 15u;
 		return 15 - (int)irl;
 	}
 	return (cpu->z.ipr[sources[src].ipr] >> sources[src].shift) & 15;
 }
 
-static bool irl_mode(const sh2_t *cpu)
+static bool irl_mode(const Sh2 *cpu)
 {
 	return (cpu->z.icr1 & 0x4000) != 0;
 }
 
 /* IRQ0-5 and the IRL lines as requests, from the pins, ICR1 and IRR0 */
-static void irq_update(sh2_t *cpu)
+static void irq_update(Sh2 *cpu)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	int n;
 	for (n = 0; n < 6; n++)
 	{
@@ -128,16 +135,16 @@ static void irq_update(sh2_t *cpu)
 	set_req(cpu, SRC_IRL, irl_mode(cpu) && (z->irq_pins & 15) != 0);
 }
 
-static void pint_update(sh2_t *cpu)
+static void pint_update(Sh2 *cpu)
 {
-	const uint16_t active = (uint16_t)(~(cpu->z.pint_pins ^ cpu->z.icr2) & cpu->z.pinter);
+	const uint16_t active = ~(cpu->z.pint_pins ^ cpu->z.icr2) & cpu->z.pinter;
 	set_req(cpu, SRC_PINT0, (active & 0x00ff) != 0);
 	set_req(cpu, SRC_PINT8, (active & 0xff00) != 0);
 }
 
-void sh7709_nmi_changed(sh2_t *cpu, bool state)
+void sh7709_nmi_changed(Sh2 *cpu, bool state)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	const bool was = !(z->icr0 & 0x8000);
 	if (state)
 		z->icr0 &= 0x7fff;
@@ -151,38 +158,38 @@ void sh7709_nmi_changed(sh2_t *cpu, bool state)
 	}
 }
 
-void sh7709_irq_changed(sh2_t *cpu, int line, bool state)
+void sh7709_irq_changed(Sh2 *cpu, int line, bool state)
 {
-	sh7709_t *z = &cpu->z;
-	const uint8_t bit = (uint8_t)(1u << line);
+	Sh7709 *z = &cpu->z;
+	const uint8_t bit = 1u << line;
 	const bool was = (z->irq_pins & bit) != 0;
 	const unsigned sense = (z->icr1 >> (2 * line)) & 3;
 	if (state)
 		z->irq_pins |= bit;
 	else
-		z->irq_pins &= (uint8_t)~bit;
+		z->irq_pins &= ~bit;
 	if (sense == 2)
-		z->irr0 = (uint8_t)((z->irr0 & ~bit) | (state ? bit : 0));
+		z->irr0 = (z->irr0 & ~bit) | (state ? bit : 0);
 	else if ((sense == 0 && state && !was) || (sense == 1 && !state && was))
 		z->irr0 |= bit;
 	irq_update(cpu);
 }
 
-void sh7709_set_pint(sh2_t *cpu, int n, bool level)
+void sh7709_set_pint(Sh2 *cpu, int n, bool level)
 {
 	if (n < 0 || n > 15)
 		return;
-	sh2_pin_sync(cpu);
+	cpu->pin_sync();
 	if (level)
-		cpu->z.pint_pins |= (uint16_t)(1u << n);
+		cpu->z.pint_pins |= 1u << n;
 	else
 		cpu->z.pint_pins &= (uint16_t)~(1u << n);
 	pint_update(cpu);
 }
 
-int sh7709_irq_select(sh2_t *cpu, int *out_level)
+int sh7709_irq_select(Sh2 *cpu, int *out_level)
 {
-	const sh7709_t *z = &cpu->z;
+	const Sh7709 *z = &cpu->z;
 	uint64_t req = z->req;
 	int best = -1, best_level = -1;
 	int mask;
@@ -195,10 +202,10 @@ int sh7709_irq_select(sh2_t *cpu, int *out_level)
 		if (!(req & 1) || !(z->icr1 & 0x2000))
 			return -1;
 	}
-	mask = (int)((cpu->sr & SR_I) >> 4);
+	mask = (cpu->sr & SR_I) >> 4;
 	while (req)
 	{
-		const int src = __builtin_ctzll(req);
+		const int src = std::countr_zero(req);
 		const int level = src_level(cpu, src);
 		req &= req - 1;
 		if (level > mask && level > best_level)
@@ -215,16 +222,16 @@ int sh7709_irq_select(sh2_t *cpu, int *out_level)
 	return sources[best].code;
 }
 
-static void enter_exception(sh2_t *cpu, uint32_t vector_offset)
+static void enter_exception(Sh2 *cpu, uint32_t vector_offset)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	z->spc = cpu->pc;
 	z->ssr = cpu->sr;
 	if (!(cpu->sr & SR_RB))
 	{
 		uint32_t t[8];
-		memcpy(t, cpu->r, sizeof(t));
-		memcpy(cpu->r, z->bank, sizeof(t));
+		memcpy(t, cpu->r.data(), sizeof(t));
+		memcpy(cpu->r.data(), z->bank, sizeof(t));
 		memcpy(z->bank, t, sizeof(t));
 	}
 	cpu->sr |= SR_MD | SR_RB | SR_BL;
@@ -233,35 +240,37 @@ static void enter_exception(sh2_t *cpu, uint32_t vector_offset)
 	cpu->delay = false;
 }
 
-void sh7709_take_interrupt(sh2_t *cpu, int code, int level)
+void sh7709_take_interrupt(Sh2 *cpu, int code, int level)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	if (code == 0x1c0)
 	{
 		set_req(cpu, SRC_NMI, false);
 		cpu->nmi_pending = false;
 	}
-	z->intevt2 = (uint32_t)code;
+	z->intevt2 = code;
 	z->intevt = code >= 0x600 ? (uint32_t)(0x3e0 - level * 0x20) : (uint32_t)code;
 	enter_exception(cpu, 0x600);
 }
 
 /* a general exception: TRAPA and illegal instructions */
-void sh7709_exception(sh2_t *cpu, uint32_t code, uint32_t ret_pc)
+void sh7709_exception(Sh2 *cpu, uint32_t code, uint32_t ret_pc)
 {
+	if (cpu->idle.on())
+		cpu->idle.opaque();
 	cpu->z.expevt = code;
 	cpu->pc = ret_pc;
 	enter_exception(cpu, 0x100);
 }
 
-void sh7709_set_sr(sh2_t *cpu, uint32_t sr)
+void sh7709_set_sr(Sh2 *cpu, uint32_t sr)
 {
 	sr &= 0x700003f3u;
 	if ((sr ^ cpu->sr) & SR_RB)
 	{
 		uint32_t t[8];
-		memcpy(t, cpu->r, sizeof(t));
-		memcpy(cpu->r, cpu->z.bank, sizeof(t));
+		memcpy(t, cpu->r.data(), sizeof(t));
+		memcpy(cpu->r.data(), cpu->z.bank, sizeof(t));
 		memcpy(cpu->z.bank, t, sizeof(t));
 	}
 	cpu->sr = sr;
@@ -271,7 +280,7 @@ void sh7709_set_sr(sh2_t *cpu, uint32_t sr)
 /* the clock                                                          */
 /* ------------------------------------------------------------------ */
 
-static void clock_update(sh2_t *cpu)
+static void clock_update(Sh2 *cpu)
 {
 	const uint16_t f = cpu->z.p4[0x180] << 8 | cpu->z.p4[0x181];
 	cpu->z.ifc = ratio_div[((f >> 12) & 4) | ((f >> 2) & 3)];
@@ -279,7 +288,7 @@ static void clock_update(sh2_t *cpu)
 	cpu->z.bfc = ratio_div[((f >> 13) & 4) | ((f >> 4) & 3)];
 }
 
-static inline uint64_t to_cycles(const sh2_t *cpu, uint64_t units)
+static inline uint64_t to_cycles(const Sh2 *cpu, uint64_t units)
 {
 	return (units + cpu->z.ifc - 1) / cpu->z.ifc;
 }
@@ -288,25 +297,25 @@ static inline uint64_t to_cycles(const sh2_t *cpu, uint64_t units)
 /* the timers                                                         */
 /* ------------------------------------------------------------------ */
 
-static bool tmu_counts(const sh2_t *cpu, int n)
+static bool tmu_counts(const Sh2 *cpu, int n)
 {
 	return ((cpu->z.tstr >> n) & 1) && (cpu->z.tmu[n].tcr & 7) < 4;
 }
 
-static uint64_t tmu_period(const sh2_t *cpu, int n)
+static uint64_t tmu_period(const Sh2 *cpu, int n)
 {
 	return (uint64_t)tmu_div[cpu->z.tmu[n].tcr & 3] * cpu->z.pfc;
 }
 
-static void tmu_irq(sh2_t *cpu, int n)
+static void tmu_irq(Sh2 *cpu, int n)
 {
 	const uint16_t tcr = cpu->z.tmu[n].tcr;
 	set_req(cpu, SRC_TUNI0 + n, (tcr & 0x120) == 0x120);
 }
 
-static void tmu_update(sh2_t *cpu, int n, uint64_t units)
+static void tmu_update(Sh2 *cpu, int n, uint64_t units)
 {
-	sh7709_tmu_t *t = &cpu->z.tmu[n];
+	Sh7709::Tmu *t = &cpu->z.tmu[n];
 	const uint64_t p = tmu_period(cpu, n);
 	uint64_t counts;
 	t->phase += units;
@@ -316,7 +325,7 @@ static void tmu_update(sh2_t *cpu, int n, uint64_t units)
 	t->phase %= p;
 	if (counts <= t->tcnt)
 	{
-		t->tcnt -= (uint32_t)counts;
+		t->tcnt -= counts;
 		return;
 	}
 	counts -= (uint64_t)t->tcnt + 1;
@@ -325,9 +334,9 @@ static void tmu_update(sh2_t *cpu, int n, uint64_t units)
 	tmu_irq(cpu, n);
 }
 
-static uint64_t tmu_horizon(const sh2_t *cpu, int n)
+static uint64_t tmu_horizon(const Sh2 *cpu, int n)
 {
-	const sh7709_tmu_t *t = &cpu->z.tmu[n];
+	const Sh7709::Tmu *t = &cpu->z.tmu[n];
 	if (!tmu_counts(cpu, n) || (t->tcr & 0x120) != 0x020)
 		return UINT64_MAX;
 	return ((uint64_t)t->tcnt + 1) * tmu_period(cpu, n) - t->phase;
@@ -337,14 +346,14 @@ static uint64_t tmu_horizon(const sh2_t *cpu, int n)
 /* the watchdog's interval timer                                      */
 /* ------------------------------------------------------------------ */
 
-static uint64_t wdt_period(const sh2_t *cpu)
+static uint64_t wdt_period(const Sh2 *cpu)
 {
 	return (uint64_t)wdt_div[cpu->z.wtcsr & 7] * cpu->z.pfc;
 }
 
-static void wdt_update(sh2_t *cpu, uint64_t units)
+static void wdt_update(Sh2 *cpu, uint64_t units)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	const uint64_t p = wdt_period(cpu);
 	uint64_t counts;
 	z->wdt_phase += units;
@@ -354,10 +363,10 @@ static void wdt_update(sh2_t *cpu, uint64_t units)
 	z->wdt_phase %= p;
 	if (counts < 256u - z->wtcnt)
 	{
-		z->wtcnt = (uint8_t)(z->wtcnt + counts);
+		z->wtcnt = z->wtcnt + counts;
 		return;
 	}
-	z->wtcnt = (uint8_t)(z->wtcnt + counts);
+	z->wtcnt = z->wtcnt + counts;
 	if (z->wtcsr & 0x40)
 		z->wtcsr |= 0x10;
 	else
@@ -367,9 +376,9 @@ static void wdt_update(sh2_t *cpu, uint64_t units)
 	}
 }
 
-static uint64_t wdt_horizon(const sh2_t *cpu)
+static uint64_t wdt_horizon(const Sh2 *cpu)
 {
-	const sh7709_t *z = &cpu->z;
+	const Sh7709 *z = &cpu->z;
 	if (!(z->wtcsr & 0x80) || (z->wtcsr & 0x48))
 		return UINT64_MAX;
 	return (256u - z->wtcnt) * wdt_period(cpu) - z->wdt_phase;
@@ -379,34 +388,34 @@ static uint64_t wdt_horizon(const sh2_t *cpu)
 /* the serial channels                                                */
 /* ------------------------------------------------------------------ */
 
-static uint64_t ser_bit(const sh2_t *cpu, int ch)
+static uint64_t ser_bit(const Sh2 *cpu, int ch)
 {
-	const sh7709_serial_t *s = &cpu->z.ser[ch];
+	const Sh7709::Serial *s = &cpu->z.ser[ch];
 	return ((uint64_t)32 << (2 * (s->smr & 3))) * ((uint64_t)s->brr + 1) * cpu->z.pfc;
 }
 
-static uint64_t ser_frame(const sh2_t *cpu, int ch)
+static uint64_t ser_frame(const Sh2 *cpu, int ch)
 {
-	const sh7709_serial_t *s = &cpu->z.ser[ch];
+	const Sh7709::Serial *s = &cpu->z.ser[ch];
 	unsigned bits = 1 + ((s->smr & 0x40) ? 7u : 8u) + ((s->smr & 0x20) ? 1u : 0u) + ((s->smr & 0x08) ? 2u : 1u);
 	return bits * ser_bit(cpu, ch);
 }
 
-static unsigned rx_trigger(const sh7709_serial_t *s)
+static unsigned rx_trigger(const Sh7709::Serial *s)
 {
 	static const uint8_t levels[4] = { 1, 4, 8, 14 };
 	return levels[(s->fcr >> 6) & 3];
 }
 
-static unsigned tx_trigger(const sh7709_serial_t *s)
+static unsigned tx_trigger(const Sh7709::Serial *s)
 {
 	static const uint8_t levels[4] = { 8, 4, 2, 1 };
 	return levels[(s->fcr >> 4) & 3];
 }
 
-static void ser_irq(sh2_t *cpu, int ch)
+static void ser_irq(Sh2 *cpu, int ch)
 {
-	const sh7709_serial_t *s = &cpu->z.ser[ch];
+	const Sh7709::Serial *s = &cpu->z.ser[ch];
 	if (ch == SH7709_SCI)
 	{
 		set_req(cpu, SRC_ERI, (s->scr & SCR_RIE) && (s->ssr & (SSR_ORER | SSR_FER | SSR_PER)));
@@ -422,9 +431,9 @@ static void ser_irq(sh2_t *cpu, int ch)
 }
 
 /* the FIFO driven flags of an SCIF, which hold while their condition holds */
-static void fifo_status(sh2_t *cpu, int ch)
+static void fifo_status(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	unsigned fer = 0, per = 0, i;
 	for (i = 0; i < s->rx_count; i++)
 	{
@@ -433,7 +442,7 @@ static void fifo_status(sh2_t *cpu, int ch)
 		per += (e & FSR_PER) != 0;
 	}
 	s->ssr &= (uint16_t)~(0xff00u | FSR_FER | FSR_PER);
-	s->ssr |= (uint16_t)((per > 15 ? 15 : per) << 12 | (fer > 15 ? 15 : fer) << 8);
+	s->ssr |= (per > 15 ? 15 : per) << 12 | (fer > 15 ? 15 : fer) << 8;
 	if (s->rx_count)
 		s->ssr |= s->rx_err[s->rx_head];
 	if (s->rx_count >= rx_trigger(s))
@@ -446,9 +455,9 @@ static void fifo_status(sh2_t *cpu, int ch)
 }
 
 /* TxD */
-static void line_set(sh2_t *cpu, int ch, bool level)
+static void line_set(Sh2 *cpu, int ch, bool level)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	if (s->line == level)
 		return;
 	s->line = level;
@@ -457,9 +466,9 @@ static void line_set(sh2_t *cpu, int ch, bool level)
 }
 
 /* a bit boundary: the next run of equal bits goes out */
-static void line_next(sh2_t *cpu, int ch)
+static void line_next(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	const unsigned level = s->line_bits & 1;
 	unsigned run = 0;
 	while (s->line_left && (s->line_bits & 1) == level)
@@ -472,36 +481,36 @@ static void line_next(sh2_t *cpu, int ch)
 	line_set(cpu, ch, level != 0);
 }
 
-static void line_frame(sh2_t *cpu, int ch)
+static void line_frame(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	const unsigned data = (s->smr & 0x40) ? 7u : 8u;
 	const unsigned byte = s->tx_shift & ((1u << data) - 1);
 	unsigned bits = byte << 1, n = 1 + data;
 	if (s->smr & 0x20)
 	{
-		const unsigned odd = (unsigned)__builtin_popcount(byte) & 1;
+		const unsigned odd = (unsigned)std::popcount(byte) & 1;
 		bits |= (odd ^ ((s->smr & 0x10) ? 1u : 0u)) << n;
 		n++;
 	}
 	bits |= ((s->smr & 0x08) ? 3u : 1u) << n;
 	n += (s->smr & 0x08) ? 2 : 1;
-	s->line_bits = (uint16_t)bits;
-	s->line_left = (uint8_t)n;
+	s->line_bits = bits;
+	s->line_left = n;
 	line_next(cpu, ch);
 }
 
-static void line_stop(sh2_t *cpu, int ch)
+static void line_stop(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	s->line_left = 0;
 	s->line_timer = 0;
 	line_set(cpu, ch, true);
 }
 
-static void tx_start(sh2_t *cpu, int ch)
+static void tx_start(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	if (!(s->scr & SCR_TE) || s->tx_busy)
 		return;
 	if (ch == SH7709_SCI)
@@ -516,9 +525,9 @@ static void tx_start(sh2_t *cpu, int ch)
 		if ((s->fcr & FCR_TFRST) || !s->tx_count)
 			return;
 		s->tx_shift = s->tx_fifo[s->tx_head];
-		s->tx_head = (uint8_t)((s->tx_head + 1) % SH7709_FIFO);
+		s->tx_head = (s->tx_head + 1) % SH7709_FIFO;
 		s->tx_count--;
-		s->ssr &= (uint16_t)~FSR_TEND;
+		s->ssr &= ~FSR_TEND;
 	}
 	s->tx_busy = true;
 	s->tx_timer = ser_frame(cpu, ch);
@@ -530,9 +539,9 @@ static void tx_start(sh2_t *cpu, int ch)
 		fifo_status(cpu, ch);
 }
 
-static void rx_byte(sh2_t *cpu, int ch, uint8_t byte)
+static void rx_byte(Sh2 *cpu, int ch, uint8_t byte)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	if (!(s->scr & SCR_RE))
 		return;
 	if (ch == SH7709_SCI)
@@ -562,9 +571,9 @@ static void rx_byte(sh2_t *cpu, int ch, uint8_t byte)
 	fifo_status(cpu, ch);
 }
 
-static void tx_done(sh2_t *cpu, int ch)
+static void tx_done(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	s->tx_busy = false;
 	if (cpu->bus.sci_tx)
 		cpu->bus.sci_tx(cpu->bus.user, ch, s->tx_shift);
@@ -583,9 +592,9 @@ static void tx_done(sh2_t *cpu, int ch)
 	fifo_status(cpu, ch);
 }
 
-static void dr_timeout(sh2_t *cpu, int ch)
+static void dr_timeout(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	s->dr_armed = false;
 	if (s->rx_count && s->rx_count < rx_trigger(s))
 	{
@@ -594,11 +603,11 @@ static void dr_timeout(sh2_t *cpu, int ch)
 	}
 }
 
-static void rx_arrive(sh2_t *cpu, int ch)
+static void rx_arrive(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	const uint8_t b = s->rx_in[s->rx_in_head];
-	s->rx_in_head = (uint8_t)((s->rx_in_head + 1) % SH7709_FIFO);
+	s->rx_in_head = (s->rx_in_head + 1) % SH7709_FIFO;
 	s->rx_in_count--;
 	s->rx_wait = ser_frame(cpu, ch);
 	rx_byte(cpu, ch, b);
@@ -606,9 +615,9 @@ static void rx_arrive(sh2_t *cpu, int ch)
 
 /* the channel's events in their order: TxD changing, a frame sent, a byte
  * arriving, the receive timeout */
-static void ser_update(sh2_t *cpu, int ch, uint64_t units)
+static void ser_update(Sh2 *cpu, int ch, uint64_t units)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	const uint64_t total = units;
 	if (s->rx_in_count && !s->rx_wait)
 		rx_arrive(cpu, ch);
@@ -642,9 +651,9 @@ static void ser_update(sh2_t *cpu, int ch, uint64_t units)
 	cpu->z.tick_at = 0;
 }
 
-static uint64_t ser_horizon(const sh2_t *cpu, int ch)
+static uint64_t ser_horizon(const Sh2 *cpu, int ch)
 {
-	const sh7709_serial_t *s = &cpu->z.ser[ch];
+	const Sh7709::Serial *s = &cpu->z.ser[ch];
 	uint64_t h = UINT64_MAX;
 	if (s->rx_in_count)
 		return s->rx_wait ? s->rx_wait : 1;
@@ -657,9 +666,9 @@ static uint64_t ser_horizon(const sh2_t *cpu, int ch)
 	return h;
 }
 
-void sh7709_sci_rx(sh2_t *cpu, int channel, uint8_t byte)
+void sh7709_sci_rx(Sh2 *cpu, int channel, uint8_t byte)
 {
-	sh7709_serial_t *s;
+	Sh7709::Serial *s;
 	if (channel < 0 || channel > 2)
 		return;
 	s = &cpu->z.ser[channel];
@@ -669,16 +678,16 @@ void sh7709_sci_rx(sh2_t *cpu, int channel, uint8_t byte)
 	s->rx_in_count++;
 }
 
-int sh7709_sci_rx_room(const sh2_t *cpu, int channel)
+int sh7709_sci_rx_room(const Sh2 *cpu, int channel)
 {
 	if (channel < 0 || channel > 2)
 		return 0;
 	return SH7709_FIFO - cpu->z.ser[channel].rx_in_count;
 }
 
-static uint8_t ser_read(sh2_t *cpu, int ch, unsigned reg)
+static uint8_t ser_read(Sh2 *cpu, int ch, unsigned reg)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	switch (reg)
 	{
 	case 0x0: return s->smr;
@@ -689,15 +698,15 @@ static uint8_t ser_read(sh2_t *cpu, int ch, unsigned reg)
 		if (ch == SH7709_SCI)
 		{
 			s->ssr_read |= s->ssr & 0xfc;
-			return (uint8_t)s->ssr;
+			return s->ssr;
 		}
 		s->ssr_read |= s->ssr;
-		return (uint8_t)(s->ssr >> 8);
+		return s->ssr >> 8;
 	case 0x9:
 		if (ch == SH7709_SCI)
 			return 0;
 		s->ssr_read |= s->ssr;
-		return (uint8_t)s->ssr;
+		return s->ssr;
 	case 0xa:
 		if (ch == SH7709_SCI)
 			return s->rdr;
@@ -706,10 +715,10 @@ static uint8_t ser_read(sh2_t *cpu, int ch, unsigned reg)
 		{
 			const uint8_t v = s->rx_fifo[s->rx_head];
 			s->rx_err[s->rx_head] = 0;
-			s->rx_head = (uint8_t)((s->rx_head + 1) % SH7709_FIFO);
+			s->rx_head = (s->rx_head + 1) % SH7709_FIFO;
 			s->rx_count--;
 			if (!(s->rx_count >= rx_trigger(s)))
-				s->ssr &= (uint16_t)~FSR_RDF;
+				s->ssr &= ~FSR_RDF;
 			fifo_status(cpu, ch);
 			return v;
 		}
@@ -720,9 +729,9 @@ static uint8_t ser_read(sh2_t *cpu, int ch, unsigned reg)
 	}
 }
 
-static void ser_write(sh2_t *cpu, int ch, unsigned reg, uint8_t data)
+static void ser_write(Sh2 *cpu, int ch, unsigned reg, uint8_t data)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	switch (reg)
 	{
 	case 0x0: s->smr = data; return;
@@ -764,23 +773,23 @@ static void ser_write(sh2_t *cpu, int ch, unsigned reg, uint8_t data)
 			return;
 		s->tx_fifo[(s->tx_head + s->tx_count) % SH7709_FIFO] = data;
 		s->tx_count++;
-		s->ssr &= (uint16_t)~FSR_TEND;
+		s->ssr &= ~FSR_TEND;
 		if (s->tx_count > tx_trigger(s))
-			s->ssr &= (uint16_t)~FSR_TDFE;
+			s->ssr &= ~FSR_TDFE;
 		fifo_status(cpu, ch);
 		tx_start(cpu, ch);
 		return;
 	case 0x8:
 		if (ch == SH7709_SCI)
 		{
-			const uint8_t cleared = (uint8_t)(s->ssr_read & ~data & 0xf8);
-			s->ssr_read &= (uint16_t)~cleared;
-			s->ssr = (uint16_t)((s->ssr & ~(cleared | SSR_MPBT)) | (data & SSR_MPBT));
+			const uint8_t cleared = s->ssr_read & ~data & 0xf8;
+			s->ssr_read &= ~cleared;
+			s->ssr = (s->ssr & ~(cleared | SSR_MPBT)) | (data & SSR_MPBT);
 			if (cleared & SSR_TDRE)
 			{
 				if (s->scr & SCR_TE)
 				{
-					s->ssr &= (uint16_t)~SSR_TEND;
+					s->ssr &= ~SSR_TEND;
 					tx_start(cpu, ch);
 				}
 				else
@@ -792,7 +801,7 @@ static void ser_write(sh2_t *cpu, int ch, unsigned reg, uint8_t data)
 	case 0x9:
 		if (ch != SH7709_SCI)
 		{
-			s->ssr &= (uint16_t)(data | 0xff0cu);
+			s->ssr &= data | 0xff0cu;
 			fifo_status(cpu, ch);
 			tx_start(cpu, ch);
 		}
@@ -804,7 +813,7 @@ static void ser_write(sh2_t *cpu, int ch, unsigned reg, uint8_t data)
 		if (data & FCR_RFRST)
 		{
 			s->rx_head = s->rx_count = 0;
-			memset(s->rx_err, 0, sizeof(s->rx_err));
+			std::ranges::fill(s->rx_err, 0);
 		}
 		if (data & FCR_TFRST)
 		{
@@ -813,9 +822,9 @@ static void ser_write(sh2_t *cpu, int ch, unsigned reg, uint8_t data)
 			line_stop(cpu, ch);
 		}
 		if (s->rx_count < rx_trigger(s))
-			s->ssr &= (uint16_t)~FSR_RDF;
+			s->ssr &= ~FSR_RDF;
 		if (s->tx_count > tx_trigger(s))
-			s->ssr &= (uint16_t)~FSR_TDFE;
+			s->ssr &= ~FSR_TDFE;
 		fifo_status(cpu, ch);
 		tx_start(cpu, ch);
 		return;
@@ -824,9 +833,9 @@ static void ser_write(sh2_t *cpu, int ch, unsigned reg, uint8_t data)
 	}
 }
 
-static void ser_reset(sh2_t *cpu, int ch)
+static void ser_reset(Sh2 *cpu, int ch)
 {
-	sh7709_serial_t *s = &cpu->z.ser[ch];
+	Sh7709::Serial *s = &cpu->z.ser[ch];
 	memset(s, 0, sizeof(*s));
 	s->brr = 0xff;
 	s->line = true;
@@ -854,12 +863,12 @@ enum
 	DMAOR_DME = 0x01, DMAOR_NMIF = 0x02, DMAOR_AE = 0x04
 };
 
-static unsigned dma_rs(const sh7709_dma_t *d)
+static unsigned dma_rs(const Sh7709::Dma *d)
 {
 	return (d->chcr >> 8) & 15;
 }
 
-static bool dma_enabled(const sh2_t *cpu, int n)
+static bool dma_enabled(const Sh2 *cpu, int n)
 {
 	return (cpu->z.dmaor & 7) == DMAOR_DME && (cpu->z.dma[n].chcr & (CHCR_DE | CHCR_TE)) == CHCR_DE;
 }
@@ -869,9 +878,9 @@ static bool dma_external(int n, unsigned rs)
 	return n < 2 && (rs == 0 || rs == 2 || rs == 3);
 }
 
-static bool dma_wants(const sh2_t *cpu, int n)
+static bool dma_wants(const Sh2 *cpu, int n)
 {
-	const sh7709_dma_t *d = &cpu->z.dma[n];
+	const Sh7709::Dma *d = &cpu->z.dma[n];
 	const unsigned rs = dma_rs(d);
 	if (!dma_enabled(cpu, n) || ((d->chcr >> 12) & 3) == 3 || ((d->chcr >> 14) & 3) == 3)
 		return false;
@@ -882,12 +891,12 @@ static bool dma_wants(const sh2_t *cpu, int n)
 	return false;
 }
 
-static void dma_irq(sh2_t *cpu, int n)
+static void dma_irq(Sh2 *cpu, int n)
 {
 	set_req(cpu, SRC_DEI0 + n, (cpu->z.dma[n].chcr & (CHCR_TE | CHCR_IE)) == (CHCR_TE | CHCR_IE));
 }
 
-static int dma_order(const sh7709_t *z, int k)
+static int dma_order(const Sh7709 *z, int k)
 {
 	static const uint8_t order[3][4] = { { 0, 1, 2, 3 }, { 0, 2, 3, 1 }, { 2, 0, 1, 3 } };
 	const unsigned mode = (z->dmaor >> 8) & 3;
@@ -899,9 +908,9 @@ static int dma_order(const sh7709_t *z, int k)
 /* a unit's bus cycles: a read and a write, or the one access of single
  * address mode, four of each for 16 bytes, one more for channel 3's
  * indirect address; each two bus clocks */
-static uint64_t dma_slot(const sh2_t *cpu, int n)
+static uint64_t dma_slot(const Sh2 *cpu, int n)
 {
-	const sh7709_dma_t *d = &cpu->z.dma[n];
+	const Sh7709::Dma *d = &cpu->z.dma[n];
 	const unsigned rs = dma_rs(d);
 	unsigned accesses = (rs == 2 || rs == 3) && n < 2 ? 1 : 2;
 	if (((d->chcr >> 3) & 3) == 3)
@@ -911,43 +920,43 @@ static uint64_t dma_slot(const sh2_t *cpu, int n)
 	return (uint64_t)accesses * 2 * cpu->z.bfc;
 }
 
-static void dma_kick(sh2_t *cpu)
+static void dma_kick(Sh2 *cpu)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	int k;
 	if (z->dma_bus != SH7709_DMA_IDLE)
 		return;
 	for (k = 0; k < 4; k++)
 	{
 		const int n = dma_order(z, k);
-		sh7709_dma_t *d = &z->dma[n];
+		Sh7709::Dma *d = &z->dma[n];
 		if (!dma_wants(cpu, n))
 			continue;
 		if ((d->chcr & (CHCR_DS | CHCR_TM)) == CHCR_DS)
 			d->edge = false;
-		z->dma_bus = (int8_t)n;
+		z->dma_bus = n;
 		z->dma_timer = dma_slot(cpu, n);
 		return;
 	}
 }
 
-static uint32_t dma_read(sh2_t *cpu, uint32_t address, unsigned width)
+static uint32_t dma_read(Sh2 *cpu, uint32_t address, unsigned width)
 {
 	switch (width)
 	{
-	case 1: return sh2_mem_read8(cpu, address);
-	case 2: return sh2_mem_read16(cpu, address);
-	default: return sh2_mem_read32(cpu, address);
+	case 1: return cpu->mem_read8(address);
+	case 2: return cpu->mem_read16(address);
+	default: return cpu->mem_read32(address);
 	}
 }
 
-static void dma_write(sh2_t *cpu, uint32_t address, unsigned width, uint32_t data)
+static void dma_write(Sh2 *cpu, uint32_t address, unsigned width, uint32_t data)
 {
 	switch (width)
 	{
-	case 1: sh2_mem_write8(cpu, address, (uint8_t)data); break;
-	case 2: sh2_mem_write16(cpu, address, (uint16_t)data); break;
-	default: sh2_mem_write32(cpu, address, data); break;
+	case 1: cpu->mem_write8(address, data); break;
+	case 2: cpu->mem_write16(address, data); break;
+	default: cpu->mem_write32(address, data); break;
 	}
 }
 
@@ -957,10 +966,10 @@ static uint32_t dma_step(uint32_t address, unsigned mode, unsigned size)
 }
 
 /* one transfer unit */
-static void dma_unit(sh2_t *cpu, int n)
+static void dma_unit(Sh2 *cpu, int n)
 {
-	sh7709_t *z = &cpu->z;
-	sh7709_dma_t *d = &z->dma[n];
+	Sh7709 *z = &cpu->z;
+	Sh7709::Dma *d = &z->dma[n];
 	const unsigned rs = dma_rs(d);
 	const unsigned ts = (d->chcr >> 3) & 3;
 	const unsigned size = ts == 3 ? 16u : 1u << ts;
@@ -974,7 +983,7 @@ static void dma_unit(sh2_t *cpu, int n)
 	unsigned i;
 
 	if (indirect)
-		src = sh2_mem_read32(cpu, d->sar);
+		src = cpu->mem_read32(d->sar);
 	if ((!from_device && (src & (size - 1))) || (!to_device && (d->dar & (size - 1))))
 	{
 		z->dmaor |= DMAOR_AE;
@@ -983,7 +992,7 @@ static void dma_unit(sh2_t *cpu, int n)
 	if (dack && !(d->chcr & CHCR_AM) && cpu->ext.dma_dack)
 		cpu->ext.dma_dack(cpu->bus.user, n);
 	for (i = 0; i < count; i++)
-		data[i] = from_device ? (cpu->ext.dma_device_read ? cpu->ext.dma_device_read(cpu->bus.user, n, (int)width) : 0)
+		data[i] = from_device ? (cpu->ext.dma_device_read ? cpu->ext.dma_device_read(cpu->bus.user, n, width) : 0)
 			: dma_read(cpu, src + i * width, width);
 	if (dack && (d->chcr & CHCR_AM) && cpu->ext.dma_dack)
 		cpu->ext.dma_dack(cpu->bus.user, n);
@@ -992,7 +1001,7 @@ static void dma_unit(sh2_t *cpu, int n)
 		if (to_device)
 		{
 			if (cpu->ext.dma_device_write)
-				cpu->ext.dma_device_write(cpu->bus.user, n, (int)width, data[i]);
+				cpu->ext.dma_device_write(cpu->bus.user, n, width, data[i]);
 		}
 		else
 			dma_write(cpu, d->dar + i * width, width, data[i]);
@@ -1017,9 +1026,9 @@ static void dma_unit(sh2_t *cpu, int n)
 
 /* the unit on the bus ends; in cycle steal mode the CPU has the next bus
  * cycle, in burst mode the next unit follows */
-static void dma_update(sh2_t *cpu, uint64_t units)
+static void dma_update(Sh2 *cpu, uint64_t units)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	while (z->dma_bus != SH7709_DMA_IDLE)
 	{
 		if (units < z->dma_timer)
@@ -1038,7 +1047,7 @@ static void dma_update(sh2_t *cpu, uint64_t units)
 			if (dma_enabled(cpu, n))
 				dma_unit(cpu, n);
 			if (((z->dmaor >> 8) & 3) == 3)
-				z->dma_first = (uint8_t)((n + 1) & 3);
+				z->dma_first = (n + 1) & 3;
 			if (steal)
 			{
 				z->dma_bus = SH7709_DMA_GAP;
@@ -1051,38 +1060,38 @@ static void dma_update(sh2_t *cpu, uint64_t units)
 	}
 }
 
-void sh7709_dreq(sh2_t *cpu, int channel, bool level)
+void sh7709_dreq(Sh2 *cpu, int channel, bool level)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	uint8_t bit;
 	bool was;
 	if (channel < 0 || channel > 1)
 		return;
-	sh2_pin_sync(cpu);
-	bit = (uint8_t)(1u << channel);
+	cpu->pin_sync();
+	bit = 1u << channel;
 	was = (z->dreq_pins & bit) != 0;
 	if (level)
 		z->dreq_pins |= bit;
 	else
-		z->dreq_pins &= (uint8_t)~bit;
+		z->dreq_pins &= ~bit;
 	if (was && !level && dma_enabled(cpu, channel) && (z->dma[channel].chcr & CHCR_DS)
 	    && dma_external(channel, dma_rs(&z->dma[channel])))
 		z->dma[channel].edge = true;
 	dma_kick(cpu);
 }
 
-static uint32_t dma_reg_read(sh2_t *cpu, uint32_t off, int width)
+static uint32_t dma_reg_read(Sh2 *cpu, uint32_t off, int width)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	if (off >= 0x60)
 	{
 		const uint32_t v = width == 1 ? (off & 1 ? z->dmaor & 0xff : z->dmaor >> 8) : z->dmaor;
 		if (width != 1 || (off & 1))
-			z->dmaor_read |= (uint8_t)(z->dmaor & 6);
+			z->dmaor_read |= z->dmaor & 6;
 		return width == 4 ? v << 16 : v;
 	}
 	{
-		sh7709_dma_t *d = &z->dma[(off - 0x20) >> 4];
+		Sh7709::Dma *d = &z->dma[(off - 0x20) >> 4];
 		const unsigned reg = (off >> 2) & 3;
 		const uint32_t v = reg == 0 ? d->sar : reg == 1 ? d->dar : reg == 2 ? d->tcr : d->chcr;
 		const unsigned shift = width == 4 ? 0 : 8 * (4 - width - (off & 3));
@@ -1092,29 +1101,29 @@ static uint32_t dma_reg_read(sh2_t *cpu, uint32_t off, int width)
 	}
 }
 
-static void dma_reg_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
+static void dma_reg_write(Sh2 *cpu, uint32_t off, int width, uint32_t data)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	if (off >= 0x60)
 	{
 		uint16_t v = z->dmaor, cleared;
 		if (width == 4)
 			return;
 		if (width == 2)
-			v = (uint16_t)data;
+			v = data;
 		else if (off & 1)
-			v = (uint16_t)((v & 0xff00) | (data & 0xff));
+			v = (v & 0xff00) | (data & 0xff);
 		else
-			v = (uint16_t)((v & 0x00ff) | (data & 0xff) << 8);
-		cleared = (uint16_t)(z->dmaor_read & ~v & z->dmaor & 6);
-		z->dmaor = (uint16_t)((v & 0x0301) | (z->dmaor & 6 & ~cleared));
-		z->dmaor_read &= (uint8_t)~cleared;
+			v = (v & 0x00ff) | (data & 0xff) << 8;
+		cleared = z->dmaor_read & ~v & z->dmaor & 6;
+		z->dmaor = (v & 0x0301) | (z->dmaor & 6 & ~cleared);
+		z->dmaor_read &= ~cleared;
 		dma_kick(cpu);
 		return;
 	}
 	{
 		const int n = (int)(off - 0x20) >> 4;
-		sh7709_dma_t *d = &z->dma[n];
+		Sh7709::Dma *d = &z->dma[n];
 		const unsigned reg = (off >> 2) & 3;
 		uint32_t *r = reg == 0 ? &d->sar : reg == 1 ? &d->dar : reg == 2 ? &d->tcr : &d->chcr;
 		uint32_t v = data;
@@ -1167,51 +1176,51 @@ enum
 
 /* in peripheral clock states: the first conversion's longest, then the
  * fixed time of the rest in multi and scan mode */
-static uint64_t adc_time(const sh2_t *cpu, bool first)
+static uint64_t adc_time(const Sh2 *cpu, bool first)
 {
 	const unsigned states = (cpu->z.adcsr & CKS) ? (first ? 266 : 256) : (first ? 536 : 512);
 	return (uint64_t)states * cpu->z.pfc;
 }
 
-static void adc_irq(sh2_t *cpu)
+static void adc_irq(Sh2 *cpu)
 {
 	set_req(cpu, SRC_ADI, (cpu->z.adcsr & (ADF | ADIE)) == (ADF | ADIE));
 }
 
-static void adc_start(sh2_t *cpu)
+static void adc_start(Sh2 *cpu)
 {
-	sh7709_t *z = &cpu->z;
-	z->adc_ch = (uint8_t)((z->adcsr & MULTI) ? (z->adcsr & 4) : (z->adcsr & 7));
+	Sh7709 *z = &cpu->z;
+	z->adc_ch = (z->adcsr & MULTI) ? (z->adcsr & 4) : (z->adcsr & 7);
 	z->adc_timer = adc_time(cpu, true) + z->tick_at;
 }
 
-static void adc_convert(sh2_t *cpu)
+static void adc_convert(Sh2 *cpu)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	const unsigned ch = z->adc_ch;
-	const uint16_t v = cpu->bus.read_adc ? cpu->bus.read_adc(cpu->bus.user, (int)ch) : 0;
+	const uint16_t v = cpu->bus.read_adc ? cpu->bus.read_adc(cpu->bus.user, ch) : 0;
 	const bool multi = (z->adcsr & MULTI) != 0;
-	z->addr[ch & 3] = (uint16_t)((v & 0x3ff) << 6);
+	z->addr[ch & 3] = (v & 0x3ff) << 6;
 	if (!multi || ch == (z->adcsr & 7u))
 	{
 		z->adcsr |= ADF;
 		adc_irq(cpu);
 		if (!multi || !(z->adcr & 0x20))
 		{
-			z->adcsr &= (uint8_t)~ADST;
+			z->adcsr &= ~ADST;
 			z->adc_timer = 0;
 			return;
 		}
-		z->adc_ch = (uint8_t)(z->adcsr & 4);
+		z->adc_ch = z->adcsr & 4;
 	}
 	else
 		z->adc_ch++;
 	z->adc_timer = adc_time(cpu, false);
 }
 
-static void adc_update(sh2_t *cpu, uint64_t units)
+static void adc_update(Sh2 *cpu, uint64_t units)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	while (z->adc_timer)
 	{
 		if (units < z->adc_timer)
@@ -1225,10 +1234,10 @@ static void adc_update(sh2_t *cpu, uint64_t units)
 	}
 }
 
-void sh7709_adtrg(sh2_t *cpu, bool level)
+void sh7709_adtrg(Sh2 *cpu, bool level)
 {
-	sh7709_t *z = &cpu->z;
-	sh2_pin_sync(cpu);
+	Sh7709 *z = &cpu->z;
+	cpu->pin_sync();
 	if (z->adtrg && !level && (z->adcr & 0xc0) == 0xc0 && !(z->adcsr & ADST))
 	{
 		z->adcsr |= ADST;
@@ -1239,9 +1248,9 @@ void sh7709_adtrg(sh2_t *cpu, bool level)
 
 /* the data registers' upper bytes at 80, 84, 88, 8C, the lower ones through
  * the latch at 82, 86, 8A, 8E; ADCSR at 90, ADCR at 92 */
-static uint8_t adc_byte_read(sh2_t *cpu, uint32_t off)
+static uint8_t adc_byte_read(Sh2 *cpu, uint32_t off)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	if (off & 1)
 		return 0;
 	if (off < 0x90)
@@ -1249,7 +1258,7 @@ static uint8_t adc_byte_read(sh2_t *cpu, uint32_t off)
 		if (off & 2)
 			return z->adtemp;
 		z->adtemp = (uint8_t)z->addr[(off - 0x80) >> 2];
-		return (uint8_t)(z->addr[(off - 0x80) >> 2] >> 8);
+		return z->addr[(off - 0x80) >> 2] >> 8;
 	}
 	if (off == 0x90)
 	{
@@ -1257,10 +1266,10 @@ static uint8_t adc_byte_read(sh2_t *cpu, uint32_t off)
 			z->adf_read = true;
 		return z->adcsr;
 	}
-	return (uint8_t)((z->adcr & 0xe0) | 0x07);
+	return (z->adcr & 0xe0) | 0x07;
 }
 
-static uint32_t adc_read(sh2_t *cpu, uint32_t off, int width)
+static uint32_t adc_read(Sh2 *cpu, uint32_t off, int width)
 {
 	if (width == 1)
 		return adc_byte_read(cpu, off);
@@ -1269,9 +1278,9 @@ static uint32_t adc_read(sh2_t *cpu, uint32_t off, int width)
 	return (uint32_t)adc_byte_read(cpu, off) << 24 | (uint32_t)adc_byte_read(cpu, off + 2) << 8;
 }
 
-static void adc_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
+static void adc_write(Sh2 *cpu, uint32_t off, int width, uint32_t data)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	if (width == 2)
 		data >>= 8;
 	if (width == 4 || (off & 1))
@@ -1283,7 +1292,7 @@ static void adc_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 		if (!(data & ADF) && z->adf_read)
 			adf = 0;
 		z->adf_read = false;
-		z->adcsr = (uint8_t)(adf | (data & 0x7f));
+		z->adcsr = adf | (data & 0x7f);
 		if (!(z->adcsr & ADST))
 			z->adc_timer = 0;
 		else if (!(old & ADST))
@@ -1291,7 +1300,7 @@ static void adc_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 		adc_irq(cpu);
 	}
 	else if (off == 0x92)
-		z->adcr = (uint8_t)(data & 0xe0);
+		z->adcr = data & 0xe0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1304,21 +1313,21 @@ static uint8_t port_outputs(uint16_t cr)
 	int pin;
 	for (pin = 0; pin < 8; pin++)
 		if (((cr >> (2 * pin)) & 3) == 1)
-			out |= (uint8_t)(1u << pin);
+			out |= 1u << pin;
 	return out;
 }
 
-static void port_written(sh2_t *cpu, int port)
+static void port_written(Sh2 *cpu, int port)
 {
 	if (cpu->ext.write_port32)
 		cpu->ext.write_port32(cpu->bus.user, port, cpu->z.pdr[port], cpu->z.pcr[port]);
 }
 
-static uint8_t port_read(sh2_t *cpu, int port)
+static uint8_t port_read(Sh2 *cpu, int port)
 {
 	const uint8_t out = port_outputs(cpu->z.pcr[port]);
 	const uint8_t pins = cpu->ext.read_port32 ? (uint8_t)cpu->ext.read_port32(cpu->bus.user, port) : 0xff;
-	return (uint8_t)((pins & ~out) | (cpu->z.pdr[port] & out));
+	return (pins & ~out) | (cpu->z.pdr[port] & out);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1330,7 +1339,7 @@ static uint32_t get_be(const uint8_t *p, int width)
 	switch (width)
 	{
 	case 1: return p[0];
-	case 2: return (uint32_t)(p[0] << 8 | p[1]);
+	case 2: return p[0] << 8 | p[1];
 	default: return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 	}
 }
@@ -1339,15 +1348,15 @@ static void put_be(uint8_t *p, int width, uint32_t v)
 {
 	switch (width)
 	{
-	case 1: p[0] = (uint8_t)v; break;
-	case 2: p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; break;
-	default: p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; break;
+	case 1: p[0] = v; break;
+	case 2: p[0] = v >> 8; p[1] = v; break;
+	default: p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; break;
 	}
 }
 
-static uint32_t p4_read(sh2_t *cpu, uint32_t off, int width)
+static uint32_t p4_read(Sh2 *cpu, uint32_t off, int width)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	switch (off & ~3u)
 	{
 	case 0x1d0: return width == 4 ? z->tra : 0;
@@ -1396,13 +1405,13 @@ static uint32_t p4_read(sh2_t *cpu, uint32_t off, int width)
 	return get_be(&z->p4[off], width);
 }
 
-static void p4_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
+static void p4_write(Sh2 *cpu, uint32_t off, int width, uint32_t data)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	if (off >= 0x080 && off < 0x090)
 	{
 		if (width == 1)
-			ser_write(cpu, SH7709_SCI, off - 0x080, (uint8_t)data);
+			ser_write(cpu, SH7709_SCI, off - 0x080, data);
 		return;
 	}
 	if (width == 4)
@@ -1422,12 +1431,12 @@ static void p4_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 	{
 		switch (off)
 		{
-		case 0x090: z->tocr = (uint8_t)(data & 1); return;
+		case 0x090: z->tocr = data & 1; return;
 		case 0x092:
 		{
-			const uint8_t started = (uint8_t)(data & 7 & ~z->tstr);
+			const uint8_t started = data & 7 & ~z->tstr;
 			int n;
-			z->tstr = (uint8_t)(data & 7);
+			z->tstr = data & 7;
 			for (n = 0; n < 3; n++)
 				if (started & (1u << n))
 					z->tmu[n].phase = 0;
@@ -1444,13 +1453,13 @@ static void p4_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 		{
 			const int n = (int)(off - 0x09c) / 12;
 			const uint16_t mask = n == 2 ? 0x03ff : 0x013f;
-			z->tmu[n].tcr = (uint16_t)((data & mask & ~0x300u) | (z->tmu[n].tcr & data & 0x300u));
+			z->tmu[n].tcr = (data & mask & ~0x300u) | (z->tmu[n].tcr & data & 0x300u);
 			tmu_irq(cpu, n);
 			return;
 		}
-		case 0x0e0: z->icr0 = (uint16_t)((z->icr0 & 0x8000) | (data & 0x0100)); return;
-		case 0x0e2: z->ipr[0] = (uint16_t)data; return;
-		case 0x0e4: z->ipr[1] = (uint16_t)(data & 0xfff0); return;
+		case 0x0e0: z->icr0 = (z->icr0 & 0x8000) | (data & 0x0100); return;
+		case 0x0e2: z->ipr[0] = data; return;
+		case 0x0e4: z->ipr[1] = data & 0xfff0; return;
 		case 0x180:
 			put_be(&z->p4[off], 2, (data & 0xe03f) | 0x0100);
 			clock_update(cpu);
@@ -1458,14 +1467,14 @@ static void p4_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 		case 0x184:
 			if ((data & 0xff00) == 0x5a00)
 			{
-				z->wtcnt = (uint8_t)data;
+				z->wtcnt = data;
 				z->wdt_phase = 0;
 			}
 			return;
 		case 0x186:
 			if ((data & 0xff00) == 0xa500)
 			{
-				z->wtcsr = (uint8_t)((data & 0xe7) | (z->wtcsr & data & 0x18));
+				z->wtcsr = (data & 0xe7) | (z->wtcsr & data & 0x18);
 				z->wdt_phase = 0;
 				set_req(cpu, SRC_ITI, (z->wtcsr & 0x08) != 0);
 			}
@@ -1484,9 +1493,9 @@ static void p4_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 	put_be(&z->p4[off], width, data);
 }
 
-static uint32_t a1_read(sh2_t *cpu, uint32_t off, int width)
+static uint32_t a1_read(Sh2 *cpu, uint32_t off, int width)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	if (off >= 0x20 && off < 0x62)
 		return dma_reg_read(cpu, off, width);
 	if (off >= 0x80 && off < 0x94)
@@ -1496,7 +1505,7 @@ static uint32_t a1_read(sh2_t *cpu, uint32_t off, int width)
 		const int ch = off < 0x150 ? SH7709_IRDA : SH7709_SCIF;
 		const unsigned reg = off & 15;
 		if (width == 2)
-			return (uint32_t)(ser_read(cpu, ch, reg) << 8 | ser_read(cpu, ch, reg + 1));
+			return ser_read(cpu, ch, reg) << 8 | ser_read(cpu, ch, reg + 1);
 		return ser_read(cpu, ch, reg);
 	}
 	if (off >= 0x120 && off < 0x138 && width == 1)
@@ -1512,7 +1521,7 @@ static uint32_t a1_read(sh2_t *cpu, uint32_t off, int width)
 	case 0x000: return width == 4 ? z->intevt2 : 0;
 	case 0x004:
 		if (width == 1)
-			return (uint32_t)((z->irr0 & 0x3f) | ((z->req >> SRC_PINT0) & 1) << 7 | ((z->req >> SRC_PINT8) & 1) << 6);
+			return (z->irr0 & 0x3f) | ((z->req >> SRC_PINT0) & 1) << 7 | ((z->req >> SRC_PINT8) & 1) << 6;
 		break;
 	case 0x006:
 		if (width == 1)
@@ -1537,9 +1546,9 @@ static uint32_t a1_read(sh2_t *cpu, uint32_t off, int width)
 	return get_be(&z->a1[off], width);
 }
 
-static void a1_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
+static void a1_write(Sh2 *cpu, uint32_t off, int width, uint32_t data)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	if (off >= 0x20 && off < 0x62)
 	{
 		dma_reg_write(cpu, off, width, data);
@@ -1557,11 +1566,11 @@ static void a1_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 		if (width == 2)
 		{
 			if (reg == 8)
-				ser_write(cpu, ch, 9, (uint8_t)data);
+				ser_write(cpu, ch, 9, data);
 			return;
 		}
 		if (width == 1)
-			ser_write(cpu, ch, reg, (uint8_t)data);
+			ser_write(cpu, ch, reg, data);
 		return;
 	}
 	if (off >= 0x120 && off < 0x138 && width == 1)
@@ -1569,7 +1578,7 @@ static void a1_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 		if (!(off & 1))
 		{
 			const int port = (int)(off - 0x120) / 2;
-			z->pdr[port] = (uint8_t)data;
+			z->pdr[port] = data;
 			port_written(cpu, port);
 		}
 		return;
@@ -1577,7 +1586,7 @@ static void a1_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 	if (off >= 0x100 && off < 0x118 && width == 2)
 	{
 		const int port = (int)(off - 0x100) / 2;
-		z->pcr[port] = (uint16_t)data;
+		z->pcr[port] = data;
 		port_written(cpu, port);
 		return;
 	}
@@ -1595,18 +1604,18 @@ static void a1_write(sh2_t *cpu, uint32_t off, int width, uint32_t data)
 		}
 		return;
 	case 0x006: case 0x008: return;
-	case 0x010: if (width == 2) { z->icr1 = (uint16_t)data; irq_update(cpu); } return;
-	case 0x012: if (width == 2) { z->icr2 = (uint16_t)data; pint_update(cpu); } return;
-	case 0x014: if (width == 2) { z->pinter = (uint16_t)data; pint_update(cpu); } return;
-	case 0x016: if (width == 2) z->ipr[2] = (uint16_t)data; return;
-	case 0x018: if (width == 2) z->ipr[3] = (uint16_t)data; return;
-	case 0x01a: if (width == 2) z->ipr[4] = (uint16_t)data; return;
+	case 0x010: if (width == 2) { z->icr1 = data; irq_update(cpu); } return;
+	case 0x012: if (width == 2) { z->icr2 = data; pint_update(cpu); } return;
+	case 0x014: if (width == 2) { z->pinter = data; pint_update(cpu); } return;
+	case 0x016: if (width == 2) z->ipr[2] = data; return;
+	case 0x018: if (width == 2) z->ipr[3] = data; return;
+	case 0x01a: if (width == 2) z->ipr[4] = data; return;
 	default: break;
 	}
 	put_be(&z->a1[off], width, data);
 }
 
-uint32_t sh7709_io_read(sh2_t *cpu, uint32_t addr, int width)
+uint32_t sh7709_io_read(Sh2 *cpu, uint32_t addr, int width)
 {
 	if (addr >= 0xfffffe00u)
 		return p4_read(cpu, addr - 0xfffffe00u, width);
@@ -1615,7 +1624,7 @@ uint32_t sh7709_io_read(sh2_t *cpu, uint32_t addr, int width)
 	return 0;
 }
 
-void sh7709_io_write(sh2_t *cpu, uint32_t addr, int width, uint32_t data)
+void sh7709_io_write(Sh2 *cpu, uint32_t addr, int width, uint32_t data)
 {
 	if (addr >= 0xfffffe00u)
 		p4_write(cpu, addr - 0xfffffe00u, width, data);
@@ -1627,9 +1636,9 @@ void sh7709_io_write(sh2_t *cpu, uint32_t addr, int width, uint32_t data)
 /* time                                                               */
 /* ------------------------------------------------------------------ */
 
-void sh7709_tick(sh2_t *cpu, uint32_t cycles)
+void sh7709_tick(Sh2 *cpu, uint32_t cycles)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	const uint64_t u = (uint64_t)cycles * z->ifc;
 	int n;
 	for (n = 0; n < 3; n++)
@@ -1639,7 +1648,7 @@ void sh7709_tick(sh2_t *cpu, uint32_t cycles)
 		wdt_update(cpu, u);
 	for (n = 0; n < 3; n++)
 	{
-		const sh7709_serial_t *s = &z->ser[n];
+		const Sh7709::Serial *s = &z->ser[n];
 		if (s->tx_busy || s->rx_in_count || s->rx_wait || s->dr_armed || s->line_timer)
 			ser_update(cpu, n, u);
 	}
@@ -1649,7 +1658,7 @@ void sh7709_tick(sh2_t *cpu, uint32_t cycles)
 		dma_update(cpu, u);
 }
 
-uint32_t sh7709_horizon(sh2_t *cpu)
+uint32_t sh7709_horizon(Sh2 *cpu)
 {
 	uint64_t h = UINT64_MAX, d;
 	int n;
@@ -1674,9 +1683,9 @@ uint32_t sh7709_horizon(sh2_t *cpu)
 	return h ? (uint32_t)h : 1;
 }
 
-void sh7709_reset(sh2_t *cpu)
+void sh7709_reset(Sh2 *cpu)
 {
-	sh7709_t *z = &cpu->z;
+	Sh7709 *z = &cpu->z;
 	int n;
 	static const uint16_t pcr_reset[SH7709_PORTS] =
 	{
@@ -1714,93 +1723,94 @@ void sh7709_reset(sh2_t *cpu)
 /* the state                                                          */
 /* ------------------------------------------------------------------ */
 
-void sh7709_state(sh2_t *cpu, state_registry_t *reg)
+void sh7709_state(Sh2 *cpu, StateRegistry *reg)
 {
-	sh7709_t *z = &cpu->z;
-	state_array(reg, 200, z->bank);
-	state_var(reg, 201, z->ssr);
-	state_var(reg, 202, z->spc);
-	state_var(reg, 203, z->expevt);
-	state_var(reg, 204, z->intevt);
-	state_var(reg, 205, z->intevt2);
-	state_var(reg, 206, z->tra);
-	state_var(reg, 207, z->ifc);
-	state_var(reg, 208, z->pfc);
-	state_var(reg, 209, z->bfc);
-	state_var(reg, 210, z->req);
-	state_var(reg, 211, z->icr0);
-	state_var(reg, 212, z->icr1);
-	state_var(reg, 213, z->icr2);
-	state_var(reg, 214, z->pinter);
-	state_array(reg, 215, z->ipr);
-	state_var(reg, 216, z->irr0);
-	state_var(reg, 217, z->irq_pins);
-	state_var(reg, 218, z->pint_pins);
-	state_var(reg, 219, z->tocr);
-	state_var(reg, 220, z->tstr);
-	state_var(reg, 221, z->tcpr2);
-	state_field(reg, 222, z->tmu, 3, tcor);
-	state_field(reg, 223, z->tmu, 3, tcnt);
-	state_field(reg, 224, z->tmu, 3, tcr);
-	state_field(reg, 225, z->tmu, 3, phase);
-	state_var(reg, 226, z->wtcnt);
-	state_var(reg, 227, z->wtcsr);
-	state_var(reg, 228, z->wdt_phase);
-	state_field(reg, 229, z->ser, 3, smr);
-	state_field(reg, 230, z->ser, 3, brr);
-	state_field(reg, 231, z->ser, 3, scr);
-	state_field(reg, 232, z->ser, 3, tdr);
-	state_field(reg, 233, z->ser, 3, rdr);
-	state_field(reg, 234, z->ser, 3, fcr);
-	state_field(reg, 235, z->ser, 3, ssr);
-	state_field(reg, 236, z->ser, 3, ssr_read);
+	Sh7709 *z = &cpu->z;
+	reg->array(200, z->bank);
+	reg->var(201, z->ssr);
+	reg->var(202, z->spc);
+	reg->var(203, z->expevt);
+	reg->var(204, z->intevt);
+	reg->var(205, z->intevt2);
+	reg->var(206, z->tra);
+	reg->var(207, z->ifc);
+	reg->var(208, z->pfc);
+	reg->var(209, z->bfc);
+	reg->var(210, z->req);
+	reg->var(211, z->icr0);
+	reg->var(212, z->icr1);
+	reg->var(213, z->icr2);
+	reg->var(214, z->pinter);
+	reg->array(215, z->ipr);
+	reg->var(216, z->irr0);
+	reg->var(217, z->irq_pins);
+	reg->var(218, z->pint_pins);
+	reg->var(219, z->tocr);
+	reg->var(220, z->tstr);
+	reg->var(221, z->tcpr2);
+	reg->field(222, z->tmu, 3, &z->tmu[0].tcor);
+	reg->field(223, z->tmu, 3, &z->tmu[0].tcnt);
+	reg->field(224, z->tmu, 3, &z->tmu[0].tcr);
+	reg->field(225, z->tmu, 3, &z->tmu[0].phase);
+	reg->var(226, z->wtcnt);
+	reg->var(227, z->wtcsr);
+	reg->var(228, z->wdt_phase);
+	reg->field(229, z->ser, 3, &z->ser[0].smr);
+	reg->field(230, z->ser, 3, &z->ser[0].brr);
+	reg->field(231, z->ser, 3, &z->ser[0].scr);
+	reg->field(232, z->ser, 3, &z->ser[0].tdr);
+	reg->field(233, z->ser, 3, &z->ser[0].rdr);
+	reg->field(234, z->ser, 3, &z->ser[0].fcr);
+	reg->field(235, z->ser, 3, &z->ser[0].ssr);
+	reg->field(236, z->ser, 3, &z->ser[0].ssr_read);
 	for (int i = 0; i < SH7709_FIFO; i++)
 	{
-		state_field(reg, 1200 + i, z->ser, 3, tx_fifo[i]);
-		state_field(reg, 1300 + i, z->ser, 3, rx_fifo[i]);
-		state_field(reg, 1400 + i, z->ser, 3, rx_err[i]);
-		state_field(reg, 1500 + i, z->ser, 3, rx_in[i]);
+		reg->field(1200 + i, z->ser, 3, &z->ser[0].tx_fifo[i]);
+		reg->field(1300 + i, z->ser, 3, &z->ser[0].rx_fifo[i]);
+		reg->field(1400 + i, z->ser, 3, &z->ser[0].rx_err[i]);
+		reg->field(1500 + i, z->ser, 3, &z->ser[0].rx_in[i]);
 	}
-	state_field(reg, 241, z->ser, 3, tx_head);
-	state_field(reg, 242, z->ser, 3, tx_count);
-	state_field(reg, 243, z->ser, 3, rx_head);
-	state_field(reg, 244, z->ser, 3, rx_count);
-	state_field(reg, 245, z->ser, 3, tx_shift);
-	state_bool_field(reg, 246, z->ser, 3, tx_busy);
-	state_field(reg, 247, z->ser, 3, tx_timer);
-	state_field(reg, 248, z->ser, 3, rx_in_head);
-	state_field(reg, 249, z->ser, 3, rx_in_count);
-	state_field(reg, 250, z->ser, 3, rx_wait);
-	state_bool_field(reg, 251, z->ser, 3, dr_armed);
-	state_field(reg, 252, z->ser, 3, dr_timer);
-	state_bool_field(reg, 253, z->ser, 3, line);
-	state_field(reg, 254, z->ser, 3, line_left);
-	state_field(reg, 255, z->ser, 3, line_bits);
-	state_field(reg, 256, z->ser, 3, line_timer);
-	state_field(reg, 257, z->dma, 4, sar);
-	state_field(reg, 258, z->dma, 4, dar);
-	state_field(reg, 259, z->dma, 4, tcr);
-	state_field(reg, 260, z->dma, 4, chcr);
-	state_field(reg, 261, z->dma, 4, sar_start);
-	state_field(reg, 262, z->dma, 4, units);
-	state_bool_field(reg, 263, z->dma, 4, edge);
-	state_bool_field(reg, 264, z->dma, 4, te_read);
-	state_var(reg, 265, z->dmaor);
-	state_var(reg, 266, z->dmaor_read);
-	state_var(reg, 267, z->dreq_pins);
-	state_var(reg, 268, z->dma_bus);
-	state_var(reg, 269, z->dma_first);
-	state_var(reg, 270, z->dma_timer);
-	state_array(reg, 271, z->addr);
-	state_var(reg, 272, z->adcsr);
-	state_var(reg, 273, z->adcr);
-	state_var(reg, 274, z->adtemp);
-	state_var(reg, 275, z->adc_ch);
-	state_bool(reg, 276, z->adf_read);
-	state_bool(reg, 277, z->adtrg);
-	state_var(reg, 278, z->adc_timer);
-	state_array(reg, 279, z->pcr);
-	state_array(reg, 280, z->pdr);
-	state_array(reg, 281, z->p4);
-	state_array(reg, 282, z->a1);
+	reg->field(241, z->ser, 3, &z->ser[0].tx_head);
+	reg->field(242, z->ser, 3, &z->ser[0].tx_count);
+	reg->field(243, z->ser, 3, &z->ser[0].rx_head);
+	reg->field(244, z->ser, 3, &z->ser[0].rx_count);
+	reg->field(245, z->ser, 3, &z->ser[0].tx_shift);
+	reg->flag_field(246, z->ser, 3, &z->ser[0].tx_busy);
+	reg->field(247, z->ser, 3, &z->ser[0].tx_timer);
+	reg->field(248, z->ser, 3, &z->ser[0].rx_in_head);
+	reg->field(249, z->ser, 3, &z->ser[0].rx_in_count);
+	reg->field(250, z->ser, 3, &z->ser[0].rx_wait);
+	reg->flag_field(251, z->ser, 3, &z->ser[0].dr_armed);
+	reg->field(252, z->ser, 3, &z->ser[0].dr_timer);
+	reg->flag_field(253, z->ser, 3, &z->ser[0].line);
+	reg->field(254, z->ser, 3, &z->ser[0].line_left);
+	reg->field(255, z->ser, 3, &z->ser[0].line_bits);
+	reg->field(256, z->ser, 3, &z->ser[0].line_timer);
+	reg->field(257, z->dma, 4, &z->dma[0].sar);
+	reg->field(258, z->dma, 4, &z->dma[0].dar);
+	reg->field(259, z->dma, 4, &z->dma[0].tcr);
+	reg->field(260, z->dma, 4, &z->dma[0].chcr);
+	reg->field(261, z->dma, 4, &z->dma[0].sar_start);
+	reg->field(262, z->dma, 4, &z->dma[0].units);
+	reg->flag_field(263, z->dma, 4, &z->dma[0].edge);
+	reg->flag_field(264, z->dma, 4, &z->dma[0].te_read);
+	reg->var(265, z->dmaor);
+	reg->var(266, z->dmaor_read);
+	reg->var(267, z->dreq_pins);
+	reg->var(268, z->dma_bus);
+	reg->var(269, z->dma_first);
+	reg->var(270, z->dma_timer);
+	reg->array(271, z->addr);
+	reg->var(272, z->adcsr);
+	reg->var(273, z->adcr);
+	reg->var(274, z->adtemp);
+	reg->var(275, z->adc_ch);
+	reg->flag(276, z->adf_read);
+	reg->flag(277, z->adtrg);
+	reg->var(278, z->adc_timer);
+	reg->array(279, z->pcr);
+	reg->array(280, z->pdr);
+	reg->array(281, z->p4);
+	reg->array(282, z->a1);
+}
 }

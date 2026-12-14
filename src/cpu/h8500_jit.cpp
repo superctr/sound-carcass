@@ -1,41 +1,56 @@
-#include <stdlib.h>
-#include <string.h>
-#include <stddef.h>
+#include <cstdlib>
+#include <memory>
+#include <new>
+#include <cstring>
+#include <cstddef>
 #include "cpu/h8500_jit.h"
 #include "core/jit.h"
 
+namespace scemu::cpu
+{
+using namespace scemu::core;
+
+
 #if SLJIT_64BIT_ARCHITECTURE
 
-#define FLAG_C 0x1
-#define FLAG_V 0x2
-#define FLAG_Z 0x4
-#define FLAG_N 0x8
-#define FLAGS_ALL 0xf
+constexpr int FLAG_C = 0x1;
+constexpr int FLAG_V = 0x2;
+constexpr int FLAG_Z = 0x4;
+constexpr int FLAG_N = 0x8;
+constexpr int FLAGS_ALL = 0xf;
 
-#define BLOCK_MAX_INSNS 48
-#define SLOT_CHUNK 1024
+constexpr int BLOCK_MAX_INSNS = 48;
+constexpr int SLOT_CHUNK = 1024;
 /* what the cache holds before it is thrown away and built again: the firmware
    settles well inside this, a run that has left the firmware does not */
-#define CACHE_CODE_MAX (32u << 20)
-#define CACHE_BLOCK_MAX 65536u
-#define PAGE_SHIFT 12
-#define PAGE_COUNT (1u << (24 - PAGE_SHIFT))
+constexpr uint32_t CACHE_CODE_MAX = 32u << 20;
+constexpr uint32_t CACHE_BLOCK_MAX = 65536u;
+constexpr int PAGE_SHIFT = 12;
+constexpr uint32_t PAGE_COUNT = 1u << (24 - PAGE_SHIFT);
 
-typedef sljit_sw (SLJIT_FUNC *block_fn)(h8500_t *cpu, sljit_sw pending, sljit_sw limit);
+typedef sljit_sw (SLJIT_FUNC *block_fn)(H8500 *cpu, sljit_sw pending, sljit_sw limit);
 
+namespace
+{
 typedef struct slot
 {
 	void *target;
 	uint32_t key;
 } slot_t;
+}
 
+namespace
+{
 typedef struct slot_chunk
 {
 	slot_t slots[SLOT_CHUNK];
-	struct slot_chunk *next;
+	std::unique_ptr<slot_chunk> next;
 	uint32_t used;
 } slot_chunk_t;
+}
 
+namespace
+{
 typedef struct block
 {
 	uint32_t key;
@@ -44,15 +59,16 @@ typedef struct block
 	void *code;
 	size_t size;
 } block_t;
+}
 
 struct h8500_jit
 {
-	jit_alloc_t *alloc;
-	block_t *table;
+	JitAlloc *alloc;
+	std::unique_ptr<block_t[]> table;
 	uint32_t table_size;
 	uint32_t count;
 	size_t code_size;
-	slot_chunk_t *chunks;
+	std::unique_ptr<slot_chunk_t> chunks;
 	void *exit_code;
 	void *exit_body;
 	uint8_t *rd8[PAGE_COUNT];
@@ -67,63 +83,64 @@ struct h8500_jit
 	uint32_t bus_gen;
 	uint32_t limit_base;
 	uint32_t io_base, io_size, addr_mask;
+	bool ep_pair;
 	uint64_t stat_blocks_run;
 	uint64_t stat_fallbacks;
 	uint64_t stat_interrupts;
 	uint64_t stat_flushes;
 };
 
-#define KEY_NONE 0xffffffffu
+constexpr uint32_t KEY_NONE = 0xffffffffu;
 
 /* ------------------------------------------------------------------ */
 /* the dispatcher                                                     */
 /* ------------------------------------------------------------------ */
 
-static void recompute(h8500_t *cpu)
+static void recompute(H8500 *cpu)
 {
 	int level;
-	uint32_t h = h8500_tick_horizon(cpu);
+	uint32_t h = cpu->tick_horizon();
 	uint64_t left = cpu->jit_deadline > cpu->cycles ? cpu->jit_deadline - cpu->cycles : 0;
-	cpu->irq_ready = h8500_irq_select(cpu, &level) >= 0;
+	cpu->irq_ready = cpu->irq_select(&level) >= 0;
 	if (left < h)
-		h = (uint32_t)left;
+		h = left;
 	cpu->jit->limit_base = h;
 	cpu->jit_limit = cpu->irq_ready ? 0 : h;
 }
 
-static void flush(h8500_t *cpu)
+static void flush(H8500 *cpu)
 {
 	uint32_t p = cpu->jit_pending;
 	cpu->jit_pending = 0;
 	if (p)
 	{
 		cpu->cycles += p;
-		h8500_peripherals_tick(cpu, p);
+		cpu->peripherals_tick(p);
 	}
 	recompute(cpu);
 }
 
-static void quick_irq(h8500_t *cpu)
+static void quick_irq(H8500 *cpu)
 {
 	int level;
 	cpu->irq_ready = (cpu->irq_pend[0] | cpu->irq_pend[1] | cpu->irq_pend[2]) != 0
-		&& h8500_irq_select(cpu, &level) >= 0;
+		&& cpu->irq_select(&level) >= 0;
 	cpu->jit_limit = cpu->irq_ready ? 0 : cpu->jit->limit_base;
 }
 
-static void fallback(h8500_t *cpu)
+static void fallback(H8500 *cpu)
 {
 	int cyc;
 	flush(cpu);
-	cyc = h8500_exec_one(cpu);
+	cyc = cpu->exec_one();
 	if (cyc < 1)
 		cyc = 1;
-	cpu->jit_pending = (uint32_t)cyc;
+	cpu->jit_pending = cyc;
 	recompute(cpu);
 	cpu->jit->stat_fallbacks++;
 }
 
-static block_t *lookup(struct h8500_jit *j, uint32_t key)
+static block_t *lookup(h8500_jit *j, uint32_t key)
 {
 	uint32_t i = (key * 2654435761u) >> 8;
 	for (;;)
@@ -135,90 +152,89 @@ static block_t *lookup(struct h8500_jit *j, uint32_t key)
 	}
 }
 
-static bool grow(struct h8500_jit *j)
+static bool grow(h8500_jit *j)
 {
 	uint32_t n = j->table_size * 2, i;
-	block_t *t = malloc(n * sizeof(*t));
-	block_t *old = j->table;
+	std::unique_ptr<block_t[]> t(new (std::nothrow) block_t[n]);
 	uint32_t old_size = j->table_size;
 	if (!t)
 		return false;
 	for (i = 0; i < n; i++)
 		t[i].key = KEY_NONE;
-	j->table = t;
+	std::unique_ptr<block_t[]> old = std::move(j->table);
+	j->table = std::move(t);
 	j->table_size = n;
 	for (i = 0; i < old_size; i++)
 		if (old[i].key != KEY_NONE)
 			*lookup(j, old[i].key) = old[i];
-	free(old);
 	return true;
 }
 
-static block_t *translate(h8500_t *cpu, uint32_t key);
+static block_t *translate(H8500 *cpu, uint32_t key);
 
-int h8500_jit_run(h8500_t *cpu, int cycles)
+int H8500::jit_run(int budget)
 {
-	struct h8500_jit *j = cpu->jit;
-	uint64_t start = cpu->cycles;
+	h8500_jit *j = jit.get();
+	uint64_t start = cycles;
 
-	cpu->jit_pending = 0;
-	cpu->jit_deadline = start + (uint64_t)cycles;
-	recompute(cpu);
+	jit_pending = 0;
+	jit_deadline = start + (uint64_t)budget;
+	recompute(this);
 
 	for (;;)
 	{
-		if (cpu->jit_pending >= j->limit_base)
+		if (jit_pending >= j->limit_base)
 		{
-			flush(cpu);
+			flush(this);
 			j->stat_flushes++;
 		}
 		else
-			quick_irq(cpu);
-		if (cpu->cycles + cpu->jit_pending >= cpu->jit_deadline)
+			quick_irq(this);
+		if (cycles + jit_pending >= jit_deadline)
 			break;
 
-		if (!cpu->no_irq && cpu->irq_ready)
+		if (!no_irq && irq_ready)
 		{
 			int level;
-			int vector = h8500_irq_select(cpu, &level);
-			flush(cpu);
-			cpu->bus_states = 0;
-			h8500_take_interrupt(cpu, vector, level);
-			cpu->jit_pending = H8500_IRQ_STATES + cpu->bus_states;
-			cpu->bus_states = 0;
-			recompute(cpu);
+			int vector = irq_select(&level);
+			flush(this);
+			bus_states = 0;
+			take_interrupt(vector, level);
+			jit_pending = H8500_IRQ_STATES + bus_states;
+			bus_states = 0;
+			recompute(this);
 			j->stat_interrupts++;
 			continue;
 		}
-		cpu->no_irq = false;
+		no_irq = false;
 
-		if (cpu->sleeping)
+		if (sleeping)
 		{
-			uint32_t n = cpu->jit_limit > cpu->jit_pending ? cpu->jit_limit - cpu->jit_pending : 1;
-			cpu->jit_pending += n;
+			uint32_t n = jit_limit > jit_pending ? jit_limit - jit_pending : 1;
+			jit_pending += n;
 			continue;
 		}
 
 		{
-			uint32_t key = ((uint32_t)cpu->cp << 16) | cpu->pc;
+			uint32_t key = ((uint32_t)cp << 16) | pc;
 			block_t *b;
-			if (j->count >= CACHE_BLOCK_MAX || j->code_size >= CACHE_CODE_MAX || cpu->bus_gen != j->bus_gen)
-				h8500_jit_flush(cpu);
+			if (j->count >= CACHE_BLOCK_MAX || j->code_size >= CACHE_CODE_MAX || bus_gen != j->bus_gen)
+				jit_flush();
 			b = lookup(j, key);
 			if (b->key == KEY_NONE)
-				b = translate(cpu, key);
+				b = translate(this, key);
 			if (b && b->fn)
 			{
-				cpu->jit_pending = (uint32_t)b->fn(cpu, (sljit_sw)cpu->jit_pending, (sljit_sw)cpu->jit_limit);
+				jit_pending = (uint32_t)b->fn(this, jit_pending, jit_limit);
 				j->stat_blocks_run++;
 			}
 			else
-				fallback(cpu);
+				fallback(this);
 		}
 	}
 
-	flush(cpu);
-	return (int)(cpu->cycles - start);
+	flush(this);
+	return cycles - start;
 }
 
 /* ------------------------------------------------------------------ */
@@ -227,68 +243,67 @@ int h8500_jit_run(h8500_t *cpu, int cycles)
 
 /* the register file, wherever the part keeps it and through whatever page
  * the access reached it */
-static int is_internal(h8500_t *cpu, uint32_t addr)
+static int is_internal(H8500 *cpu, uint32_t addr)
 {
-	addr &= cpu->var->addr_mask;
-	return addr - cpu->var->io_base < cpu->var->io_size;
+	return cpu->onchip(addr & cpu->var->addr_mask) >= cpu->var->ram_size;
 }
 
-static sljit_sw SLJIT_FUNC hread8(h8500_t *cpu, sljit_sw addr)
+static sljit_sw SLJIT_FUNC hread8(H8500 *cpu, sljit_sw addr)
 {
-	if (is_internal(cpu, (uint32_t)addr))
+	if (is_internal(cpu, addr))
 		flush(cpu);
-	return h8500_mem_read8(cpu, (uint32_t)addr);
+	return cpu->mem_read8(addr);
 }
 
-static sljit_sw SLJIT_FUNC hread16(h8500_t *cpu, sljit_sw addr)
+static sljit_sw SLJIT_FUNC hread16(H8500 *cpu, sljit_sw addr)
 {
-	uint32_t a = (uint32_t)addr;
+	uint32_t a = addr;
 	if (is_internal(cpu, a) || is_internal(cpu, a + 1))
 		flush(cpu);
-	return h8500_mem_read16(cpu, a);
+	return cpu->mem_read16(a);
 }
 
-static void SLJIT_FUNC hwrite8(h8500_t *cpu, sljit_sw addr, sljit_sw data)
+static void SLJIT_FUNC hwrite8(H8500 *cpu, sljit_sw addr, sljit_sw data)
 {
-	uint32_t a = (uint32_t)addr;
+	uint32_t a = addr;
 	if (is_internal(cpu, a))
 	{
 		flush(cpu);
-		h8500_mem_write8(cpu, a, (uint8_t)data);
+		cpu->mem_write8(a, data);
 		recompute(cpu);
 		if (cpu->bus_gen != cpu->jit->bus_gen)
 			cpu->jit_limit = 0;
 		return;
 	}
-	h8500_mem_write8(cpu, a, (uint8_t)data);
+	cpu->mem_write8(a, data);
 }
 
-static void SLJIT_FUNC hwrite16(h8500_t *cpu, sljit_sw addr, sljit_sw data)
+static void SLJIT_FUNC hwrite16(H8500 *cpu, sljit_sw addr, sljit_sw data)
 {
-	uint32_t a = (uint32_t)addr;
+	uint32_t a = addr;
 	if (is_internal(cpu, a) || is_internal(cpu, a + 1))
 	{
 		flush(cpu);
-		h8500_mem_write16(cpu, a, (uint16_t)data);
+		cpu->mem_write16(a, data);
 		recompute(cpu);
 		if (cpu->bus_gen != cpu->jit->bus_gen)
 			cpu->jit_limit = 0;
 		return;
 	}
-	h8500_mem_write16(cpu, a, (uint16_t)data);
+	cpu->mem_write16(a, data);
 }
 
-static void SLJIT_FUNC hfallback(h8500_t *cpu)
+static void SLJIT_FUNC hfallback(H8500 *cpu)
 {
 	fallback(cpu);
 }
 
-static void SLJIT_FUNC hdivzero(h8500_t *cpu, sljit_sw start_pc)
+static void SLJIT_FUNC hdivzero(H8500 *cpu, sljit_sw start_pc)
 {
 	flush(cpu);
 	cpu->sr &= (uint16_t)~(FLAG_N | FLAG_V | FLAG_C);
 	cpu->sr |= FLAG_Z;
-	h8500_exception(cpu, 3, (uint16_t)start_pc, -1);
+	cpu->exception(3, start_pc, -1);
 	recompute(cpu);
 }
 
@@ -310,6 +325,8 @@ enum
 	K_G_LDC, K_G_STC, K_G_CRIMM, K_TRAPA, K_RTE
 };
 
+namespace
+{
 typedef struct insn
 {
 	uint32_t addr;
@@ -331,7 +348,10 @@ typedef struct insn
 	bool term;
 	bool byte_stack;
 } insn_t;
+}
 
+namespace
+{
 typedef struct decoder
 {
 	const uint8_t *base;
@@ -341,6 +361,7 @@ typedef struct decoder
 	uint16_t pc;
 	bool overrun;
 } decoder_t;
+}
 
 static uint8_t dfetch8(decoder_t *d)
 {
@@ -358,15 +379,15 @@ static uint8_t dfetch8(decoder_t *d)
 static uint16_t dfetch16(decoder_t *d)
 {
 	uint16_t hi = dfetch8(d);
-	return (uint16_t)((hi << 8) | dfetch8(d));
+	return (hi << 8) | dfetch8(d);
 }
 
 static bool decode_ea(decoder_t *d, insn_t *i, uint8_t ea)
 {
 	i->ea = ea;
-	i->sz = (uint8_t)((ea >> 3) & 1);
-	i->reg = (uint8_t)(ea & 7);
-	i->step = (uint8_t)(i->sz ? 2 : 1);
+	i->sz = (ea >> 3) & 1;
+	i->reg = ea & 7;
+	i->step = i->sz ? 2 : 1;
 	i->byte_stack = (ea == 0xb7 || ea == 0xc7);
 	if (i->byte_stack)
 		i->step = 2;
@@ -392,10 +413,10 @@ static bool decode_ea(decoder_t *d, insn_t *i, uint8_t ea)
 
 static void set(insn_t *i, int kind, int cyc, int fw, int fr)
 {
-	i->kind = (uint8_t)kind;
+	i->kind = kind;
 	i->cyc = cyc;
-	i->fw = (uint8_t)fw;
-	i->fr = (uint8_t)fr;
+	i->fw = fw;
+	i->fr = fr;
 }
 
 static void decode_general(decoder_t *d, insn_t *i)
@@ -509,7 +530,7 @@ static void decode(decoder_t *d, insn_t *i)
 		i->b1 = dfetch8(d);
 		if ((i->b1 & 0xf8) != 0xb8)
 			break;
-		i->reg = (uint8_t)(i->b1 & 7);
+		i->reg = i->b1 & 7;
 		i->disp = (int8_t)dfetch8(d);
 		set(i, K_SCB, 8, 0, FLAGS_ALL);
 		break;
@@ -524,7 +545,7 @@ static void decode(decoder_t *d, insn_t *i)
 	case 0x0a: set(i, K_RTE, 15, FLAGS_ALL, 0); break;
 	case 0x13: i->b1 = dfetch8(d); i->imm = dfetch16(d); set(i, K_PJMP24, 9, 0, 0); break;
 	case 0x0e: i->disp = (int8_t)dfetch8(d); set(i, K_BSR, 9, 0, 0); break;
-	case 0x1e: i->disp = (int16_t)dfetch16(d); set(i, K_BSR, 9, 0, 0); break;
+	case 0x1e: i->disp = dfetch16(d); set(i, K_BSR, 9, 0, 0); break;
 	case 0x0f: set(i, K_UNLK, 5, 0, 0); break;
 	case 0x10: i->imm = dfetch16(d); set(i, K_JMP16, 7, 0, 0); break;
 	case 0x18: i->imm = dfetch16(d); set(i, K_JSR16, 9, 0, 0); break;
@@ -532,11 +553,11 @@ static void decode(decoder_t *d, insn_t *i)
 	{
 		uint8_t b1 = dfetch8(d);
 		i->b1 = b1;
-		i->reg = (uint8_t)(b1 & 7);
+		i->reg = b1 & 7;
 		switch (b1)
 		{
 		case 0x14: i->disp = (int8_t)dfetch8(d); set(i, K_PRTD, 13, 0, 0); break;
-		case 0x1c: i->disp = (int16_t)dfetch16(d); set(i, K_PRTD, 13, 0, 0); break;
+		case 0x1c: i->disp = dfetch16(d); set(i, K_PRTD, 13, 0, 0); break;
 		case 0x19: set(i, K_PRTS, 12, 0, 0); break;
 		default:
 			switch (b1 & 0xf8)
@@ -547,8 +568,8 @@ static void decode(decoder_t *d, insn_t *i)
 			case 0xd8: set(i, K_JSRR, 9, 0, 0); break;
 			case 0xe0: i->disp = (int8_t)dfetch8(d); set(i, K_JMPD, 7, 0, 0); break;
 			case 0xe8: i->disp = (int8_t)dfetch8(d); set(i, K_JSRD, 9, 0, 0); break;
-			case 0xf0: i->disp = (int16_t)dfetch16(d); set(i, K_JMPD, 8, 0, 0); break;
-			case 0xf8: i->disp = (int16_t)dfetch16(d); set(i, K_JSRD, 10, 0, 0); break;
+			case 0xf0: i->disp = dfetch16(d); set(i, K_JMPD, 8, 0, 0); break;
+			case 0xf8: i->disp = dfetch16(d); set(i, K_JSRD, 10, 0, 0); break;
 			default: break;
 			}
 			break;
@@ -556,9 +577,9 @@ static void decode(decoder_t *d, insn_t *i)
 		break;
 	}
 	case 0x14: i->disp = (int8_t)dfetch8(d); set(i, K_RTD, 9, 0, 0); break;
-	case 0x1c: i->disp = (int16_t)dfetch16(d); set(i, K_RTD, 9, 0, 0); break;
+	case 0x1c: i->disp = dfetch16(d); set(i, K_RTD, 9, 0, 0); break;
 	case 0x17: i->disp = (int8_t)dfetch8(d); set(i, K_LINK, 6, 0, 0); break;
-	case 0x1f: i->disp = (int16_t)dfetch16(d); set(i, K_LINK, 7, 0, 0); break;
+	case 0x1f: i->disp = dfetch16(d); set(i, K_LINK, 7, 0, 0); break;
 	case 0x19: set(i, K_RTS, 8, 0, 0); break;
 	case 0x1a: set(i, K_SLEEP, 2, 0, 0); break;
 	default:
@@ -569,12 +590,12 @@ static void decode(decoder_t *d, insn_t *i)
 		}
 		else if (b0 >= 0x30 && b0 <= 0x3f)
 		{
-			i->disp = (int16_t)dfetch16(d);
+			i->disp = dfetch16(d);
 			set(i, K_BCC, 7, 0, FLAGS_ALL);
 		}
 		else if (b0 >= 0x40 && b0 <= 0x5f)
 		{
-			i->reg = (uint8_t)(b0 & 7);
+			i->reg = b0 & 7;
 			switch (b0 & 0xf8)
 			{
 			case 0x40: i->imm = dfetch8(d); set(i, K_CMPE, 2, FLAGS_ALL, 0); break;
@@ -585,15 +606,15 @@ static void decode(decoder_t *d, insn_t *i)
 		}
 		else if (b0 >= 0x60 && b0 <= 0x7f)
 		{
-			i->reg = (uint8_t)(b0 & 7);
-			i->sz = (uint8_t)((b0 >> 3) & 1);
+			i->reg = b0 & 7;
+			i->sz = (b0 >> 3) & 1;
 			i->ext[0] = dfetch8(d);
 			set(i, b0 < 0x70 ? K_MOVL : K_MOVS, 5, FLAG_N | FLAG_Z | FLAG_V, 0);
 		}
 		else if (b0 >= 0x80 && b0 <= 0x9f)
 		{
-			i->reg = (uint8_t)(b0 & 7);
-			i->sz = (uint8_t)((b0 >> 3) & 1);
+			i->reg = b0 & 7;
+			i->sz = (b0 >> 3) & 1;
 			i->disp = (int8_t)dfetch8(d);
 			set(i, b0 < 0x90 ? K_MOVF : K_MOVFS, 5, FLAG_N | FLAG_Z | FLAG_V, 0);
 		}
@@ -625,17 +646,17 @@ static void decode(decoder_t *d, insn_t *i)
 		i->fr = FLAGS_ALL;
 	}
 	i->next = d->pc;
-	i->len = (uint8_t)(d->pc - i->pc);
+	i->len = d->pc - i->pc;
 }
 
 /* the states of the decoded instruction at the wait states in force, as the
  * interpreter counts them: Table A-7's, the fetch's, and for a destination
  * known now its Table A-8 adjustment */
-static void time_insn(const h8500_t *cpu, insn_t *i)
+static void time_insn(const H8500 *cpu, insn_t *i)
 {
 	int w = cpu->waits;
-	int fa = h8500_fetch_area(cpu, i->addr);
-	uint16_t target = (uint16_t)(i->next + i->disp);
+	int fa = cpu->fetch_area(i->addr);
+	uint16_t target = i->next + i->disp;
 	int count = 0, n;
 #define F(jk, adj) h8500_fetch_states(fa, (jk), (adj), w)
 
@@ -714,26 +735,31 @@ static void time_insn(const h8500_t *cpu, insn_t *i)
 #define VAL SLJIT_S4
 #define VAL2 SLJIT_S5
 
-#define CELL(field) SLJIT_MEM1(CPU), (sljit_sw)offsetof(h8500_t, field)
-#define REG16(n) SLJIT_MEM1(CPU), (sljit_sw)(offsetof(h8500_t, r) + 2 * (n))
+#define CELL(field) SLJIT_MEM1(CPU), (sljit_sw)offsetof(H8500, field)
+#define REG16(n) SLJIT_MEM1(CPU), (sljit_sw)(offsetof(H8500, r) + 2 * (n))
 #if (defined SLJIT_LITTLE_ENDIAN && SLJIT_LITTLE_ENDIAN)
-#define REG8_OFF(n) ((sljit_sw)(offsetof(h8500_t, r) + 2 * (n)))
+#define REG8_OFF(n) (offsetof(H8500, r) + 2 * (n))
 #else
-#define REG8_OFF(n) ((sljit_sw)(offsetof(h8500_t, r) + 2 * (n) + 1))
+#define REG8_OFF(n) (offsetof(H8500, r) + 2 * (n) + 1)
 #endif
 #define REG8(n) SLJIT_MEM1(CPU), REG8_OFF(n)
-#define REG_OFF(n, sz) ((sz) ? (sljit_sw)(offsetof(h8500_t, r) + 2 * (n)) : REG8_OFF(n))
+#define REG_OFF(n, sz) ((sz) ? (sljit_sw)(offsetof(H8500, r) + 2 * (n)) : REG8_OFF(n))
 
+namespace
+{
 typedef struct exit_site
 {
-	struct sljit_jump *jump;
+	sljit_jump *jump;
 	uint16_t pc;
 } exit_site_t;
+}
 
+namespace
+{
 typedef struct emitter
 {
-	struct sljit_compiler *c;
-	struct h8500_jit *j;
+	sljit_compiler *c;
+	h8500_jit *j;
 	uint8_t cp;
 	exit_site_t exits[BLOCK_MAX_INSNS * 4 + 8];
 	int exit_count;
@@ -741,6 +767,7 @@ typedef struct emitter
 	bool failed;
 	bool slow;
 } emitter_t;
+}
 
 static void op1(emitter_t *e, sljit_s32 op, sljit_s32 d, sljit_sw dw, sljit_s32 s, sljit_sw sw)
 {
@@ -762,18 +789,18 @@ static void movr(emitter_t *e, sljit_s32 d, sljit_s32 s)
 	sljit_emit_op1(e->c, SLJIT_MOV, d, 0, s, 0);
 }
 
-static struct sljit_label *label(emitter_t *e)
+static sljit_label *label(emitter_t *e)
 {
 	return sljit_emit_label(e->c);
 }
 
-static void bind(emitter_t *e, struct sljit_jump *j)
+static void bind(emitter_t *e, sljit_jump *j)
 {
 	sljit_set_label(j, sljit_emit_label(e->c));
 }
 
 /* the block leaves for the dispatcher with pc = target */
-static void exit_to(emitter_t *e, struct sljit_jump *j, uint16_t pc)
+static void exit_to(emitter_t *e, sljit_jump *j, uint16_t pc)
 {
 	if (e->exit_count >= (int)(sizeof(e->exits) / sizeof(e->exits[0])))
 	{
@@ -818,17 +845,18 @@ static void boundary(emitter_t *e, int cyc, uint16_t next)
 	exit_to(e, sljit_emit_cmp(e->c, SLJIT_SIG_GREATER_EQUAL, PENDING, 0, LIMIT, 0), next);
 }
 
-static slot_t *new_slot(struct h8500_jit *j, uint32_t key)
+static slot_t *new_slot(h8500_jit *j, uint32_t key)
 {
-	slot_chunk_t *ch = j->chunks;
+	slot_chunk_t *ch = j->chunks.get();
 	slot_t *s;
 	if (!ch || ch->used == SLOT_CHUNK)
 	{
-		ch = calloc(1, sizeof(*ch));
-		if (!ch)
-			return NULL;
-		ch->next = j->chunks;
-		j->chunks = ch;
+		std::unique_ptr<slot_chunk_t> fresh(new (std::nothrow) slot_chunk_t{});
+		if (!fresh)
+			return nullptr;
+		ch = fresh.get();
+		fresh->next = std::move(j->chunks);
+		j->chunks = std::move(fresh);
 	}
 	s = &ch->slots[ch->used++];
 	s->key = key;
@@ -890,7 +918,7 @@ static void fast_cost(emitter_t *e, int sz)
 /* value at the 24-bit address in EA into dst (zero-extended) */
 static void mem_read(emitter_t *e, int sz, sljit_s32 dst)
 {
-	struct sljit_jump *slow1, *slow2, *slow3 = NULL, *done;
+	sljit_jump *slow1, *slow2, *slow3 = nullptr, *done;
 	uint8_t **table = sz ? e->j->rd16 : e->j->rd8;
 
 	e->slow = true;
@@ -921,7 +949,7 @@ static void mem_read(emitter_t *e, int sz, sljit_s32 dst)
 		bind(e, slow3);
 	call_pre(e);
 	movr(e, SLJIT_R1, EA);
-	sljit_emit_icall(e->c, SLJIT_CALL, SLJIT_ARGS2(W, P, W), SLJIT_IMM, (sljit_sw)(uintptr_t)(sz ? (void *)hread16 : (void *)hread8));
+	sljit_emit_icall(e->c, SLJIT_CALL, SLJIT_ARGS2(W, P, W), SLJIT_IMM, (sljit_sw)(uintptr_t)(sz ? reinterpret_cast<void *>(hread16) : reinterpret_cast<void *>(hread8)));
 	call_post(e);
 	if (dst != SLJIT_R0)
 		movr(e, dst, SLJIT_R0);
@@ -931,7 +959,7 @@ static void mem_read(emitter_t *e, int sz, sljit_s32 dst)
 /* src (zero-extended) to the 24-bit address in EA */
 static void mem_write(emitter_t *e, int sz, sljit_s32 src)
 {
-	struct sljit_jump *slow1, *slow2, *slow3 = NULL, *done;
+	sljit_jump *slow1, *slow2, *slow3 = nullptr, *done;
 	uint8_t **table = sz ? e->j->wr16 : e->j->wr8;
 
 	e->slow = true;
@@ -964,7 +992,7 @@ static void mem_write(emitter_t *e, int sz, sljit_s32 src)
 		movr(e, SLJIT_R2, src);
 	call_pre(e);
 	movr(e, SLJIT_R1, EA);
-	sljit_emit_icall(e->c, SLJIT_CALL, SLJIT_ARGS3V(P, W, W), SLJIT_IMM, (sljit_sw)(uintptr_t)(sz ? (void *)hwrite16 : (void *)hwrite8));
+	sljit_emit_icall(e->c, SLJIT_CALL, SLJIT_ARGS3V(P, W, W), SLJIT_IMM, (sljit_sw)(uintptr_t)(sz ? reinterpret_cast<void *>(hwrite16) : reinterpret_cast<void *>(hwrite8)));
 	call_post(e);
 	bind(e, done);
 }
@@ -972,10 +1000,10 @@ static void mem_write(emitter_t *e, int sz, sljit_s32 src)
 static sljit_sw page_offset(int reg)
 {
 	if (reg < 4)
-		return (sljit_sw)offsetof(h8500_t, dp);
+		return offsetof(H8500, dp);
 	if (reg < 6)
-		return (sljit_sw)offsetof(h8500_t, ep);
-	return (sljit_sw)offsetof(h8500_t, tp);
+		return offsetof(H8500, ep);
+	return offsetof(H8500, tp);
 }
 
 /* EA = page:offset of the operand; register and immediate modes address 0 */
@@ -1245,7 +1273,7 @@ static void direct_exit(emitter_t *e, uint8_t cp, uint16_t pc, int cyc)
 static void emit_fallback(emitter_t *e, const insn_t *i)
 {
 	op1(e, SLJIT_MOV_U16, CELL(pc), SLJIT_IMM, i->pc);
-	call1(e, (void *)hfallback);
+	call1(e, reinterpret_cast<void *>(hfallback));
 	emit_return(e);
 }
 
@@ -1261,8 +1289,8 @@ static void store_reg(emitter_t *e, int reg, int sz, sljit_s32 src, sljit_sw src
 
 static void emit_scb(emitter_t *e, const insn_t *i)
 {
-	struct sljit_jump *skip = NULL, *ended;
-	uint16_t target = (uint16_t)(i->next + i->disp);
+	sljit_jump *skip = nullptr, *ended;
+	uint16_t target = i->next + i->disp;
 
 	if (i->b0 != 0x01)
 	{
@@ -1339,8 +1367,8 @@ static void emit_stm(emitter_t *e, const insn_t *i)
 static void emit_bcc(emitter_t *e, const insn_t *i)
 {
 	int cc = i->b0 & 15;
-	uint16_t target = (uint16_t)(i->next + i->disp);
-	struct sljit_jump *not_taken;
+	uint16_t target = i->next + i->disp;
+	sljit_jump *not_taken;
 	if (cc == 0)
 	{
 		direct_exit(e, e->cp, target, i->cyc);
@@ -1464,7 +1492,7 @@ static void emit_shift(emitter_t *e, const insn_t *i, int need)
 static void emit_divxu(emitter_t *e, const insn_t *i)
 {
 	int d = i->op & 7;
-	struct sljit_jump *zero, *ovf, *done1, *done2;
+	sljit_jump *zero, *ovf, *done1, *done2;
 
 	if (i->sz)
 	{
@@ -1524,10 +1552,10 @@ static sljit_sw cr_offset(int c)
 {
 	switch (c)
 	{
-	case 3: return (sljit_sw)offsetof(h8500_t, br);
-	case 4: return (sljit_sw)offsetof(h8500_t, ep);
-	case 5: return (sljit_sw)offsetof(h8500_t, dp);
-	default: return (sljit_sw)offsetof(h8500_t, tp);
+	case 3: return offsetof(H8500, br);
+	case 4: return offsetof(H8500, ep);
+	case 5: return offsetof(H8500, dp);
+	default: return offsetof(H8500, tp);
 	}
 }
 
@@ -1586,7 +1614,7 @@ static void emit_ldc(emitter_t *e, const insn_t *i)
 			ea_read(e, i, VAL);
 			if (c == 0)
 				cr_write(e, 0, VAL);
-			else if (c == 4)
+			else if (c == 4 && e->j->ep_pair)
 			{
 				op2(e, SLJIT_LSHR, SLJIT_R0, 0, VAL, 0, SLJIT_IMM, 8);
 				op1(e, SLJIT_MOV_U8, CELL(ep), SLJIT_R0, 0);
@@ -1628,7 +1656,7 @@ static void emit_stc(emitter_t *e, const insn_t *i)
 			cr_read(e, 0, VAL);
 			ea_write(e, i, VAL, 0);
 		}
-		else if (c == 4)
+		else if (c == 4 && e->j->ep_pair)
 		{
 			op1(e, SLJIT_MOV_U8, VAL, 0, CELL(ep));
 			op2(e, SLJIT_SHL, VAL, 0, VAL, 0, SLJIT_IMM, 8);
@@ -1753,7 +1781,7 @@ static void emit_insn(emitter_t *e, const insn_t *i, int need)
 	case K_BSR:
 		movi(e, SLJIT_R3, i->next);
 		push16(e, SLJIT_R3);
-		direct_exit(e, e->cp, (uint16_t)(i->next + i->disp), i->cyc);
+		direct_exit(e, e->cp, i->next + i->disp, i->cyc);
 		return;
 	case K_UNLK:
 		op1(e, SLJIT_MOV_U16, SLJIT_R0, 0, REG16(6));
@@ -2173,10 +2201,9 @@ static void emit_insn(emitter_t *e, const insn_t *i, int need)
 /* blocks                                                             */
 /* ------------------------------------------------------------------ */
 
-static void patch_slots(struct h8500_jit *j, uint32_t key, void *body)
+static void patch_slots(h8500_jit *j, uint32_t key, void *body)
 {
-	slot_chunk_t *ch;
-	for (ch = j->chunks; ch; ch = ch->next)
+	for (slot_chunk_t *ch = j->chunks.get(); ch; ch = ch->next.get())
 	{
 		uint32_t n;
 		for (n = 0; n < ch->used; n++)
@@ -2185,33 +2212,33 @@ static void patch_slots(struct h8500_jit *j, uint32_t key, void *body)
 	}
 }
 
-static block_t *translate(h8500_t *cpu, uint32_t key)
+static block_t *translate(H8500 *cpu, uint32_t key)
 {
-	struct h8500_jit *j = cpu->jit;
+	h8500_jit *j = cpu->jit.get();
 	block_t *b;
 	insn_t insns[BLOCK_MAX_INSNS];
 	uint8_t need[BLOCK_MAX_INSNS];
 	int count = 0, n;
 	decoder_t d;
 	emitter_t e;
-	struct sljit_label *body;
-	const h8500_region_t *r = NULL;
+	sljit_label *body;
+	const H8500::Region *r = nullptr;
 	void *code;
 
 	if (j->count * 2 >= j->table_size && !grow(j))
-		return NULL;
+		return nullptr;
 	b = lookup(j, key);
 	b->key = key;
-	b->fn = NULL;
-	b->body = NULL;
-	b->code = NULL;
+	b->fn = nullptr;
+	b->body = nullptr;
+	b->code = nullptr;
 	b->size = 0;
 	j->count++;
 
 	for (n = 0; n < cpu->region_count; n++)
 		if ((key & cpu->var->addr_mask) - cpu->regions[n].base < cpu->regions[n].size)
 		{
-			r = cpu->regions[n].writable ? NULL : &cpu->regions[n];
+			r = cpu->regions[n].writable ? nullptr : &cpu->regions[n];
 			break;
 		}
 	if (!r)
@@ -2220,8 +2247,8 @@ static block_t *translate(h8500_t *cpu, uint32_t key)
 	d.base = r->data;
 	d.region_base = r->base + (key & ~cpu->var->addr_mask);
 	d.region_size = r->size;
-	d.cp = (uint8_t)(key >> 16);
-	d.pc = (uint16_t)key;
+	d.cp = key >> 16;
+	d.pc = key;
 	d.overrun = false;
 	while (count < BLOCK_MAX_INSNS)
 	{
@@ -2241,10 +2268,10 @@ static block_t *translate(h8500_t *cpu, uint32_t key)
 		time_insn(cpu, &insns[n]);
 	}
 
-	memset(&e, 0, sizeof(e));
+	e = {};
 	e.j = j;
 	e.cp = d.cp;
-	e.c = sljit_create_compiler(NULL);
+	e.c = sljit_create_compiler(nullptr);
 	if (!e.c)
 		return b;
 	sljit_emit_enter(e.c, 0, SLJIT_ARGS3(W, P, W, W), 6, 6, 0);
@@ -2263,12 +2290,12 @@ static block_t *translate(h8500_t *cpu, uint32_t key)
 		sljit_free_compiler(e.c);
 		return b;
 	}
-	code = sljit_generate_code(e.c, 0, (void *)j->alloc->config);
+	code = j->alloc->generate(e.c);
 	if (code)
 	{
 		b->code = code;
 		b->fn = (block_fn)code;
-		b->body = (void *)sljit_get_label_addr(body);
+		b->body = reinterpret_cast<void *>(sljit_get_label_addr(body));
 		b->size = sljit_get_generated_code_size(e.c);
 		j->code_size += b->size;
 		patch_slots(j, key, b->body);
@@ -2277,49 +2304,52 @@ static block_t *translate(h8500_t *cpu, uint32_t key)
 	return b;
 }
 
-static bool make_exit_stub(struct h8500_jit *j)
+static bool make_exit_stub(h8500_jit *j)
 {
-	struct sljit_compiler *c = sljit_create_compiler(NULL);
-	struct sljit_label *body;
+	sljit_compiler *c = sljit_create_compiler(nullptr);
+	sljit_label *body;
 	if (!c)
 		return false;
 	sljit_emit_enter(c, 0, SLJIT_ARGS3(W, P, W, W), 6, 6, 0);
 	body = sljit_emit_label(c);
 	sljit_emit_return(c, SLJIT_MOV, PENDING, 0);
-	j->exit_code = sljit_generate_code(c, 0, (void *)j->alloc->config);
+	j->exit_code = j->alloc->generate(c);
 	if (j->exit_code)
-		j->exit_body = (void *)sljit_get_label_addr(body);
+		j->exit_body = reinterpret_cast<void *>(sljit_get_label_addr(body));
 	sljit_free_compiler(c);
-	return j->exit_code != NULL;
+	return j->exit_code != nullptr;
 }
 
 /* One entry per 4 KB of the 24-bit space; a page the address mask folds
  * elsewhere takes its region from the folded address, and a page holding
  * on-chip RAM is left to the slow path (the register file is diverted
- * before the table). */
-static void build_pages(h8500_t *cpu)
+ * before the table), as is one holding the part's second decode of both. */
+static void build_pages(H8500 *cpu)
 {
-	struct h8500_jit *j = cpu->jit;
-	const h8500_variant_t *v = cpu->var;
+	h8500_jit *j = cpu->jit.get();
+	const H8500::Variant *v = cpu->var;
 	uint32_t p;
 	j->costed = false;
 	j->bus_gen = cpu->bus_gen;
 	for (p = 0; p < PAGE_COUNT; p++)
 	{
 		uint32_t addr = (p << PAGE_SHIFT) & v->addr_mask;
-		const h8500_region_t *r = NULL;
+		const H8500::Region *r = nullptr;
 		int n;
 		uint8_t *biased;
-		j->rd8[p] = j->rd16[p] = j->wr8[p] = j->wr16[p] = NULL;
-		j->cost8[p] = (uint8_t)h8500_access_states(cpu, addr, 0);
-		j->cost16[p] = (uint8_t)h8500_access_states(cpu, addr, 1);
+		j->rd8[p] = j->rd16[p] = j->wr8[p] = j->wr16[p] = nullptr;
+		j->cost8[p] = cpu->access_states(addr, 0);
+		j->cost16[p] = cpu->access_states(addr, 1);
 		if (j->cost8[p] | j->cost16[p])
 			j->costed = true;
 		/* the H8/510's 8-bit area starts one address into ARBT's page, which
 		   is the slow path's */
-		if (v->arbt_reg >= 0 && cpu->byte_top >= 0x10000 && (addr >> PAGE_SHIFT) == (cpu->byte_top >> PAGE_SHIFT))
+		if (v->arbt_reg >= 0 && !v->bus8 && cpu->byte_top >= 0x10000 && (addr >> PAGE_SHIFT) == (cpu->byte_top >> PAGE_SHIFT))
 			continue;
 		if (v->ram_size && addr + (1u << PAGE_SHIFT) > v->ram_base && addr < v->io_base)
+			continue;
+		if (v->mirror && addr + (1u << PAGE_SHIFT) > v->mirror + v->ram_base &&
+		    addr < v->mirror + v->io_base + v->io_size)
 			continue;
 		for (n = 0; n < cpu->region_count; n++)
 			if (addr - cpu->regions[n].base < cpu->regions[n].size)
@@ -2329,7 +2359,7 @@ static void build_pages(h8500_t *cpu)
 			}
 		if (!r)
 			continue;
-		biased = (uint8_t *)((uintptr_t)r->data - r->base - ((p << PAGE_SHIFT) - addr));
+		biased = reinterpret_cast<uint8_t *>((uintptr_t)r->data - r->base - ((p << PAGE_SHIFT) - addr));
 		if (r->base + r->size >= addr + (1u << PAGE_SHIFT))
 		{
 			j->rd8[p] = biased;
@@ -2345,109 +2375,104 @@ static void build_pages(h8500_t *cpu)
 	}
 }
 
-bool h8500_jit_attach(h8500_t *cpu, struct jit_alloc *alloc)
+bool H8500::jit_attach(JitAlloc *alloc)
 {
-	struct h8500_jit *j;
 	uint32_t i;
-	h8500_jit_detach(cpu);
-	j = calloc(1, sizeof(*j));
+	jit_detach();
+	std::unique_ptr<h8500_jit, H8500JitFree> owned(new (std::nothrow) h8500_jit{});
+	h8500_jit *j = owned.get();
 	if (!j)
 		return false;
 	j->alloc = alloc;
 	j->table_size = 4096;
-	j->table = malloc(j->table_size * sizeof(*j->table));
+	j->table.reset(new (std::nothrow) block_t[j->table_size]);
 	if (!j->table)
-	{
-		free(j);
 		return false;
-	}
 	for (i = 0; i < j->table_size; i++)
 		j->table[i].key = KEY_NONE;
 	if (!make_exit_stub(j))
-	{
-		free(j->table);
-		free(j);
 		return false;
-	}
-	j->io_base = cpu->var->io_base;
-	j->io_size = cpu->var->io_size;
-	j->addr_mask = cpu->var->addr_mask;
-	cpu->jit = j;
-	build_pages(cpu);
-	cpu->jit_enabled = true;
+	j->io_base = var->io_base;
+	j->io_size = var->io_size;
+	j->addr_mask = var->addr_mask;
+	j->ep_pair = var->ep_pair;
+	jit = std::move(owned);
+	build_pages(this);
+	jit_enabled = true;
 	return true;
 }
 
-void h8500_jit_flush(h8500_t *cpu)
+void H8500::jit_flush()
 {
-	struct h8500_jit *j = cpu->jit;
+	h8500_jit *j = jit.get();
 	uint32_t i;
 	if (!j)
 		return;
 	for (i = 0; i < j->table_size; i++)
 	{
 		if (j->table[i].key != KEY_NONE && j->table[i].code)
-			sljit_free_code(j->table[i].code, (void *)j->alloc->config);
+			j->alloc->free_code(j->table[i].code);
 		j->table[i].key = KEY_NONE;
 	}
-	while (j->chunks)
-	{
-		slot_chunk_t *ch = j->chunks;
-		j->chunks = ch->next;
-		free(ch);
-	}
+	j->chunks.reset();
 	j->count = 0;
 	j->code_size = 0;
-	build_pages(cpu);
+	build_pages(this);
 }
 
-void h8500_jit_detach(h8500_t *cpu)
+void H8500JitFree::operator()(h8500_jit *j) const
 {
-	struct h8500_jit *j = cpu->jit;
+	delete j;
+}
+
+void H8500::jit_detach()
+{
+	h8500_jit *j = jit.get();
 	if (!j)
 		return;
-	h8500_jit_flush(cpu);
+	jit_flush();
 	if (j->exit_code)
-		sljit_free_code(j->exit_code, (void *)j->alloc->config);
-	free(j->table);
-	free(j);
-	cpu->jit = NULL;
-	cpu->jit_enabled = false;
+		j->alloc->free_code(j->exit_code);
+	jit.reset();
+	jit_enabled = false;
 }
 
-size_t h8500_jit_code_size(const h8500_t *cpu)
+size_t H8500::jit_code_size() const
 {
-	return cpu->jit ? cpu->jit->code_size : 0;
+	return jit ? jit->code_size : 0;
 }
 
-size_t h8500_jit_block_count(const h8500_t *cpu)
+size_t H8500::jit_block_count() const
 {
-	return cpu->jit ? cpu->jit->count : 0;
+	return jit ? jit->count : 0;
 }
 
-void h8500_jit_stats(const h8500_t *cpu, uint64_t out[4])
+void H8500::jit_stats(uint64_t out[4]) const
 {
-	out[0] = cpu->jit ? cpu->jit->stat_blocks_run : 0;
-	out[1] = cpu->jit ? cpu->jit->stat_fallbacks : 0;
-	out[2] = cpu->jit ? cpu->jit->stat_interrupts : 0;
-	out[3] = cpu->jit ? cpu->jit->stat_flushes : 0;
+	out[0] = jit ? jit->stat_blocks_run : 0;
+	out[1] = jit ? jit->stat_fallbacks : 0;
+	out[2] = jit ? jit->stat_interrupts : 0;
+	out[3] = jit ? jit->stat_flushes : 0;
 }
 
 #else
 
-int h8500_jit_run(h8500_t *cpu, int cycles)
+void H8500JitFree::operator()(h8500_jit *) const {}
+
+int H8500::jit_run(int budget)
 {
 	int ran = 0;
-	while (ran < cycles)
-		ran += h8500_step(cpu);
+	while (ran < budget)
+		ran += step();
 	return ran;
 }
 
-bool h8500_jit_attach(h8500_t *cpu, struct jit_alloc *alloc) { (void)cpu; (void)alloc; return false; }
-void h8500_jit_detach(h8500_t *cpu) { (void)cpu; }
-void h8500_jit_flush(h8500_t *cpu) { (void)cpu; }
-size_t h8500_jit_code_size(const h8500_t *cpu) { (void)cpu; return 0; }
-size_t h8500_jit_block_count(const h8500_t *cpu) { (void)cpu; return 0; }
-void h8500_jit_stats(const h8500_t *cpu, uint64_t out[4]) { (void)cpu; out[0] = out[1] = out[2] = out[3] = 0; }
+bool H8500::jit_attach(JitAlloc *alloc) { (void)alloc; return false; }
+void H8500::jit_detach() {}
+void H8500::jit_flush() {}
+size_t H8500::jit_code_size() const { return 0; }
+size_t H8500::jit_block_count() const { return 0; }
+void H8500::jit_stats(uint64_t out[4]) const { out[0] = out[1] = out[2] = out[3] = 0; }
 
 #endif
+}

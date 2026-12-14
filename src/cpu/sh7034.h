@@ -1,8 +1,15 @@
 #ifndef SCEMU_SH7034_H
 #define SCEMU_SH7034_H
 
-#include <stdint.h>
-#include <stdbool.h>
+#include <cstdint>
+
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::cpu
+{
 
 /*
  * The peripherals of the SH7034 (SH7032 group, an SH-1) as the SH-2 core models
@@ -20,35 +27,35 @@
 #define SH7034_RAM_BASE 0x07fff000u
 #define SH7034_ADDRESS_MASK 0x07ffffffu
 
-struct sh2;
+class Sh2;
 
-typedef struct sh7034_itu
+struct Sh7034
 {
-	uint8_t tcr, tior, tier, tsr;
-	uint16_t tcnt;
-	uint16_t gr[2], br[2];
-	uint8_t req;
-	bool active;
-} sh7034_itu_t;
+	struct Itu
+	{
+		uint8_t tcr, tior, tier, tsr;
+		uint16_t tcnt;
+		uint16_t gr[2], br[2];
+		uint8_t req;
+		bool active;
+	};
 
-typedef struct sh7034_dma
-{
-	uint32_t sar, dar, tcr, chcr;
-	uint32_t timer;
-	bool active;
-	bool dreq, edge, req;
-	bool int_req;
-} sh7034_dma_t;
+	struct Dma
+	{
+		uint32_t sar, dar, tcr, chcr;
+		uint32_t timer;
+		bool active;
+		bool dreq, edge, req;
+		bool int_req;
+	};
 
-typedef struct sh7034
-{
 	uint64_t phi;
 
-	sh7034_itu_t itu[SH7034_ITU_CHANNELS];
+	Itu itu[SH7034_ITU_CHANNELS];
 	uint8_t tsnc, tmdr, tfcr, tocr;
 	uint8_t sync_cleared;
 
-	sh7034_dma_t dma[SH7034_DMA_CHANNELS];
+	Dma dma[SH7034_DMA_CHANNELS];
 	uint16_t dmaor;
 	uint8_t dma_last;
 
@@ -66,23 +73,23 @@ typedef struct sh7034
 	bool rt_req;
 
 	uint8_t io[0x200];
-} sh7034_t;
+};
 
-struct state_registry;
-
-void sh7034_reset(struct sh2 *cpu);
-uint32_t sh7034_io_read(struct sh2 *cpu, uint32_t off, int width);
-void sh7034_io_write(struct sh2 *cpu, uint32_t off, int width, uint32_t data);
-void sh7034_tick(struct sh2 *cpu, uint32_t cycles);
-uint32_t sh7034_horizon(struct sh2 *cpu);
-int sh7034_vector_level(const struct sh2 *cpu, int vector);
-int sh7034_dma_activate(struct sh2 *cpu, int vector);
-void sh7034_nmi(struct sh2 *cpu);
-void sh7034_dreq_changed(struct sh2 *cpu, int channel, bool was, bool now);
-void sh7034_state(struct sh2 *cpu, struct state_registry *reg);
+void sh7034_reset(Sh2 *cpu);
+uint32_t sh7034_io_read(Sh2 *cpu, uint32_t off, int width);
+void sh7034_io_write(Sh2 *cpu, uint32_t off, int width, uint32_t data);
+void sh7034_tick(Sh2 *cpu, uint32_t cycles);
+uint32_t sh7034_horizon(Sh2 *cpu);
+int sh7034_vector_level(const Sh2 *cpu, int vector);
+int sh7034_dma_activate(Sh2 *cpu, int vector);
+void sh7034_nmi(Sh2 *cpu);
+void sh7034_dreq_changed(Sh2 *cpu, int channel, bool was, bool now);
+void sh7034_state(Sh2 *cpu, core::StateRegistry *reg);
 
 /* A channel finished in no time at all, the way MAME's controller moves a
  * whole count at once; for the tests that replay its traces. */
-void sh7034_dma_complete(struct sh2 *cpu, int channel);
+void sh7034_dma_complete(Sh2 *cpu, int channel);
+
+}
 
 #endif

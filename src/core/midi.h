@@ -1,7 +1,10 @@
 #ifndef CORE_MIDI_H
 #define CORE_MIDI_H
 
-#include <stdint.h>
+#include <cstdint>
+
+namespace scemu::core
+{
 
 /* a message's length in bytes from its status byte: one for a system message of no data (and for the exclusive's
  * F0, whose end is F7), zero for a byte that is no status */
@@ -18,6 +21,8 @@ static inline int midi_message_length(uint8_t status)
 	default:
 		return 0;
 	}
+}
+
 }
 
 #endif

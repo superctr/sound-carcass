@@ -1,17 +1,29 @@
-#include <string.h>
+#include <algorithm>
+#include <type_traits>
+#include <cstring>
 #include "cpu/h8500.h"
 #include "cpu/h8500_jit.h"
 #include "core/state.h"
 
-#define FLAG_C 0x0001u
-#define FLAG_V 0x0002u
-#define FLAG_Z 0x0004u
-#define FLAG_N 0x0008u
-#define SR_T   0x8000u
-#define SR_I   0x0700u
-#define SR_MASK 0x870fu
+namespace scemu::cpu
+{
 
-#define IO(a) ((a) - H8500_IO_BASE)
+constexpr uint32_t FLAG_C = 0x0001u;
+constexpr uint32_t FLAG_V = 0x0002u;
+constexpr uint32_t FLAG_Z = 0x0004u;
+constexpr uint32_t FLAG_N = 0x0008u;
+constexpr uint32_t SR_T = 0x8000u;
+constexpr uint32_t SR_I = 0x0700u;
+constexpr uint32_t SR_MASK = 0x870fu;
+
+
+static_assert(std::is_standard_layout_v<H8500>, "the state addresses the fields in one class");
+
+#ifndef SCEMU_H8500_JIT
+void H8500JitFree::operator()(h8500_jit *) const {}
+#endif
+using namespace scemu::core;
+
 
 enum
 {
@@ -23,17 +35,8 @@ enum
 	VEC_TRAPA = 16
 };
 
-static void wdt_write16(h8500_t *cpu, uint16_t data);
+static void wdt_write16(H8500 *cpu, uint16_t data);
 
-#define mem_read8 h8500_mem_read8
-#define mem_write8 h8500_mem_write8
-#define mem_read16 h8500_mem_read16
-#define mem_write16 h8500_mem_write16
-#define peripherals_tick h8500_peripherals_tick
-#define irq_select h8500_irq_select
-#define exception h8500_exception
-#define take_interrupt h8500_take_interrupt
-#define exec_one h8500_exec_one
 
 
 /* ------------------------------------------------------------------ */
@@ -41,13 +44,13 @@ static void wdt_write16(h8500_t *cpu, uint16_t data);
 /* ------------------------------------------------------------------ */
 
 /* Returns 1 when the access lies in a mapped region: *ptr is then the byte
- * for a read, or NULL for a write into a read-only region. */
-static int region_find(h8500_t *cpu, uint32_t addr, int len, uint8_t **ptr)
+ * for a read, or nullptr for a write into a read-only region. */
+static int region_find(H8500 *cpu, uint32_t addr, int len, uint8_t **ptr)
 {
 	int i;
 	for (i = 0; i < cpu->region_count; i++)
 	{
-		const h8500_region_t *r = &cpu->regions[i];
+		const H8500::Region *r = &cpu->regions[i];
 		uint32_t off = addr - r->base;
 		if (off < r->size && off + (uint32_t)len <= r->size)
 		{
@@ -55,23 +58,25 @@ static int region_find(h8500_t *cpu, uint32_t addr, int len, uint8_t **ptr)
 			return r->writable ? 1 : 2;
 		}
 	}
-	*ptr = NULL;
+	*ptr = nullptr;
 	return 0;
 }
 
-/* the register file, and the on-chip RAM below it where the part has one */
-static int is_internal(h8500_t *cpu, uint32_t addr)
+/* The offset of a masked address into the on-chip RAM and the register
+ * file above it, in page 0 or the part's mirror page; -1 outside them. */
+int32_t H8500::onchip(uint32_t addr) const
 {
-	const h8500_variant_t *v = cpu->var;
-	return addr - v->ram_base < (uint32_t)(v->ram_size + v->io_size);
+	const H8500::Variant *v = var;
+	uint32_t span = v->ram_size + v->io_size;
+	uint32_t o = addr - v->ram_base;
+	if (o < span)
+		return o;
+	if (v->mirror && (o = addr - v->mirror - v->ram_base) < span)
+		return o;
+	return -1;
 }
 
-static int is_iram(h8500_t *cpu, uint32_t addr)
-{
-	return addr < cpu->var->io_base;
-}
-
-static inline void address_error(h8500_t *cpu)
+static inline void address_error(H8500 *cpu)
 {
 #ifdef H8500_ADDRESS_ERROR
 	cpu->irq_pend[0] |= 1u << VEC_ADDRESS;
@@ -81,28 +86,30 @@ static inline void address_error(h8500_t *cpu)
 #endif
 }
 
-static uint8_t bus_read8(h8500_t *cpu, uint32_t addr)
+static uint8_t bus_read8(H8500 *cpu, uint32_t addr)
 {
 	uint8_t *p;
+	int32_t o;
 	addr &= cpu->var->addr_mask;
-	if (is_internal(cpu, addr))
-		return is_iram(cpu, addr) ? cpu->iram[addr - cpu->var->ram_base]
-		                          : h8500_io_read(cpu, (uint16_t)addr);
+	if ((o = cpu->onchip(addr)) >= 0)
+		return o < cpu->var->ram_size ? cpu->iram[o]
+		                              : cpu->io_read(cpu->var->ram_base + o);
 	if (region_find(cpu, addr, 1, &p))
 		return *p;
 	return cpu->bus.read8 ? cpu->bus.read8(cpu->bus.user, addr) : 0xff;
 }
 
-static void bus_write8(h8500_t *cpu, uint32_t addr, uint8_t data)
+static void bus_write8(H8500 *cpu, uint32_t addr, uint8_t data)
 {
 	uint8_t *p;
+	int32_t o;
 	addr &= cpu->var->addr_mask;
-	if (is_internal(cpu, addr))
+	if ((o = cpu->onchip(addr)) >= 0)
 	{
-		if (is_iram(cpu, addr))
-			cpu->iram[addr - cpu->var->ram_base] = data;
+		if (o < cpu->var->ram_size)
+			cpu->iram[o] = data;
 		else
-			h8500_io_write(cpu, (uint16_t)addr, data);
+			cpu->io_write(cpu->var->ram_base + o, data);
 		return;
 	}
 	switch (region_find(cpu, addr, 1, &p))
@@ -115,65 +122,66 @@ static void bus_write8(h8500_t *cpu, uint32_t addr, uint8_t data)
 		cpu->bus.write8(cpu->bus.user, addr, data);
 }
 
-static uint16_t bus_read16(h8500_t *cpu, uint32_t addr)
+static uint16_t bus_read16(H8500 *cpu, uint32_t addr)
 {
 	uint8_t *p;
+	int32_t o;
 	addr &= cpu->var->addr_mask;
 	if (addr & 1)
 	{
 		address_error(cpu);
-		return (uint16_t)((bus_read8(cpu, addr) << 8) | bus_read8(cpu, addr + 1));
+		return (bus_read8(cpu, addr) << 8) | bus_read8(cpu, addr + 1);
 	}
-	if (is_internal(cpu, addr))
+	if ((o = cpu->onchip(addr)) >= 0)
 	{
-		if (is_iram(cpu, addr))
-			return (uint16_t)((cpu->iram[addr - cpu->var->ram_base] << 8) |
-			                  cpu->iram[addr + 1 - cpu->var->ram_base]);
-		return (uint16_t)((h8500_io_read(cpu, (uint16_t)addr) << 8) |
-		                  h8500_io_read(cpu, (uint16_t)(addr + 1)));
+		uint16_t a = cpu->var->ram_base + o;
+		if (o < cpu->var->ram_size)
+			return (cpu->iram[o] << 8) | cpu->iram[o + 1];
+		return (cpu->io_read(a) << 8) | cpu->io_read(a + 1);
 	}
 	if (region_find(cpu, addr, 2, &p))
-		return (uint16_t)((p[0] << 8) | p[1]);
+		return (p[0] << 8) | p[1];
 	if (cpu->var->bus8)
-		return (uint16_t)((bus_read8(cpu, addr) << 8) | bus_read8(cpu, addr + 1));
+		return (bus_read8(cpu, addr) << 8) | bus_read8(cpu, addr + 1);
 	if (cpu->bus.read16)
 		return cpu->bus.read16(cpu->bus.user, addr);
 	return 0xffff;
 }
 
-static void bus_write16(h8500_t *cpu, uint32_t addr, uint16_t data)
+static void bus_write16(H8500 *cpu, uint32_t addr, uint16_t data)
 {
 	uint8_t *p;
+	int32_t o;
 	addr &= cpu->var->addr_mask;
 	if (addr & 1)
 	{
 		address_error(cpu);
-		bus_write8(cpu, addr, (uint8_t)(data >> 8));
-		bus_write8(cpu, addr + 1, (uint8_t)data);
+		bus_write8(cpu, addr, data >> 8);
+		bus_write8(cpu, addr + 1, data);
 		return;
 	}
-	if (is_internal(cpu, addr))
+	if ((o = cpu->onchip(addr)) >= 0)
 	{
-		if (is_iram(cpu, addr))
+		uint16_t a = cpu->var->ram_base + o;
+		if (o < cpu->var->ram_size)
 		{
-			cpu->iram[addr - cpu->var->ram_base] = (uint8_t)(data >> 8);
-			cpu->iram[addr + 1 - cpu->var->ram_base] = (uint8_t)data;
+			cpu->iram[o] = data >> 8;
+			cpu->iram[o + 1] = data;
 		}
-		else if (cpu->var->wdt_reg >= 0 &&
-		         addr == (uint32_t)(cpu->var->io_base + cpu->var->wdt_reg))
+		else if (cpu->var->wdt_reg >= 0 && a == cpu->var->io_base + cpu->var->wdt_reg)
 			wdt_write16(cpu, data);
 		else
 		{
-			h8500_io_write(cpu, (uint16_t)addr, (uint8_t)(data >> 8));
-			h8500_io_write(cpu, (uint16_t)(addr + 1), (uint8_t)data);
+			cpu->io_write(a, data >> 8);
+			cpu->io_write(a + 1, data);
 		}
 		return;
 	}
 	switch (region_find(cpu, addr, 2, &p))
 	{
 	case 1:
-		p[0] = (uint8_t)(data >> 8);
-		p[1] = (uint8_t)data;
+		p[0] = data >> 8;
+		p[1] = data;
 		return;
 	case 2:
 		return;
@@ -182,8 +190,8 @@ static void bus_write16(h8500_t *cpu, uint32_t addr, uint16_t data)
 	}
 	if (cpu->var->bus8)
 	{
-		bus_write8(cpu, addr, (uint8_t)(data >> 8));
-		bus_write8(cpu, addr + 1, (uint8_t)data);
+		bus_write8(cpu, addr, data >> 8);
+		bus_write8(cpu, addr + 1, data);
 		return;
 	}
 	if (cpu->bus.write16)
@@ -195,14 +203,16 @@ static void bus_write16(h8500_t *cpu, uint32_t addr, uint16_t data)
  * tables assume.  The H8/532's on-chip ROM and RAM are that space and its
  * external bus is 8-bit 3-state; on the H8/510 the 16-bit area ends at
  * ARBT:0000, page 0 always inside it, and the 3-state one starts at AR3T:0000
- * and at F0:0000 at the latest. */
+ * and at F0:0000 at the latest, and in its mode 3 everything is 8-bit; the
+ * H8/570's is all that space. */
 enum { AREA_3STATE = 1, AREA_8BIT = 2 };
 
-static int area(const h8500_t *cpu, uint32_t addr)
+static int area(const H8500 *cpu, uint32_t addr)
 {
-	const h8500_variant_t *v = cpu->var;
+	const H8500::Variant *v = cpu->var;
 	if (v->bus8)
-		return addr < v->rom_size || addr - v->ram_base < v->ram_size ? 0 : AREA_3STATE | AREA_8BIT;
+		return addr < v->rom_size || addr - v->ram_base < v->ram_size ? 0 :
+		       AREA_8BIT | (v->ar3t_reg < 0 || addr >= cpu->slow_base ? AREA_3STATE : 0);
 	return (addr >= 0x10000 && addr > cpu->byte_top ? AREA_8BIT : 0) |
 	       (addr >= cpu->slow_base ? AREA_3STATE : 0);
 }
@@ -210,12 +220,18 @@ static int area(const h8500_t *cpu, uint32_t addr)
 /* What an operand access costs beyond the tables (A.4.1): the register field
  * is 8-bit 3-state without wait states; the areas as the formulas give them,
  * with WCR's wait states on every 3-state bus cycle. */
-static uint32_t access_states(const h8500_t *cpu, uint32_t addr, int word)
+static int is_io(const H8500 *cpu, uint32_t addr)
 {
-	const h8500_variant_t *v = cpu->var;
+	int32_t o = cpu->onchip(addr);
+	return o >= cpu->var->ram_size;
+}
+
+static uint32_t bus_access_states(const H8500 *cpu, uint32_t addr, int word)
+{
+	const H8500::Variant *v = cpu->var;
 	uint32_t w = cpu->waits;
 	addr &= v->addr_mask;
-	if (addr - v->io_base < v->io_size)
+	if (is_io(cpu, addr))
 		return word ? 4 : 1;
 	switch (area(cpu, addr))
 	{
@@ -226,65 +242,65 @@ static uint32_t access_states(const h8500_t *cpu, uint32_t addr, int word)
 	}
 }
 
-static uint32_t access16_states(const h8500_t *cpu, uint32_t addr)
+static uint32_t access16_states(const H8500 *cpu, uint32_t addr)
 {
 	if (addr & 1)
-		return access_states(cpu, addr, 0) + access_states(cpu, addr + 1, 0);
-	return access_states(cpu, addr, 1);
+		return bus_access_states(cpu, addr, 0) + bus_access_states(cpu, addr + 1, 0);
+	return bus_access_states(cpu, addr, 1);
 }
 
-uint8_t h8500_mem_read8(h8500_t *cpu, uint32_t addr)
+uint8_t H8500::mem_read8(uint32_t addr)
 {
-	cpu->bus_states += access_states(cpu, addr, 0);
-	return bus_read8(cpu, addr);
+	bus_states += bus_access_states(this, addr, 0);
+	return bus_read8(this, addr);
 }
 
-void h8500_mem_write8(h8500_t *cpu, uint32_t addr, uint8_t data)
+void H8500::mem_write8(uint32_t addr, uint8_t data)
 {
-	cpu->bus_states += access_states(cpu, addr, 0);
-	bus_write8(cpu, addr, data);
+	bus_states += bus_access_states(this, addr, 0);
+	bus_write8(this, addr, data);
 }
 
-uint16_t h8500_mem_read16(h8500_t *cpu, uint32_t addr)
+uint16_t H8500::mem_read16(uint32_t addr)
 {
-	cpu->bus_states += access16_states(cpu, addr);
-	return bus_read16(cpu, addr);
+	bus_states += access16_states(this, addr);
+	return bus_read16(this, addr);
 }
 
-void h8500_mem_write16(h8500_t *cpu, uint32_t addr, uint16_t data)
+void H8500::mem_write16(uint32_t addr, uint16_t data)
 {
-	cpu->bus_states += access16_states(cpu, addr);
-	bus_write16(cpu, addr, data);
+	bus_states += access16_states(this, addr);
+	bus_write16(this, addr, data);
 }
 
-uint32_t h8500_access_states(const h8500_t *cpu, uint32_t addr, int word)
+uint32_t H8500::access_states(uint32_t addr, int word) const
 {
-	return access_states(cpu, addr, word);
+	return bus_access_states(this, addr, word);
 }
 
-static uint8_t fetch8(h8500_t *cpu)
+static uint8_t fetch8(H8500 *cpu)
 {
 	uint8_t v = bus_read8(cpu, ((uint32_t)cpu->cp << 16) | cpu->pc);
 	cpu->pc++;
 	return v;
 }
 
-static uint16_t fetch16(h8500_t *cpu)
+static uint16_t fetch16(H8500 *cpu)
 {
 	uint16_t hi = fetch8(cpu);
-	return (uint16_t)((hi << 8) | fetch8(cpu));
+	return (hi << 8) | fetch8(cpu);
 }
 
-static void push16(h8500_t *cpu, uint16_t v)
+static void push16(H8500 *cpu, uint16_t v)
 {
-	cpu->r[7] = (uint16_t)(cpu->r[7] - 2);
-	mem_write16(cpu, ((uint32_t)cpu->tp << 16) | cpu->r[7], v);
+	cpu->r[7] = cpu->r[7] - 2;
+	cpu->mem_write16(((uint32_t)cpu->tp << 16) | cpu->r[7], v);
 }
 
-static uint16_t pop16(h8500_t *cpu)
+static uint16_t pop16(H8500 *cpu)
 {
-	uint16_t v = mem_read16(cpu, ((uint32_t)cpu->tp << 16) | cpu->r[7]);
-	cpu->r[7] = (uint16_t)(cpu->r[7] + 2);
+	uint16_t v = cpu->mem_read16(((uint32_t)cpu->tp << 16) | cpu->r[7]);
+	cpu->r[7] = cpu->r[7] + 2;
 	return v;
 }
 
@@ -331,6 +347,22 @@ enum
 	M_P9DDR = 0x7e, M_P9DR
 };
 
+/* H8/570 register field, offsets from FE80 */
+enum
+{
+	N_ADDR0 = 0x00, N_WDT = 0x0a, N_P1DR = 0x0c,
+	N_P5DR  = 0x10, N_P6DR, N_P7DR, N_P8DR, N_P9DR, N_P10DR, N_P11DR, N_P12DR,
+	N_SCI   = 0x18,
+	N_PWM   = 0x20,
+	N_ISP   = 0x30,
+	N_ICTL  = 0x98,
+	N_P1DDR = 0xac,
+	N_P5DDR = 0xb0, N_P6DDR, N_P8DDR = 0xb3, N_P9DDR, N_P10DDR, N_P11DDR, N_P12DDR,
+	N_IPRA  = 0xc0,
+	N_SYS   = 0xc8,
+	N_SYSCR1 = 0xcc
+};
+
 /* FRT sub-offsets */
 enum { F_TCR = 0, F_TCSR, F_FRCH, F_FRCL, F_OCRAH, F_OCRAL, F_OCRBH, F_OCRBL, F_ICRH, F_ICRL };
 /* 8-bit timer sub-offsets */
@@ -341,83 +373,106 @@ enum { S_SMR = 0, S_BRR, S_SCR, S_TDR, S_SSR, S_RDR };
 enum { A_ADDR0 = 0, A_ADCSR = 8, A_ADCR };
 /* watchdog sub-offsets */
 enum { W_TCSR = 0, W_TCNT };
+/* PWM timer sub-offsets */
+enum { P_TCR = 0, P_TMSR, P_ODL, P_ODR0, P_OCR0 = 6, P_TMRH = 12, P_TMRL };
+/* ISP sub-offsets: the flags, then the data registers at I_DR; its control pair */
+enum { I_ISFH = 0, I_ISFL, I_IOF2, I_IOF1, I_IOF0, I_EGF, I_ICFH, I_ICFL, I_IEFH, I_IEFL,
+       I_IOIEH, I_IOIEL, I_CLEH, I_CLEL, I_EVER = 0x0f, I_DR = 0x10 };
+enum { C_IPR = 0, C_ICSR };
+/* system control sub-offsets */
+enum { Y_WSC = 0, Y_RAMCR, Y_MDCR, Y_SBYCR, Y_RSTCSRH = 6, Y_RSTCSRL };
 
 /* which module owns a byte of the register file */
 enum
 {
 	IOK_PLAIN = 0, IOK_PORT_DDR, IOK_PORT_DR,
-	IOK_FRT, IOK_TMR, IOK_SCI, IOK_ADC, IOK_WDT, IOK_IPR, IOK_CTL
+	IOK_FRT, IOK_TMR, IOK_SCI, IOK_ADC, IOK_WDT, IOK_IPR, IOK_CTL,
+	IOK_PWM, IOK_ISP, IOK_DR, IOK_ICTL, IOK_SYS
 };
 
 /* SSR bits */
-#define SSR_TDRE 0x80
-#define SSR_RDRF 0x40
-#define SSR_ORER 0x20
-#define SSR_FER  0x10
-#define SSR_PER  0x08
-#define SSR_TEND 0x04
+constexpr int SSR_TDRE = 0x80;
+constexpr int SSR_RDRF = 0x40;
+constexpr int SSR_ORER = 0x20;
+constexpr int SSR_FER = 0x10;
+constexpr int SSR_PER = 0x08;
+constexpr int SSR_TEND = 0x04;
 
-static const h8500_variant_t variant_h8510 =
-{
-	.addr_mask = 0xffffffu,
-	.io_base = 0xfe80, .io_size = 0x180,
-	.ram_base = 0xfe80, .ram_size = 0,
-	.rom_size = 0,
-	.bus8 = false,
-	.wcr_reg = 0x94, .arbt_reg = 0x96, .ar3t_reg = 0x97,
+/* the H8/510 in mode 4 (a 16-bit bus, ARBT's 8-bit area) and in mode 3 (an 8-bit bus throughout) */
+#define VARIANT_H8510(BUS8, MODE) \
+{ \
+	.addr_mask = 0xffffffu, \
+	.io_base = 0xfe80, .io_size = 0x180, \
+	.ram_base = 0xfe80, .ram_size = 0, \
+	.rom_size = 0, \
+	.mirror = 0, \
+	.bus8 = (BUS8), \
+	.ep_pair = true, \
+	.mode = (MODE), \
+	.wcr_reg = 0x94, .arbt_reg = 0x96, .ar3t_reg = 0x97, \
+ \
+	.port_count = 8, \
+	.port_ddr = { -1, R_P1DDR, R_P2DDR, R_P3DDR, R_P4DDR, R_P5DDR, R_P6DDR, -1, R_P8DDR, -1 }, \
+	.port_dr  = { -1, R_P1DR, R_P2DR, R_P3DR, R_P4DR, R_P5DR, R_P6DR, R_P7DR, R_P8DR, -1 }, \
+	.port_ddr_fixed = { 0, 0, 0, 0, 0, 0, 0, 0xff, 0, 0 }, \
+	.port_ddr_reset = { 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0x00, 0 }, \
+	.port_mask = { 0, 0, 0, 0, 0, 0, 0, 0xf0, 0, 0 }, \
+ \
+	.frt_count = 2, \
+	.frt_reg = { R_FRT1, R_FRT2 }, \
+	.frt_vector = { 40, 44 }, \
+	.frt_temp = false, \
+ \
+	.tmr_reg = R_TMRCR, .tmr_vector = 48, \
+ \
+	.sci_count = 2, \
+	.sci_reg = { R_SCI1, R_SCI2 }, \
+	.sci_vector = { 52, 56 }, \
+ \
+	.adc_reg = R_ADDR0, .adc_vector = 60, \
+ \
+	.wdt_reg = R_WDT, .wdt_vector = 33, \
+ \
+	.ipr_reg = R_IPRA, \
+ \
+	.pwm_reg = -1, .pwm_vector = 0, \
+	.isp_reg = -1, .isp_ctl_reg = -1, .isp_vector = 0, \
+	.sys_reg = -1, \
+ \
+	.irq_pin_count = 4, \
+	.irq_vector = { 32, 36, 37, 38 }, \
+	.ctl_reg = { R_NMICR, R_IRQCR }, \
+	.ctl_write = { 0x01, 0x0f }, \
+	.ctl_read = { 0xfe, 0xf0 }, \
+	.irq_ctl = 1, .irq_ctl_shift = 0, \
+	.nmi_ctl = 0, .nmi_ctl_bit = 0, \
+ \
+	.vector_slot = \
+	{ \
+		-1, -1, -1, -1, -1, -1, -1, -1, \
+		-1, -1, -1, -1, -1, -1, -1, -1, \
+		-1, -1, -1, -1, -1, -1, -1, -1, \
+		-1, -1, -1, -1, -1, -1, -1, -1, \
+		 0,  0, -1, -1,  1,  1,  1, -1, \
+		 2,  2,  2,  2,  3,  3,  3,  3, \
+		 4,  4,  4, -1,  5,  5,  5, -1, \
+		 6,  6,  6, -1,  7, -1, -1, -1 \
+	} \
+}
 
-	.port_count = 8,
-	.port_ddr = { -1, R_P1DDR, R_P2DDR, R_P3DDR, R_P4DDR, R_P5DDR, R_P6DDR, -1, R_P8DDR, -1 },
-	.port_dr  = { -1, R_P1DR, R_P2DR, R_P3DR, R_P4DR, R_P5DR, R_P6DR, R_P7DR, R_P8DR, -1 },
-	.port_ddr_fixed = { 0, 0, 0, 0, 0, 0, 0, 0xff, 0, 0 },
-	.port_ddr_reset = { 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0x00, 0 },
-	.port_mask = { 0, 0, 0, 0, 0, 0, 0, 0xf0, 0, 0 },
+static const H8500::Variant variant_h8510 = VARIANT_H8510(false, 4);
+static const H8500::Variant variant_h8510_mode3 = VARIANT_H8510(true, 3);
 
-	.frt_count = 2,
-	.frt_reg = { R_FRT1, R_FRT2 },
-	.frt_vector = { 40, 44 },
-	.frt_temp = false,
-
-	.tmr_reg = R_TMRCR, .tmr_vector = 48,
-
-	.sci_count = 2,
-	.sci_reg = { R_SCI1, R_SCI2 },
-	.sci_vector = { 52, 56 },
-
-	.adc_reg = R_ADDR0, .adc_vector = 60,
-
-	.wdt_reg = R_WDT, .wdt_vector = 33,
-
-	.ipr_reg = R_IPRA,
-
-	.irq_pin_count = 4,
-	.irq_vector = { 32, 36, 37, 38 },
-	.ctl_reg = { R_NMICR, R_IRQCR },
-	.ctl_write = { 0x01, 0x0f },
-	.ctl_read = { 0xfe, 0xf0 },
-	.irq_ctl = 1, .irq_ctl_shift = 0,
-	.nmi_ctl = 0, .nmi_ctl_bit = 0,
-
-	.vector_slot =
-	{
-		-1, -1, -1, -1, -1, -1, -1, -1,
-		-1, -1, -1, -1, -1, -1, -1, -1,
-		-1, -1, -1, -1, -1, -1, -1, -1,
-		-1, -1, -1, -1, -1, -1, -1, -1,
-		 0,  0, -1, -1,  1,  1,  1, -1,
-		 2,  2,  2,  2,  3,  3,  3,  3,
-		 4,  4,  4, -1,  5,  5,  5, -1,
-		 6,  6,  6, -1,  7, -1, -1, -1
-	}
-};
-
-static const h8500_variant_t variant_h8532 =
+static const H8500::Variant variant_h8532 =
 {
 	.addr_mask = 0x0fffffu,
 	.io_base = 0xff80, .io_size = 0x80,
 	.ram_base = 0xfb80, .ram_size = 0x400,
 	.rom_size = 0x8000,
+	.mirror = 0,
 	.bus8 = true,
+	.ep_pair = true,
+	.mode = 4,
 	.wcr_reg = 0x78, .arbt_reg = -1, .ar3t_reg = -1,
 
 	.port_count = 9,
@@ -444,6 +499,10 @@ static const h8500_variant_t variant_h8532 =
 
 	.ipr_reg = M_IPRA,
 
+	.pwm_reg = -1, .pwm_vector = 0,
+	.isp_reg = -1, .isp_ctl_reg = -1, .isp_vector = 0,
+	.sys_reg = -1,
+
 	.irq_pin_count = 2,
 	.irq_vector = { 32, 33 },
 	.ctl_reg = { M_P1CR, -1 },
@@ -465,22 +524,87 @@ static const h8500_variant_t variant_h8532 =
 	}
 };
 
-const h8500_variant_t *h8500_variant(int model)
+static const H8500::Variant variant_h8570 =
 {
-	return model == H8500_H8532 ? &variant_h8532 : &variant_h8510;
+	.addr_mask = 0x0fffffu,
+	.io_base = 0xfe80, .io_size = 0x100,
+	.ram_base = 0xf680, .ram_size = 0x800,
+	.rom_size = 0,
+	.mirror = 0xf0000,
+	.bus8 = false,
+	.ep_pair = true,
+	.mode = 3,
+	.wcr_reg = -1, .arbt_reg = -1, .ar3t_reg = -1,
+
+	.port_count = 12,
+	.port_ddr = { -1, N_P1DDR, -1, -1, -1, N_P5DDR, N_P6DDR, -1, N_P8DDR, N_P9DDR, N_P10DDR, N_P11DDR, N_P12DDR },
+	.port_dr  = { -1, N_P1DR, -1, -1, -1, N_P5DR, N_P6DR, N_P7DR, N_P8DR, N_P9DR, N_P10DR, N_P11DR, N_P12DR },
+	.port_ddr_fixed = { 0, 0, 0, 0, 0, 0, 0, 0x00, 0, 0, 0, 0, 0 },
+	.port_ddr_reset = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0 },
+	.port_mask = { 0 },
+
+	.frt_count = 0,
+	.frt_temp = false,
+
+	.tmr_reg = -1, .tmr_vector = 0,
+
+	.sci_count = 1,
+	.sci_reg = { N_SCI },
+	.sci_vector = { 56 },
+
+	.adc_reg = N_ADDR0, .adc_vector = 60,
+
+	.wdt_reg = N_WDT, .wdt_vector = 34,
+
+	.ipr_reg = N_IPRA,
+
+	.pwm_reg = N_PWM, .pwm_vector = 36,
+	.isp_reg = N_ISP, .isp_ctl_reg = N_ICTL, .isp_vector = 40,
+	.sys_reg = N_SYS,
+
+	.irq_pin_count = 1,
+	.irq_vector = { 32 },
+	.ctl_reg = { N_SYSCR1, -1 },
+	.ctl_write = { 0x38, 0 },
+	.ctl_read = { 0x87, 0 },
+	.irq_ctl = 0, .irq_ctl_shift = 5,
+	.nmi_ctl = 0, .nmi_ctl_bit = 4,
+
+	.vector_slot =
+	{
+		-1, -1, -1, -1, -1, -1, -1, -1,
+		-1, -1, -1, -1, -1, -1, -1, -1,
+		-1, -1, -1, -1, -1, -1, -1, -1,
+		-1, -1, -1, -1, -1, -1, -1, -1,
+		 0, -1,  0, -1,  1,  1,  1, -1,
+		 3,  3,  3,  3,  2,  2,  2,  2,
+		 5,  5,  5,  5,  4,  4,  4,  4,
+		 6,  6,  6, -1,  7, -1, -1, -1
+	}
+};
+
+const H8500::Variant *h8500_variant(int model)
+{
+	switch (model)
+	{
+	case H8500_H8510_MODE3: return &variant_h8510_mode3;
+	case H8500_H8532: return &variant_h8532;
+	case H8500_H8570: return &variant_h8570;
+	default: return &variant_h8510;
+	}
 }
 
-static void irq_raise(h8500_t *cpu, int vector)
+static void irq_raise(H8500 *cpu, int vector)
 {
 	cpu->irq_pend[vector >> 5] |= 1u << (vector & 31);
 }
 
-static void irq_clear(h8500_t *cpu, int vector)
+static void irq_clear(H8500 *cpu, int vector)
 {
 	cpu->irq_pend[vector >> 5] &= ~(1u << (vector & 31));
 }
 
-static int irq_priority(h8500_t *cpu, int vector)
+static int irq_priority(H8500 *cpu, int vector)
 {
 	int slot;
 	if (vector == VEC_ADDRESS)
@@ -495,22 +619,22 @@ static int irq_priority(h8500_t *cpu, int vector)
 	return (cpu->io[cpu->var->ipr_reg + (slot >> 1)] >> ((slot & 1) ? 0 : 4)) & 7;
 }
 
-static uint8_t port_ddr(h8500_t *cpu, int port)
+static uint8_t port_ddr(H8500 *cpu, int port)
 {
 	if (cpu->var->port_ddr[port] < 0)
 		return cpu->var->port_ddr_fixed[port];
 	return cpu->io[cpu->var->port_ddr[port]];
 }
 
-static void port_update(h8500_t *cpu, int port)
+static void port_update(H8500 *cpu, int port)
 {
 	uint8_t ddr = port_ddr(cpu, port);
 	uint8_t dr = cpu->io[cpu->var->port_dr[port]];
 	uint8_t mask = cpu->var->port_mask[port];
-	uint8_t data = (uint8_t)((dr | (uint8_t)~ddr) & (uint8_t)~mask);
+	uint8_t data = (dr | (uint8_t)~ddr) & (uint8_t)~mask;
 	uint16_t out;
-	ddr = (uint8_t)(ddr & (uint8_t)~mask);
-	out = (uint16_t)((ddr << 8) | data);
+	ddr = ddr & (uint8_t)~mask;
+	out = (ddr << 8) | data;
 	if (cpu->port_out[port] != out)
 	{
 		cpu->port_out[port] = out;
@@ -519,22 +643,22 @@ static void port_update(h8500_t *cpu, int port)
 	}
 }
 
-static uint8_t port_read(h8500_t *cpu, int port)
+static uint8_t port_read(H8500 *cpu, int port)
 {
 	uint8_t ddr = port_ddr(cpu, port);
 	uint8_t mask = cpu->var->port_mask[port];
-	uint8_t res = (uint8_t)(mask | (cpu->io[cpu->var->port_dr[port]] & ddr));
+	uint8_t res = mask | (cpu->io[cpu->var->port_dr[port]] & ddr);
 	if ((uint8_t)(ddr & ~mask) != (uint8_t)~mask)
 	{
 		uint8_t pins = cpu->bus.read_port ? cpu->bus.read_port(cpu->bus.user, port) : 0xff;
-		res |= (uint8_t)(pins & ~ddr);
+		res |= pins & ~ddr;
 	}
 	return res;
 }
 
 /* ---- serial ---- */
 
-static uint32_t sci_char_cycles(h8500_t *cpu, int ch)
+static uint32_t sci_char_cycles(H8500 *cpu, int ch)
 {
 	int base = cpu->var->sci_reg[ch];
 	uint8_t smr = cpu->io[base + S_SMR];
@@ -555,7 +679,7 @@ static uint32_t sci_char_cycles(h8500_t *cpu, int ch)
 	return bits * d;
 }
 
-static void sci_tx_start(h8500_t *cpu, int ch)
+static void sci_tx_start(H8500 *cpu, int ch)
 {
 	int base = cpu->var->sci_reg[ch];
 	int vec = cpu->var->sci_vector[ch];
@@ -576,7 +700,7 @@ static void sci_tx_start(h8500_t *cpu, int ch)
 		irq_raise(cpu, vec + 2);
 }
 
-static void sci_update(h8500_t *cpu, int ch, uint32_t cycles)
+static void sci_update(H8500 *cpu, int ch, uint32_t cycles)
 {
 	int base = cpu->var->sci_reg[ch];
 	int vec = cpu->var->sci_vector[ch];
@@ -628,7 +752,7 @@ static void sci_update(h8500_t *cpu, int ch, uint32_t cycles)
 
 /* ---- free-running timers ---- */
 
-static void frt_update(h8500_t *cpu, int n, uint32_t cycles)
+static void frt_update(H8500 *cpu, int n, uint32_t cycles)
 {
 	int base = cpu->var->frt_reg[n];
 	int vec = cpu->var->frt_vector[n];
@@ -652,14 +776,14 @@ static void frt_update(h8500_t *cpu, int n, uint32_t cycles)
 	if (!steps)
 		return;
 
-	ocra = (uint16_t)((cpu->io[base + F_OCRAH] << 8) | cpu->io[base + F_OCRAL]);
-	ocrb = (uint16_t)((cpu->io[base + F_OCRBH] << 8) | cpu->io[base + F_OCRBL]);
+	ocra = (cpu->io[base + F_OCRAH] << 8) | cpu->io[base + F_OCRAL];
+	ocrb = (cpu->io[base + F_OCRBH] << 8) | cpu->io[base + F_OCRBL];
 	cnt = cpu->frt_count[n];
 
 	while (steps--)
 	{
 		int wrapped = 0;
-		cnt = (uint16_t)(cnt + 1);
+		cnt = cnt + 1;
 		if (cnt == (uint16_t)(ocra + 1))
 		{
 			tcsr |= 0x20;
@@ -691,17 +815,21 @@ static void frt_update(h8500_t *cpu, int n, uint32_t cycles)
 
 /* ---- 8-bit timer ---- */
 
-static void tmr_update(h8500_t *cpu, uint32_t cycles)
+static void tmr_update(H8500 *cpu, uint32_t cycles)
 {
 	static const uint8_t shifts[4] = { 0, 3, 6, 10 };
 	int base = cpu->var->tmr_reg;
 	int vec = cpu->var->tmr_vector;
-	uint8_t tcr = cpu->io[base + T_TCR];
-	uint8_t tcsr = cpu->io[base + T_TCSR];
+	uint8_t tcr, tcsr;
 	uint32_t shift, steps;
 	uint8_t cnt, cora, corb;
-	int clr = (tcr >> 3) & 3;
+	int clr;
 
+	if (base < 0)
+		return;
+	tcr = cpu->io[base + T_TCR];
+	tcsr = cpu->io[base + T_TCSR];
+	clr = (tcr >> 3) & 3;
 	if ((tcr & 7) == 0 || (tcr & 7) > 3)
 		return;
 	shift = shifts[tcr & 3];
@@ -719,7 +847,7 @@ static void tmr_update(h8500_t *cpu, uint32_t cycles)
 	while (steps--)
 	{
 		int wrapped = 0;
-		cnt = (uint8_t)(cnt + 1);
+		cnt = cnt + 1;
 		if (cnt == (uint8_t)(cora + 1))
 		{
 			if (!(tcsr & 0x40))
@@ -765,7 +893,7 @@ static void tmr_update(h8500_t *cpu, uint32_t cycles)
 
 /* ---- watchdog ---- */
 
-static void wdt_update(h8500_t *cpu, uint32_t cycles)
+static void wdt_update(H8500 *cpu, uint32_t cycles)
 {
 	static const uint8_t shifts[8] = { 1, 5, 6, 7, 8, 9, 11, 12 };
 	int base = cpu->var->wdt_reg;
@@ -793,7 +921,7 @@ static void wdt_update(h8500_t *cpu, uint32_t cycles)
 		{
 			if (tcsr & 0x40)
 			{
-				h8500_reset(cpu);
+				cpu->reset();
 				return;
 			}
 			if (!(cpu->io[base + W_TCSR] & 0x80))
@@ -807,21 +935,21 @@ static void wdt_update(h8500_t *cpu, uint32_t cycles)
 
 /* ---- A/D ---- */
 
-static uint32_t adc_conv_cycles(h8500_t *cpu, int first)
+static uint32_t adc_conv_cycles(H8500 *cpu, int first)
 {
 	if (cpu->io[cpu->var->adc_reg + A_ADCSR] & 0x08)
 		return first ? 134u : 128u;
 	return first ? 266u : 256u;
 }
 
-static void adc_start(h8500_t *cpu)
+static void adc_start(H8500 *cpu)
 {
 	uint8_t adcsr = cpu->io[cpu->var->adc_reg + A_ADCSR];
-	cpu->adc_channel = (uint8_t)((adcsr & 0x10) ? (adcsr & 4) : (adcsr & 7));
+	cpu->adc_channel = (adcsr & 0x10) ? (adcsr & 4) : (adcsr & 7);
 	cpu->adc_busy = adc_conv_cycles(cpu, 1);
 }
 
-static void adc_update(h8500_t *cpu, uint32_t cycles)
+static void adc_update(H8500 *cpu, uint32_t cycles)
 {
 	int base = cpu->var->adc_reg;
 	uint8_t adcsr;
@@ -842,12 +970,12 @@ static void adc_update(h8500_t *cpu, uint32_t cycles)
 	endch = adcsr & 7;
 
 	v = cpu->bus.read_adc ? cpu->bus.read_adc(cpu->bus.user, cpu->adc_channel) : 0;
-	cpu->io[base + A_ADDR0 + ((cpu->adc_channel & 3) << 1)] = (uint8_t)(v >> 2);
-	cpu->io[base + A_ADDR0 + ((cpu->adc_channel & 3) << 1) + 1] = (uint8_t)((v << 6) & 0xff);
+	cpu->io[base + A_ADDR0 + ((cpu->adc_channel & 3) << 1)] = v >> 2;
+	cpu->io[base + A_ADDR0 + ((cpu->adc_channel & 3) << 1) + 1] = (v << 6) & 0xff;
 
 	if (!scan)
 	{
-		cpu->io[base + A_ADCSR] = (uint8_t)((adcsr | 0x80) & ~0x20u);
+		cpu->io[base + A_ADCSR] = (adcsr | 0x80) & ~0x20u;
 		if (adcsr & 0x40)
 			irq_raise(cpu, cpu->var->adc_vector);
 		return;
@@ -858,30 +986,150 @@ static void adc_update(h8500_t *cpu, uint32_t cycles)
 		cpu->io[base + A_ADCSR] |= 0x80;
 		if (adcsr & 0x40)
 			irq_raise(cpu, cpu->var->adc_vector);
-		cpu->adc_channel = (uint8_t)(adcsr & 4);
+		cpu->adc_channel = adcsr & 4;
 	}
 	else
 	{
-		cpu->adc_channel = (uint8_t)((cpu->adc_channel + 1) & 7);
+		cpu->adc_channel = (cpu->adc_channel + 1) & 7;
 	}
 	cpu->adc_busy = adc_conv_cycles(cpu, 0);
 }
 
-void h8500_peripherals_tick(h8500_t *cpu, uint32_t cycles)
+/* ---- the H8/570's ISP flags ---- */
+
+static uint16_t isp_word(const H8500 *cpu, int sub)
 {
-	int n;
-	if (!cycles)
-		return;
-	for (n = 0; n < cpu->var->frt_count; n++)
-		frt_update(cpu, n, cycles);
-	tmr_update(cpu, cycles);
-	wdt_update(cpu, cycles);
-	adc_update(cpu, cycles);
-	for (n = 0; n < cpu->var->sci_count; n++)
-		sci_update(cpu, n, cycles);
+	const uint8_t *r = &cpu->io[cpu->var->isp_reg];
+	return (r[sub] << 8) | r[sub + 1];
 }
 
-static uint32_t frt_horizon(h8500_t *cpu, int n)
+static void isf_update(H8500 *cpu, uint16_t before)
+{
+	uint16_t rising = isp_word(cpu, I_ISFH) & isp_word(cpu, I_IEFH) & ~before;
+	int n;
+	for (n = 0; n < 16; n++)
+		if (rising & (1u << n))
+			irq_raise(cpu, cpu->var->isp_vector + n);
+}
+
+static void icf_set(H8500 *cpu, int n, bool state)
+{
+	uint8_t *r = &cpu->io[cpu->var->isp_reg + ((n & 8) ? I_ICFH : I_ICFL)];
+	uint8_t bit = 1u << (n & 7);
+	*r = state ? (uint8_t)(*r | bit) : (uint8_t)(*r & ~bit);
+}
+
+/* ---- the H8/570's PWM timer ---- */
+
+static const uint8_t pwm_shifts[4] = { 0, 2, 3, 4 };
+
+static uint16_t pwm_ocr(const H8500 *cpu, int n)
+{
+	const uint8_t *r = &cpu->io[cpu->var->pwm_reg + P_OCR0 + 2 * n];
+	return (r[0] << 8) | r[1];
+}
+
+static uint32_t pwm_ticks(const H8500 *cpu)
+{
+	uint32_t t = 0x10000, d;
+	int n;
+	for (n = 0; n < 3; n++)
+	{
+		d = (uint32_t)(uint16_t)(pwm_ocr(cpu, n) - cpu->pwm_count) + 1u;
+		if (d < t)
+			t = d;
+	}
+	return t;
+}
+
+static void pwm_match(H8500 *cpu, int n)
+{
+	const H8500::Variant *v = cpu->var;
+	uint8_t *r = &cpu->io[v->pwm_reg];
+	uint8_t odl = (r[P_TCR] & 0x08) ? (uint8_t)(r[P_ODR0 + n] & 0x3f)
+	                               : (uint8_t)((r[P_ODL] & ~(1u << n)) | (r[P_ODR0 + n] & (1u << n)));
+	if (odl != r[P_ODL])
+	{
+		r[P_ODL] = odl;
+		if (cpu->isp.pwm_out)
+			cpu->isp.pwm_out(cpu->bus.user, odl);
+	}
+	if (!(r[P_TMSR] & (1u << n)))
+	{
+		r[P_TMSR] |= 1u << n;
+		if (r[P_TMSR] & (8u << n))
+			irq_raise(cpu, v->pwm_vector + n);
+	}
+	if (n == 0 && (r[P_TMSR] & 0x40))
+		icf_set(cpu, 14, true);
+	if (n == 2 && (r[P_TMSR] & 0x80))
+		icf_set(cpu, 15, true);
+}
+
+static void pwm_update(H8500 *cpu, uint32_t cycles)
+{
+	uint8_t tcr;
+	uint32_t p, shift, steps;
+
+	if (cpu->var->pwm_reg < 0)
+		return;
+	tcr = cpu->io[cpu->var->pwm_reg + P_TCR];
+	p = cpu->pwm_prescale;
+	cpu->pwm_prescale = (p + cycles) & 15u;
+	if (!(tcr & 0x80))
+		return;
+	shift = pwm_shifts[(tcr >> 4) & 3];
+	steps = ((p + cycles) >> shift) - (p >> shift);
+	while (steps)
+	{
+		uint32_t t = pwm_ticks(cpu);
+		uint16_t matched;
+		int n;
+		if (steps < t)
+		{
+			cpu->pwm_count = cpu->pwm_count + steps;
+			break;
+		}
+		matched = cpu->pwm_count + t - 1u;
+		cpu->pwm_count = matched + 1u;
+		steps -= t;
+		for (n = 0; n < 3; n++)
+			if (pwm_ocr(cpu, n) == matched)
+				pwm_match(cpu, n);
+		if ((tcr & 0x40) && pwm_ocr(cpu, 0) == matched)
+			cpu->pwm_count = 0;
+	}
+}
+
+static uint32_t pwm_horizon(H8500 *cpu)
+{
+	uint8_t tcr;
+	uint32_t shift;
+	if (cpu->var->pwm_reg < 0)
+		return UINT32_MAX;
+	tcr = cpu->io[cpu->var->pwm_reg + P_TCR];
+	if (!(tcr & 0x80))
+		return UINT32_MAX;
+	shift = pwm_shifts[(tcr >> 4) & 3];
+	return (pwm_ticks(cpu) << shift) - (cpu->pwm_prescale & ((1u << shift) - 1u));
+}
+
+void H8500::peripherals_tick(uint32_t elapsed)
+{
+	int n;
+	if (!elapsed)
+		return;
+	for (n = 0; n < var->frt_count; n++)
+		frt_update(this, n, elapsed);
+	tmr_update(this, elapsed);
+	pwm_update(this, elapsed);
+	wdt_update(this, elapsed);
+	adc_update(this, elapsed);
+	for (n = 0; n < var->sci_count; n++)
+		sci_update(this, n, elapsed);
+}
+
+static uint32_t frt_horizon(H8500 *cpu, int n)
 {
 	int base = cpu->var->frt_reg[n];
 	uint8_t tcr = cpu->io[base + F_TCR];
@@ -895,44 +1143,47 @@ static uint32_t frt_horizon(h8500_t *cpu, int n)
 	case 2: shift = 5; break;
 	default: return UINT32_MAX;
 	}
-	ocra = (uint16_t)((cpu->io[base + F_OCRAH] << 8) | cpu->io[base + F_OCRAL]);
-	ocrb = (uint16_t)((cpu->io[base + F_OCRBH] << 8) | cpu->io[base + F_OCRBL]);
+	ocra = (cpu->io[base + F_OCRAH] << 8) | cpu->io[base + F_OCRAL];
+	ocrb = (cpu->io[base + F_OCRBH] << 8) | cpu->io[base + F_OCRBL];
 	cnt = cpu->frt_count[n];
 
-	best = (uint32_t)((uint16_t)(ocra + 1 - cnt));
+	best = (uint16_t)(ocra + 1 - cnt);
 	if (!best) best = 0x10000;
-	d = (uint32_t)((uint16_t)(ocrb + 1 - cnt));
+	d = (uint16_t)(ocrb + 1 - cnt);
 	if (!d) d = 0x10000;
 	if (d < best) best = d;
-	d = (uint32_t)((uint16_t)(0 - cnt));
+	d = (uint16_t)(0 - cnt);
 	if (!d) d = 0x10000;
 	if (d < best) best = d;
 	return (best << shift) - cpu->frt_prescale[n];
 }
 
-static uint32_t tmr_horizon(h8500_t *cpu)
+static uint32_t tmr_horizon(H8500 *cpu)
 {
 	static const uint8_t shifts[4] = { 0, 3, 6, 10 };
 	int base = cpu->var->tmr_reg;
-	uint8_t tcr = cpu->io[base + T_TCR];
+	uint8_t tcr;
 	uint32_t shift, d, best;
 	uint8_t cnt = cpu->tmr_count;
 
+	if (base < 0)
+		return UINT32_MAX;
+	tcr = cpu->io[base + T_TCR];
 	if ((tcr & 7) == 0 || (tcr & 7) > 3)
 		return UINT32_MAX;
 	shift = shifts[tcr & 3];
-	best = (uint32_t)((uint8_t)(cpu->io[base + T_TCORA] + 1 - cnt));
+	best = (uint8_t)(cpu->io[base + T_TCORA] + 1 - cnt);
 	if (!best) best = 0x100;
-	d = (uint32_t)((uint8_t)(cpu->io[base + T_TCORB] + 1 - cnt));
+	d = (uint8_t)(cpu->io[base + T_TCORB] + 1 - cnt);
 	if (!d) d = 0x100;
 	if (d < best) best = d;
-	d = (uint32_t)((uint8_t)(0 - cnt));
+	d = (uint8_t)(0 - cnt);
 	if (!d) d = 0x100;
 	if (d < best) best = d;
 	return (best << shift) - cpu->tmr_prescale;
 }
 
-static uint32_t wdt_horizon(h8500_t *cpu)
+static uint32_t wdt_horizon(H8500 *cpu)
 {
 	static const uint8_t shifts[8] = { 1, 5, 6, 7, 8, 9, 11, 12 };
 	int base = cpu->var->wdt_reg;
@@ -947,7 +1198,7 @@ static uint32_t wdt_horizon(h8500_t *cpu)
 	return ((256u - cpu->io[base + W_TCNT]) << shift) - cpu->wdt_prescale;
 }
 
-static uint32_t sci_horizon(h8500_t *cpu, int ch)
+static uint32_t sci_horizon(H8500 *cpu, int ch)
 {
 	int base = cpu->var->sci_reg[ch];
 	uint32_t h = UINT32_MAX;
@@ -962,49 +1213,50 @@ static uint32_t sci_horizon(h8500_t *cpu, int ch)
  * a compare match, an overflow, a conversion or a character completing.
  * Ticking fewer cycles than this, in any number of pieces, leaves the
  * peripherals in the same state as ticking them at once. */
-uint32_t h8500_tick_horizon(h8500_t *cpu)
+uint32_t H8500::tick_horizon()
 {
 	uint32_t h = UINT32_MAX, d;
 	int n;
-	for (n = 0; n < cpu->var->frt_count; n++)
+	for (n = 0; n < var->frt_count; n++)
 	{
-		d = frt_horizon(cpu, n); if (d < h) h = d;
+		d = frt_horizon(this, n); if (d < h) h = d;
 	}
-	d = tmr_horizon(cpu); if (d < h) h = d;
-	d = wdt_horizon(cpu); if (d < h) h = d;
-	d = cpu->adc_busy ? cpu->adc_busy : UINT32_MAX; if (d < h) h = d;
-	for (n = 0; n < cpu->var->sci_count; n++)
+	d = tmr_horizon(this); if (d < h) h = d;
+	d = pwm_horizon(this); if (d < h) h = d;
+	d = wdt_horizon(this); if (d < h) h = d;
+	d = adc_busy ? adc_busy : UINT32_MAX; if (d < h) h = d;
+	for (n = 0; n < var->sci_count; n++)
 	{
-		d = sci_horizon(cpu, n); if (d < h) h = d;
+		d = sci_horizon(this, n); if (d < h) h = d;
 	}
 	return h ? h : 1;
 }
 
 /* ---- register file ---- */
 
-static uint8_t frt_read(h8500_t *cpu, int n, int sub)
+static uint8_t frt_read(H8500 *cpu, int n, int sub)
 {
 	int base = cpu->var->frt_reg[n];
 	switch (sub)
 	{
 	case F_FRCH:
 		if (cpu->var->frt_temp)
-			cpu->frt_temp[n] = (uint8_t)cpu->frt_count[n];
-		return (uint8_t)(cpu->frt_count[n] >> 8);
+			cpu->frt_temp[n] = cpu->frt_count[n];
+		return cpu->frt_count[n] >> 8;
 	case F_FRCL:
 		return cpu->var->frt_temp ? cpu->frt_temp[n] : (uint8_t)cpu->frt_count[n];
 	case F_ICRH:
 		if (cpu->var->frt_temp)
-			cpu->frt_temp[n] = 0;
-		return 0;
+			cpu->frt_temp[n] = cpu->io[base + F_ICRL];
+		return cpu->io[base + F_ICRH];
 	case F_ICRL:
-		return cpu->var->frt_temp ? cpu->frt_temp[n] : 0;
+		return cpu->var->frt_temp ? cpu->frt_temp[n] : cpu->io[base + F_ICRL];
 	default:
 		return cpu->io[base + sub];
 	}
 }
 
-static void frt_write(h8500_t *cpu, int n, int sub, uint8_t data)
+static void frt_write(H8500 *cpu, int n, int sub, uint8_t data)
 {
 	int base = cpu->var->frt_reg[n];
 	switch (sub)
@@ -1012,20 +1264,20 @@ static void frt_write(h8500_t *cpu, int n, int sub, uint8_t data)
 	case F_TCSR:
 	{
 		uint8_t old = cpu->io[base + sub];
-		cpu->io[base + sub] = (uint8_t)((data & 0x0f) | (old & data & 0xf0));
+		cpu->io[base + sub] = (data & 0x0f) | (old & data & 0xf0);
 		return;
 	}
 	case F_FRCH:
 		if (cpu->var->frt_temp)
 			cpu->frt_temp[n] = data;
 		else
-			cpu->frt_count[n] = (uint16_t)((data << 8) | (cpu->frt_count[n] & 0xff));
+			cpu->frt_count[n] = (data << 8) | (cpu->frt_count[n] & 0xff);
 		return;
 	case F_FRCL:
 		if (cpu->var->frt_temp)
-			cpu->frt_count[n] = (uint16_t)((cpu->frt_temp[n] << 8) | data);
+			cpu->frt_count[n] = (cpu->frt_temp[n] << 8) | data;
 		else
-			cpu->frt_count[n] = (uint16_t)((cpu->frt_count[n] & 0xff00) | data);
+			cpu->frt_count[n] = (cpu->frt_count[n] & 0xff00) | data;
 		return;
 	case F_OCRAH: case F_OCRBH:
 		if (cpu->var->frt_temp)
@@ -1046,19 +1298,36 @@ static void frt_write(h8500_t *cpu, int n, int sub, uint8_t data)
 	}
 }
 
-static uint8_t irq_enable(const h8500_t *cpu)
+void H8500::frt_input(int n, bool level)
 {
-	const h8500_variant_t *v = cpu->var;
-	return (uint8_t)((cpu->io[v->ctl_reg[v->irq_ctl]] >> v->irq_ctl_shift) &
-	                 ((1u << v->irq_pin_count) - 1u));
+	int base;
+	uint8_t tcsr;
+	if (n < 0 || n >= var->frt_count)
+		return;
+	base = var->frt_reg[n];
+	tcsr = io[base + F_TCSR];
+	if (level != ((tcsr & 0x02) != 0))
+		return;
+	io[base + F_ICRH] = frt_count[n] >> 8;
+	io[base + F_ICRL] = frt_count[n];
+	io[base + F_TCSR] = tcsr | 0x80;
+	if (io[base + F_TCR] & 0x80)
+		irq_raise(this, var->frt_vector[n]);
 }
 
-bool h8500_irq_enabled(const h8500_t *cpu, int line)
+static uint8_t irq_enable(const H8500 *cpu)
 {
-	return line >= 0 && line < cpu->var->irq_pin_count && (irq_enable(cpu) >> line & 1);
+	const H8500::Variant *v = cpu->var;
+	return (cpu->io[v->ctl_reg[v->irq_ctl]] >> v->irq_ctl_shift) &
+	                 ((1u << v->irq_pin_count) - 1u);
 }
 
-static void irq_ctl_update(h8500_t *cpu)
+bool H8500::irq_enabled(int line) const
+{
+	return line >= 0 && line < var->irq_pin_count && (irq_enable(this) >> line & 1);
+}
+
+static void irq_ctl_update(H8500 *cpu)
 {
 	uint8_t en = irq_enable(cpu);
 	int i;
@@ -1077,59 +1346,88 @@ static void irq_ctl_update(h8500_t *cpu)
 	}
 	else if (!(cpu->irq_lines & 1))
 	{
-		cpu->irq_req &= (uint8_t)~1u;
+		cpu->irq_req &= ~1u;
 		irq_clear(cpu, cpu->var->irq_vector[0]);
 	}
 }
 
-uint8_t h8500_io_read(h8500_t *cpu, uint16_t address)
+uint8_t H8500::io_read(uint16_t address)
 {
-	const h8500_variant_t *v = cpu->var;
-	uint32_t o = (uint32_t)(address - v->io_base);
+	const H8500::Variant *v = var;
+	uint32_t o = address - v->io_base;
 	int unit;
 
 	if (o >= v->io_size)
 		return 0xff;
-	unit = cpu->io_unit[o];
+	unit = io_unit[o];
 
-	switch (cpu->io_kind[o])
+	switch (io_kind[o])
 	{
 	case IOK_PORT_DDR:
 		return 0xff;
 	case IOK_PORT_DR:
-		return port_read(cpu, unit);
+		return port_read(this, unit);
 	case IOK_FRT:
-		return frt_read(cpu, unit, (int)(o - v->frt_reg[unit]));
+		return frt_read(this, unit, o - v->frt_reg[unit]);
 	case IOK_TMR:
 		if (o - v->tmr_reg == T_TCNT)
-			return cpu->tmr_count;
+			return tmr_count;
 		break;
 	case IOK_SCI:
 		if (o - v->sci_reg[unit] == S_SSR)
 		{
-			cpu->sci[unit].ssr_read = cpu->io[o];
-			return cpu->io[o];
+			sci[unit].ssr_read = io[o];
+			return io[o];
 		}
 		break;
 	case IOK_WDT:
 		if (o - (uint32_t)v->wdt_reg == W_TCSR)
-			return (uint8_t)(cpu->io[o] | 0x18);
+			return io[o] | 0x18;
 		break;
 	case IOK_CTL:
-		return (uint8_t)(v->ctl_read[unit] | cpu->io[o]);
+		return v->ctl_read[unit] | io[o];
+	case IOK_PWM:
+		switch (o - v->pwm_reg)
+		{
+		case P_ODL: case P_ODR0: case P_ODR0 + 1: case P_ODR0 + 2:
+			return io[o] | 0xc0;
+		case P_TMRH:
+			pwm_temp = pwm_count;
+			return pwm_count >> 8;
+		case P_TMRL:
+			return pwm_temp;
+		default:
+			break;
+		}
+		break;
+	case IOK_ISP:
+		switch (o - v->isp_reg)
+		{
+		case I_ICFH: case I_ICFL:
+		{
+			uint8_t value = io[o];
+			io[o] = value & ~io[o + (I_CLEH - I_ICFH)];
+			return value;
+		}
+		case I_EVER - 1:
+			return 0xff;
+		default:
+			break;
+		}
+		break;
 	default:
 		break;
 	}
-	return cpu->io[o];
+	return io[o];
 }
 
 /* WCR: programmable and pin wait modes put WC1-0 wait states on every
  * 3-state access, pin auto-wait mode only while WAIT is low; WAIT is taken
  * as high.  ARBT and AR3T place the H8/510's areas in 64 KB steps. */
-static void update_bus(h8500_t *cpu)
+static void update_bus(H8500 *cpu)
 {
-	const h8500_variant_t *v = cpu->var;
-	uint8_t wcr = cpu->io[v->wcr_reg];
+	const H8500::Variant *v = cpu->var;
+	uint8_t wcr = v->wcr_reg >= 0 ? cpu->io[v->wcr_reg] : 0x0c;
 	cpu->waits = (wcr & 0x0c) == 0x00 || (wcr & 0x0c) == 0x08 ? (uint8_t)(wcr & 3) : 0;
 	if (v->arbt_reg >= 0)
 	{
@@ -1137,34 +1435,36 @@ static void update_bus(h8500_t *cpu)
 		cpu->byte_top = (uint32_t)cpu->io[v->arbt_reg] << 16;
 		cpu->slow_base = s3 < 0xf00000 ? s3 : 0xf00000;
 	}
+	else
+		cpu->byte_top = cpu->slow_base = UINT32_MAX;
 	cpu->bus_gen++;
 }
 
-void h8500_io_write(h8500_t *cpu, uint16_t address, uint8_t data)
+void H8500::io_write(uint16_t address, uint8_t data)
 {
-	const h8500_variant_t *v = cpu->var;
-	uint32_t o = (uint32_t)(address - v->io_base);
+	const H8500::Variant *v = var;
+	uint32_t o = address - v->io_base;
 	int unit;
 
 	if (o >= v->io_size)
 		return;
 	if ((int)o == v->wcr_reg || (int)o == v->arbt_reg || (int)o == v->ar3t_reg)
 	{
-		cpu->io[o] = (int)o == v->wcr_reg ? (uint8_t)(data | 0xf0) : data;
-		update_bus(cpu);
+		io[o] = (int)o == v->wcr_reg ? (uint8_t)(data | 0xf0) : data;
+		update_bus(this);
 		return;
 	}
-	unit = cpu->io_unit[o];
+	unit = io_unit[o];
 
-	switch (cpu->io_kind[o])
+	switch (io_kind[o])
 	{
 	case IOK_PORT_DDR: case IOK_PORT_DR:
-		cpu->io[o] = data;
-		port_update(cpu, unit);
+		io[o] = data;
+		port_update(this, unit);
 		return;
 
 	case IOK_FRT:
-		frt_write(cpu, unit, (int)(o - v->frt_reg[unit]), data);
+		frt_write(this, unit, o - v->frt_reg[unit], data);
 		return;
 
 	case IOK_TMR:
@@ -1172,25 +1472,25 @@ void h8500_io_write(h8500_t *cpu, uint16_t address, uint8_t data)
 		{
 		case T_TCR:
 		{
-			uint8_t old = cpu->io[o];
-			uint8_t tcsr = cpu->io[v->tmr_reg + T_TCSR];
-			cpu->io[o] = data;
+			uint8_t old = io[o];
+			uint8_t tcsr = io[v->tmr_reg + T_TCSR];
+			io[o] = data;
 			if ((data & 0x40) && !(old & 0x40) && (tcsr & 0x40))
-				irq_raise(cpu, v->tmr_vector);
+				irq_raise(this, v->tmr_vector);
 			if ((data & 0x80) && !(old & 0x80) && (tcsr & 0x80))
-				irq_raise(cpu, v->tmr_vector + 1);
+				irq_raise(this, v->tmr_vector + 1);
 			if ((data & 0x20) && !(old & 0x20) && (tcsr & 0x20))
-				irq_raise(cpu, v->tmr_vector + 2);
+				irq_raise(this, v->tmr_vector + 2);
 			return;
 		}
 		case T_TCSR:
 		{
-			uint8_t nv = (uint8_t)(cpu->io[o] & (data | 0x1f));
-			cpu->io[o] = (uint8_t)((nv & 0xf0) | (data & 0x0f));
+			uint8_t nv = io[o] & (data | 0x1f);
+			io[o] = (nv & 0xf0) | (data & 0x0f);
 			return;
 		}
 		case T_TCNT:
-			cpu->tmr_count = data;
+			tmr_count = data;
 			return;
 		default:
 			break;
@@ -1204,68 +1504,68 @@ void h8500_io_write(h8500_t *cpu, uint16_t address, uint8_t data)
 		{
 			int base = v->sci_reg[unit];
 			int vec = v->sci_vector[unit];
-			uint8_t old = cpu->io[o];
-			uint8_t seen = cpu->sci[unit].ssr_read;
+			uint8_t old = io[o];
+			uint8_t seen = sci[unit].ssr_read;
 			uint8_t nv = old;
 
-			if ((cpu->io[base + S_SCR] & 0x20) && (seen & SSR_TDRE) && !(data & SSR_TDRE))
+			if ((io[base + S_SCR] & 0x20) && (seen & SSR_TDRE) && !(data & SSR_TDRE))
 				nv &= (uint8_t)~(SSR_TDRE | SSR_TEND);
-			if ((seen & SSR_RDRF) && !(data & SSR_RDRF)) nv &= (uint8_t)~SSR_RDRF;
-			if ((seen & SSR_ORER) && !(data & SSR_ORER)) nv &= (uint8_t)~SSR_ORER;
-			if ((seen & SSR_FER)  && !(data & SSR_FER))  nv &= (uint8_t)~SSR_FER;
-			if ((seen & SSR_PER)  && !(data & SSR_PER))  nv &= (uint8_t)~SSR_PER;
-			nv = (uint8_t)((nv & 0xfe) | (data & 1));
-			cpu->io[o] = nv;
-			cpu->sci[unit].ssr_read &= nv;
+			if ((seen & SSR_RDRF) && !(data & SSR_RDRF)) nv &= ~SSR_RDRF;
+			if ((seen & SSR_ORER) && !(data & SSR_ORER)) nv &= ~SSR_ORER;
+			if ((seen & SSR_FER)  && !(data & SSR_FER))  nv &= ~SSR_FER;
+			if ((seen & SSR_PER)  && !(data & SSR_PER))  nv &= ~SSR_PER;
+			nv = (nv & 0xfe) | (data & 1);
+			io[o] = nv;
+			sci[unit].ssr_read &= nv;
 			if (!(nv & (SSR_ORER | SSR_FER | SSR_PER)))
-				irq_clear(cpu, vec);
+				irq_clear(this, vec);
 			if (!(nv & SSR_RDRF))
-				irq_clear(cpu, vec + 1);
+				irq_clear(this, vec + 1);
 			if (!(nv & SSR_TDRE))
-				irq_clear(cpu, vec + 2);
+				irq_clear(this, vec + 2);
 			if (!(nv & SSR_TEND))
-				irq_clear(cpu, vec + 3);
+				irq_clear(this, vec + 3);
 			if (!(nv & SSR_TDRE))
-				sci_tx_start(cpu, unit);
+				sci_tx_start(this, unit);
 			return;
 		}
 		case S_SCR:
 		{
 			int base = v->sci_reg[unit];
 			int vec = v->sci_vector[unit];
-			uint8_t old = cpu->io[o];
+			uint8_t old = io[o];
 			uint8_t ssr;
-			cpu->io[o] = data;
-			ssr = cpu->io[base + S_SSR];
+			io[o] = data;
+			ssr = io[base + S_SSR];
 			if ((data & 0x80) && !(old & 0x80) && (ssr & SSR_TDRE))
-				irq_raise(cpu, vec + 2);
+				irq_raise(this, vec + 2);
 			if ((data & 0x04) && !(old & 0x04) && (ssr & SSR_TEND))
-				irq_raise(cpu, vec + 3);
+				irq_raise(this, vec + 3);
 			if ((data & 0x40) && !(old & 0x40))
 			{
 				if (ssr & SSR_RDRF)
-					irq_raise(cpu, vec + 1);
+					irq_raise(this, vec + 1);
 				if (ssr & (SSR_ORER | SSR_FER | SSR_PER))
-					irq_raise(cpu, vec);
+					irq_raise(this, vec);
 			}
 			if (!(data & 0x40))
 			{
-				irq_clear(cpu, vec);
-				irq_clear(cpu, vec + 1);
+				irq_clear(this, vec);
+				irq_clear(this, vec + 1);
 			}
 			if (!(data & 0x80))
-				irq_clear(cpu, vec + 2);
+				irq_clear(this, vec + 2);
 			if (!(data & 0x04))
-				irq_clear(cpu, vec + 3);
+				irq_clear(this, vec + 3);
 			return;
 		}
 		case S_TDR:
 		{
 			int base = v->sci_reg[unit];
-			cpu->io[o] = data;
-			cpu->sci[unit].tdr_new = true;
-			if (!(cpu->io[base + S_SSR] & SSR_TDRE))
-				sci_tx_start(cpu, unit);
+			io[o] = data;
+			sci[unit].tdr_new = true;
+			if (!(io[base + S_SSR] & SSR_TDRE))
+				sci_tx_start(this, unit);
 			return;
 		}
 		case S_RDR:
@@ -1278,13 +1578,13 @@ void h8500_io_write(h8500_t *cpu, uint16_t address, uint8_t data)
 	case IOK_ADC:
 		if (o - v->adc_reg == A_ADCSR)
 		{
-			uint8_t old = cpu->io[o];
-			uint8_t nv = (uint8_t)((data & 0x7f) | (old & data & 0x80));
-			cpu->io[o] = nv;
+			uint8_t old = io[o];
+			uint8_t nv = (data & 0x7f) | (old & data & 0x80);
+			io[o] = nv;
 			if ((nv & 0x20) && !(old & 0x20))
-				adc_start(cpu);
+				adc_start(this);
 			else if (!(nv & 0x20))
-				cpu->adc_busy = 0;
+				adc_busy = 0;
 			return;
 		}
 		break;
@@ -1293,30 +1593,125 @@ void h8500_io_write(h8500_t *cpu, uint16_t address, uint8_t data)
 		return;
 
 	case IOK_IPR:
-		cpu->io[o] = (uint8_t)(data & 0x77);
+		io[o] = data & 0x77;
 		return;
 
 	case IOK_CTL:
-		cpu->io[o] = (uint8_t)(data & v->ctl_write[unit]);
+		io[o] = data & v->ctl_write[unit];
 		if (unit == v->irq_ctl)
-			irq_ctl_update(cpu);
+			irq_ctl_update(this);
 		return;
+
+	case IOK_PWM:
+		switch (o - v->pwm_reg)
+		{
+		case P_TMSR:
+			io[o] = (data & ~7u) | (io[o] & data & 7u);
+			return;
+		case P_ODL:
+			if ((data & 0x3f) != io[o])
+			{
+				io[o] = data & 0x3f;
+				if (isp.pwm_out)
+					isp.pwm_out(bus.user, io[o]);
+			}
+			return;
+		case P_ODR0: case P_ODR0 + 1: case P_ODR0 + 2:
+			io[o] = data & 0x3f;
+			return;
+		case P_OCR0: case P_OCR0 + 2: case P_OCR0 + 4: case P_TMRH:
+			pwm_temp = data;
+			return;
+		case P_OCR0 + 1: case P_OCR0 + 3: case P_OCR0 + 5:
+			io[o - 1] = pwm_temp;
+			io[o] = data;
+			return;
+		case P_TMRL:
+			pwm_count = (pwm_temp << 8) | data;
+			return;
+		default:
+			break;
+		}
+		break;
+
+	case IOK_ISP:
+	{
+		int sub = o - v->isp_reg;
+		uint16_t before = isp_word(this, I_ISFH) & isp_word(this, I_IEFH);
+		switch (sub)
+		{
+		case I_ISFH: case I_ISFL:
+		{
+			uint8_t cleared = io[o] & ~data;
+			int n;
+			io[o] = data;
+			isf_update(this, before);
+			if (isp.ack)
+				for (n = 0; n < 8; n++)
+					if (cleared & (1u << n))
+						isp.ack(bus.user, n + (sub == I_ISFH ? 8 : 0));
+			return;
+		}
+		case I_IEFH: case I_IEFL:
+			io[o] = data;
+			isf_update(this, before);
+			return;
+		case I_ICFH: case I_ICFL: case I_IOIEH: case I_IOIEL: case I_CLEH: case I_CLEL:
+			io[o] = data;
+			return;
+		case I_EVER:
+			io[o] = data & 7;
+			return;
+		default:
+			return;
+		}
+	}
+
+	case IOK_DR:
+		io[o] = data;
+		if (isp.dr_write)
+			isp.dr_write(bus.user, o - v->isp_reg - I_DR, data);
+		return;
+
+	case IOK_ICTL:
+		if (o - v->isp_ctl_reg == C_ICSR)
+		{
+			bool held = (io[o] & 0x20) != 0;
+			io[o] = data & 0x3f;
+			if (held != ((data & 0x20) != 0) && isp.reset)
+				isp.reset(bus.user, !held);
+			return;
+		}
+		break;
+
+	case IOK_SYS:
+		switch (o - v->sys_reg)
+		{
+		case Y_RAMCR:
+			io[o] = data | 0x3f;
+			return;
+		case Y_MDCR: case Y_RSTCSRH: case Y_RSTCSRL:
+			return;
+		default:
+			break;
+		}
+		break;
 
 	default:
 		break;
 	}
-	cpu->io[o] = data;
+	io[o] = data;
 }
 
 /* The watchdog register pair takes 16-bit writes only, with a password in
  * the high byte. */
-static void wdt_write16(h8500_t *cpu, uint16_t data)
+static void wdt_write16(H8500 *cpu, uint16_t data)
 {
 	int base = cpu->var->wdt_reg;
 	if ((data >> 8) == 0xa5)
 	{
 		uint8_t old = cpu->io[base + W_TCSR];
-		cpu->io[base + W_TCSR] = (uint8_t)((old & data & 0x80) | (data & 0x7f));
+		cpu->io[base + W_TCSR] = (old & data & 0x80) | (data & 0x7f);
 		if (!(old & 0x20) && (cpu->io[base + W_TCSR] & 0x20))
 			cpu->wdt_prescale = 0;
 	}
@@ -1324,7 +1719,7 @@ static void wdt_write16(h8500_t *cpu, uint16_t data)
 	{
 		if (cpu->io[base + W_TCSR] & 0x20)
 		{
-			cpu->io[base + W_TCNT] = (uint8_t)data;
+			cpu->io[base + W_TCNT] = data;
 			cpu->wdt_prescale = 0;
 		}
 	}
@@ -1334,14 +1729,14 @@ static void wdt_write16(h8500_t *cpu, uint16_t data)
 /* interrupts                                                         */
 /* ------------------------------------------------------------------ */
 
-int h8500_irq_select(h8500_t *cpu, int *out_level)
+int H8500::irq_select(int *out_level)
 {
-	int mask = (cpu->sr & SR_I) >> 8;
+	int mask = (sr & SR_I) >> 8;
 	int best = -1, best_level = -1;
 	int i, j;
 	for (i = 0; i < 3; i++)
 	{
-		uint32_t p = cpu->irq_pend[i];
+		uint32_t p = irq_pend[i];
 		while (p)
 		{
 			int b = 0;
@@ -1352,7 +1747,7 @@ int h8500_irq_select(h8500_t *cpu, int *out_level)
 			p &= ~bit;
 			{
 				int vect = i * 32 + b;
-				int level = irq_priority(cpu, vect);
+				int level = irq_priority(this, vect);
 				if (level > mask && level > best_level)
 				{
 					best = vect;
@@ -1365,124 +1760,188 @@ int h8500_irq_select(h8500_t *cpu, int *out_level)
 	return best;
 }
 
-void h8500_exception(h8500_t *cpu, int vector, uint16_t ret_pc, int level)
+void H8500::exception(int vector, uint16_t ret_pc, int level)
 {
 	uint32_t va = (uint32_t)vector * 4;
-	push16(cpu, ret_pc);
-	push16(cpu, cpu->cp);
-	push16(cpu, cpu->sr);
-	cpu->sr &= (uint16_t)~SR_T;
+	push16(this, ret_pc);
+	push16(this, cp);
+	push16(this, sr);
+	sr &= ~SR_T;
 	if (level >= 0)
 	{
-		cpu->sr &= (uint16_t)~SR_I;
-		cpu->sr |= (uint16_t)((level > 7 ? 7 : level) << 8);
+		sr &= ~SR_I;
+		sr |= (level > 7 ? 7 : level) << 8;
 	}
-	cpu->cp = (uint8_t)mem_read16(cpu, va);
-	cpu->pc = mem_read16(cpu, va + 2);
+	cp = mem_read16(va);
+	pc = mem_read16(va + 2);
 }
 
-void h8500_take_interrupt(h8500_t *cpu, int vector, int level)
+void H8500::take_interrupt(int vector, int level)
 {
 	int i;
-	for (i = 0; i < cpu->var->irq_pin_count; i++)
+	for (i = 0; i < var->irq_pin_count; i++)
 	{
-		if (vector == cpu->var->irq_vector[i])
+		if (vector == var->irq_vector[i])
 		{
 			if (i != 0)
-				cpu->irq_req &= (uint8_t)~(1u << i);
-			if (!(cpu->irq_req & (1u << i)))
-				irq_clear(cpu, vector);
+				irq_req &= (uint8_t)~(1u << i);
+			if (!(irq_req & (1u << i)))
+				irq_clear(this, vector);
 			break;
 		}
 	}
-	if (i == cpu->var->irq_pin_count)
-		irq_clear(cpu, vector);
-	cpu->sleeping = false;
-	exception(cpu, vector, cpu->pc, vector == VEC_ADDRESS ? -1 : level);
-	cpu->no_irq = true;
+	if (i == var->irq_pin_count)
+		irq_clear(this, vector);
+	sleeping = false;
+	exception(vector, pc, vector == VEC_ADDRESS ? -1 : level);
+	no_irq = true;
 }
 
-void h8500_set_irq(h8500_t *cpu, int line, bool state)
+void H8500::set_irq(int line, bool state)
 {
-	const h8500_variant_t *v = cpu->var;
+	const H8500::Variant *v = var;
 	uint8_t mask, en;
 	if (line == H8500_NMI)
 	{
-		uint8_t edge = (uint8_t)((cpu->io[v->ctl_reg[v->nmi_ctl]] >> v->nmi_ctl_bit) & 1);
+		uint8_t edge = (io[v->ctl_reg[v->nmi_ctl]] >> v->nmi_ctl_bit) & 1;
 		bool trigger = edge
-			? (!state && (cpu->irq_lines & 0x80) != 0)
-			: (state && (cpu->irq_lines & 0x80) == 0);
+			? (!state && (irq_lines & 0x80) != 0)
+			: (state && (irq_lines & 0x80) == 0);
 		if (state)
-			cpu->irq_lines |= 0x80;
+			irq_lines |= 0x80;
 		else
-			cpu->irq_lines &= (uint8_t)~0x80;
+			irq_lines &= ~0x80;
 		if (trigger)
-			irq_raise(cpu, VEC_NMI);
+			irq_raise(this, VEC_NMI);
 		return;
 	}
 	if (line < 0 || line >= v->irq_pin_count)
 		return;
-	mask = (uint8_t)(1u << line);
-	en = irq_enable(cpu);
+	mask = 1u << line;
+	en = irq_enable(this);
 	{
-		bool was = (cpu->irq_lines & mask) != 0;
+		bool was = (irq_lines & mask) != 0;
 		if (state)
-			cpu->irq_lines |= mask;
+			irq_lines |= mask;
 		else
-			cpu->irq_lines &= (uint8_t)~mask;
+			irq_lines &= ~mask;
 		if (line == 0)
 		{
 			if (state && (en & 1))
 			{
-				cpu->irq_req |= 1;
-				irq_raise(cpu, v->irq_vector[0]);
+				irq_req |= 1;
+				irq_raise(this, v->irq_vector[0]);
 			}
 			else
 			{
-				cpu->irq_req &= (uint8_t)~1u;
-				irq_clear(cpu, v->irq_vector[0]);
+				irq_req &= ~1u;
+				irq_clear(this, v->irq_vector[0]);
 			}
 		}
 		else if (state && !was && (en & mask))
 		{
-			cpu->irq_req |= mask;
-			irq_raise(cpu, v->irq_vector[line]);
+			irq_req |= mask;
+			irq_raise(this, v->irq_vector[line]);
 		}
 	}
 }
 
-void h8500_sci_rx(h8500_t *cpu, int channel, uint8_t byte)
+void H8500::sci_rx(int channel, uint8_t byte)
 {
 	int ch = channel & 1;
-	if (!(cpu->io[cpu->var->sci_reg[ch] + S_SCR] & 0x10))
+	if (!(io[var->sci_reg[ch] + S_SCR] & 0x10))
 		return;
-	cpu->sci[ch].rx_byte = byte;
-	cpu->sci[ch].rx_pending = true;
+	sci[ch].rx_byte = byte;
+	sci[ch].rx_pending = true;
+}
+
+void H8500::isp_raise(int n)
+{
+	uint16_t before;
+	if (var->isp_reg < 0)
+		return;
+	before = isp_word(this, I_ISFH) & isp_word(this, I_IEFH);
+	io[var->isp_reg + ((n & 8) ? I_ISFH : I_ISFL)] |= 1u << (n & 7);
+	isf_update(this, before);
+	jit_limit = 0;
+}
+
+void H8500::isp_set_icf(int n, bool state)
+{
+	if (var->isp_reg >= 0)
+		icf_set(this, n & 15, state);
+}
+
+void H8500::isp_set_iof(uint32_t iof)
+{
+	uint8_t *regs;
+	if (var->isp_reg < 0)
+		return;
+	regs = &io[var->isp_reg];
+	regs[I_IOF2] = iof >> 16;
+	regs[I_IOF1] = iof >> 8;
+	regs[I_IOF0] = iof;
+}
+
+uint8_t H8500::isp_dr(int offset) const
+{
+	return var->isp_reg >= 0 ? io[var->isp_reg + I_DR + (offset & 63)] : 0xff;
+}
+
+void H8500::isp_dr_write(int offset, uint8_t data)
+{
+	if (var->isp_reg >= 0)
+		io[var->isp_reg + I_DR + (offset & 63)] = data;
+}
+
+uint16_t H8500::isp_isf() const
+{
+	return var->isp_reg >= 0 ? isp_word(this, I_ISFH) : 0;
+}
+
+uint16_t H8500::isp_ief() const
+{
+	return var->isp_reg >= 0 ? isp_word(this, I_IEFH) : 0;
+}
+
+uint16_t H8500::isp_icf() const
+{
+	return var->isp_reg >= 0 ? isp_word(this, I_ICFH) : 0;
+}
+
+uint8_t H8500::isp_ipr() const
+{
+	return var->isp_reg >= 0 ? io[var->isp_ctl_reg + C_IPR] : 0;
+}
+
+bool H8500::isp_reset_held() const
+{
+	return var->isp_reg >= 0 && (io[var->isp_ctl_reg + C_ICSR] & 0x20) != 0;
 }
 
 /* ------------------------------------------------------------------ */
 /* flags                                                              */
 /* ------------------------------------------------------------------ */
 
-static void set_nz8(h8500_t *cpu, uint8_t r)
+static void set_nz8(H8500 *cpu, uint8_t r)
 {
 	cpu->sr &= (uint16_t)~(FLAG_N | FLAG_Z);
 	if (r & 0x80) cpu->sr |= FLAG_N;
 	if (!r) cpu->sr |= FLAG_Z;
 }
 
-static void set_nz16(h8500_t *cpu, uint16_t r)
+static void set_nz16(H8500 *cpu, uint16_t r)
 {
 	cpu->sr &= (uint16_t)~(FLAG_N | FLAG_Z);
 	if (r & 0x8000) cpu->sr |= FLAG_N;
 	if (!r) cpu->sr |= FLAG_Z;
 }
 
-static uint8_t do_add8(h8500_t *cpu, uint8_t d, uint8_t s, unsigned c, int keep_z)
+static uint8_t do_add8(H8500 *cpu, uint8_t d, uint8_t s, unsigned c, int keep_z)
 {
 	unsigned t = (unsigned)d + s + c;
-	uint8_t r = (uint8_t)t;
-	uint16_t z = (uint16_t)(cpu->sr & FLAG_Z);
+	uint8_t r = t;
+	uint16_t z = cpu->sr & FLAG_Z;
 	cpu->sr &= (uint16_t)~(FLAG_N | FLAG_Z | FLAG_V | FLAG_C);
 	if (r & 0x80) cpu->sr |= FLAG_N;
 	if (!r && (!keep_z || z)) cpu->sr |= FLAG_Z;
@@ -1491,11 +1950,11 @@ static uint8_t do_add8(h8500_t *cpu, uint8_t d, uint8_t s, unsigned c, int keep_
 	return r;
 }
 
-static uint16_t do_add16(h8500_t *cpu, uint16_t d, uint16_t s, unsigned c, int keep_z)
+static uint16_t do_add16(H8500 *cpu, uint16_t d, uint16_t s, unsigned c, int keep_z)
 {
 	uint32_t t = (uint32_t)d + s + c;
-	uint16_t r = (uint16_t)t;
-	uint16_t z = (uint16_t)(cpu->sr & FLAG_Z);
+	uint16_t r = t;
+	uint16_t z = cpu->sr & FLAG_Z;
 	cpu->sr &= (uint16_t)~(FLAG_N | FLAG_Z | FLAG_V | FLAG_C);
 	if (r & 0x8000) cpu->sr |= FLAG_N;
 	if (!r && (!keep_z || z)) cpu->sr |= FLAG_Z;
@@ -1504,11 +1963,11 @@ static uint16_t do_add16(h8500_t *cpu, uint16_t d, uint16_t s, unsigned c, int k
 	return r;
 }
 
-static uint8_t do_sub8(h8500_t *cpu, uint8_t d, uint8_t s, unsigned c, int keep_z)
+static uint8_t do_sub8(H8500 *cpu, uint8_t d, uint8_t s, unsigned c, int keep_z)
 {
 	unsigned t = (unsigned)d - s - c;
-	uint8_t r = (uint8_t)t;
-	uint16_t z = (uint16_t)(cpu->sr & FLAG_Z);
+	uint8_t r = t;
+	uint16_t z = cpu->sr & FLAG_Z;
 	cpu->sr &= (uint16_t)~(FLAG_N | FLAG_Z | FLAG_V | FLAG_C);
 	if (r & 0x80) cpu->sr |= FLAG_N;
 	if (!r && (!keep_z || z)) cpu->sr |= FLAG_Z;
@@ -1517,11 +1976,11 @@ static uint8_t do_sub8(h8500_t *cpu, uint8_t d, uint8_t s, unsigned c, int keep_
 	return r;
 }
 
-static uint16_t do_sub16(h8500_t *cpu, uint16_t d, uint16_t s, unsigned c, int keep_z)
+static uint16_t do_sub16(H8500 *cpu, uint16_t d, uint16_t s, unsigned c, int keep_z)
 {
 	uint32_t t = (uint32_t)d - s - c;
-	uint16_t r = (uint16_t)t;
-	uint16_t z = (uint16_t)(cpu->sr & FLAG_Z);
+	uint16_t r = t;
+	uint16_t z = cpu->sr & FLAG_Z;
 	cpu->sr &= (uint16_t)~(FLAG_N | FLAG_Z | FLAG_V | FLAG_C);
 	if (r & 0x8000) cpu->sr |= FLAG_N;
 	if (!r && (!keep_z || z)) cpu->sr |= FLAG_Z;
@@ -1530,7 +1989,7 @@ static uint16_t do_sub16(h8500_t *cpu, uint16_t d, uint16_t s, unsigned c, int k
 	return r;
 }
 
-static int cond_true(h8500_t *cpu, int cc)
+static int cond_true(H8500 *cpu, int cc)
 {
 	unsigned n = (cpu->sr & FLAG_N) != 0;
 	unsigned z = (cpu->sr & FLAG_Z) != 0;
@@ -1686,13 +2145,12 @@ int h8500_general_adjust(uint8_t op, int mode, uint16_t pc)
 }
 
 /* the area an instruction at the address is fetched from */
-int h8500_fetch_area(const h8500_t *cpu, uint32_t addr)
+int H8500::fetch_area(uint32_t addr) const
 {
-	const h8500_variant_t *v = cpu->var;
-	addr &= v->addr_mask;
-	if (addr - v->io_base < v->io_size)
+	addr &= var->addr_mask;
+	if (is_io(this, addr))
 		return AREA_3STATE | AREA_8BIT;
-	return area(cpu, addr);
+	return area(this, addr);
 }
 
 /* A.4.1: an instruction of jk fetch cycles from the area.  A 16-bit bus
@@ -1719,7 +2177,7 @@ typedef struct
 } fetch_t;
 
 /* Table A-8 (a): a branch's adjustment is its destination's parity */
-static int branched(h8500_t *cpu, fetch_t *f, int jk, int states)
+static int branched(H8500 *cpu, fetch_t *f, int jk, int states)
 {
 	f->jk = jk;
 	f->adj = cpu->pc & 1;
@@ -1731,7 +2189,7 @@ static int ea_is_byte_stack(const ea_t *e)
 	return e->ea == 0xb7 || e->ea == 0xc7;
 }
 
-static uint32_t ea_page(h8500_t *cpu, int reg)
+static uint32_t ea_page(H8500 *cpu, int reg)
 {
 	if (reg < 4)
 		return (uint32_t)cpu->dp << 16;
@@ -1740,14 +2198,14 @@ static uint32_t ea_page(h8500_t *cpu, int reg)
 	return (uint32_t)cpu->tp << 16;
 }
 
-static int ea_decode(h8500_t *cpu, ea_t *e, uint8_t ea)
+static int ea_decode(H8500 *cpu, ea_t *e, uint8_t ea)
 {
 	e->ea = ea;
-	e->sz = (uint8_t)((ea >> 3) & 1);
-	e->reg = (uint8_t)(ea & 7);
+	e->sz = (ea >> 3) & 1;
+	e->reg = ea & 7;
 	e->committed = 0;
 	e->addr = 0;
-	e->step = (uint8_t)(e->sz ? 2 : 1);
+	e->step = e->sz ? 2 : 1;
 
 	switch (ea)
 	{
@@ -1756,7 +2214,7 @@ static int ea_decode(h8500_t *cpu, ea_t *e, uint8_t ea)
 	case 0x05: case 0x0d:
 		e->mode = EM_ABS8;
 		e->ext[0] = fetch8(cpu);
-		e->addr = (uint32_t)((cpu->br << 8) | e->ext[0]);
+		e->addr = (cpu->br << 8) | e->ext[0];
 		return 1;
 	case 0x15: case 0x1d:
 		e->mode = EM_ABS16;
@@ -1810,18 +2268,18 @@ static int ea_decode(h8500_t *cpu, ea_t *e, uint8_t ea)
 	}
 }
 
-static void ea_commit(h8500_t *cpu, ea_t *e)
+static void ea_commit(H8500 *cpu, ea_t *e)
 {
 	if (e->committed)
 		return;
 	e->committed = 1;
 	if (e->mode == EM_PREDEC)
-		cpu->r[e->reg] = (uint16_t)(cpu->r[e->reg] - e->step);
+		cpu->r[e->reg] = cpu->r[e->reg] - e->step;
 	else if (e->mode == EM_POSTINC)
-		cpu->r[e->reg] = (uint16_t)(cpu->r[e->reg] + e->step);
+		cpu->r[e->reg] = cpu->r[e->reg] + e->step;
 }
 
-static uint8_t ea_read8(h8500_t *cpu, ea_t *e)
+static uint8_t ea_read8(H8500 *cpu, ea_t *e)
 {
 	uint8_t v;
 	if (e->mode == EM_IMM8)
@@ -1829,57 +2287,57 @@ static uint8_t ea_read8(h8500_t *cpu, ea_t *e)
 	if (e->mode == EM_IMM16)
 		return e->ext[1];
 	if (e->mode == EM_REG)
-		return (uint8_t)cpu->r[e->reg];
+		return cpu->r[e->reg];
 	if (ea_is_byte_stack(e))
 	{
-		v = (uint8_t)mem_read16(cpu, e->addr);
+		v = cpu->mem_read16(e->addr);
 		ea_commit(cpu, e);
 		return v;
 	}
-	v = mem_read8(cpu, e->addr);
+	v = cpu->mem_read8(e->addr);
 	ea_commit(cpu, e);
 	return v;
 }
 
-static uint16_t ea_read16(h8500_t *cpu, ea_t *e)
+static uint16_t ea_read16(H8500 *cpu, ea_t *e)
 {
 	uint16_t v;
 	if (e->mode == EM_IMM16)
-		return (uint16_t)((e->ext[0] << 8) | e->ext[1]);
+		return (e->ext[0] << 8) | e->ext[1];
 	if (e->mode == EM_IMM8)
 		return (uint16_t)(int16_t)(int8_t)e->ext[0];
 	if (e->mode == EM_REG)
 		return cpu->r[e->reg];
-	v = mem_read16(cpu, e->addr);
+	v = cpu->mem_read16(e->addr);
 	ea_commit(cpu, e);
 	return v;
 }
 
-static void ea_write8(h8500_t *cpu, ea_t *e, uint8_t v)
+static void ea_write8(H8500 *cpu, ea_t *e, uint8_t v)
 {
 	if (e->mode == EM_REG)
 	{
-		cpu->r[e->reg] = (uint16_t)((cpu->r[e->reg] & 0xff00) | v);
+		cpu->r[e->reg] = (cpu->r[e->reg] & 0xff00) | v;
 		return;
 	}
 	if (ea_is_byte_stack(e))
 	{
-		mem_write16(cpu, e->addr, v);
+		cpu->mem_write16(e->addr, v);
 		ea_commit(cpu, e);
 		return;
 	}
-	mem_write8(cpu, e->addr, v);
+	cpu->mem_write8(e->addr, v);
 	ea_commit(cpu, e);
 }
 
-static void ea_write16(h8500_t *cpu, ea_t *e, uint16_t v)
+static void ea_write16(H8500 *cpu, ea_t *e, uint16_t v)
 {
 	if (e->mode == EM_REG)
 	{
 		cpu->r[e->reg] = v;
 		return;
 	}
-	mem_write16(cpu, e->addr, v);
+	cpu->mem_write16(e->addr, v);
 	ea_commit(cpu, e);
 }
 
@@ -1887,12 +2345,12 @@ static void ea_write16(h8500_t *cpu, ea_t *e, uint16_t v)
 /* control registers                                                  */
 /* ------------------------------------------------------------------ */
 
-static uint16_t cr_read(h8500_t *cpu, int c)
+static uint16_t cr_read(H8500 *cpu, int c)
 {
 	switch (c)
 	{
-	case 0: return (uint16_t)(cpu->sr & SR_MASK);
-	case 1: return (uint16_t)(cpu->sr & 0x0f);
+	case 0: return cpu->sr & SR_MASK;
+	case 1: return cpu->sr & 0x0f;
 	case 3: return cpu->br;
 	case 4: return cpu->ep;
 	case 5: return cpu->dp;
@@ -1901,16 +2359,16 @@ static uint16_t cr_read(h8500_t *cpu, int c)
 	}
 }
 
-static void cr_write(h8500_t *cpu, int c, uint16_t v)
+static void cr_write(H8500 *cpu, int c, uint16_t v)
 {
 	switch (c)
 	{
-	case 0: cpu->sr = (uint16_t)(v & SR_MASK); break;
-	case 1: cpu->sr = (uint16_t)((cpu->sr & 0xfff0) | (v & 0x0f)); break;
-	case 3: cpu->br = (uint8_t)v; break;
-	case 4: cpu->ep = (uint8_t)v; break;
-	case 5: cpu->dp = (uint8_t)v; break;
-	case 7: cpu->tp = (uint8_t)v; break;
+	case 0: cpu->sr = v & SR_MASK; break;
+	case 1: cpu->sr = (cpu->sr & 0xfff0) | (v & 0x0f); break;
+	case 3: cpu->br = v; break;
+	case 4: cpu->ep = v; break;
+	case 5: cpu->dp = v; break;
+	case 7: cpu->tp = v; break;
 	default: break;
 	}
 }
@@ -1919,7 +2377,7 @@ static void cr_write(h8500_t *cpu, int c, uint16_t v)
 /* shifts and bit operations                                          */
 /* ------------------------------------------------------------------ */
 
-static void do_shift(h8500_t *cpu, ea_t *e, int op)
+static void do_shift(H8500 *cpu, ea_t *e, int op)
 {
 	unsigned c_in = (cpu->sr & FLAG_C) ? 1u : 0u;
 	unsigned carry = 0, v = 0, clear_v = 1;
@@ -1929,40 +2387,40 @@ static void do_shift(h8500_t *cpu, ea_t *e, int op)
 		uint16_t d = ea_read16(cpu, e), r = 0;
 		switch (op)
 		{
-		case 0x18: r = (uint16_t)(d << 1); carry = (d >> 15) & 1;
+		case 0x18: r = d << 1; carry = (d >> 15) & 1;
 			v = ((d ^ r) >> 15) & 1; clear_v = 0; break;
-		case 0x19: r = (uint16_t)((int16_t)d >> 1); carry = d & 1; break;
-		case 0x1a: r = (uint16_t)(d << 1); carry = (d >> 15) & 1; break;
-		case 0x1b: r = (uint16_t)(d >> 1); carry = d & 1; break;
-		case 0x1c: carry = (d >> 15) & 1; r = (uint16_t)((d << 1) | carry); break;
-		case 0x1d: carry = d & 1; r = (uint16_t)((d >> 1) | (carry << 15)); break;
-		case 0x1e: carry = (d >> 15) & 1; r = (uint16_t)((d << 1) | c_in); break;
-		default:   carry = d & 1; r = (uint16_t)((d >> 1) | (c_in << 15)); break;
+		case 0x19: r = (int16_t)d >> 1; carry = d & 1; break;
+		case 0x1a: r = d << 1; carry = (d >> 15) & 1; break;
+		case 0x1b: r = d >> 1; carry = d & 1; break;
+		case 0x1c: carry = (d >> 15) & 1; r = (d << 1) | carry; break;
+		case 0x1d: carry = d & 1; r = (d >> 1) | (carry << 15); break;
+		case 0x1e: carry = (d >> 15) & 1; r = (d << 1) | c_in; break;
+		default:   carry = d & 1; r = (d >> 1) | (c_in << 15); break;
 		}
 		ea_write16(cpu, e, r);
 		set_nz16(cpu, r);
 		if (op == 0x1b)
-			cpu->sr &= (uint16_t)~FLAG_N;
+			cpu->sr &= ~FLAG_N;
 	}
 	else
 	{
 		uint8_t d = ea_read8(cpu, e), r = 0;
 		switch (op)
 		{
-		case 0x18: r = (uint8_t)(d << 1); carry = (d >> 7) & 1;
+		case 0x18: r = d << 1; carry = (d >> 7) & 1;
 			v = ((d ^ r) >> 7) & 1; clear_v = 0; break;
-		case 0x19: r = (uint8_t)((int8_t)d >> 1); carry = d & 1; break;
-		case 0x1a: r = (uint8_t)(d << 1); carry = (d >> 7) & 1; break;
-		case 0x1b: r = (uint8_t)(d >> 1); carry = d & 1; break;
-		case 0x1c: carry = (d >> 7) & 1; r = (uint8_t)((d << 1) | carry); break;
-		case 0x1d: carry = d & 1; r = (uint8_t)((d >> 1) | (carry << 7)); break;
-		case 0x1e: carry = (d >> 7) & 1; r = (uint8_t)((d << 1) | c_in); break;
-		default:   carry = d & 1; r = (uint8_t)((d >> 1) | (c_in << 7)); break;
+		case 0x19: r = (int8_t)d >> 1; carry = d & 1; break;
+		case 0x1a: r = d << 1; carry = (d >> 7) & 1; break;
+		case 0x1b: r = d >> 1; carry = d & 1; break;
+		case 0x1c: carry = (d >> 7) & 1; r = (d << 1) | carry; break;
+		case 0x1d: carry = d & 1; r = (d >> 1) | (carry << 7); break;
+		case 0x1e: carry = (d >> 7) & 1; r = (d << 1) | c_in; break;
+		default:   carry = d & 1; r = (d >> 1) | (c_in << 7); break;
 		}
 		ea_write8(cpu, e, r);
 		set_nz8(cpu, r);
 		if (op == 0x1b)
-			cpu->sr &= (uint16_t)~FLAG_N;
+			cpu->sr &= ~FLAG_N;
 	}
 
 	cpu->sr &= (uint16_t)~(FLAG_V | FLAG_C);
@@ -1972,7 +2430,7 @@ static void do_shift(h8500_t *cpu, ea_t *e, int op)
 		cpu->sr |= FLAG_C;
 }
 
-static void do_bitop(h8500_t *cpu, ea_t *e, int op, int bit, int bitreg)
+static void do_bitop(H8500 *cpu, ea_t *e, int op, int bit, int bitreg)
 {
 	uint32_t m, d;
 
@@ -1986,7 +2444,7 @@ static void do_bitop(h8500_t *cpu, ea_t *e, int op, int bit, int bitreg)
 	m = 1u << (bit & 15);
 
 	if (d & m)
-		cpu->sr &= (uint16_t)~FLAG_Z;
+		cpu->sr &= ~FLAG_Z;
 	else
 		cpu->sr |= FLAG_Z;
 
@@ -1999,16 +2457,16 @@ static void do_bitop(h8500_t *cpu, ea_t *e, int op, int bit, int bitreg)
 	}
 
 	if (e->sz)
-		ea_write16(cpu, e, (uint16_t)d);
+		ea_write16(cpu, e, d);
 	else
-		ea_write8(cpu, e, (uint8_t)d);
+		ea_write8(cpu, e, d);
 }
 
 /* ------------------------------------------------------------------ */
 /* the general (EA-first) instruction group                           */
 /* ------------------------------------------------------------------ */
 
-static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
+static int exec_general(H8500 *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 {
 	uint8_t op = fetch8(cpu);
 	int mode = e->mode;
@@ -2025,7 +2483,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		if ((op2 & 0xf8) == 0x80)
 		{
 			uint8_t v = ea_read8(cpu, e);
-			cpu->r[op2 & 7] = (uint16_t)((cpu->r[op2 & 7] & 0xff00) | v);
+			cpu->r[op2 & 7] = (cpu->r[op2 & 7] & 0xff00) | v;
 			return cyc_src[mode] + 8;
 		}
 		if ((op2 & 0xf8) == 0x90)
@@ -2037,10 +2495,10 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		{
 			int rd = op2 & 7;
 			uint8_t s = ea_read8(cpu, e);
-			uint8_t dd = (uint8_t)cpu->r[rd];
+			uint8_t dd = cpu->r[rd];
 			unsigned c = (cpu->sr & FLAG_C) ? 1u : 0u;
 			unsigned res;
-			uint16_t z = (uint16_t)(cpu->sr & FLAG_Z);
+			uint16_t z = cpu->sr & FLAG_Z;
 			if ((op2 & 0xf0) == 0xa0)
 			{
 				res = (dd & 0x0f) + (s & 0x0f) + c;
@@ -2060,11 +2518,11 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 					t -= 0x60;
 				res = (unsigned)t & 0x1ff;
 			}
-			cpu->sr &= (uint16_t)~FLAG_C;
+			cpu->sr &= ~FLAG_C;
 			if (res & 0x100)
 				cpu->sr |= FLAG_C;
-			cpu->r[rd] = (uint16_t)((cpu->r[rd] & 0xff00) | (res & 0xff));
-			cpu->sr &= (uint16_t)~FLAG_Z;
+			cpu->r[rd] = (cpu->r[rd] & 0xff00) | (res & 0xff);
+			cpu->sr &= ~FLAG_Z;
 			if (!(res & 0xff) && z)
 				cpu->sr |= FLAG_Z;
 			return 4;
@@ -2084,7 +2542,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 			{
 				ea_write16(cpu, e, s);
 				set_nz16(cpu, s);
-				cpu->sr &= (uint16_t)~FLAG_V;
+				cpu->sr &= ~FLAG_V;
 			}
 		}
 		else
@@ -2095,7 +2553,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 			{
 				ea_write8(cpu, e, imm);
 				set_nz8(cpu, imm);
-				cpu->sr &= (uint16_t)~FLAG_V;
+				cpu->sr &= ~FLAG_V;
 			}
 		}
 		return cyc;
@@ -2112,18 +2570,18 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 			{
 				ea_write16(cpu, e, imm);
 				set_nz16(cpu, imm);
-				cpu->sr &= (uint16_t)~FLAG_V;
+				cpu->sr &= ~FLAG_V;
 			}
 		}
 		else
 		{
 			if (op == 0x05)
-				do_sub8(cpu, ea_read8(cpu, e), (uint8_t)imm, 0, 0);
+				do_sub8(cpu, ea_read8(cpu, e), imm, 0, 0);
 			else
 			{
-				ea_write8(cpu, e, (uint8_t)imm);
-				set_nz8(cpu, (uint8_t)imm);
-				cpu->sr &= (uint16_t)~FLAG_V;
+				ea_write8(cpu, e, imm);
+				set_nz8(cpu, imm);
+				cpu->sr &= ~FLAG_V;
 			}
 		}
 		return cyc;
@@ -2133,9 +2591,9 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 	{
 		int add = (op == 0x08) ? 1 : (op == 0x09) ? 2 : (op == 0x0c) ? -1 : -2;
 		if (e->sz)
-			ea_write16(cpu, e, do_add16(cpu, ea_read16(cpu, e), (uint16_t)add, 0, 0));
+			ea_write16(cpu, e, do_add16(cpu, ea_read16(cpu, e), add, 0, 0));
 		else
-			ea_write8(cpu, e, do_add8(cpu, ea_read8(cpu, e), (uint8_t)add, 0, 0));
+			ea_write8(cpu, e, do_add8(cpu, ea_read8(cpu, e), add, 0, 0));
 		return cyc;
 	}
 
@@ -2144,10 +2602,10 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 			return -1;
 		{
 			uint16_t v = cpu->r[e->reg];
-			v = (uint16_t)((v >> 8) | (v << 8));
+			v = (v >> 8) | (v << 8);
 			cpu->r[e->reg] = v;
 			set_nz16(cpu, v);
-			cpu->sr &= (uint16_t)~FLAG_V;
+			cpu->sr &= ~FLAG_V;
 		}
 		return cyc;
 
@@ -2166,7 +2624,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		if (mode != EM_REG)
 			return -1;
 		{
-			uint16_t v = (uint16_t)(cpu->r[e->reg] & 0xff);
+			uint16_t v = cpu->r[e->reg] & 0xff;
 			cpu->r[e->reg] = v;
 			set_nz16(cpu, v);
 			cpu->sr &= (uint16_t)~(FLAG_N | FLAG_V | FLAG_C);
@@ -2192,17 +2650,17 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 	case 0x15:                                       /* NOT */
 		if (e->sz)
 		{
-			uint16_t r = (uint16_t)~ea_read16(cpu, e);
+			uint16_t r = ~ea_read16(cpu, e);
 			ea_write16(cpu, e, r);
 			set_nz16(cpu, r);
 		}
 		else
 		{
-			uint8_t r = (uint8_t)~ea_read8(cpu, e);
+			uint8_t r = ~ea_read8(cpu, e);
 			ea_write8(cpu, e, r);
 			set_nz8(cpu, r);
 		}
-		cpu->sr &= (uint16_t)~FLAG_V;
+		cpu->sr &= ~FLAG_V;
 		return cyc;
 
 	case 0x16:                                       /* TST */
@@ -2218,7 +2676,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		uint8_t v = ea_read8(cpu, e);
 		set_nz8(cpu, v);
 		cpu->sr &= (uint16_t)~(FLAG_V | FLAG_C);
-		ea_write8(cpu, e, (uint8_t)(v | 0x80));
+		ea_write8(cpu, e, v | 0x80);
 		return cyc;
 	}
 
@@ -2246,8 +2704,8 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		else
 		{
 			uint8_t s = ea_read8(cpu, e);
-			cpu->r[d] = (uint16_t)((cpu->r[d] & 0xff00) |
-				do_add8(cpu, (uint8_t)cpu->r[d], s, 0, 0));
+			cpu->r[d] = (cpu->r[d] & 0xff00) |
+				do_add8(cpu, cpu->r[d], s, 0, 0);
 		}
 		return cyc;
 
@@ -2255,7 +2713,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 	{
 		uint16_t s = e->sz ? ea_read16(cpu, e)
 				   : (uint16_t)(int16_t)(int8_t)ea_read8(cpu, e);
-		cpu->r[d] = (uint16_t)(cpu->r[d] + s);
+		cpu->r[d] = cpu->r[d] + s;
 		return cyc;
 	}
 
@@ -2268,8 +2726,8 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		else
 		{
 			uint8_t s = ea_read8(cpu, e);
-			cpu->r[d] = (uint16_t)((cpu->r[d] & 0xff00) |
-				do_sub8(cpu, (uint8_t)cpu->r[d], s, 0, 0));
+			cpu->r[d] = (cpu->r[d] & 0xff00) |
+				do_sub8(cpu, cpu->r[d], s, 0, 0);
 		}
 		return cyc;
 
@@ -2277,7 +2735,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 	{
 		uint16_t s = e->sz ? ea_read16(cpu, e)
 				   : (uint16_t)(int16_t)(int8_t)ea_read8(cpu, e);
-		cpu->r[d] = (uint16_t)(cpu->r[d] - s);
+		cpu->r[d] = cpu->r[d] - s;
 		return cyc;
 	}
 
@@ -2294,14 +2752,14 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		else
 		{
 			uint8_t s = ea_read8(cpu, e);
-			uint8_t dv = (uint8_t)cpu->r[d];
+			uint8_t dv = cpu->r[d];
 			uint8_t r = (op & 0xf8) == 0x40 ? (uint8_t)(dv | s)
 				  : (op & 0xf8) == 0x50 ? (uint8_t)(dv & s)
 							: (uint8_t)(dv ^ s);
-			cpu->r[d] = (uint16_t)((cpu->r[d] & 0xff00) | r);
+			cpu->r[d] = (cpu->r[d] & 0xff00) | r;
 			set_nz8(cpu, r);
 		}
-		cpu->sr &= (uint16_t)~FLAG_V;
+		cpu->sr &= ~FLAG_V;
 		return cyc;
 
 	case 0x70:                                       /* CMP:G <EAs>,Rd */
@@ -2312,7 +2770,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		}
 		else
 		{
-			uint8_t dv = (uint8_t)cpu->r[d];
+			uint8_t dv = cpu->r[d];
 			do_sub8(cpu, dv, ea_read8(cpu, e), 0, 0);
 		}
 		return cyc;
@@ -2333,15 +2791,15 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 			cur = cr_read(cpu, c);
 			switch (op & 0xf8)
 			{
-			case 0x48: nv = (uint16_t)(cur | imm); break;
-			case 0x58: nv = (uint16_t)(cur & imm); break;
-			default:   nv = (uint16_t)(cur ^ imm); break;
+			case 0x48: nv = cur | imm; break;
+			case 0x58: nv = cur & imm; break;
+			default:   nv = cur ^ imm; break;
 			}
 			cr_write(cpu, c, nv);
 			if (c != 0 && c != 1)
 			{
-				set_nz8(cpu, (uint8_t)cr_read(cpu, c));
-				cpu->sr &= (uint16_t)~FLAG_V;
+				set_nz8(cpu, cr_read(cpu, c));
+				cpu->sr &= ~FLAG_V;
 			}
 			return cyc;
 		}
@@ -2363,10 +2821,10 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		else
 		{
 			uint8_t v = ea_read8(cpu, e);
-			cpu->r[d] = (uint16_t)((cpu->r[d] & 0xff00) | v);
+			cpu->r[d] = (cpu->r[d] & 0xff00) | v;
 			set_nz8(cpu, v);
 		}
-		cpu->sr &= (uint16_t)~FLAG_V;
+		cpu->sr &= ~FLAG_V;
 		return cyc;
 
 	case 0x88:                                       /* LDC <EAs>,CR */
@@ -2380,21 +2838,21 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 				return cyc;
 			v = ea_read16(cpu, e);
 			if (c == 0)
-				cpu->sr = (uint16_t)(v & SR_MASK);
-			else if (c == 4)
+				cpu->sr = v & SR_MASK;
+			else if (c == 4 && cpu->var->ep_pair)
 			{
-				cpu->ep = (uint8_t)(v >> 8);
-				cpu->dp = (uint8_t)v;
+				cpu->ep = v >> 8;
+				cpu->dp = v;
 			}
 			else
-				cr_write(cpu, c, (uint16_t)(v & 0xff));
+				cr_write(cpu, c, v & 0xff);
 		}
 		else if (c == 4 && ea_is_byte_stack(e))
 		{
-			uint16_t v = mem_read16(cpu, e->addr);
+			uint16_t v = cpu->mem_read16(e->addr);
 			ea_commit(cpu, e);
-			cpu->ep = (uint8_t)(v >> 8);
-			cpu->dp = (uint8_t)v;
+			cpu->ep = v >> 8;
+			cpu->dp = v;
 		}
 		else
 		{
@@ -2416,7 +2874,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		{
 			uint16_t r = cpu->r[d];
 			if (e->sz && mode == EM_PREDEC && e->reg == d)
-				r = (uint16_t)(r - e->step);
+				r = r - e->step;
 			if (e->sz)
 			{
 				ea_write16(cpu, e, r);
@@ -2424,11 +2882,11 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 			}
 			else
 			{
-				ea_write8(cpu, e, (uint8_t)r);
-				set_nz8(cpu, (uint8_t)r);
+				ea_write8(cpu, e, r);
+				set_nz8(cpu, r);
 			}
 		}
-		cpu->sr &= (uint16_t)~FLAG_V;
+		cpu->sr &= ~FLAG_V;
 		return cyc;
 
 	case 0x98:                                       /* STC CR,<EAd> */
@@ -2437,23 +2895,23 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		if (e->sz)
 		{
 			if (c == 0)
-				ea_write16(cpu, e, (uint16_t)(cpu->sr & SR_MASK));
-			else if (c == 4)
-				ea_write16(cpu, e, (uint16_t)((cpu->ep << 8) | cpu->dp));
+				ea_write16(cpu, e, cpu->sr & SR_MASK);
+			else if (c == 4 && cpu->var->ep_pair)
+				ea_write16(cpu, e, (cpu->ep << 8) | cpu->dp);
 			else if (c == 3 || c == 4 || c == 5)
 			{
-				uint8_t v = (uint8_t)cr_read(cpu, c);
-				ea_write16(cpu, e, (uint16_t)((v << 8) | v));
+				uint8_t v = cr_read(cpu, c);
+				ea_write16(cpu, e, (v << 8) | v);
 			}
 		}
 		else if (c == 4 && ea_is_byte_stack(e))
 		{
-			mem_write16(cpu, e->addr, (uint16_t)((cpu->ep << 8) | cpu->dp));
+			cpu->mem_write16(e->addr, (cpu->ep << 8) | cpu->dp);
 			ea_commit(cpu, e);
 		}
 		else
 		{
-			ea_write8(cpu, e, (uint8_t)cr_read(cpu, c));
+			ea_write8(cpu, e, cr_read(cpu, c));
 		}
 		return cyc;
 	}
@@ -2467,8 +2925,8 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		else
 		{
 			uint8_t s = ea_read8(cpu, e);
-			cpu->r[d] = (uint16_t)((cpu->r[d] & 0xff00) |
-				do_add8(cpu, (uint8_t)cpu->r[d], s, (cpu->sr & FLAG_C) ? 1u : 0u, 1));
+			cpu->r[d] = (cpu->r[d] & 0xff00) |
+				do_add8(cpu, cpu->r[d], s, (cpu->sr & FLAG_C) ? 1u : 0u, 1);
 		}
 		return cyc;
 
@@ -2481,8 +2939,8 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		else
 		{
 			uint8_t s = ea_read8(cpu, e);
-			cpu->r[d] = (uint16_t)((cpu->r[d] & 0xff00) |
-				do_sub8(cpu, (uint8_t)cpu->r[d], s, (cpu->sr & FLAG_C) ? 1u : 0u, 1));
+			cpu->r[d] = (cpu->r[d] & 0xff00) |
+				do_sub8(cpu, cpu->r[d], s, (cpu->sr & FLAG_C) ? 1u : 0u, 1);
 		}
 		return cyc;
 
@@ -2491,8 +2949,8 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		{
 			uint16_t s = ea_read16(cpu, e);
 			uint32_t r = (uint32_t)cpu->r[d] * s;
-			cpu->r[d] = (uint16_t)(r >> 16);
-			cpu->r[(d + 1) & 7] = (uint16_t)r;
+			cpu->r[d] = r >> 16;
+			cpu->r[(d + 1) & 7] = r;
 			cpu->sr &= (uint16_t)~(FLAG_N | FLAG_Z | FLAG_V | FLAG_C);
 			if (r & 0x80000000u) cpu->sr |= FLAG_N;
 			if (!r) cpu->sr |= FLAG_Z;
@@ -2501,7 +2959,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 		else
 		{
 			uint8_t s = ea_read8(cpu, e);
-			uint16_t r = (uint16_t)((cpu->r[d] & 0xff) * s);
+			uint16_t r = (cpu->r[d] & 0xff) * s;
 			cpu->r[d] = r;
 			set_nz16(cpu, r);
 			cpu->sr &= (uint16_t)~(FLAG_V | FLAG_C);
@@ -2518,7 +2976,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 				cpu->sr &= (uint16_t)~(FLAG_N | FLAG_V | FLAG_C);
 				cpu->sr |= FLAG_Z;
 				f->jk = (uint16_t)(cpu->pc - start_pc);
-				exception(cpu, VEC_DIVZERO, start_pc, -1);
+				cpu->exception(VEC_DIVZERO, start_pc, -1);
 				return h8500_divxu_states(mode, 1, 2);
 			}
 			if ((dividend >> 16) >= s)
@@ -2528,13 +2986,13 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 				return h8500_divxu_states(mode, 1, 1);
 			}
 			{
-				uint16_t q = (uint16_t)(dividend / s);
-				uint16_t rem = (uint16_t)(dividend % s);
+				uint16_t q = dividend / s;
+				uint16_t rem = dividend % s;
 				cpu->r[d] = rem;
 				cpu->r[(d + 1) & 7] = q;
-				cpu->sr &= (uint16_t)~FLAG_C;
+				cpu->sr &= ~FLAG_C;
 				set_nz16(cpu, q);
-				cpu->sr &= (uint16_t)~FLAG_V;
+				cpu->sr &= ~FLAG_V;
 				return cyc;
 			}
 		}
@@ -2547,7 +3005,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 				cpu->sr &= (uint16_t)~(FLAG_N | FLAG_V | FLAG_C);
 				cpu->sr |= FLAG_Z;
 				f->jk = (uint16_t)(cpu->pc - start_pc);
-				exception(cpu, VEC_DIVZERO, start_pc, -1);
+				cpu->exception(VEC_DIVZERO, start_pc, -1);
 				return h8500_divxu_states(mode, 0, 2);
 			}
 			if ((dividend >> 8) >= s)
@@ -2557,12 +3015,12 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 				return h8500_divxu_states(mode, 0, 1);
 			}
 			{
-				uint8_t q = (uint8_t)(dividend / s);
-				uint8_t rem = (uint8_t)(dividend % s);
-				cpu->r[d] = (uint16_t)((rem << 8) | q);
-				cpu->sr &= (uint16_t)~FLAG_C;
+				uint8_t q = dividend / s;
+				uint8_t rem = dividend % s;
+				cpu->r[d] = (rem << 8) | q;
+				cpu->sr &= ~FLAG_C;
 				set_nz8(cpu, q);
-				cpu->sr &= (uint16_t)~FLAG_V;
+				cpu->sr &= ~FLAG_V;
 				return cyc;
 			}
 		}
@@ -2587,7 +3045,7 @@ static int exec_general(h8500_t *cpu, ea_t *e, uint16_t start_pc, fetch_t *f)
 /* the special (opcode-first) instruction group                       */
 /* ------------------------------------------------------------------ */
 
-static int exec_11(h8500_t *cpu, uint16_t start_pc, fetch_t *f)
+static int exec_11(H8500 *cpu, uint16_t start_pc, fetch_t *f)
 {
 	uint8_t b = fetch8(cpu);
 	uint16_t target;
@@ -2598,22 +3056,22 @@ static int exec_11(h8500_t *cpu, uint16_t start_pc, fetch_t *f)
 	{
 	case 0x14:                                       /* PRTD #xx:8 */
 	{
-		int8_t imm = (int8_t)fetch8(cpu);
-		cpu->cp = (uint8_t)pop16(cpu);
+		int8_t imm = fetch8(cpu);
+		cpu->cp = pop16(cpu);
 		cpu->pc = pop16(cpu);
-		cpu->r[7] = (uint16_t)(cpu->r[7] + imm);
+		cpu->r[7] = cpu->r[7] + imm;
 		return branched(cpu, f, 5, 13);
 	}
 	case 0x1c:                                       /* PRTD #xx:16 */
 	{
-		int16_t imm = (int16_t)fetch16(cpu);
-		cpu->cp = (uint8_t)pop16(cpu);
+		int16_t imm = fetch16(cpu);
+		cpu->cp = pop16(cpu);
 		cpu->pc = pop16(cpu);
-		cpu->r[7] = (uint16_t)(cpu->r[7] + imm);
+		cpu->r[7] = cpu->r[7] + imm;
 		return branched(cpu, f, 6, 13);
 	}
 	case 0x19:                                       /* PRTS */
-		cpu->cp = (uint8_t)pop16(cpu);
+		cpu->cp = pop16(cpu);
 		cpu->pc = pop16(cpu);
 		return branched(cpu, f, 5, 12);
 	default:
@@ -2623,12 +3081,12 @@ static int exec_11(h8500_t *cpu, uint16_t start_pc, fetch_t *f)
 	switch (b & 0xf8)
 	{
 	case 0xc0:                                       /* PJMP @Rn */
-		cpu->cp = (uint8_t)cpu->r[n];
+		cpu->cp = cpu->r[n];
 		cpu->pc = cpu->r[(n + 1) & 7];
 		return branched(cpu, f, 5, 8);
 	case 0xc8:                                       /* PJSR @Rn */
 	{
-		uint8_t ncp = (uint8_t)cpu->r[n];
+		uint8_t ncp = cpu->r[n];
 		uint16_t npc = cpu->r[(n + 1) & 7];
 		push16(cpu, cpu->pc);
 		push16(cpu, cpu->cp);
@@ -2645,20 +3103,20 @@ static int exec_11(h8500_t *cpu, uint16_t start_pc, fetch_t *f)
 		cpu->pc = target;
 		return branched(cpu, f, 5, 9);
 	case 0xe0:                                       /* JMP @(d:8,Rn) */
-		target = (uint16_t)(cpu->r[n] + (int8_t)fetch8(cpu));
+		target = cpu->r[n] + (int8_t)fetch8(cpu);
 		cpu->pc = target;
 		return branched(cpu, f, 5, 7);
 	case 0xe8:                                       /* JSR @(d:8,Rn) */
-		target = (uint16_t)(cpu->r[n] + (int8_t)fetch8(cpu));
+		target = cpu->r[n] + (int8_t)fetch8(cpu);
 		push16(cpu, cpu->pc);
 		cpu->pc = target;
 		return branched(cpu, f, 5, 9);
 	case 0xf0:                                       /* JMP @(d:16,Rn) */
-		target = (uint16_t)(cpu->r[n] + (int16_t)fetch16(cpu));
+		target = cpu->r[n] + (int16_t)fetch16(cpu);
 		cpu->pc = target;
 		return branched(cpu, f, 6, 8);
 	case 0xf8:                                       /* JSR @(d:16,Rn) */
-		target = (uint16_t)(cpu->r[n] + (int16_t)fetch16(cpu));
+		target = cpu->r[n] + (int16_t)fetch16(cpu);
 		push16(cpu, cpu->pc);
 		cpu->pc = target;
 		return branched(cpu, f, 6, 10);
@@ -2669,7 +3127,7 @@ static int exec_11(h8500_t *cpu, uint16_t start_pc, fetch_t *f)
 	return -1;
 }
 
-static int exec_insn(h8500_t *cpu, fetch_t *f)
+static int exec_insn(H8500 *cpu, fetch_t *f)
 {
 	uint16_t start_pc = cpu->pc;
 	uint8_t b0 = fetch8(cpu);
@@ -2690,16 +3148,16 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 		if ((b1 & 0xf8) != 0xb8)
 			break;
 		n = b1 & 7;
-		disp = (int8_t)fetch8(cpu);
+		disp = fetch8(cpu);
 		f->jk = 3;
 		if (b0 == 0x06 && !(cpu->sr & FLAG_Z))
 			return 3;
 		if (b0 == 0x07 && (cpu->sr & FLAG_Z))
 			return 3;
-		cpu->r[n] = (uint16_t)(cpu->r[n] - 1);
+		cpu->r[n] = cpu->r[n] - 1;
 		if (cpu->r[n] == 0xffff)
 			return 4;
-		cpu->pc = (uint16_t)(cpu->pc + disp);
+		cpu->pc = cpu->pc + disp;
 		return branched(cpu, f, 6, 8);
 	}
 
@@ -2714,11 +3172,11 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 				continue;
 			count++;
 			{
-				uint16_t v = mem_read16(cpu, ((uint32_t)cpu->tp << 16) | sp);
+				uint16_t v = cpu->mem_read16(((uint32_t)cpu->tp << 16) | sp);
 				if (n != 7)
 					cpu->r[n] = v;
 			}
-			sp = (uint16_t)(sp + 2);
+			sp = sp + 2;
 		}
 		cpu->r[7] = sp;
 		f->jk = 2;
@@ -2735,8 +3193,8 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 			if (!(list & (1u << n)))
 				continue;
 			count++;
-			sp = (uint16_t)(sp - 2);
-			mem_write16(cpu, ((uint32_t)cpu->tp << 16) | sp,
+			sp = sp - 2;
+			cpu->mem_write16(((uint32_t)cpu->tp << 16) | sp,
 				(n == 7) ? (uint16_t)(cpu->r[7] - 2) : cpu->r[n]);
 		}
 		cpu->r[7] = sp;
@@ -2769,39 +3227,39 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 		uint8_t b1 = fetch8(cpu);
 		if ((b1 & 0xf0) != 0x10)
 			break;
-		exception(cpu, VEC_TRAPA + (b1 & 15), cpu->pc, -1);
+		cpu->exception(VEC_TRAPA + (b1 & 15), cpu->pc, -1);
 		return branched(cpu, f, 4, 22);
 	}
 
 	case 0x09:                                       /* TRAP/VS */
 		if (cpu->sr & FLAG_V)
 		{
-			exception(cpu, VEC_TRAPV, cpu->pc, -1);
+			cpu->exception(VEC_TRAPV, cpu->pc, -1);
 			return branched(cpu, f, 4, 23);
 		}
 		f->jk = 1;
 		return 3;
 
 	case 0x0a:                                       /* RTE */
-		cpu->sr = (uint16_t)(pop16(cpu) & SR_MASK);
-		cpu->cp = (uint8_t)pop16(cpu);
+		cpu->sr = pop16(cpu) & SR_MASK;
+		cpu->cp = pop16(cpu);
 		cpu->pc = pop16(cpu);
 		cpu->no_irq = true;
 		return branched(cpu, f, 4, 15);
 
 	case 0x0e:                                       /* BSR d:8 */
 	{
-		int8_t disp = (int8_t)fetch8(cpu);
+		int8_t disp = fetch8(cpu);
 		push16(cpu, cpu->pc);
-		cpu->pc = (uint16_t)(cpu->pc + disp);
+		cpu->pc = cpu->pc + disp;
 		return branched(cpu, f, 4, 9);
 	}
 
 	case 0x1e:                                       /* BSR d:16 */
 	{
-		int16_t disp = (int16_t)fetch16(cpu);
+		int16_t disp = fetch16(cpu);
 		push16(cpu, cpu->pc);
-		cpu->pc = (uint16_t)(cpu->pc + disp);
+		cpu->pc = cpu->pc + disp;
 		return branched(cpu, f, 5, 9);
 	}
 
@@ -2831,36 +3289,36 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 
 	case 0x14:                                       /* RTD #xx:8 */
 	{
-		int8_t imm = (int8_t)fetch8(cpu);
+		int8_t imm = fetch8(cpu);
 		cpu->pc = pop16(cpu);
-		cpu->r[7] = (uint16_t)(cpu->r[7] + imm);
+		cpu->r[7] = cpu->r[7] + imm;
 		return branched(cpu, f, 4, 9);
 	}
 
 	case 0x1c:                                       /* RTD #xx:16 */
 	{
-		int16_t imm = (int16_t)fetch16(cpu);
+		int16_t imm = fetch16(cpu);
 		cpu->pc = pop16(cpu);
-		cpu->r[7] = (uint16_t)(cpu->r[7] + imm);
+		cpu->r[7] = cpu->r[7] + imm;
 		return branched(cpu, f, 5, 9);
 	}
 
 	case 0x17:                                       /* LINK FP,#xx:8 */
 	{
-		int8_t imm = (int8_t)fetch8(cpu);
+		int8_t imm = fetch8(cpu);
 		push16(cpu, cpu->r[6]);
 		cpu->r[6] = cpu->r[7];
-		cpu->r[7] = (uint16_t)(cpu->r[7] + imm);
+		cpu->r[7] = cpu->r[7] + imm;
 		f->jk = 2;
 		return 6;
 	}
 
 	case 0x1f:                                       /* LINK FP,#xx:16 */
 	{
-		int16_t imm = (int16_t)fetch16(cpu);
+		int16_t imm = fetch16(cpu);
 		push16(cpu, cpu->r[6]);
 		cpu->r[6] = cpu->r[7];
-		cpu->r[7] = (uint16_t)(cpu->r[7] + imm);
+		cpu->r[7] = cpu->r[7] + imm;
 		f->jk = 3;
 		return 7;
 	}
@@ -2880,19 +3338,19 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 
 	if (b0 >= 0x20 && b0 <= 0x2f)                    /* Bcc d:8 */
 	{
-		int8_t disp = (int8_t)fetch8(cpu);
+		int8_t disp = fetch8(cpu);
 		if (!cond_true(cpu, b0 & 15))
 			return 3;
-		cpu->pc = (uint16_t)(cpu->pc + disp);
+		cpu->pc = cpu->pc + disp;
 		return branched(cpu, f, 5, 7);
 	}
 
 	if (b0 >= 0x30 && b0 <= 0x3f)                    /* Bcc d:16 */
 	{
-		int16_t disp = (int16_t)fetch16(cpu);
+		int16_t disp = fetch16(cpu);
 		if (!cond_true(cpu, b0 & 15))
 			return 3;
-		cpu->pc = (uint16_t)(cpu->pc + disp);
+		cpu->pc = cpu->pc + disp;
 		return branched(cpu, f, 6, 7);
 	}
 
@@ -2902,7 +3360,7 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 		switch (b0 & 0xf8)
 		{
 		case 0x40:                                   /* CMP:E #xx:8,Rd */
-			do_sub8(cpu, (uint8_t)cpu->r[n], fetch8(cpu), 0, 0);
+			do_sub8(cpu, cpu->r[n], fetch8(cpu), 0, 0);
 			return 2;
 		case 0x48:                                   /* CMP:I #xx:16,Rd */
 			do_sub16(cpu, cpu->r[n], fetch16(cpu), 0, 0);
@@ -2910,9 +3368,9 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 		case 0x50:                                   /* MOV:E #xx:8,Rd */
 		{
 			uint8_t v = fetch8(cpu);
-			cpu->r[n] = (uint16_t)((cpu->r[n] & 0xff00) | v);
+			cpu->r[n] = (cpu->r[n] & 0xff00) | v;
 			set_nz8(cpu, v);
-			cpu->sr &= (uint16_t)~FLAG_V;
+			cpu->sr &= ~FLAG_V;
 			return 2;
 		}
 		case 0x58:                                   /* MOV:I #xx:16,Rd */
@@ -2920,7 +3378,7 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 			uint16_t v = fetch16(cpu);
 			cpu->r[n] = v;
 			set_nz16(cpu, v);
-			cpu->sr &= (uint16_t)~FLAG_V;
+			cpu->sr &= ~FLAG_V;
 			return 3;
 		}
 		default:
@@ -2930,19 +3388,19 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 		if (b0 >= 0x60 && b0 <= 0x7f)                /* MOV:L / MOV:S @aa:8 */
 		{
 			int sz = (b0 >> 3) & 1;
-			uint32_t addr = (uint32_t)((cpu->br << 8) | fetch8(cpu));
+			uint32_t addr = (cpu->br << 8) | fetch8(cpu);
 			if (b0 < 0x70)
 			{
 				if (sz)
 				{
-					uint16_t v = mem_read16(cpu, addr);
+					uint16_t v = cpu->mem_read16(addr);
 					cpu->r[n] = v;
 					set_nz16(cpu, v);
 				}
 				else
 				{
-					uint8_t v = mem_read8(cpu, addr);
-					cpu->r[n] = (uint16_t)((cpu->r[n] & 0xff00) | v);
+					uint8_t v = cpu->mem_read8(addr);
+					cpu->r[n] = (cpu->r[n] & 0xff00) | v;
 					set_nz8(cpu, v);
 				}
 			}
@@ -2951,17 +3409,17 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 				if (sz)
 				{
 					uint16_t v = cpu->r[n];
-					mem_write16(cpu, addr, v);
+					cpu->mem_write16(addr, v);
 					set_nz16(cpu, v);
 				}
 				else
 				{
-					uint8_t v = (uint8_t)cpu->r[n];
-					mem_write8(cpu, addr, v);
+					uint8_t v = cpu->r[n];
+					cpu->mem_write8(addr, v);
 					set_nz8(cpu, v);
 				}
 			}
-			cpu->sr &= (uint16_t)~FLAG_V;
+			cpu->sr &= ~FLAG_V;
 			f->adj = h8500_adjust(H8500_ADJ_OTHER, EM_ABS8, start_pc);
 			return 5;
 		}
@@ -2969,21 +3427,21 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 		/* 0x80-0x9f: MOV:F @(d:8,R6) */
 		{
 			int sz = (b0 >> 3) & 1;
-			int8_t disp = (int8_t)fetch8(cpu);
+			int8_t disp = fetch8(cpu);
 			uint32_t addr = ((uint32_t)cpu->tp << 16) |
 				(uint32_t)((cpu->r[6] + disp) & 0xffff);
 			if (b0 < 0x90)
 			{
 				if (sz)
 				{
-					uint16_t v = mem_read16(cpu, addr);
+					uint16_t v = cpu->mem_read16(addr);
 					cpu->r[n] = v;
 					set_nz16(cpu, v);
 				}
 				else
 				{
-					uint8_t v = mem_read8(cpu, addr);
-					cpu->r[n] = (uint16_t)((cpu->r[n] & 0xff00) | v);
+					uint8_t v = cpu->mem_read8(addr);
+					cpu->r[n] = (cpu->r[n] & 0xff00) | v;
 					set_nz8(cpu, v);
 				}
 			}
@@ -2992,17 +3450,17 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 				if (sz)
 				{
 					uint16_t v = cpu->r[n];
-					mem_write16(cpu, addr, v);
+					cpu->mem_write16(addr, v);
 					set_nz16(cpu, v);
 				}
 				else
 				{
-					uint8_t v = (uint8_t)cpu->r[n];
-					mem_write8(cpu, addr, v);
+					uint8_t v = cpu->r[n];
+					cpu->mem_write8(addr, v);
 					set_nz8(cpu, v);
 				}
 			}
-			cpu->sr &= (uint16_t)~FLAG_V;
+			cpu->sr &= ~FLAG_V;
 			f->adj = h8500_adjust(H8500_ADJ_OTHER, EM_D8, start_pc);
 			return 5;
 		}
@@ -3020,25 +3478,25 @@ static int exec_insn(h8500_t *cpu, fetch_t *f)
 	}
 
 	cpu->pc = start_pc;
-	exception(cpu, VEC_INVALID, start_pc, -1);
+	cpu->exception(VEC_INVALID, start_pc, -1);
 	return branched(cpu, f, 4, 22);
 }
 
 /* Table A-7's states, the fetch's, and the operand accesses' */
-int h8500_exec_one(h8500_t *cpu)
+int H8500::exec_one()
 {
-	int fetch_area = h8500_fetch_area(cpu, ((uint32_t)cpu->cp << 16) | cpu->pc);
-	uint16_t start_pc = cpu->pc;
-	int waits = cpu->waits;
+	int from_area = fetch_area(((uint32_t)cp << 16) | pc);
+	uint16_t start_pc = pc;
+	int wait_states = waits;
 	fetch_t f = { -1, 0 };
 	int cyc;
 
-	cpu->bus_states = 0;
-	cyc = exec_insn(cpu, &f);
+	bus_states = 0;
+	cyc = exec_insn(this, &f);
 	if (f.jk < 0)
-		f.jk = (uint16_t)(cpu->pc - start_pc);
-	cyc += h8500_fetch_states(fetch_area, f.jk, f.adj, waits) + (int)cpu->bus_states;
-	cpu->bus_states = 0;
+		f.jk = (uint16_t)(pc - start_pc);
+	cyc += h8500_fetch_states(from_area, f.jk, f.adj, wait_states) + (int)bus_states;
+	bus_states = 0;
 	return cyc;
 }
 
@@ -3046,23 +3504,23 @@ int h8500_exec_one(h8500_t *cpu)
 /* public interface                                                   */
 /* ------------------------------------------------------------------ */
 
-static void io_map(h8500_t *cpu, int base, int len, int kind, int unit)
+static void io_map(H8500 *cpu, int base, int len, int kind, int unit)
 {
 	int i;
 	for (i = 0; i < len; i++)
 	{
-		cpu->io_kind[base + i] = (uint8_t)kind;
-		cpu->io_unit[base + i] = (uint8_t)unit;
+		cpu->io_kind[base + i] = kind;
+		cpu->io_unit[base + i] = unit;
 	}
 }
 
-static void io_build(h8500_t *cpu)
+static void io_build(H8500 *cpu)
 {
-	const h8500_variant_t *v = cpu->var;
+	const H8500::Variant *v = cpu->var;
 	int i;
 
-	memset(cpu->io_kind, IOK_PLAIN, sizeof(cpu->io_kind));
-	memset(cpu->io_unit, 0, sizeof(cpu->io_unit));
+	memset(cpu->io_kind.data(), IOK_PLAIN, sizeof(cpu->io_kind));
+	cpu->io_unit = {};
 
 	for (i = 1; i <= v->port_count; i++)
 	{
@@ -3073,7 +3531,21 @@ static void io_build(h8500_t *cpu)
 	}
 	for (i = 0; i < v->frt_count; i++)
 		io_map(cpu, v->frt_reg[i], 10, IOK_FRT, i);
-	io_map(cpu, v->tmr_reg, 5, IOK_TMR, 0);
+	if (v->tmr_reg >= 0)
+		io_map(cpu, v->tmr_reg, 5, IOK_TMR, 0);
+	if (v->pwm_reg >= 0)
+		io_map(cpu, v->pwm_reg, 14, IOK_PWM, 0);
+	if (v->isp_reg >= 0)
+	{
+		io_map(cpu, v->isp_reg, I_DR, IOK_ISP, 0);
+		io_map(cpu, v->isp_reg + I_DR, 64, IOK_DR, 0);
+		io_map(cpu, v->isp_ctl_reg, 2, IOK_ICTL, 0);
+	}
+	if (v->sys_reg >= 0)
+	{
+		io_map(cpu, v->sys_reg, 4, IOK_SYS, 0);
+		io_map(cpu, v->sys_reg + Y_RSTCSRH, 2, IOK_SYS, 0);
+	}
 	for (i = 0; i < v->sci_count; i++)
 		io_map(cpu, v->sci_reg[i], 6, IOK_SCI, i);
 	io_map(cpu, v->adc_reg, 10, IOK_ADC, 0);
@@ -3085,136 +3557,158 @@ static void io_build(h8500_t *cpu)
 			io_map(cpu, v->ctl_reg[i], 1, IOK_CTL, i);
 }
 
-void h8500_init(h8500_t *cpu, const h8500_bus_t *bus)
+void H8500::init(const H8500::Bus *wiring)
 {
-	h8500_init_model(cpu, bus, H8500_H8510);
+	init_model(wiring, H8500_H8510);
 }
 
-void h8500_init_model(h8500_t *cpu, const h8500_bus_t *bus, int model)
+void H8500::init_model(const H8500::Bus *wiring, int model)
 {
-	memset(cpu, 0, sizeof(*cpu));
-	cpu->bus = *bus;
-	cpu->var = h8500_variant(model);
-	io_build(cpu);
+	*this = H8500{};
+	bus = *wiring;
+	var = h8500_variant(model);
+	io_build(this);
 }
 
-void h8500_map(h8500_t *cpu, uint32_t base, uint32_t size, uint8_t *data, bool writable)
+void H8500::map(uint32_t base, uint32_t size, uint8_t *data, bool writable)
 {
-	h8500_region_t *r;
-	if (cpu->region_count >= H8500_MAX_REGIONS)
+	Region *g;
+	if (region_count >= H8500_MAX_REGIONS)
 		return;
-	r = &cpu->regions[cpu->region_count++];
-	r->base = base;
-	r->size = size;
-	r->data = data;
-	r->writable = writable;
+	g = &regions[region_count++];
+	g->base = base;
+	g->size = size;
+	g->data = data;
+	g->writable = writable;
 }
 
-void h8500_reset(h8500_t *cpu)
+void H8500::reset()
 {
-	const h8500_variant_t *v = cpu->var;
+	const H8500::Variant *v = var;
 	int i;
 
-	cpu->sr = 0x0700;
-	cpu->cp = cpu->dp = cpu->ep = cpu->tp = cpu->br = 0;
-	cpu->sleeping = false;
-	cpu->no_irq = false;
-	cpu->irq_req = 0;
-	cpu->irq_pend[0] = cpu->irq_pend[1] = cpu->irq_pend[2] = 0;
+	sr = 0x0700;
+	cp = dp = ep = tp = br = 0;
+	sleeping = false;
+	no_irq = false;
+	irq_req = 0;
+	irq_pend[0] = irq_pend[1] = irq_pend[2] = 0;
 
-	memset(cpu->io, 0, sizeof(cpu->io));
+	io = {};
 	for (i = 1; i <= v->port_count; i++)
 		if (v->port_ddr[i] >= 0)
-			cpu->io[v->port_ddr[i]] = v->port_ddr_reset[i];
-	cpu->io[v->wcr_reg] = 0xf3;
+			io[v->port_ddr[i]] = v->port_ddr_reset[i];
+	if (v->wcr_reg >= 0)
+		io[v->wcr_reg] = 0xf3;
 	if (v->arbt_reg >= 0)
 	{
-		cpu->io[v->arbt_reg] = 0xff;
-		cpu->io[v->ar3t_reg] = 0x00;
+		io[v->arbt_reg] = 0xff;
+		io[v->ar3t_reg] = 0x00;
 	}
-	update_bus(cpu);
-	cpu->io[v->tmr_reg + T_TCSR] = 0x10;
-	cpu->io[v->tmr_reg + T_TCORA] = cpu->io[v->tmr_reg + T_TCORB] = 0xff;
+	update_bus(this);
+	if (v->tmr_reg >= 0)
+	{
+		io[v->tmr_reg + T_TCSR] = 0x10;
+		io[v->tmr_reg + T_TCORA] = io[v->tmr_reg + T_TCORB] = 0xff;
+	}
+	if (v->pwm_reg >= 0)
+		memset(&io[v->pwm_reg + P_OCR0], 0xff, 6);
+	if (v->isp_reg >= 0)
+		io[v->isp_ctl_reg + C_ICSR] = 0x20;
+	if (v->sys_reg >= 0)
+	{
+		io[v->sys_reg + Y_RAMCR] = 0xff;
+		io[v->sys_reg + Y_MDCR] = 0xc0 | v->mode;
+		io[v->sys_reg + Y_SBYCR] = 0x7f;
+		io[v->sys_reg + Y_RSTCSRL] = 0x3f;
+	}
 	for (i = 0; i < v->frt_count; i++)
 	{
 		int b = v->frt_reg[i];
-		cpu->io[b + F_OCRAH] = cpu->io[b + F_OCRAL] = 0xff;
-		cpu->io[b + F_OCRBH] = cpu->io[b + F_OCRBL] = 0xff;
+		io[b + F_OCRAH] = io[b + F_OCRAL] = 0xff;
+		io[b + F_OCRBH] = io[b + F_OCRBL] = 0xff;
 	}
 	for (i = 0; i < v->sci_count; i++)
 	{
 		int b = v->sci_reg[i];
-		cpu->io[b + S_SSR] = 0x84;
-		cpu->io[b + S_BRR] = 0xff;
-		cpu->io[b + S_TDR] = 0xff;
+		io[b + S_SSR] = 0x84;
+		io[b + S_BRR] = 0xff;
+		io[b + S_TDR] = 0xff;
 	}
 
-	memset(cpu->frt_count, 0, sizeof(cpu->frt_count));
-	memset(cpu->frt_prescale, 0, sizeof(cpu->frt_prescale));
-	memset(cpu->frt_temp, 0, sizeof(cpu->frt_temp));
-	cpu->tmr_count = 0;
-	cpu->tmr_prescale = 0;
-	cpu->wdt_prescale = 0;
-	cpu->adc_busy = 0;
-	cpu->adc_channel = 0;
-	memset(cpu->sci, 0, sizeof(cpu->sci));
+	memset(frt_count, 0, sizeof(frt_count));
+	std::ranges::fill(frt_prescale, 0);
+	std::ranges::fill(frt_temp, 0);
+	tmr_count = 0;
+	tmr_prescale = 0;
+	wdt_prescale = 0;
+	adc_busy = 0;
+	adc_channel = 0;
+	memset(sci, 0, sizeof(sci));
+	pwm_count = 0;
+	pwm_temp = 0;
+	pwm_prescale = 0;
 
 	for (i = 1; i <= v->port_count; i++)
 	{
-		cpu->port_out[i] = 0xffff;
-		port_update(cpu, i);
+		if (v->port_dr[i] < 0)
+			continue;
+		port_out[i] = 0xffff;
+		port_update(this, i);
 	}
+	if (v->isp_reg >= 0 && isp.reset)
+		isp.reset(bus.user, true);
 
-	cpu->cp = (uint8_t)mem_read16(cpu, 0);
-	cpu->pc = mem_read16(cpu, 2);
-	cpu->bus_states = 0;
+	cp = mem_read16(0);
+	pc = mem_read16(2);
+	bus_states = 0;
 }
 
-int h8500_step(h8500_t *cpu)
+int H8500::step()
 {
-	int cycles;
+	int took;
 
-	if (!cpu->no_irq)
+	if (!no_irq)
 	{
 		int level;
-		int vector = irq_select(cpu, &level);
+		int vector = irq_select(&level);
 		if (vector >= 0)
 		{
-			cpu->bus_states = 0;
-			take_interrupt(cpu, vector, level);
-			cycles = H8500_IRQ_STATES + (int)cpu->bus_states;
-			cpu->bus_states = 0;
-			cpu->cycles += (uint64_t)cycles;
-			peripherals_tick(cpu, (uint32_t)cycles);
-			return cycles;
+			bus_states = 0;
+			take_interrupt(vector, level);
+			took = H8500_IRQ_STATES + (int)bus_states;
+			bus_states = 0;
+			cycles += took;
+			peripherals_tick(took);
+			return took;
 		}
 	}
-	cpu->no_irq = false;
+	no_irq = false;
 
-	if (cpu->sleeping)
+	if (sleeping)
 	{
-		cpu->cycles++;
-		peripherals_tick(cpu, 1);
+		cycles++;
+		peripherals_tick(1);
 		return 1;
 	}
 
-	cycles = exec_one(cpu);
-	if (cycles < 1)
-		cycles = 1;
-	cpu->cycles += (uint64_t)cycles;
-	peripherals_tick(cpu, (uint32_t)cycles);
-	return cycles;
+	took = exec_one();
+	if (took < 1)
+		took = 1;
+	cycles += took;
+	peripherals_tick(took);
+	return took;
 }
 
-int h8500_run(h8500_t *cpu, int cycles)
+int H8500::run(int budget)
 {
 	int ran = 0;
 #ifdef SCEMU_H8500_JIT
-	if (cpu->jit && cpu->jit_enabled)
-		return h8500_jit_run(cpu, cycles);
+	if (jit && jit_enabled)
+		return jit_run(budget);
 #endif
-	while (ran < cycles)
-		ran += h8500_step(cpu);
+	while (ran < budget)
+		ran += step();
 	return ran;
 }
 
@@ -3222,7 +3716,7 @@ int h8500_run(h8500_t *cpu, int cycles)
 
 static bool state_restored(void *user)
 {
-	h8500_t *cpu = user;
+	H8500 *cpu = static_cast<H8500 *>(user);
 	cpu->irq_ready = false;
 	update_bus(cpu);
 	cpu->bus_states = 0;
@@ -3232,41 +3726,48 @@ static bool state_restored(void *user)
 	return true;
 }
 
-void h8500_state(h8500_t *cpu, state_registry_t *reg)
+void H8500::state(StateRegistry *reg)
 {
-	state_var(reg, 1, cpu->pc);
-	state_var(reg, 2, cpu->sr);
-	state_var(reg, 3, cpu->cp);
-	state_var(reg, 4, cpu->dp);
-	state_var(reg, 5, cpu->ep);
-	state_var(reg, 6, cpu->tp);
-	state_var(reg, 7, cpu->br);
-	state_array(reg, 8, cpu->r);
-	state_bool(reg, 9, cpu->sleeping);
-	state_var(reg, 10, cpu->irq_lines);
-	state_var(reg, 11, cpu->irq_req);
-	state_array(reg, 12, cpu->irq_pend);
-	state_bool(reg, 13, cpu->no_irq);
-	state_array(reg, 14, cpu->io);
-	state_block(reg, 15, cpu->frt_count, (size_t)cpu->var->frt_count);
-	state_block(reg, 16, cpu->frt_prescale, (size_t)cpu->var->frt_count);
-	if (cpu->var->frt_temp)
-		state_block(reg, 17, cpu->frt_temp, (size_t)cpu->var->frt_count);
-	state_var(reg, 18, cpu->tmr_count);
-	state_var(reg, 19, cpu->tmr_prescale);
-	state_var(reg, 20, cpu->wdt_prescale);
-	state_var(reg, 21, cpu->adc_busy);
-	state_var(reg, 22, cpu->adc_channel);
-	state_field(reg, 23, cpu->sci, 2, rx_byte);
-	state_bool_field(reg, 24, cpu->sci, 2, rx_pending);
-	state_field(reg, 25, cpu->sci, 2, tx_timer);
-	state_field(reg, 26, cpu->sci, 2, tx_shift);
-	state_field(reg, 27, cpu->sci, 2, ssr_read);
-	state_bool_field(reg, 28, cpu->sci, 2, tx_busy);
-	state_bool_field(reg, 29, cpu->sci, 2, tdr_new);
-	state_block(reg, 30, cpu->port_out, (size_t)cpu->var->port_count + 1);
-	if (cpu->var->ram_size)
-		state_block(reg, 31, cpu->iram, cpu->var->ram_size);
-	state_var(reg, 32, cpu->cycles);
-	state_after_load(reg, state_restored, cpu);
+	reg->var(1, pc);
+	reg->var(2, sr);
+	reg->var(3, cp);
+	reg->var(4, dp);
+	reg->var(5, ep);
+	reg->var(6, tp);
+	reg->var(7, br);
+	reg->array(8, r);
+	reg->flag(9, sleeping);
+	reg->var(10, irq_lines);
+	reg->var(11, irq_req);
+	reg->array(12, irq_pend);
+	reg->flag(13, no_irq);
+	reg->array(14, io);
+	reg->block(15, frt_count, var->frt_count);
+	reg->block(16, frt_prescale, var->frt_count);
+	if (var->frt_temp)
+		reg->block(17, frt_temp, var->frt_count);
+	reg->var(18, tmr_count);
+	reg->var(19, tmr_prescale);
+	reg->var(20, wdt_prescale);
+	reg->var(21, adc_busy);
+	reg->var(22, adc_channel);
+	reg->field(23, sci, 2, &sci[0].rx_byte);
+	reg->flag_field(24, sci, 2, &sci[0].rx_pending);
+	reg->field(25, sci, 2, &sci[0].tx_timer);
+	reg->field(26, sci, 2, &sci[0].tx_shift);
+	reg->field(27, sci, 2, &sci[0].ssr_read);
+	reg->flag_field(28, sci, 2, &sci[0].tx_busy);
+	reg->flag_field(29, sci, 2, &sci[0].tdr_new);
+	reg->block(30, port_out, (size_t)var->port_count + 1);
+	if (var->ram_size)
+		reg->block(31, iram.data(), var->ram_size);
+	reg->var(32, cycles);
+	if (var->pwm_reg >= 0)
+	{
+		reg->var(33, pwm_count);
+		reg->var(34, pwm_temp);
+		reg->var(35, pwm_prescale);
+	}
+	reg->after_load(state_restored, this);
+}
 }
