@@ -16,7 +16,10 @@
 #include <stddef.h>
 #include "scemu/scemu.h"
 
-/* The Sound Canvas panels a combination belongs to. */
+namespace scemu::host
+{
+
+/* The panels a combination belongs to: the Sound Canvases', the Sound Brush's and the JD-990's. */
 typedef enum panel_model
 {
 	PANEL_MODEL_SC88PRO,
@@ -27,11 +30,12 @@ typedef enum panel_model
 	PANEL_MODEL_SC8820,
 	PANEL_MODEL_SC55,
 	PANEL_MODEL_SB55,
+	PANEL_MODEL_JD990,
 	PANEL_MODEL_COUNT
 } panel_model_t;
 
 static const char *const panel_model_name[PANEL_MODEL_COUNT] = {
-	"sc88pro", "sc88", "sc88vl", "sc55mk2", "sc8850", "sc8820", "sc55", "sb55"
+	"sc88pro", "sc88", "sc88vl", "sc55mk2", "sc8850", "sc8820", "sc55", "sb55", "jd990"
 };
 
 /* How the firmware wants the keys: the manuals' [A]*[B] means both keys are
@@ -70,5 +74,7 @@ extern const int combo_count;
 const char *combo_button_label(panel_model_t panel, scemu_button_t button);
 /* the keys of a combination in the panel's own words, for a menu: "hold ALL, then press MUTE" */
 void combo_text(const combo_t *c, char *out, size_t size);
+
+}
 
 #endif

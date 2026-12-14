@@ -13,6 +13,9 @@
 #include "host/auxmix.h"
 #include "scemu/scemu.h"
 
+namespace scemu::host
+{
+
 enum
 {
 	DRIVE_SOUND_START_LOADED,
@@ -30,6 +33,8 @@ enum
 
 #define DRIVE_SOUND_EVENTS 256
 
+struct drive_sound_event { scemu_drive_event_t event; bool disk; uint32_t frame; };
+
 typedef struct drive_sound
 {
 	int16_t *pcm[DRIVE_SOUND_COUNT];
@@ -37,7 +42,7 @@ typedef struct drive_sound
 	uint32_t rate[DRIVE_SOUND_COUNT];
 
 	/* the drive's events in the part being rendered, in order */
-	struct drive_sound_event { scemu_drive_event_t event; bool disk; uint32_t frame; } events[DRIVE_SOUND_EVENTS];
+	struct drive_sound_event events[DRIVE_SOUND_EVENTS];
 	int event_count;
 
 	uint64_t pos;                /* frames mixed */
@@ -61,5 +66,7 @@ void drive_sound_free(drive_sound_t *ds);
 void drive_sound_event(drive_sound_t *ds, scemu_drive_event_t event, bool disk, uint32_t frame);
 /* add the drive's sound for `frames` stereo frames at `rate` to out (24-bit words), its events taken at their frames */
 void drive_sound_mix(drive_sound_t *ds, int32_t *out, size_t frames, uint32_t rate);
+
+}
 
 #endif

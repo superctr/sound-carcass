@@ -8,6 +8,9 @@
 #include <stdint.h>
 #include "scemu/scemu.h"
 
+namespace scemu::host
+{
+
 /* a whole file, malloc'd (one byte more, zero), or NULL */
 void *scemu_file_load(const char *path, size_t *size);
 
@@ -29,6 +32,11 @@ typedef struct scemu_rom_path
 {
 	const char *role, *path;
 } scemu_rom_path_t;
+/* the files in `dir` named as the model's images are in MAME's set, or as its whole wave set's file, each standing
+ * in for its role; `store` holds the paths; returns how many fit */
+#define SCEMU_ROM_PATH_LEN 1024
+int scemu_rom_paths_in(const char *model, const char *dir, scemu_rom_path_t *out, char (*store)[SCEMU_ROM_PATH_LEN],
+                       int max);
 /* the versions of the model's program ROM found, newest first, each once */
 int scemu_program_versions(const char *model, const char *dir, char (*out)[16], int max);
 /* the status, the fixes and the machine of a set found by content in a directory and the usual places
@@ -56,7 +64,8 @@ bool scemu_board_parse(const char *spec, scemu_board_file_t *board);
  * boards as sold (not their later reissues) also have their label ("SR-JV80-08") and mostly their title ("Keyboards
  * of the 60s and 70s"), else "".  card is the board's set as MAME names it, from its label ("srjv8008"), or for
  * another board one made from its number: an SR-JV80's that its name starts with ("srjv8042"), an SO-PCM1 card's
- * likewise ("sopcm108"), an SRX's own ("srx42"); else "". */
+ * likewise ("sopcm108"), an SRX's own ("srx42"); else "".  An SO-JD80 card, the JD-800's, is a PCM card labelled
+ * "SO-JD80-04" where its name is its number and "SO-JD80" where it is not. */
 typedef struct scemu_board_info
 {
 	scemu_slot_kind_t kind;
@@ -81,12 +90,22 @@ void *scemu_smartmedia_make(unsigned mb, bool formatted, const char *label, size
 /* a card's image kept in a file, written whole: a SmartMedia card's in a VHD, any other (a JV's RAM card) raw; false
  * where it cannot be written */
 bool scemu_card_save(const char *path, const void *image, size_t size);
+/* the kind of medium the model's card slot takes as drive SCEMU_DRIVE_CARD, a card read and written in its file (a
+ * SmartMedia a SMARTMEDIA); NONE where the card is kept in memory (a JV's RAM card) or there is no slot */
+scemu_medium_kind_t scemu_card_drive_kind(const char *model);
+/* the card in a file as the medium for the model's slot, as scemu_disk_open opens a disk; a blank card of the model's
+ * kind is written there first where there is no file.  NULL with why in err. */
+scemu_disk_t *scemu_card_open(const char *model, const char *path, bool writable, char *err, size_t err_size);
 
 /* A drive's medium from an image file, read and written where it lies: a CD-ROM's .iso of 2048-byte blocks or its
  * .cue sheet (the disc's tracks out of the files the sheet names, its audio tracks for the drive to play), a
- * disk's raw image of 512-byte ones, a floppy's of 512-byte sectors in one of the sizes a floppy drive takes; written
+ * disk's raw image of 512-byte ones or a VHD, a SmartMedia's bytes (MAME's card image) raw or in a VHD, a floppy's of 512-byte sectors in one of the sizes a floppy drive takes; written
  * back only when writable (never a CD-ROM, nor a floppy's .out, the system disks' images, which stay as dumped).  NULL with why in err. */
 scemu_disk_t *scemu_disk_open(const char *path, scemu_medium_kind_t kind, bool writable, char *err, size_t err_size);
+/* A WAV file's frames as a pair of 24-bit words: 8-, 16-, 24- or 32-bit PCM or 32-bit float, its first two channels
+ * (a mono file's one on both), and its rate; malloc'd, NULL with why.  As a CD-ROM's medium (scemu_disk_open) a WAV
+ * file is a disc of one audio track, its sound at 44.1 kHz in 16 bits. */
+int32_t *scemu_wav_load(const char *path, uint32_t *rate, size_t *frames, char *why, size_t why_size);
 void scemu_disk_close(scemu_disk_t *disk);
 /* a new blank disk image of mb megabytes, all zeros, for the machine to format; never over a file already there */
 bool scemu_disk_create(const char *path, unsigned mb, char *err, size_t err_size);
@@ -105,7 +124,19 @@ typedef struct scemu_medium_file
 } scemu_medium_file_t;
 bool scemu_medium_parse(const char *spec, scemu_medium_file_t *unit);
 
-/* the desktop's file manager opened on the directory a file is in */
+/* The desktop's file manager opened on a folder (xdg-open, the Finder's open, the Explorer), or on the folder a file is
+ * in; false where it cannot be started.  The environment's SCEMU_OPEN_FOLDER names a program run with the folder in
+ * its place (tests: one that writes down what it is given). */
+bool scemu_open_folder(const char *dir);
 void scemu_show_folder(const char *path);
+
+/* A name taken from a file, an image, a performance, a sample or typed, made one entry of a folder before it becomes
+ * part of a path: '/', '\\', control characters and what a file name cannot hold (: * ? " < > |) replaced by '_', a
+ * leading '.' too, blanks at its end dropped, at most SCEMU_NAME_MAX bytes (a character not cut); `none` where nothing
+ * is left. */
+#define SCEMU_NAME_MAX 200
+void scemu_safe_name(const char *name, const char *none, char *out, size_t size);
+
+}
 
 #endif

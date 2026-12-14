@@ -1,7 +1,8 @@
 /* Finding a machine's ROM images, for every model the same way: by their contents (the CRC32 and the size of the dump),
  * so that neither file nor zip entry names matter.  The places looked at, in order: the directory given, then
  * ~/.mame/roms (on Windows also under the user's folder and Wine's home); in each, every zip and every loose file of
- * a size some image has, one level of subdirectories deep.  Each place is scanned once and remembered, and a set
+ * a size some image has, one level of subdirectories deep.  Each place is scanned once and remembered until a file or
+ * folder in it changes (its size or time), a file's CRC is read once however many places hold it, and a set
  * loaded before can be taken from where it was without the scan (roms_found_take).
  *
  * A file can stand in for one of a set's roles whatever its CRC, only its size checked: "cpu" (the CPU's own ROM),
@@ -20,6 +21,9 @@
 #include <stddef.h>
 #include "scemu/scemu.h"
 #include "host/files.h"
+
+namespace scemu::host
+{
 
 /* a set as found: the images as the library takes them, which the set owns */
 typedef struct roms_found
@@ -42,12 +46,18 @@ void *roms_program(const char *model, const char *dir, const scemu_rom_path_t *p
 int roms_versions(const char *model, const char *dir, char (*out)[16], int max);
 /* the set's roles with the name each image has in MAME's set and its size */
 int roms_roles(const char *model, scemu_rom_role_t *out, int max);
+/* the roles whose image is in `dir` under its name in MAME's set, or the whole wave set's file name ("wave"), each as a
+ * file standing in for the role; `store` holds the paths; returns how many fit */
+int roms_in_dir(const char *model, const char *dir, scemu_rom_path_t *out, char (*store)[SCEMU_ROM_PATH_LEN], int max);
 /* an image by its name in MAME's set, found by content in `dir` and the usual places, malloc'd, or NULL */
 void *roms_named(const char *dir, const char *name, size_t *size);
 /* whether the finder knows the model's set */
 bool roms_model_known(const char *model);
 /* forget what the places held and the sets remembered, so that the next call looks again */
 void roms_rescan(void);
+/* the files the places of `dir` hold read ahead, without holding the places: a later call for them finds every CRC
+ * read, and keeps the places from another thread for no longer than their folders take to walk */
+void roms_warm(const char *dir);
 
 /* A set remembered, to start from without looking through the places.  Each load remembers the files it took the set
  * from; roms_found_text gives that for the model's set from `dir` as text to keep (lines; "" and 0 where there is none
@@ -57,5 +67,7 @@ void roms_rescan(void);
  * the places are looked through as before.  The versions and roms_named always look through them. */
 size_t roms_found_text(const char *model, const char *dir, char *text, size_t size);
 void roms_found_take(const char *text);
+
+}
 
 #endif

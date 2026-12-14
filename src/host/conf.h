@@ -25,6 +25,8 @@
  *                                       #   cpu, program, wave1 and on, and tone (scemu_rom_roles)
  *     samples = "~/samples/roland"      # a sample library's folder, one line each: floppy, CD and disk images and WAV
  *                                       #   files, found there for the samplers and the XV-5080 (up to 16)
+ *     sysex = "~/sysex"                 # a folder of system exclusive files, one line each: the sound library's files,
+ *                                       #   the first where new ones are made (up to 16; none: scemu/sysex)
  *     mame_samples = "~/mame/samples"   # MAME's samples folder: its floppy/35_*.wav are the drives' sounds
  *     song_out_a = "SC-55"              # the host's devices the playlist's song goes to as well, port groups A and B
  *     song_out_b = ""                   #   (song_out_c and song_out_d C and D, the SC-8850's)
@@ -45,7 +47,7 @@
  * A profile is one machine kept between runs, a file in the profiles' directory (scemu/profiles/NAME.conf beside
  * the settings) or anywhere else:
  *
- *     model = xv5080                    # xv3080, xv5080, jv1080, jv880
+ *     model = xv5080                    # xv3080, xv5080, jv1080, jv880 ... (scemu_models)
  *     roms = "~/.mame/roms"             # the settings' ROM sets stood in for: a directory holding them,
  *     rom = "~/dumps/xv5080"            #   or the model's own set,
  *     boards = "~/expansion"            #   and where board images are looked for: found by their contents
@@ -53,8 +55,9 @@
  *     program_version = 1.03            # a Sound Canvas's program ROM of that version, where it is found; else the
  *                                       #   newest
  *     board = "srx:E=~/srx/srx-02.bin"  # srjv80:A..D, srx:E..H; one line each, any file
- *     pcm_card = "so-pcm1.bin"          # the JV-1080's PCM card
- *     data_card = "card.bin"            # the JV-1080's DATA card (a blank M-512E when there is no such file yet),
+ *     pcm_card = "so-pcm1.bin"          # the JV-1080's PCM card, the JV-880's or the JD-990's
+ *     data_card = "card.bin"            # the JV-1080's DATA card (a blank M-512E when there is no such file yet; the
+ *                                       #   JV-880's and the JD-990's an M-256E),
  *     data_card_protect = no            #   written back when the machine stops unless protected
  *     simm_a = 64                       # the sample memory: each SIMM slot's MB, or 0 (the XV-5080's A and B 16, 32
  *     simm_b = 64                       #   or 64; the SP-700's A to C 8; the S-760's A and B 8 or 16; the S-770's
@@ -101,6 +104,9 @@
  *     fix_xfer_masked = yes             # the XV-5080's hang when a note comes while the panel reads the sample
  *                                       #   memory fixed (SCEMU_FIX_XFER_MASKED): no without the key, yes in a new
  *                                       #   XV-5080 profile
+ *     fix_dt1_dp = yes                  # the JD-990 1.05's envelopes and tone delay slowed after a Data Set taken on
+ *                                       #   an edit page fixed (SCEMU_FIX_DT1_DP): no without the key, yes in a new
+ *                                       #   JD-990 profile
  *     output_b = 3-4                    # an output pair by its key (scemu_pair_t's: a, b, out2, direct1, rec ...) on
  *     output_b_device = "Scarlett (ALSA)" #  those channels of the host's device of that name ("" or none the settings'
  *                                       #   audio_device), or off; pairs on one device and channels are mixed.
@@ -125,14 +131,18 @@
 #include "host/files.h"
 #include "host/volume.h"
 
+namespace scemu::host
+{
+
 #define SCGUI_BOARDS (SCEMU_SRJV80_SLOTS + SCEMU_SRX_SLOTS)
 #define SCGUI_SCSI_IDS SCEMU_SCSI_IDS
 #define SCGUI_MEDIA (SCGUI_SCSI_IDS + 1)   /* the SCSI units and the floppy drive */
 
 #define SCGUI_MODELS 64                 /* room for scemu_models' list */
 #define SCGUI_FILES 48                  /* the settings' files of sets from paths of their own */
-#define SCGUI_LEVELS 4                  /* the input's knobs: REC LEVEL, its L and R, SENS */
+#define SCGUI_LEVELS 4                  /* the input's knobs: REC LEVEL, its L and R, and SENS */
 #define SCGUI_SAMPLE_DIRS 16            /* the settings' sample libraries */
+#define SCGUI_SYSEX_DIRS 16             /* the settings' folders of system exclusive files */
 #define SCGUI_BUFFER_MIN 2              /* the sound card's buffer, ms */
 #define SCGUI_BUFFER_MAX 32
 #define SCGUI_BUFFER_DEFAULT 8
@@ -160,6 +170,8 @@ typedef struct scgui_settings
 	int file_count;
 	char samples[SCGUI_SAMPLE_DIRS][1024];  /* the sample libraries' folders, in order */
 	int sample_count;
+	char sysex[SCGUI_SYSEX_DIRS][1024];  /* the sound library's folders of system exclusive files, in order */
+	int sysex_count;
 	char mame_samples[1024];         /* MAME's samples folder, for the drives' sounds; "" none */
 	char rom_found[8192];            /* where the profile's ROM set was found last (host/roms.h's roms_found_text) */
 	char song_out_a[80], song_out_b[80], song_out_c[80], song_out_d[80];
@@ -194,6 +206,7 @@ typedef struct scgui_profile
 	char path[1024];                 /* the file */
 	char name[128];                  /* its name: the file's, without .conf */
 	bool has_model;
+	bool foreign;                    /* its model is not offered (product_offers): scgui_profile_load_any alone gives it */
 	char model[16];                  /* scemu_create's name */
 	char rom[1024], roms[1024], boards[1024];
 	char board[SCGUI_BOARDS][1024];  /* by socket: srjv80 A..D, then srx E..H; "" = empty */
@@ -211,6 +224,7 @@ typedef struct scgui_profile
 	bool nvram_mame;
 	bool fix_timer_relink;
 	bool fix_xfer_masked;
+	bool fix_dt1_dp;
 	int volume;                      /* the VOLUME knob; -1 the model's calibrated place (scemu_volume_default) */
 	int levels[SCGUI_LEVELS];        /* the input's knobs, 0-127 (rec_level, rec_level_l, rec_level_r, sens); -1 the
 	                                  * place where the input is taken as it comes */
@@ -243,6 +257,9 @@ bool scgui_profiles_dir(char *out, size_t size);
  * (scemu/cards, scemu/disks): made when asked for; false without a home or where it cannot be made */
 bool scgui_cards_dir(char *out, size_t size);
 bool scgui_disks_dir(char *out, size_t size);
+/* the sound library's folders of system exclusive files, made whole: the settings' (sysex), else scemu/sysex beside the
+ * profiles' directory, made when asked for; how many */
+int scgui_sysex_dirs(const scgui_settings_t *s, char out[][1024], int max);
 bool scgui_profile_file(const char *profile, char *out, size_t size);
 
 /* The defaults, then the file's.  A missing settings file is no error; complaints go to err, one per line. */
@@ -272,6 +289,9 @@ int scgui_rom_paths(const scgui_settings_t *s, const scgui_profile_t *p, const c
 /* A profile from its file, or from text as a file would hold it (`path` its file, for its name and its relative
  * paths).  False when the file cannot be read or names no model. */
 bool scgui_profile_load(scgui_profile_t *p, const char *path, char *err, size_t err_size);
+/* the same, and a profile of a model the front ends do not offer (product_offers) loads too, marked foreign: for a
+ * list of what the profiles hold, never for a machine.  scgui_profile_load refuses one, foreign set. */
+bool scgui_profile_load_any(scgui_profile_t *p, const char *path, char *err, size_t err_size);
 bool scgui_profile_parse(scgui_profile_t *p, const char *path, const char *text, char *err, size_t err_size);
 /* written whole through a temp file, the directory made */
 bool scgui_profile_save(const scgui_profile_t *p);
@@ -304,5 +324,7 @@ bool scgui_profile_name_ok(const char *name);
 
 /* a whole file written through a temp file beside it */
 bool scgui_write_file(const char *path, const void *data, size_t size);
+
+}
 
 #endif

@@ -23,6 +23,9 @@
 #define TAIL_MAGIC "SCGUIMD1"
 #define TAIL_MAX (64 * 1024)
 
+namespace scemu::host
+{
+
 bool scstate_dir(char *out, size_t size)
 {
 	char dir[1024];
@@ -75,7 +78,7 @@ bool scstate_hash(const char *path, bool cached, uint64_t *size, uint64_t *hash)
 	if (!f)
 		return false;
 	enum { CHUNK = 1 << 20 };
-	uint8_t *buf = malloc(CHUNK);
+	uint8_t *buf = (uint8_t *)malloc(CHUNK);
 	uint64_t h = 0x243f6a8885a308d3ull ^ *size, total = 0;
 	size_t got;
 	while (buf && (got = fread(buf, 1, CHUNK, f)) > 0)
@@ -121,7 +124,10 @@ int scstate_media(const scgui_profile_t *p, const char (*in)[1024], bool disks, 
 	scemu_medium_file_t media[SCGUI_MEDIA];
 	int count = scgui_profile_media(p, media);
 	if (in && !p->floppy[0] && in[SCEMU_DRIVE_FLOPPY(0)][0] && count < SCGUI_MEDIA)
-		media[count++] = (scemu_medium_file_t){ SCEMU_DRIVE_FLOPPY(0), SCEMU_MEDIUM_FLOPPY, NULL };
+	{
+		scemu_medium_file_t lit = { SCEMU_DRIVE_FLOPPY(0), SCEMU_MEDIUM_FLOPPY, NULL };
+		media[count++] = lit;
+	}
 	for (int k = 0; k < count; k++)
 	{
 		scstate_medium_t *m = &out[k];
@@ -169,7 +175,7 @@ static void drive_name(int drive, char *out, size_t size)
 bool scstate_write(const char *path, const void *state, size_t size, const char *profile,
                    const scstate_medium_t *media, int count)
 {
-	char *tail = malloc(TAIL_MAX);
+	char *tail = (char *)malloc(TAIL_MAX);
 	if (!tail)
 		return false;
 	size_t n = (size_t)snprintf(tail, TAIL_MAX, "profile = %s\n", profile);
@@ -195,7 +201,7 @@ bool scstate_write(const char *path, const void *state, size_t size, const char 
 	memcpy(tail + n + 4, TAIL_MAGIC, 8);
 	n += 12;
 
-	uint8_t *whole = malloc(size + n);
+	uint8_t *whole = (uint8_t *)malloc(size + n);
 	bool ok = false;
 	if (whole)
 	{
@@ -254,7 +260,7 @@ bool scstate_read_info(const char *path, scstate_info_t *info)
 	if (seek64(f, -12, SEEK_END) == 0 && fread(end, 1, 12, f) == 12 && !memcmp(end + 4, TAIL_MAGIC, 8))
 	{
 		const uint32_t len = (uint32_t)end[0] | (uint32_t)end[1] << 8 | (uint32_t)end[2] << 16 | (uint32_t)end[3] << 24;
-		text = len < TAIL_MAX ? malloc(len + 1) : NULL;
+		text = len < TAIL_MAX ? (char *)malloc(len + 1) : NULL;
 		if (text && (seek64(f, -12 - (int64_t)len, SEEK_END) != 0 || fread(text, 1, len, f) != len))
 		{
 			free(text);
@@ -338,4 +344,5 @@ void scstate_check(const scstate_info_t *saved, const scstate_medium_t *now, int
 			say(warn, warn_size, "The %s in %s (%s) has changed since the state was saved: the machine "
 			    "remembers it as it was, and writing to it may damage its files.", what, name, base_name(n->path));
 	}
+}
 }

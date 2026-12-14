@@ -13,6 +13,9 @@
 #include <stdint.h>
 #include "host/machine.h"
 
+namespace scemu::host
+{
+
 typedef struct sccont sccont_t;
 
 sccont_t *sccont_create(void);
@@ -40,5 +43,7 @@ void sccont_play(sccont_t *c, long index);
  * which never waits for it */
 void sccont_mix(sccont_t *c, int32_t *out, size_t frames, uint32_t rate);
 bool sccont_sounding(sccont_t *c);
+
+}
 
 #endif

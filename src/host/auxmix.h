@@ -8,10 +8,13 @@
 #ifndef HOST_AUXMIX_H
 #define HOST_AUXMIX_H
 
-#include <stdatomic.h>
+#include "host/atomic.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+namespace scemu::host
+{
 
 enum { AUXMIX_ONCE, AUXMIX_FORWARD, AUXMIX_ALTERNATE };
 
@@ -60,10 +63,10 @@ typedef struct auxmix_clip
  * hands it back for freeing through atomics alone. */
 typedef struct auxmix_player
 {
-	atomic_uintptr_t offered;       /* a clip the audio thread has not taken yet */
-	atomic_uintptr_t spent;         /* the clips it is done with, a list */
-	atomic_bool let_go;
-	atomic_bool sounding;
+	SCEMU_ATOMIC(uintptr_t) offered;       /* a clip the audio thread has not taken yet */
+	SCEMU_ATOMIC(uintptr_t) spent;         /* the clips it is done with, a list */
+	SCEMU_ATOMIC(bool) let_go;
+	SCEMU_ATOMIC(bool) sounding;
 	auxmix_clip_t *clip;            /* the audio thread's */
 	auxmix_voice_t voice;
 } auxmix_player_t;
@@ -78,5 +81,7 @@ void auxmix_player_free(auxmix_player_t *p);
 static inline bool auxmix_player_sounding(auxmix_player_t *p) { return atomic_load(&p->sounding); }
 /* the audio thread's: what plays added to a pair's frames */
 void auxmix_player_add(auxmix_player_t *p, int32_t *out, size_t frames, uint32_t out_rate, int32_t gain);
+
+}
 
 #endif

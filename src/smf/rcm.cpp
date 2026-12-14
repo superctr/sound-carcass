@@ -13,6 +13,9 @@
 #include "smf/sjis.h"
 #include "smf/smf.h"
 
+namespace scemu::smf
+{
+
 typedef struct { const char *name; const unsigned char *data; size_t size; } editor_file_t;
 extern const editor_file_t rcm_bundle[];
 extern const size_t rcm_bundle_count;
@@ -71,7 +74,7 @@ static JSModuleDef *load_module(JSContext *ctx, const char *name, void *opaque)
 	JSValue fn = JS_Eval(ctx, (const char *)f->data, f->size, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
 	if (JS_IsException(fn))
 		return NULL;
-	JSModuleDef *m = JS_VALUE_GET_PTR(fn);
+	JSModuleDef *m = (JSModuleDef *)JS_VALUE_GET_PTR(fn);
 	JS_FreeValue(ctx, fn);
 	return m;
 }
@@ -105,7 +108,7 @@ static uint8_t *find_control(const char *dir, const char *name, size_t *size)
  * are not all ASCII */
 static JSValue js_control(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-	const job_t *job = JS_GetContextOpaque(ctx);
+	const job_t *job = (const job_t *)JS_GetContextOpaque(ctx);
 	char name[512] = "";
 	size_t raw_size = 0;
 	const uint8_t *raw = argc > 1 && !JS_IsUndefined(argv[1]) ? JS_GetUint8Array(ctx, &raw_size, argv[1]) : NULL;
@@ -178,6 +181,7 @@ uint8_t *rcm_convert(const char *path, int loops, size_t *size, char *why, size_
 	JS_SetContextOpaque(ctx, &job);
 	JS_SetModuleLoaderFunc(rt, NULL, load_module, NULL);
 
+	{
 	JSValue global = JS_GetGlobalObject(ctx);
 	JSValue console = JS_GetPropertyStr(ctx, global, "console");
 	if (!JS_IsObject(console))
@@ -213,7 +217,7 @@ uint8_t *rcm_convert(const char *path, int loops, size_t *size, char *why, size_
 	JSValue smf = JS_GetPropertyStr(ctx, global, "__smf");
 	size_t length;
 	const uint8_t *bytes = JS_IsUndefined(smf) ? NULL : JS_GetUint8Array(ctx, &length, smf);
-	if (bytes && length && (out = malloc(length)))
+	if (bytes && length && (out = (uint8_t *)malloc(length)))
 	{
 		memcpy(out, bytes, length);
 		*size = length;
@@ -230,6 +234,7 @@ uint8_t *rcm_convert(const char *path, int loops, size_t *size, char *why, size_
 	}
 	JS_FreeValue(ctx, smf);
 	JS_FreeValue(ctx, global);
+	}
 done:
 	if (ctx)
 		JS_FreeContext(ctx);
@@ -237,4 +242,5 @@ done:
 		JS_FreeRuntime(rt);
 	free(song);
 	return out;
+}
 }

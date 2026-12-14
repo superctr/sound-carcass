@@ -4,6 +4,9 @@
 #include "host/glass.h"
 #include "host/lcd_font.h"
 
+namespace scemu::host
+{
+
 typedef enum { GLASS_NONE, GLASS_CHARACTER, GLASS_BITMAP, GLASS_CANVAS } glass_kind_t;
 
 /* a model's glass; clear is for a glass that shows its lit dots alone over the panel's own, which has the unlit ones,
@@ -27,8 +30,10 @@ typedef struct glass_def
 static const glass_def_t GLASSES[] = {
 	{ "xv3080", GLASS_CHARACTER, 40, 0, 0, 0.9f, XV_ON, XV_OFF, false, 0 },
 	{ "xv5080", GLASS_BITMAP, 0, 320, 80, 0.9f, XV_ON, XV_OFF, false, 0 },
+	{ "jv2080", GLASS_BITMAP, 0, 320, 80, 0.9f, XV_ON, XV_OFF, false, 0 },
 	{ "jv1080", GLASS_CHARACTER, 40, 0, 0, 0.9f, { 0x58, 0xf7, 0x00 }, { 0x06, 0x08, 0x3c }, false, 0 },
 	{ "jv880", GLASS_CHARACTER, 24, 0, 0, 0.9f, XV_ON, XV_OFF, false, 0 },
+	{ "jd990", GLASS_BITMAP, 0, 320, 80, 0.9f, XV_ON, XV_OFF, false, 0 },
 	{ "sc55", GLASS_CANVAS, 0, 0, 0, 5.0f / 6, SC_SEG, SC_SEG, true, 0 },
 	{ "sc55mk2", GLASS_CANVAS, 0, 0, 0, 5.0f / 6, SC_SEG, SC_SEG, true, 0 },
 	{ "sc88", GLASS_CANVAS, 0, 0, 0, 5.0f / 6, SC_SEG, SC_SEG, true, 0 },
@@ -166,15 +171,15 @@ static void paint(const canvas_t *c, const glass_def_t *g, bool clear, bool lit,
 static bool canvas_open(canvas_t *c, const glass_def_t *g, int pitch)
 {
 	size_at(g, pitch, &c->w, &c->h);
-	c->lit = c->w > 0 && c->h > 0 ? calloc((size_t)c->w * c->h, sizeof(float)) : NULL;
+	c->lit = c->w > 0 && c->h > 0 ? (float *)calloc((size_t)c->w * c->h, sizeof(float)) : NULL;
 	return c->lit != NULL;
 }
 
 /* a character's rows, the cursor's underscore in its eighth row and the blink the whole cell dark in its phase */
 static const uint8_t *cell_rows(const scemu_lcd_t *lcd, uint8_t code, bool under, bool block, uint8_t *rows, int lines)
 {
-	if (code < 8)
-		memcpy(rows, lcd->cgram + code * 8, 8);
+	if (code < 16)
+		memcpy(rows, lcd->cgram + (code & 7) * 8, 8);
 	else
 	{
 		memcpy(rows, lcd_font_glyph(code), 7);
@@ -330,7 +335,7 @@ bool scemu_glass(scemu_t *m, const char *model, bool blink, int pitch, bool clea
 	int stride = 0, rows = 0;
 	if (g->kind == GLASS_BITMAP)
 	{
-		frame = malloc(SCEMU_BITMAP_PIXELS);
+		frame = (uint8_t *)malloc(SCEMU_BITMAP_PIXELS);
 		if (!frame || !scemu_bitmap(m, frame))
 		{
 			free(frame);
@@ -344,7 +349,7 @@ bool scemu_glass(scemu_t *m, const char *model, bool blink, int pitch, bool clea
 		free(frame);
 		return false;
 	}
-	const scemu_lcd_t lcd = *scemu_lcd(m);
+	scemu_lcd_t lcd = *scemu_lcd(m);
 	if (g->kind == GLASS_CHARACTER)
 		draw_character(&c, g, pitch, &lcd, blink);
 	else if (g->kind == GLASS_BITMAP)
@@ -357,4 +362,5 @@ bool scemu_glass(scemu_t *m, const char *model, bool blink, int pitch, bool clea
 	free(c.lit);
 	free(frame);
 	return true;
+}
 }

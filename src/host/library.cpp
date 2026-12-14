@@ -3,7 +3,9 @@
  * Copyright (c) 2026 ian karlsson
  * SPDX-License-Identifier: BSD-3-Clause
  */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
@@ -20,17 +22,23 @@
 #endif
 #include "host/library.h"
 #include "host/files.h"
+#include "host/roms.h"
+#include "host/product.h"
 #include "scemu/scemu.h"
 #include "synthfs/synthfs.h"
 
 #define DEPTH 6
-#define CACHE_VERSION 12
+#define CACHE_VERSION 21
 #define PASS_SHARE 4             /* the thread busy one part in this many */
 
+namespace scemu::host
+{
+
 /* what the second pass counts, in the order the contents are told; then a board's patches and rhythm sets in the
- * JV-880's record shape, where it carries that one beside the later one (C_PATCHES and C_RHYTHM_SETS) */
+ * JV-880's record shape, where it carries that one beside the later one (C_PATCHES and C_RHYTHM_SETS), and its patches
+ * in the JD-990's */
 enum { C_PARTITIONS, C_VOLUMES, C_AREAS, C_PERFORMANCES, C_PATCHES, C_RHYTHM_SETS, C_PROGRAMS, C_TONES, C_SAMPLES,
-       C_WAVES, C_FILES, C_FOLDERS, C_TRACKS, C_TOLD, C_PATCHES_JV880 = C_TOLD, C_RHYTHM_SETS_JV880, COUNTS };
+       C_WAVES, C_FILES, C_FOLDERS, C_TRACKS, C_TOLD, C_PATCHES_JV880 = C_TOLD, C_RHYTHM_SETS_JV880, C_PATCHES_JD990, COUNTS };
 static const char *const COUNT_WORDS[C_TOLD][2] = {
 	{ "partition", "partitions" }, { "volume", "volumes" }, { "area", "areas" }, { "performance", "performances" },
 	{ "patch", "patches" }, { "rhythm set", "rhythm sets" }, { "program", "programs" }, { "tone", "tones" },
@@ -48,8 +56,9 @@ typedef struct entry
 	int8_t board;                /* a board's scemu_slot_kind_t, -1 none */
 	int32_t format;              /* synthfs's key, or FORMAT_UNPROBED */
 	uint64_t holds;              /* the medium's bytes, whatever its file's: a card's megabytes, a disk's sectors in a VHD */
+	char system;                 /* an S-700 series system disk's type byte (sclib_system_disk), else 0 */
 	bool blank, read, seen, named;
-	char label[64], title[64], card[16];
+	char label[64], title[64], card[48];
 	uint32_t counts[COUNTS];
 	char *profiles;              /* the profiles naming it, a line each */
 } entry_t;
@@ -115,7 +124,9 @@ static const char *const NEW_EXTS[] = { "img", "vhd", NULL };
 static const char *const THIN_EXTS[] = { "card", NULL };
 static const char *const VHD_EXTS[] = { "vhd", NULL };
 /* files of sounds as a machine sends or saves them: exclusive messages, an XV-5080's user memory */
-static const char *const SYSEX_EXTS[] = { "syx", "svd", NULL };
+static const char *const SYSEX_EXTS[] = { "syx", "svd", "mid", NULL };
+/* a Standard MIDI File's exclusive events, read as a file of messages is */
+static const char *const SMF_EXTS[] = { "mid", NULL };
 static const char *const SVD_EXTS[] = { "svd", NULL };
 #define SYSEX_MAX (16u << 20)
 
@@ -163,7 +174,7 @@ static void rehash(sclib_t *lib)
 	lib->slot_count = 64;
 	while (lib->slot_count < lib->count * 2 + 16)
 		lib->slot_count *= 2;
-	lib->slots = malloc(lib->slot_count * sizeof(*lib->slots));
+	lib->slots = (size_t *)malloc(lib->slot_count * sizeof(*lib->slots));
 	if (!lib->slots)
 	{
 		lib->slot_count = 0;
@@ -195,7 +206,7 @@ static entry_t *add(sclib_t *lib, const char *path)
 	if (lib->count == lib->cap)
 	{
 		const size_t cap = lib->cap ? lib->cap * 2 : 256;
-		entry_t *grown = realloc(lib->entries, cap * sizeof(*grown));
+		entry_t *grown = (entry_t *)realloc(lib->entries, cap * sizeof(*grown));
 		if (!grown)
 			return NULL;
 		lib->entries = grown;
@@ -261,17 +272,75 @@ typedef struct probe
 	sclib_kind_t kind;
 	int board, format;
 	uint64_t holds;
+	char system;
 	bool blank, read;
-	char label[64], title[64], card[16];
+	char label[64], title[64], card[48];
 	uint32_t counts[COUNTS];
 } probe_t;
 
 static size_t file_read(void *user, uint64_t offset, void *buf, size_t n)
 {
-	FILE *f = user;
+	FILE *f = (FILE *)user;
 	if (fseeko(f, (off_t)offset, SEEK_SET))
 		return 0;
 	return fread(buf, 1, n, f);
+}
+
+/* whether a list of IDs, a space between, holds one */
+static bool has_id(const char *ids, const char *id)
+{
+	const size_t n = strlen(id);
+	for (const char *p = ids; (p = strstr(p, id)); p++)
+		if ((p == ids || p[-1] == ' ') && (p[n] == ' ' || !p[n]))
+			return true;
+	return false;
+}
+
+/* The model IDs of a file's Roland Data Sets in its first 64 KB ("6A", "0010"), in the order first met, GS's ("42")
+ * last, a space between, as many as `size` holds.  In a Standard MIDI File an exclusive event's length comes between
+ * its F0 and the message.  False where there are none */
+static bool syx_model_ids(FILE *f, bool smf, char *ids, size_t size)
+{
+	static uint8_t b[65536];
+	ids[0] = 0;
+	if (fseeko(f, 0, SEEK_SET))
+		return false;
+	const size_t n = fread(b, 1, sizeof(b), f);
+	size_t at = 0;
+	bool gs = false;
+	for (size_t i = 0; i + 8 < n; i++)
+	{
+		if (b[i] != 0xf0)
+			continue;
+		size_t j = i + 1;
+		if (smf)
+		{
+			while (j < n && (b[j] & 0x80))
+				j++;
+			j++;
+		}
+		if (j + 6 >= n || b[j] != 0x41)
+			continue;
+		const size_t len = b[j + 2] == 0x00 ? 2 : 1;
+		if (b[j + 2 + len] != 0x12)
+			continue;
+		char id[8];
+		if (len == 2)
+			snprintf(id, sizeof(id), "%02X%02X", b[j + 2], b[j + 3]);
+		else
+			snprintf(id, sizeof(id), "%02X", b[j + 2]);
+		if (!strcmp(id, "42"))
+		{
+			gs = true;
+			continue;
+		}
+		if (has_id(ids, id) || at + strlen(id) + 2 + 3 > size)
+			continue;
+		at += (size_t)snprintf(ids + at, size - at, "%s%s", at ? " " : "", id);
+	}
+	if (gs)
+		at += (size_t)snprintf(ids + at, size - at, "%s42", at ? " " : "");
+	return at > 0;
 }
 
 /* the first pass's look at a file, as cheap as it can be: its kind, a board's name, a disk's format; a file of
@@ -309,6 +378,20 @@ static void probe_file(sclib_t *lib, const char *path, uint64_t size, sclib_kind
 			pr->format = (int)format;
 			pr->read = false;
 		}
+		/* a .syx or .mid file of a model synthfs has no map of, or whose places it does not fill: its models' IDs, for a
+		 * host that knows the models' own maps */
+		if (!ext_in(path, SVD_EXTS) && syx_model_ids(f, ext_in(path, SMF_EXTS), pr->card, sizeof(pr->card)) && pr->kind != SCLIB_SYSEX)
+		{
+			pr->kind = SCLIB_SYSEX;
+			pr->format = SYFS_NONE;
+		}
+		/* an empty one, made to be exported into: any model's ("-") */
+		else if (!size && !ext_in(path, SVD_EXTS) && !ext_in(path, SMF_EXTS))
+		{
+			pr->kind = SCLIB_SYSEX;
+			pr->format = SYFS_NONE;
+			snprintf(pr->card, sizeof(pr->card), "-");
+		}
 		if (im)
 			syfs_close(im);
 		fclose(f);
@@ -323,7 +406,7 @@ static void probe_file(sclib_t *lib, const char *path, uint64_t size, sclib_kind
 			pr->kind = SCLIB_BOARD;
 			pr->board = info.kind;
 			snprintf(pr->label, sizeof(pr->label), "%s", info.label);
-			snprintf(pr->title, sizeof(pr->title), "%s", info.title[0] ? info.title : info.name);
+			snprintf(pr->title, sizeof(pr->title), "%s", info.title[0] ? info.title : strcmp(info.name, info.label) ? info.name : "");
 			snprintf(pr->card, sizeof(pr->card), "%s", info.card);
 			pr->read = false;
 			return;
@@ -436,6 +519,23 @@ static void probe_file(sclib_t *lib, const char *path, uint64_t size, sclib_kind
 	pr->blank = true;
 	for (size_t i = 0; i < got; i++)
 		pr->blank = pr->blank && !head[i];
+	/* a disc's first sectors may be empty with a volume after them: its sixteenth sector too, as 2048 bytes a sector
+	   and as 2352 */
+	if (pr->blank && pr->kind == SCLIB_CD && !im)
+		for (const uint64_t at : (const uint64_t[]){ 16 * 2048, 16 * 2352 })
+		{
+			uint8_t sector[2352];
+			const size_t n = file_read(f, at, sector, sizeof(sector));
+			for (size_t i = 0; i < n; i++)
+				pr->blank = pr->blank && !sector[i];
+		}
+	/* a system disk: its type, and its name and version as the title the Software page reads */
+	sclib_system_t sys;
+	if (pr->kind == SCLIB_FLOPPY && sclib_system_disk(head, got, &sys))
+	{
+		pr->system = sys.type;
+		snprintf(pr->title, sizeof(pr->title), "%s\n%s", sys.name, sys.version);
+	}
 	if (!pr->blank)
 	{
 		/* opened, an image tells its format and medium alone */
@@ -484,7 +584,7 @@ void sclib_live_memory(const char *file, uint8_t *bytes, size_t size)
 
 static size_t memory_read(void *user, uint64_t offset, void *buf, size_t n)
 {
-	const sclib_image_t *im = user;
+	const sclib_image_t *im = (const sclib_image_t *)user;
 	if (offset >= im->size)
 		return 0;
 	if (n > im->size - offset)
@@ -506,13 +606,13 @@ static bool memory_open(sclib_image_t *im, const char *path, char *err, size_t e
 	snprintf(name, sizeof(name), "%.*s", (int)(colon - model), model);
 	const char *file = colon + 1;
 	pthread_mutex_lock(&live_lock);
-	if (live_bytes && !strcmp(live_file, file) && (im->bytes = malloc(live_size)))
+	if (live_bytes && !strcmp(live_file, file) && (im->bytes = (uint8_t *)malloc(live_size)))
 		memcpy(im->bytes, live_bytes, im->size = live_size);
 	pthread_mutex_unlock(&live_lock);
 	if (!im->bytes)
 	{
 		FILE *f = fopen(file, "rb");
-		if (f && (im->bytes = malloc(MEMORY_MAX)))
+		if (f && (im->bytes = (uint8_t *)malloc(MEMORY_MAX)))
 			im->size = fread(im->bytes, 1, MEMORY_MAX, f);
 		if (f)
 			fclose(f);
@@ -522,6 +622,21 @@ static bool memory_open(sclib_image_t *im, const char *path, char *err, size_t e
 		snprintf(err, err_size, "The memory is not saved yet.");
 		return false;
 	}
+	/* a JD-990 keeps a patch as what it differs by from a factory patch: its program ROM after its memory, where
+	 * the library finds those */
+	if (!strcmp(name, "jd990") && im->size == 0x10000)
+	{
+		size_t rom_size = 0;
+		void *rom = roms_program(name, NULL, NULL, 0, &rom_size);
+		uint8_t *both = rom && rom_size ? (uint8_t *)realloc(im->bytes, im->size + rom_size) : NULL;
+		if (both)
+		{
+			memcpy(both + im->size, rom, rom_size);
+			im->bytes = both;
+			im->size += rom_size;
+		}
+		free(rom);
+	}
 	const syfs_io io = { im, memory_read, NULL, im->size, NULL, NULL };
 	/* a JV-880's records are the JV-80's */
 	im->fs = syfs_open_as(&io, syfs_key_of(!strcmp(name, "jv880") ? "jv80" : name), SYFS_MEDIUM_MEMORY, err, err_size);
@@ -530,7 +645,7 @@ static bool memory_open(sclib_image_t *im, const char *path, char *err, size_t e
 
 sclib_image_t *sclib_image_open(const char *path, char *err, size_t err_size)
 {
-	sclib_image_t *im = calloc(1, sizeof(*im));
+	sclib_image_t *im = (sclib_image_t *)calloc(1, sizeof(*im));
 	if (!im)
 		return NULL;
 	if (!strncmp(path, MEMORY_PREFIX, strlen(MEMORY_PREFIX)))
@@ -561,11 +676,11 @@ void sclib_image_close(sclib_image_t *im)
 bool sclib_put_syx(const char *image, long index, sctext_t *t, char *err, size_t err_size)
 {
 	char why[256] = "";
-	if (index < 0 && !ext_in(image, SVD_EXTS))
+	if (index < 0 && !ext_in(image, SVD_EXTS) && strncmp(image, MEMORY_PREFIX, strlen(MEMORY_PREFIX)))
 	{
 		/* the file as it is */
 		FILE *f = ext_in(image, SYSEX_EXTS) ? fopen(image, "rb") : NULL;
-		uint8_t *bytes = f ? malloc((1u << 20) + 1) : NULL;
+		uint8_t *bytes = f ? (uint8_t *)malloc((1u << 20) + 1) : NULL;
 		const size_t n = bytes ? fread(bytes, 1, (1u << 20) + 1, f) : 0;
 		if (f)
 			fclose(f);
@@ -590,14 +705,14 @@ bool sclib_put_syx(const char *image, long index, sctext_t *t, char *err, size_t
 	}
 	syfs_image *fs = im->fs;
 	const size_t count = syfs_list(fs, SYFS_ROOT, SYFS_REL_ALL, NULL, 0);
-	syfs_node *nodes = malloc((count ? count : 1) * sizeof(*nodes));
+	syfs_node *nodes = (syfs_node *)malloc((count ? count : 1) * sizeof(*nodes));
 	const size_t listed = nodes ? syfs_list(fs, SYFS_ROOT, SYFS_REL_ALL, nodes, count) : 0;
 	/* an entry's messages, or every entry's one after another (a file that is no messages itself, whole) */
 	const size_t from = index < 0 ? 0 : (size_t)index, to = index < 0 ? listed : (size_t)index + 1;
 	size_t total = 0;
 	for (size_t i = from; i < to && i < listed; i++)
 		total += syfs_read(fs, nodes[i], SYFS_AS_SYX, 0, NULL, 0);
-	uint8_t *bytes = total && total <= (1u << 20) ? malloc(total) : NULL;
+	uint8_t *bytes = total && total <= (1u << 20) ? (uint8_t *)malloc(total) : NULL;
 	size_t have = 0;
 	for (size_t i = from; bytes && i < to && i < listed; i++)
 	{
@@ -664,11 +779,12 @@ static void count_file(sclib_t *lib, const char *path, probe_t *pr)
 		while (n > 0 && pr->label[n - 1] == ' ')
 			pr->label[--n] = 0;
 	}
-	/* a board's banks: the first of each shape and kind counted, the JV-880's shape (tag 2) apart from the rest */
-	syfs_node first[2][2] = { { SYFS_NO_NODE, SYFS_NO_NODE }, { SYFS_NO_NODE, SYFS_NO_NODE } };
+	/* a board's banks: the first of each shape and kind counted, the JV-880's shape (tag 2) and the JD-990's (tag 3)
+	 * apart from the rest */
+	syfs_node first[2][2] = { { SYFS_NO_NODE, SYFS_NO_NODE }, { SYFS_NO_NODE, SYFS_NO_NODE } }, first_jd = SYFS_NO_NODE;
 	uint32_t in_bank[2][2] = { { 0 } };
 	const size_t count = syfs_list(fs, SYFS_ROOT, SYFS_REL_ALL, NULL, 0);
-	syfs_node *nodes = malloc((count ? count : 1) * sizeof(*nodes));
+	syfs_node *nodes = (syfs_node *)malloc((count ? count : 1) * sizeof(*nodes));
 	const size_t listed = nodes ? syfs_list(fs, SYFS_ROOT, SYFS_REL_ALL, nodes, count) : 0;
 	for (size_t i = 0; i < listed && i < count; i++)
 	{
@@ -680,9 +796,14 @@ static void count_file(sclib_t *lib, const char *path, probe_t *pr)
 		{
 			char tag[16] = "";
 			syfs_get_str(fs, e.parent, SYFS_PROP_TAG, tag, sizeof(tag));
-			/* the JD-990's bank is no listed model's: its patches are not the board's count */
+			/* the JD-990's bank is that machine's alone: its patches are not the board's count */
 			if (!strcmp(tag, "3"))
+			{
+				if (first_jd == SYFS_NO_NODE)
+					first_jd = e.parent;
+				pr->counts[C_PATCHES_JD990] += e.type == SYFS_TYPE_PATCH && first_jd == e.parent;
 				continue;
+			}
 			const int later = strcmp(tag, "2") != 0, rhythm = e.type == SYFS_TYPE_RHYTHM_SET;
 			if (first[later][rhythm] == SYFS_NO_NODE)
 				first[later][rhythm] = e.parent;
@@ -716,6 +837,7 @@ static void take(entry_t *e, const probe_t *pr)
 	e->board = (int8_t)pr->board;
 	e->format = (int32_t)pr->format;
 	e->holds = pr->holds;
+	e->system = pr->system;
 	e->blank = pr->blank;
 	e->read = pr->read;
 	memcpy(e->label, pr->label, sizeof(e->label));
@@ -805,11 +927,11 @@ static bool read_number(const char **p, int64_t *v)
 }
 
 /* the cache's entries, the lock held: { "version", "entries": [[path, size, mtime, kind, board, format, blank, read,
- * label, title, card, [counts]], ...] } */
+ * holds, system, label, title, card, [counts]], ...] } */
 static void cache_read(sclib_t *lib)
 {
 	size_t size;
-	char *text = lib->cache[0] ? scemu_file_load(lib->cache, &size) : NULL;
+	char *text = lib->cache[0] ? (char *)scemu_file_load(lib->cache, &size) : NULL;
 	if (!text)
 		return;
 	const char *p = strstr(text, "\"version\"");
@@ -827,11 +949,11 @@ static void cache_read(sclib_t *lib)
 		if (*p != '[')
 			break;
 		p++;
-		int64_t n[8];
+		int64_t n[9];
 		entry_t e = { 0 };
 		bool ok = read_string(&p, path, sizeof(path));
 		scgui_path_tidy(path);
-		for (int i = 0; ok && i < 8; i++)
+		for (int i = 0; ok && i < 9; i++)
 			ok = read_number(&p, &n[i]);
 		ok = ok && read_string(&p, e.label, sizeof(e.label)) && read_string(&p, e.title, sizeof(e.title))
 		     && read_string(&p, e.card, sizeof(e.card));
@@ -867,6 +989,7 @@ static void cache_read(sclib_t *lib)
 			got->blank = n[5] != 0;
 			got->read = n[6] != 0;
 			got->holds = (uint64_t)n[7];
+			got->system = (char)n[8];
 			got->seen = true;
 		}
 	}
@@ -924,8 +1047,8 @@ static void cache_write(sclib_t *lib)
 		const entry_t *e = &lib->entries[i];
 		fputc('[', f);
 		put_str(f, e->path);
-		fprintf(f, ",%llu,%lld,%d,%d,%d,%d,%d,%llu,", (unsigned long long)e->size, (long long)e->mtime, e->kind, e->board, e->format,
-		        e->blank, e->read, (unsigned long long)e->holds);
+		fprintf(f, ",%llu,%lld,%d,%d,%d,%d,%d,%llu,%d,", (unsigned long long)e->size, (long long)e->mtime, e->kind, e->board, e->format,
+		        e->blank, e->read, (unsigned long long)e->holds, e->system);
 		put_str(f, e->label);
 		fputc(',', f);
 		put_str(f, e->title);
@@ -960,7 +1083,7 @@ static void name_one(named_t **list, size_t *n, size_t *cap, const scgui_profile
 	if (*n == *cap)
 	{
 		const size_t grown_cap = *cap ? *cap * 2 : 64;
-		named_t *grown = realloc(*list, grown_cap * sizeof(*grown));
+		named_t *grown = (named_t *)realloc(*list, grown_cap * sizeof(*grown));
 		if (!grown)
 			return;
 		*list = grown;
@@ -979,18 +1102,18 @@ static size_t profiles_named(named_t **out)
 	named_t *list = NULL;
 	size_t n = 0, cap = 0;
 	scgui_profile_list(names, sizeof(names));
-	scgui_profile_t *p = malloc(sizeof(*p));
+	scgui_profile_t *p = (scgui_profile_t *)malloc(sizeof(*p));
 	for (char *save = NULL, *name = strtok_r(names, "\n", &save); p && name; name = strtok_r(NULL, "\n", &save))
 	{
 		char path[1024], err[512];
-		if (!scgui_profile_file(name, path, sizeof(path)) || !scgui_profile_load(p, path, err, sizeof(err)))
+		if (!scgui_profile_file(name, path, sizeof(path)) || !scgui_profile_load_any(p, path, err, sizeof(err)))
 			continue;
 		for (int i = 0; i < SCGUI_BOARDS; i++)
 			name_one(&list, &n, &cap, p, p->board[i], SCLIB_BOARD);
 		name_one(&list, &n, &cap, p, p->pcm_card, SCLIB_BOARD);
 		const scemu_model_info_t *info = scemu_model_info(p->model);
-		const bool sm = info && info->sockets.data_card_kind && !strcmp(info->sockets.data_card_kind, "SmartMedia");
-		name_one(&list, &n, &cap, p, p->data_card, sm ? SCLIB_SMARTMEDIA : SCLIB_RAM_CARD);
+		const char *card = info && info->sockets.data_card_kind ? info->sockets.data_card_kind : "";
+		name_one(&list, &n, &cap, p, p->data_card, !strcmp(card, "SmartMedia") ? SCLIB_SMARTMEDIA : SCLIB_RAM_CARD);
 		for (int id = 0; id < SCGUI_SCSI_IDS; id++)
 		{
 			const char *u = p->scsi[id];
@@ -1021,7 +1144,7 @@ static bool seen_add(seen_set_t *s, uint64_t dev, uint64_t ino)
 	if (s->n * 2 + 2 > s->cap)
 	{
 		const size_t cap = s->cap ? s->cap * 2 : 1024;
-		uint64_t *keys = calloc(cap * 2, sizeof(*keys));
+		uint64_t *keys = (uint64_t *)calloc(cap * 2, sizeof(*keys));
 		if (!keys)
 			return true;
 		for (size_t i = 0; i < s->cap; i++)
@@ -1101,7 +1224,7 @@ static void meet(pass_t *ps, const char *path, const struct stat *st)
 	const sclib_kind_t as = use_of(ps, path);
 	if (!e && as == SCLIB_NONE && !board_size((uint64_t)st->st_size) && !floppy_size((uint64_t)st->st_size)
 	    && !smartmedia_size((uint64_t)st->st_size) && !(ext_in(path, DISK_EXTS) && st->st_size >= 1048576)
-	    && !ext_in(path, CUE_EXTS) && !(ext_in(path, SYSEX_EXTS) && st->st_size >= 12 && st->st_size <= SYSEX_MAX)
+	    && !ext_in(path, CUE_EXTS) && !(ext_in(path, SYSEX_EXTS) && (st->st_size >= 12 || !st->st_size) && st->st_size <= SYSEX_MAX)
 	    && !(ext_in(path, CARD_EXTS) && (st->st_size == 32768 || st->st_size == 65536))
 	    && !((ext_in(path, THIN_EXTS) || ext_in(path, VHD_EXTS)) && st->st_size >= 1024))
 		return;
@@ -1153,7 +1276,7 @@ static void walk(pass_t *ps, const char *dir, int depth)
 				if (n_sub == cap_sub)
 				{
 					cap_sub = cap_sub ? cap_sub * 2 : 16;
-					char **grown = realloc(subdirs, cap_sub * sizeof(*grown));
+					char **grown = (char * *)(char * *)realloc(subdirs, cap_sub * sizeof(*grown));
 					if (!grown)
 						break;
 					subdirs = grown;
@@ -1201,7 +1324,7 @@ static void mark_named(pass_t *ps)
 		}
 		if (dup)
 			continue;
-		char *grown = realloc(e->profiles, had + strlen(ps->named[i].profile) + 2);
+		char *grown = (char *)realloc(e->profiles, had + strlen(ps->named[i].profile) + 2);
 		if (!grown)
 			continue;
 		e->profiles = grown;
@@ -1287,7 +1410,7 @@ static void pass_run(sclib_t *lib)
 			const entry_t *e = &lib->entries[i];
 			snprintf(path, sizeof(path), "%s", e->path);
 			memset(&pr, 0, sizeof(pr));
-			pr.kind = e->kind;
+			pr.kind = (sclib_kind_t)e->kind;
 			memcpy(pr.label, e->label, sizeof(pr.label));
 		}
 		pthread_mutex_unlock(&lib->lock);
@@ -1333,7 +1456,7 @@ static void lowest_priority(void)
 
 static void *pass_thread(void *user)
 {
-	sclib_t *lib = user;
+	sclib_t *lib = (sclib_t *)user;
 	lowest_priority();
 	pthread_mutex_lock(&lib->lock);
 	for (;;)
@@ -1392,7 +1515,7 @@ static void index_now(sclib_t *lib, const char *path)
 
 static void *copy_thread(void *user)
 {
-	sclib_t *lib = user;
+	sclib_t *lib = (sclib_t *)user;
 	char err[1100] = "";
 	FILE *in = fopen(lib->copy_from, "rb"), *out = NULL;
 	if (!in)
@@ -1428,7 +1551,7 @@ static void *copy_thread(void *user)
 
 static size_t file_write(void *user, uint64_t offset, const void *buf, size_t n)
 {
-	FILE *f = user;
+	FILE *f = (FILE *)user;
 	if (fseeko(f, (off_t)offset, SEEK_SET))
 		return 0;
 	return fwrite(buf, 1, n, f);
@@ -1451,7 +1574,7 @@ static void job_end(sclib_t *lib, const char *err, bool index)
 /* one entry of an image written out as a file: its own bytes, or its wave as a WAV file */
 static void *export_thread(void *user)
 {
-	sclib_t *lib = user;
+	sclib_t *lib = (sclib_t *)user;
 	char err[1100] = "", why[256] = "";
 	sclib_image_t *im = sclib_image_open(lib->copy_from, why, sizeof(why));
 	FILE *out = NULL;
@@ -1463,7 +1586,7 @@ static void *export_thread(void *user)
 		syfs_image *fs = im->fs;
 		const syfs_key as = syfs_key_of(lib->job_as);
 		const size_t count = syfs_list(fs, SYFS_ROOT, SYFS_REL_ALL, NULL, 0);
-		syfs_node *nodes = malloc((count ? count : 1) * sizeof(*nodes));
+		syfs_node *nodes = (syfs_node *)malloc((count ? count : 1) * sizeof(*nodes));
 		const size_t listed = nodes ? syfs_list(fs, SYFS_ROOT, SYFS_REL_ALL, nodes, count) : 0;
 		const syfs_node n = lib->job_index >= 0 && (size_t)lib->job_index < listed && (size_t)lib->job_index < count ? nodes[lib->job_index] : SYFS_NO_NODE;
 		free(nodes);
@@ -1526,7 +1649,7 @@ static bool format_image(const char *path, const char *format, const char *label
 
 static void *make_thread(void *user)
 {
-	sclib_t *lib = user;
+	sclib_t *lib = (sclib_t *)user;
 	char err[1100] = "";
 	const char *path = lib->copy_to, *format = lib->make_format;
 	bool made = false;
@@ -1677,7 +1800,7 @@ bool sclib_export(sclib_t *lib, const char *image, long index, const char *as, c
 
 sclib_t *sclib_create(const char *cache_path)
 {
-	sclib_t *lib = calloc(1, sizeof(*lib));
+	sclib_t *lib = (sclib_t *)calloc(1, sizeof(*lib));
 	if (!lib)
 		return NULL;
 	pthread_mutex_init(&lib->lock, NULL);
@@ -1778,6 +1901,8 @@ int sclib_roots_of(const scgui_settings_t *s, const scgui_profile_t *p, char roo
 	for (int i = 0; i < s->sample_count && n < max; i++)
 		scgui_settings_place(s->samples[i], roots[n++], 1024);
 	if (n < max)
+		n += scgui_sysex_dirs(s, roots + n, max - n);
+	if (n < max)
 		scgui_settings_board_dir(s, roots[n++], 1024);
 	if (n < max)
 		scgui_settings_roms(s, roots[n++], 1024);
@@ -1845,6 +1970,41 @@ void sclib_put_state(sclib_t *lib, sctext_t *t)
 
 /* ---------------------------------------------------------------- the pages */
 
+bool sclib_system_disk(const uint8_t *s0, size_t n, sclib_system_t *out)
+{
+	memset(out, 0, sizeof(*out));
+	if (n < 0x40 || memcmp(s0, "\0\0\0\0S770 MR25A", 15) || (s0[0x0F] != 'P' && s0[0x0F] != '0' && s0[0x0F] != '1'))
+		return false;
+	char line[33];
+	for (int i = 0; i < 32; i++)
+		line[i] = s0[0x20 + i] >= 32 && s0[0x20 + i] < 127 ? (char)s0[0x20 + i] : ' ';
+	line[32] = 0;
+	char *ver = strstr(line, "Ver.");
+	if (ver)
+	{
+		const char *v = ver + 4;
+		while (*v == ' ')
+			v++;
+		int k = 0;
+		while (k < 7 && v[k] && v[k] != ' ')
+			out->version[k] = v[k], k++;
+		*ver = 0;
+	}
+	const char *a = line;
+	while (*a == ' ')
+		a++;
+	snprintf(out->name, sizeof(out->name), "%s", a);
+	for (size_t k = strlen(out->name); k > 0 && out->name[k - 1] == ' ';)
+		out->name[--k] = 0;
+	out->type = (char)s0[0x0F];
+	return true;
+}
+
+bool sclib_system_takes(const char *model, char type)
+{
+	return type == 'P' ? !strcmp(model, "s760") : (type == '0' || type == '1') && (!strcmp(model, "s770") || !strcmp(model, "s750"));
+}
+
 /* the families of formats the compatibility table speaks of */
 static bool fmt_s700(int f)
 {
@@ -1864,27 +2024,48 @@ static bool takes_fat(const char *model, sclib_kind_t kind)
 
 bool sclib_takes_cdda(const char *model)
 {
-	return !strcmp(model, "s760") || !strcmp(model, "s770") || !strcmp(model, "sd90");
+	const scemu_model_info_t *info = scemu_model_info(model);
+	/* a model whose inputs a disc may play into (its info's cd_input) */
+	return info && info->cd_input;
+}
+
+/* a machine whose disc plays in the host's own player (no drive of its own) */
+static bool hosts_player(const char *model)
+{
+	const scemu_model_info_t *info = scemu_model_info(model);
+	return info && !info->sockets.scsi_ids && sclib_takes_cdda(model);
 }
 
 /* whether a model loads an entry from that page: the compatibility table, model against format */
 static bool takes(const char *model, const entry_t *e)
 {
 	const sclib_kind_t kind = (sclib_kind_t)e->kind;
-	if (kind == SCLIB_BOARD || kind == SCLIB_SMARTMEDIA || kind == SCLIB_RAM_CARD)
+	/* a JD-800 wave card is listed for the JD-990 alone */
+	if (kind == SCLIB_BOARD)
+		return strncmp(e->label, "SO-JD80", 7) || !strcmp(model, "jd990");
+	if (kind == SCLIB_SMARTMEDIA || kind == SCLIB_RAM_CARD)
 		return true;
 	/* a model's own Data Sets, and another's it takes: an XV a JV-1080's and the other XV's */
+	/* a file synthfs reads no model's places of goes by its model ID, which the host's caller tells */
+	if (kind == SCLIB_SYSEX && e->format == SYFS_NONE)
+		return e->card[0] != 0;
 	if (kind == SCLIB_SYSEX)
 		return e->format == SYFS_FORMAT_JV1080 ? !strcmp(model, "jv1080") || !strcmp(model, "xv3080") || !strcmp(model, "xv5080")
 		     : e->format == SYFS_FORMAT_XV5080 || e->format == SYFS_FORMAT_XV3080 ? !strcmp(model, "xv3080") || !strcmp(model, "xv5080")
 		     : e->format == SYFS_FORMAT_FANTOM ? !strcmp(model, "fantom")
 		     : e->format == SYFS_FORMAT_JV80 ? !strcmp(model, "jv880")
+		     /* a JD-990 takes a JD-800's patches too, and converts them itself */
+		     : e->format == SYFS_FORMAT_JD990 || e->format == SYFS_FORMAT_JD800 ? !strcmp(model, "jd990")
 		     : e->format == SYFS_FORMAT_S760 && (!strcmp(model, "s760") || !strcmp(model, "s770") || !strcmp(model, "s750") || !strcmp(model, "sp700"));
 	if (e->blank)
 		return e->named || (ext_in(e->path, NEW_EXTS) && (kind != SCLIB_DISK || e->holds >= 10 * 1048576));
 	if (e->format == FORMAT_UNPROBED)
 		return true;
 	const int f = e->format;
+	/* where the host's own player feeds the machine, every disc whose samples it auditions into it */
+	if (kind == SCLIB_CD && hosts_player(model))
+		return f == SYFS_FORMAT_CDDA || f == SYFS_FORMAT_FAT || f == SYFS_FORMAT_ISO9660 || fmt_s700(f) || fmt_s550(f)
+		       || f == SYFS_FORMAT_AKAI_S1000 || f == SYFS_FORMAT_AKAI_S3000;
 	if (f == SYFS_FORMAT_FAT)
 		return takes_fat(model, kind);
 	/* an audio disc is for a machine that can take its sound: one with a digital input */
@@ -1921,6 +2102,7 @@ static const char *format_word(int f, sclib_kind_t kind)
 	case SYFS_FORMAT_FAT: return kind == SCLIB_FLOPPY ? "DOS" : "FAT";
 	case SYFS_FORMAT_JV80: return "JV-80";
 	case SYFS_FORMAT_JV1080: return "JV-1080";
+	case SYFS_FORMAT_JD990: return "JD-990";
 	case SYFS_FORMAT_CDDA: return "Audio CD";
 	default: return NULL;
 	}
@@ -1936,7 +2118,8 @@ static void put_type(sctext_t *t, const entry_t *e)
 		snprintf(type, sizeof(type), "SmartMedia");
 	else if (e->kind == SCLIB_SYSEX)
 		snprintf(type, sizeof(type), "%s%s", e->format == SYFS_FORMAT_S760 ? "S-700 series" : e->format == SYFS_FORMAT_JV1080 ? "JV-1080"
-		         : e->format == SYFS_FORMAT_XV5080 ? "XV-5080" : e->format == SYFS_FORMAT_XV3080 ? "XV-3080" : e->format == SYFS_FORMAT_FANTOM ? "Fantom" : e->format == SYFS_FORMAT_JV80 ? "JV-880" : "",
+		         : e->format == SYFS_FORMAT_XV5080 ? "XV-5080" : e->format == SYFS_FORMAT_XV3080 ? "XV-3080" : e->format == SYFS_FORMAT_FANTOM ? "Fantom" : e->format == SYFS_FORMAT_JV80 ? "JV-880"
+		         : e->format == SYFS_FORMAT_JD990 ? "JD-990" : e->format == SYFS_FORMAT_JD800 ? "JD-800" : "",
 		         ext_in(e->path, SVD_EXTS) ? " user memory" : "");
 	else if (e->blank)
 		snprintf(type, sizeof(type), "Unformatted");
@@ -1962,6 +2145,12 @@ static void put_contents(sctext_t *t, const entry_t *e, const char *model)
 	{
 		counts[C_PATCHES] = counts[C_PATCHES_JV880];
 		counts[C_RHYTHM_SETS] = counts[C_RHYTHM_SETS_JV880];
+	}
+	/* the JD-990 loads a board's or a card's patches alone: those in its own shape and the JV-880's, which it converts */
+	if (e->kind == SCLIB_BOARD && !strcmp(model, "jd990"))
+	{
+		counts[C_PATCHES] = counts[C_PATCHES_JD990] + counts[C_PATCHES_JV880];
+		counts[C_RHYTHM_SETS] = 0;
 	}
 	if (e->blank)
 		snprintf(text, sizeof(text), "—");
@@ -2015,13 +2204,14 @@ static void put_folder(sctext_t *t, const char *path)
 /* the models whose battery memories are read, and a machine that takes their sounds */
 static bool memory_read_of(const char *model)
 {
-	return !strcmp(model, "jv1080") || !strcmp(model, "xv5080") || !strcmp(model, "xv3080") || !strcmp(model, "fantom") || !strcmp(model, "jv880");
+	return !strcmp(model, "jv1080") || !strcmp(model, "xv5080") || !strcmp(model, "xv3080") || !strcmp(model, "fantom") || !strcmp(model, "jv880")
+	    || !strcmp(model, "jd990");
 }
 
 static bool takes_memory(const char *model, const char *of)
 {
 	const bool xv = !strcmp(model, "xv3080") || !strcmp(model, "xv5080");
-	if (!strcmp(of, "fantom") || !strcmp(of, "jv880"))
+	if (!strcmp(of, "fantom") || !strcmp(of, "jv880") || !strcmp(of, "jd990") || !strcmp(model, "jd990"))
 		return !strcmp(model, of);
 	return !strcmp(of, "jv1080") ? xv || !strcmp(model, "jv1080") : xv && (!strcmp(of, "xv3080") || !strcmp(of, "xv5080"));
 }
@@ -2035,7 +2225,7 @@ static void put_profiles(sclib_t *lib, sctext_t *t, const char *model, const cha
 	sctext_put(t, "{\"generation\":%u,\"items\":[", lib->generation);
 	pthread_mutex_unlock(&lib->lock);
 	scgui_profile_list(names, sizeof(names));
-	scgui_profile_t *p = malloc(sizeof(*p));
+	scgui_profile_t *p = (scgui_profile_t *)malloc(sizeof(*p));
 	bool first = true;
 	for (char *save = NULL, *name = strtok_r(names, "\n", &save); p && name; name = strtok_r(NULL, "\n", &save))
 	{
@@ -2077,7 +2267,9 @@ static void put_profiles(sclib_t *lib, sctext_t *t, const char *model, const cha
 		sctext_str(t, info && info->title ? info->title : p->model);
 		sctext_put(t, ",\"contents\":");
 		sctext_str(t, im ? (text[0] ? text : "nothing stored") : "not saved yet");
-		sctext_put(t, ",\"label\":\"\",\"size\":%llu,\"folder\":", (unsigned long long)size);
+		struct stat st;
+		const long long mtime = stat(file, &st) ? 0 : (long long)st.st_mtime;
+		sctext_put(t, ",\"label\":\"\",\"size\":%llu,\"mtime\":%lld,\"folder\":", (unsigned long long)size, mtime);
 		put_folder(t, file);
 		sctext_put(t, ",\"read\":true,\"blank\":false,\"kind\":\"\",\"card\":\"\",\"running\":%s,\"profiles\":[]}",
 		           playing && !strcmp(playing, name) ? "true" : "false");
@@ -2094,10 +2286,15 @@ void sclib_put_items(sclib_t *lib, sctext_t *t, const char *model, const char *p
 		return;
 	}
 	const scemu_model_info_t *info = scemu_model_info(model);
-	const scemu_model_sockets_t k = info ? info->sockets : (scemu_model_sockets_t){ 0 };
+	const scemu_model_sockets_t none = { 0 };
+	const scemu_model_sockets_t k = info ? info->sockets : none;
 	sclib_kind_t kind = !strcmp(page, "expansions") ? SCLIB_BOARD : !strcmp(page, "disks") ? SCLIB_DISK : !strcmp(page, "cds") ? SCLIB_CD
 	                  : !strcmp(page, "floppies") ? SCLIB_FLOPPY : !strcmp(page, "cards") ? SCLIB_RAM_CARD
 	                  : !strcmp(page, "sysex") ? SCLIB_SYSEX : SCLIB_NONE;
+	/* the software a model runs: an S-700 series sampler's system disks */
+	const bool software = !strcmp(page, "software");
+	if (software)
+		kind = SCLIB_FLOPPY;
 	const bool smartmedia = k.data_card_kind && !strcmp(k.data_card_kind, "SmartMedia");
 	if (kind == SCLIB_RAM_CARD && smartmedia)
 		kind = SCLIB_SMARTMEDIA;
@@ -2107,7 +2304,7 @@ void sclib_put_items(sclib_t *lib, sctext_t *t, const char *model, const char *p
 	for (size_t i = 0; i < lib->count; i++)
 	{
 		const entry_t *e = &lib->entries[i];
-		if (e->kind != kind || kind == SCLIB_NONE || !takes(model, e))
+		if (e->kind != kind || kind == SCLIB_NONE || (software ? kind == SCLIB_FLOPPY && !sclib_system_takes(model, e->system) : !takes(model, e)))
 			continue;
 		if (kind == SCLIB_BOARD && !((e->board == SCEMU_SLOT_SRJV80 && k.srjv80) || (e->board == SCEMU_SLOT_SRX && k.srx)
 		                             || (e->board == SCEMU_SLOT_PCM && k.pcm_card) || (e->board < 0 && e->named)))
@@ -2128,11 +2325,22 @@ void sclib_put_items(sclib_t *lib, sctext_t *t, const char *model, const char *p
 			sctext_put(t, ",\"cdda\":%u", (unsigned)e->counts[C_TRACKS]);
 		sctext_put(t, ",\"label\":");
 		sctext_str(t, e->kind == SCLIB_BOARD ? "" : e->label);
-		sctext_put(t, ",\"size\":%llu,\"folder\":", (unsigned long long)e->holds);
+		sctext_put(t, ",\"size\":%llu,\"mtime\":%lld,\"folder\":", (unsigned long long)e->holds, (long long)e->mtime);
 		put_folder(t, e->path);
 		sctext_put(t, ",\"read\":%s,\"blank\":%s,\"kind\":\"%s\",\"card\":", e->read ? "true" : "false", e->blank ? "true" : "false",
 		           e->board == SCEMU_SLOT_SRX ? "srx" : e->board == SCEMU_SLOT_PCM ? "pcm" : e->board == SCEMU_SLOT_SRJV80 ? "srjv80" : "");
 		sctext_str(t, e->card);
+		if (software)
+		{
+			const char *nl = strchr(e->title, '\n');
+			char name[64];
+			snprintf(name, sizeof(name), "%.*s", nl ? (int)(nl - e->title) : (int)strlen(e->title), e->title);
+			sctext_put(t, ",\"system\":");
+			sctext_str(t, name);
+			sctext_put(t, ",\"version\":");
+			sctext_str(t, nl ? nl + 1 : "");
+			sctext_put(t, ",\"for\":\"%s\"", e->system == 'P' ? "S-760" : "S-770, S-750");
+		}
 		sctext_put(t, ",\"profiles\":[");
 		bool first_p = true;
 		for (const char *s = e->profiles; s && *s;)
@@ -2152,4 +2360,5 @@ void sclib_put_items(sclib_t *lib, sctext_t *t, const char *model, const char *p
 	}
 	sctext_put(t, "]}");
 	pthread_mutex_unlock(&lib->lock);
+}
 }

@@ -14,6 +14,9 @@
 #include "scemu/scemu.h"
 #include "host/conf.h"
 
+namespace scemu::host
+{
+
 /* a drive's medium: a CD-ROM drive's disc (none: an empty drive), a disk or a floppy, its size and hash and where it
  * was; drive as scemu.h numbers them */
 typedef struct scstate_medium
@@ -59,5 +62,7 @@ bool scstate_read_info(const char *path, scstate_info_t *info);
  * changed since, is warned of (`disks`: the machine's hard disks hashed; a floppy always is).  refuse and warn each a sentence a problem, "" for none. */
 void scstate_check(const scstate_info_t *saved, const scstate_medium_t *now, int count, bool disks,
                    char *refuse, size_t refuse_size, char *warn, size_t warn_size);
+
+}
 
 #endif

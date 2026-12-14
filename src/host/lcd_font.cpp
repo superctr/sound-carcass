@@ -5,6 +5,9 @@
  */
 #include "host/lcd_font.h"
 
+namespace scemu::host
+{
+
 static const uint8_t ascii[96][7] = {
 	{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },  /* space */
 	{ 0x04, 0x04, 0x04, 0x04, 0x00, 0x00, 0x04 },  /* ! */
@@ -283,4 +286,5 @@ const uint8_t *lcd_font_glyph(uint8_t code)
 	if (code >= 0x10)
 		return low[code - 0x10];
 	return blank;   /* 0x00-0x0f are the user-defined characters, the caller's to look up */
+}
 }

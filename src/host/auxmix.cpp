@@ -10,6 +10,9 @@
 
 #define FADE_MS 8.0
 
+namespace scemu::host
+{
+
 void auxmix_voice_start(auxmix_voice_t *v, const int16_t *pcm, uint32_t frames, int channels, uint32_t rate)
 {
 	memset(v, 0, sizeof(*v));
@@ -170,4 +173,5 @@ void auxmix_player_add(auxmix_player_t *p, int32_t *out, size_t frames, uint32_t
 	atomic_store(&p->sounding, false);
 	if (atomic_load(&p->offered))
 		atomic_store(&p->sounding, true);
+}
 }

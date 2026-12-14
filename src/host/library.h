@@ -21,7 +21,13 @@
 #include "host/conf.h"
 #include "host/machine.h"
 
-#define SCLIB_ROOTS 24
+/* the folders the index walks: the sample and sysex folders, the board, ROM, card and disk folders, a profile's two */
+#define SCLIB_ROOTS (SCGUI_SAMPLE_DIRS + SCGUI_SYSEX_DIRS + 6)
+
+struct syfs_image;
+
+namespace scemu::host
+{
 
 /* what an entry is, and the page that lists it */
 typedef enum sclib_kind
@@ -64,11 +70,28 @@ typedef struct sclib_state
 } sclib_state_t;
 void sclib_state(sclib_t *lib, sclib_state_t *out);
 
-/* "library-state" (with the folders walked, "roots", and "formats" where images can be made formatted) and "library PAGE" (expansions, disks, cds, floppies, cards, sysex, profiles) for a model as JSON; `playing` the
+/* "library-state" (with the folders walked, "roots", and "formats" where images can be made formatted) and "library PAGE" (expansions, disks, cds, floppies, cards, sysex, profiles, software) for a model as JSON; `playing` the
  * profile whose own naming of a file is left out of its profiles.  An item's "size" is what its medium holds, which
  * is more than its file's bytes for a disk in a VHD or a card kept thin */
 void sclib_put_state(sclib_t *lib, sctext_t *t);
 void sclib_put_items(sclib_t *lib, sctext_t *t, const char *model, const char *page, const char *playing);
+/* the Software page's items carry what each is: an S-700 series system disk its "system" (the system line's words
+ * before its version), "version" and "for" (the models whose boot ROMs take it) */
+
+/* An S-700 series system disk by its first sector: the boot ROMs' template ("S770 MR25A" after four zero bytes) and
+ * a system's type byte at 0FH ('P' the S-760's, '0' or '1' the S-770's and S-750's), the system line at 20H read as its
+ * name and the version after "Ver."; false for another disk */
+typedef struct sclib_system
+{
+	char type;
+	char name[40];
+	char version[8];
+} sclib_system_t;
+bool sclib_system_disk(const uint8_t *sector, size_t n, sclib_system_t *out);
+/* whether a model's boot ROM starts a system disk of that type */
+bool sclib_system_takes(const char *model, char type);
+
+
 /* a copy of an image made beside the original on a thread of its own, its progress in the state ("copying", then
  * "copy_error" where it failed); false with why where it cannot start */
 bool sclib_copy(sclib_t *lib, const char *from, const char *to, char *err, size_t err_size);
@@ -87,8 +110,8 @@ bool sclib_make(sclib_t *lib, const char *path, const char *format, uint64_t byt
 bool sclib_export(sclib_t *lib, const char *image, long index, const char *as, const char *to, char *err, size_t err_size);
 
 /* Entry `index` of an image, as the contents pane numbers them, as system exclusive messages: { "hex": "F041..." },
- * read at once (a megabyte of messages at most); index -1 a system exclusive file's own bytes; false with why where
- * it has none */
+ * read at once (a megabyte of messages at most); index -1 a system exclusive file's own bytes, an .svd's or a memory's
+ * every entry's; false with why where it has none */
 bool sclib_put_syx(const char *image, long index, sctext_t *t, char *err, size_t err_size);
 
 /* The running machine's battery memory as it is now (the CPU's order; taken over, NULL none), for the image
@@ -98,11 +121,12 @@ void sclib_live_memory(const char *file, uint8_t *bytes, size_t size);
 
 /* an image opened through synthfs (which reads a SmartMedia card's through its logical sectors); NULL with why */
 typedef struct sclib_image sclib_image_t;
-struct syfs_image;
-/* whether a model takes an audio disc's sound: the samplers with a digital input, and the SD-90 */
+/* whether a model takes an audio disc's sound: the samplers with a digital input and the SD-90 */
 bool sclib_takes_cdda(const char *model);
 sclib_image_t *sclib_image_open(const char *path, char *err, size_t err_size);
-struct syfs_image *sclib_image_fs(sclib_image_t *im);
+::syfs_image *sclib_image_fs(sclib_image_t *im);
 void sclib_image_close(sclib_image_t *im);
+
+}
 
 #endif

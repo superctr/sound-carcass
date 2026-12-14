@@ -15,6 +15,9 @@
 #define NONE SCEMU_BUTTON_COUNT
 #define P(x) PANEL_MODEL_##x
 
+namespace scemu::host
+{
+
 const combo_t combos[] = {
 	/* ================================================================ SC-88Pro */
 	/* Chapter 1 -- Try out the unit */
@@ -1250,79 +1253,179 @@ const combo_t combos[] = {
 	  "power-on", P(SC8820),
 	  { B(PREVIEW) }, 1, NONE, true, "service notes p.6", COMBO_TOGETHER },
 #endif
+	/* ================================================================ JD-990 */
+	{ "Returning to Factory Default Settings",
+	  "Opens the Factory Preset page; F6 (Execute), then F5 (YES), puts the factory data into all of the internal memory.",
+	  "Play screen", P(JD990),
+	  { B(EXIT) }, 1, B(UTILITY), false, "manual p.App-5", COMBO_HOLD_THEN_PRESS },
+	{ "ROM Play",
+	  "Opens the ROM Play page, where F5 (Start) plays the demonstration songs and F6 stops them.",
+	  NULL, P(JD990),
+	  { B(EXIT) }, 1, B(CURSOR_DOWN), false, "panel legend", COMBO_HOLD_THEN_PRESS },
+	{ "Selecting several Tones",
+	  "Selects Tones A and B to be edited together: a value changed on one changes on the other by as much.",
+	  "Tone Edit and Palette screens", P(JD990),
+	  { B(PART_5) }, 1, B(PART_6), false, "manual p.Base-19", COMBO_HOLD_THEN_PRESS },
+	{ "Selecting several Tones",
+	  "Selects Tones A and C to be edited together.",
+	  "Tone Edit and Palette screens", P(JD990),
+	  { B(PART_5) }, 1, B(PART_7), false, "manual p.Base-19", COMBO_HOLD_THEN_PRESS },
+	{ "Selecting several Tones",
+	  "Selects Tones A and D to be edited together.",
+	  "Tone Edit and Palette screens", P(JD990),
+	  { B(PART_5) }, 1, B(PART_8), false, "manual p.Base-19", COMBO_HOLD_THEN_PRESS },
+	{ "Selecting several Tones",
+	  "Selects Tones B and C to be edited together.",
+	  "Tone Edit and Palette screens", P(JD990),
+	  { B(PART_6) }, 1, B(PART_7), false, "manual p.Base-19", COMBO_HOLD_THEN_PRESS },
+	{ "Selecting several Tones",
+	  "Selects Tones B and D to be edited together.",
+	  "Tone Edit and Palette screens", P(JD990),
+	  { B(PART_6) }, 1, B(PART_8), false, "manual p.Base-19", COMBO_HOLD_THEN_PRESS },
+	{ "Selecting several Tones",
+	  "Selects Tones C and D to be edited together.",
+	  "Tone Edit and Palette screens", P(JD990),
+	  { B(PART_7) }, 1, B(PART_8), false, "manual p.Base-19", COMBO_HOLD_THEN_PRESS },
+	{ "Selecting several Tones",
+	  "Selects all four Tones to be edited together.",
+	  "Tone Edit and Palette screens", P(JD990),
+	  { B(PART_5), B(PART_6), B(PART_7) }, 3, B(PART_8), false, "manual p.Base-19", COMBO_HOLD_THEN_PRESS },
+#if COMBOS_TEST_MODE
+	{ "Test Mode",
+	  "Starts the test program, whose menu offers the LCD, LED, switch, memory, card and MIDI tests on F1 to F6.",
+	  NULL, P(JD990),
+	  { B(INC), B(DEC) }, 2, NONE, true, "service notes p.6", COMBO_TOGETHER },
+	{ "Sound Test",
+	  "Sends a tone to one output jack at a time, stepped with VALUE's push or the PART SELECT keys.",
+	  "Test Mode menu", P(JD990),
+	  { B(UTILITY) }, 1, B(F1), false, "service notes p.9", COMBO_HOLD_THEN_PRESS },
+	{ "Effects Test",
+	  "Plays a snare through the effects at the centre, the left, the right and the centre again.",
+	  "Test Mode menu", P(JD990),
+	  { B(UTILITY) }, 1, B(F2), false, "service notes p.10", COMBO_HOLD_THEN_PRESS },
+	{ "MSB Adjust",
+	  "Plays a 440 Hz sine from MIX OUT for the D/A converter's trimmer to be set by.",
+	  "Test Mode menu", P(JD990),
+	  { B(UTILITY) }, 1, B(F3), false, "service notes p.10", COMBO_HOLD_THEN_PRESS },
+	{ "Exit & Load Data",
+	  "Offers to leave the Test Mode; VALUE's push then loads the factory data and goes to Patch mode.",
+	  "Test Mode menu", P(JD990),
+	  { B(UTILITY) }, 1, B(F4), false, "service notes p.10", COMBO_HOLD_THEN_PRESS },
+	{ "Leaving a test",
+	  "Forces the way out of a test that EXIT alone does not leave.",
+	  "Test Mode, inside a test", P(JD990),
+	  { B(UTILITY) }, 1, B(EXIT), false, "service notes p.6", COMBO_HOLD_THEN_PRESS },
+#endif
 };
 
 const int combo_count = (int)(sizeof combos / sizeof combos[0]);
 
 /* Every key in the words of the panel it is on: the shared reading first, then what a model
  * prints in its place.  A key a panel does not carry has no name there. */
-static const char *const label_common[SCEMU_BUTTON_COUNT] = {
-	[SCEMU_BUTTON_ALL] = "ALL", [SCEMU_BUTTON_MUTE] = "MUTE",
-	[SCEMU_BUTTON_SC55_MAP] = "SC-55 MAP", [SCEMU_BUTTON_SC88_MAP] = "SC-88 MAP",
-	[SCEMU_BUTTON_PREVIEW] = "PREVIEW (push the knob)",
-	[SCEMU_BUTTON_PART_LEFT] = "PART ◀", [SCEMU_BUTTON_PART_RIGHT] = "PART ▶",
-	[SCEMU_BUTTON_INSTRUMENT_LEFT] = "INSTRUMENT ◀", [SCEMU_BUTTON_INSTRUMENT_RIGHT] = "INSTRUMENT ▶",
-	[SCEMU_BUTTON_LEVEL_LEFT] = "LEVEL ◀", [SCEMU_BUTTON_LEVEL_RIGHT] = "LEVEL ▶",
-	[SCEMU_BUTTON_PAN_LEFT] = "PAN ◀", [SCEMU_BUTTON_PAN_RIGHT] = "PAN ▶",
-	[SCEMU_BUTTON_REVERB_LEFT] = "REVERB ◀", [SCEMU_BUTTON_REVERB_RIGHT] = "REVERB ▶",
-	[SCEMU_BUTTON_CHORUS_LEFT] = "CHORUS ◀", [SCEMU_BUTTON_CHORUS_RIGHT] = "CHORUS ▶",
-	[SCEMU_BUTTON_KEY_SHIFT_LEFT] = "KEY SHIFT/DELAY ◀", [SCEMU_BUTTON_KEY_SHIFT_RIGHT] = "KEY SHIFT/DELAY ▶",
-	[SCEMU_BUTTON_MIDI_CH_LEFT] = "MIDI CH ◀", [SCEMU_BUTTON_MIDI_CH_RIGHT] = "MIDI CH ▶",
-	[SCEMU_BUTTON_USER_INST] = "USER INST/EFX", [SCEMU_BUTTON_SELECT] = "SELECT/EFX ON/OFF",
-	[SCEMU_BUTTON_EDIT1_LEFT] = "VIB RATE·ATTACK·EFX TYPE ◀", [SCEMU_BUTTON_EDIT1_RIGHT] = "VIB RATE·ATTACK·EFX TYPE ▶",
-	[SCEMU_BUTTON_EDIT2_LEFT] = "VIB DEPTH·CUTOFF·DECAY·EFX PARAM ◀", [SCEMU_BUTTON_EDIT2_RIGHT] = "VIB DEPTH·CUTOFF·DECAY·EFX PARAM ▶",
-	[SCEMU_BUTTON_EDIT3_LEFT] = "VIB DELAY·RESONANCE·RELEASE·EFX VALUE ◀", [SCEMU_BUTTON_EDIT3_RIGHT] = "VIB DELAY·RESONANCE·RELEASE·EFX VALUE ▶",
+typedef struct button_label
+{
+	scemu_button_t button;
+	const char *label;
+} button_label_t;
+
+#define LABELS(list) list, sizeof list / sizeof list[0]
+
+static const button_label_t label_common[] = {
+	{ SCEMU_BUTTON_ALL, "ALL" }, { SCEMU_BUTTON_MUTE, "MUTE" },
+	{ SCEMU_BUTTON_SC55_MAP, "SC-55 MAP" }, { SCEMU_BUTTON_SC88_MAP, "SC-88 MAP" },
+	{ SCEMU_BUTTON_PREVIEW, "PREVIEW (push the knob)" },
+	{ SCEMU_BUTTON_PART_LEFT, "PART ◀" }, { SCEMU_BUTTON_PART_RIGHT, "PART ▶" },
+	{ SCEMU_BUTTON_INSTRUMENT_LEFT, "INSTRUMENT ◀" }, { SCEMU_BUTTON_INSTRUMENT_RIGHT, "INSTRUMENT ▶" },
+	{ SCEMU_BUTTON_LEVEL_LEFT, "LEVEL ◀" }, { SCEMU_BUTTON_LEVEL_RIGHT, "LEVEL ▶" },
+	{ SCEMU_BUTTON_PAN_LEFT, "PAN ◀" }, { SCEMU_BUTTON_PAN_RIGHT, "PAN ▶" },
+	{ SCEMU_BUTTON_REVERB_LEFT, "REVERB ◀" }, { SCEMU_BUTTON_REVERB_RIGHT, "REVERB ▶" },
+	{ SCEMU_BUTTON_CHORUS_LEFT, "CHORUS ◀" }, { SCEMU_BUTTON_CHORUS_RIGHT, "CHORUS ▶" },
+	{ SCEMU_BUTTON_KEY_SHIFT_LEFT, "KEY SHIFT/DELAY ◀" }, { SCEMU_BUTTON_KEY_SHIFT_RIGHT, "KEY SHIFT/DELAY ▶" },
+	{ SCEMU_BUTTON_MIDI_CH_LEFT, "MIDI CH ◀" }, { SCEMU_BUTTON_MIDI_CH_RIGHT, "MIDI CH ▶" },
+	{ SCEMU_BUTTON_USER_INST, "USER INST/EFX" }, { SCEMU_BUTTON_SELECT, "SELECT/EFX ON/OFF" },
+	{ SCEMU_BUTTON_EDIT1_LEFT, "VIB RATE·ATTACK·EFX TYPE ◀" }, { SCEMU_BUTTON_EDIT1_RIGHT, "VIB RATE·ATTACK·EFX TYPE ▶" },
+	{ SCEMU_BUTTON_EDIT2_LEFT, "VIB DEPTH·CUTOFF·DECAY·EFX PARAM ◀" }, { SCEMU_BUTTON_EDIT2_RIGHT, "VIB DEPTH·CUTOFF·DECAY·EFX PARAM ▶" },
+	{ SCEMU_BUTTON_EDIT3_LEFT, "VIB DELAY·RESONANCE·RELEASE·EFX VALUE ◀" }, { SCEMU_BUTTON_EDIT3_RIGHT, "VIB DELAY·RESONANCE·RELEASE·EFX VALUE ▶" },
 };
 
 /* the SC-88's fourth strip key is EQ, and its three edit pairs are printed DELAY, INSTRUMENT
    and VARIATION under the parameter names */
-static const char *const label_sc88[SCEMU_BUTTON_COUNT] = {
-	[SCEMU_BUTTON_SC55_MAP] = "SC-55 MAP ▲", [SCEMU_BUTTON_SC88_MAP] = "EQ ▼",
-	[SCEMU_BUTTON_KEY_SHIFT_LEFT] = "KEY SHIFT ◀", [SCEMU_BUTTON_KEY_SHIFT_RIGHT] = "KEY SHIFT ▶",
-	[SCEMU_BUTTON_USER_INST] = "USER INST EDIT ON/OFF", [SCEMU_BUTTON_SELECT] = "USER INST EDIT SELECT",
-	[SCEMU_BUTTON_EDIT1_LEFT] = "VIB RATE·ATTACK·DELAY ◀", [SCEMU_BUTTON_EDIT1_RIGHT] = "VIB RATE·ATTACK·DELAY ▶",
-	[SCEMU_BUTTON_EDIT2_LEFT] = "VIB DEPTH·CUTOFF·DECAY·INSTRUMENT ◀", [SCEMU_BUTTON_EDIT2_RIGHT] = "VIB DEPTH·CUTOFF·DECAY·INSTRUMENT ▶",
-	[SCEMU_BUTTON_EDIT3_LEFT] = "VIB DELAY·RESONANCE·RELEASE·VARIATION ◀", [SCEMU_BUTTON_EDIT3_RIGHT] = "VIB DELAY·RESONANCE·RELEASE·VARIATION ▶",
+static const button_label_t label_sc88[] = {
+	{ SCEMU_BUTTON_SC55_MAP, "SC-55 MAP ▲" }, { SCEMU_BUTTON_SC88_MAP, "EQ ▼" },
+	{ SCEMU_BUTTON_KEY_SHIFT_LEFT, "KEY SHIFT ◀" }, { SCEMU_BUTTON_KEY_SHIFT_RIGHT, "KEY SHIFT ▶" },
+	{ SCEMU_BUTTON_USER_INST, "USER INST EDIT ON/OFF" }, { SCEMU_BUTTON_SELECT, "USER INST EDIT SELECT" },
+	{ SCEMU_BUTTON_EDIT1_LEFT, "VIB RATE·ATTACK·DELAY ◀" }, { SCEMU_BUTTON_EDIT1_RIGHT, "VIB RATE·ATTACK·DELAY ▶" },
+	{ SCEMU_BUTTON_EDIT2_LEFT, "VIB DEPTH·CUTOFF·DECAY·INSTRUMENT ◀" }, { SCEMU_BUTTON_EDIT2_RIGHT, "VIB DEPTH·CUTOFF·DECAY·INSTRUMENT ▶" },
+	{ SCEMU_BUTTON_EDIT3_LEFT, "VIB DELAY·RESONANCE·RELEASE·VARIATION ◀" }, { SCEMU_BUTTON_EDIT3_RIGHT, "VIB DELAY·RESONANCE·RELEASE·VARIATION ▶" },
 };
 
 /* the SC-88VL keeps the EQ key and prints DELAY under KEY SHIFT; it has no lower face */
-static const char *const label_sc88vl[SCEMU_BUTTON_COUNT] = {
-	[SCEMU_BUTTON_SC55_MAP] = "SC-55 MAP ▲", [SCEMU_BUTTON_SC88_MAP] = "EQ ▼",
+static const button_label_t label_sc88vl[] = {
+	{ SCEMU_BUTTON_SC55_MAP, "SC-55 MAP ▲" }, { SCEMU_BUTTON_SC88_MAP, "EQ ▼" },
 };
 
 /* the SC-55mkII has neither map key nor lower face */
-static const char *const label_sc55mk2[SCEMU_BUTTON_COUNT] = {
-	[SCEMU_BUTTON_KEY_SHIFT_LEFT] = "KEY SHIFT ◀", [SCEMU_BUTTON_KEY_SHIFT_RIGHT] = "KEY SHIFT ▶",
+static const button_label_t label_sc55mk2[] = {
+	{ SCEMU_BUTTON_KEY_SHIFT_LEFT, "KEY SHIFT ◀" }, { SCEMU_BUTTON_KEY_SHIFT_RIGHT, "KEY SHIFT ▶" },
 };
 
-static const char *const label_sc8850[SCEMU_BUTTON_COUNT] = {
-	[SCEMU_BUTTON_MUTE] = "MUTE", [SCEMU_BUTTON_PREVIEW] = "PREVIEW (push the knob)",
-	[SCEMU_BUTTON_PART_LEFT] = "PART ◀", [SCEMU_BUTTON_PART_RIGHT] = "PART ▶",
-	[SCEMU_BUTTON_F1] = "F1", [SCEMU_BUTTON_F2] = "F2", [SCEMU_BUTTON_F3] = "F3", [SCEMU_BUTTON_F4] = "F4",
-	[SCEMU_BUTTON_MAP] = "INST MAP", [SCEMU_BUTTON_VALUE] = "VALUE (push the dial)",
-	[SCEMU_BUTTON_EDIT] = "EDIT", [SCEMU_BUTTON_DRUM] = "DRUM", [SCEMU_BUTTON_EFFECTS] = "EFFECTS",
-	[SCEMU_BUTTON_SHIFT] = "SHIFT", [SCEMU_BUTTON_CURSOR_DOWN] = "VAR. ▼", [SCEMU_BUTTON_CURSOR_UP] = "INST ▲",
-	[SCEMU_BUTTON_EXIT] = "EXIT", [SCEMU_BUTTON_ENTER] = "ENTER", [SCEMU_BUTTON_SOLO] = "SOLO",
-	[SCEMU_BUTTON_DEC] = "DEC", [SCEMU_BUTTON_INC] = "INC",
+static const button_label_t label_sc8850[] = {
+	{ SCEMU_BUTTON_MUTE, "MUTE" }, { SCEMU_BUTTON_PREVIEW, "PREVIEW (push the knob)" },
+	{ SCEMU_BUTTON_PART_LEFT, "PART ◀" }, { SCEMU_BUTTON_PART_RIGHT, "PART ▶" },
+	{ SCEMU_BUTTON_F1, "F1" }, { SCEMU_BUTTON_F2, "F2" }, { SCEMU_BUTTON_F3, "F3" }, { SCEMU_BUTTON_F4, "F4" },
+	{ SCEMU_BUTTON_MAP, "INST MAP" }, { SCEMU_BUTTON_VALUE, "VALUE (push the dial)" },
+	{ SCEMU_BUTTON_EDIT, "EDIT" }, { SCEMU_BUTTON_DRUM, "DRUM" }, { SCEMU_BUTTON_EFFECTS, "EFFECTS" },
+	{ SCEMU_BUTTON_SHIFT, "SHIFT" }, { SCEMU_BUTTON_CURSOR_DOWN, "VAR. ▼" }, { SCEMU_BUTTON_CURSOR_UP, "INST ▲" },
+	{ SCEMU_BUTTON_EXIT, "EXIT" }, { SCEMU_BUTTON_ENTER, "ENTER" }, { SCEMU_BUTTON_SOLO, "SOLO" },
+	{ SCEMU_BUTTON_DEC, "DEC" }, { SCEMU_BUTTON_INC, "INC" },
 };
 
 /* the SC-8820 has one key and the knob's push, and nothing in common with the others */
-static const char *const label_sc8820[SCEMU_BUTTON_COUNT] = {
-	[SCEMU_BUTTON_MAP] = "INST MAP", [SCEMU_BUTTON_PREVIEW] = "PREVIEW (push the knob)",
+static const button_label_t label_sc8820[] = {
+	{ SCEMU_BUTTON_MAP, "INST MAP" }, { SCEMU_BUTTON_PREVIEW, "PREVIEW (push the knob)" },
 };
+
+/* the JD-990's keys as its panel prints them, the tone keys by their letters */
+static const button_label_t label_jd990[] = {
+	{ SCEMU_BUTTON_PERFORM, "PERFORM" }, { SCEMU_BUTTON_PATCH, "PATCH" }, { SCEMU_BUTTON_RHYTHM, "RHYTHM" },
+	{ SCEMU_BUTTON_UNDO, "UNDO" }, { SCEMU_BUTTON_SYSTEM, "SYSTEM SETUP" }, { SCEMU_BUTTON_EFFECTS_ON_OFF, "EFFECTS ON/OFF" },
+	{ SCEMU_BUTTON_USER, "USER INT" }, { SCEMU_BUTTON_USER_CARD, "USER CARD" },
+	{ SCEMU_BUTTON_SOUND_A, "PRESET A" }, { SCEMU_BUTTON_SOUND_B, "PRESET B" },
+	{ SCEMU_BUTTON_PART_1, "TONE SWITCH A" }, { SCEMU_BUTTON_PART_2, "TONE SWITCH B" },
+	{ SCEMU_BUTTON_PART_3, "TONE SWITCH C" }, { SCEMU_BUTTON_PART_4, "TONE SWITCH D" },
+	{ SCEMU_BUTTON_PART_5, "TONE SELECT A" }, { SCEMU_BUTTON_PART_6, "TONE SELECT B" },
+	{ SCEMU_BUTTON_PART_7, "TONE SELECT C" }, { SCEMU_BUTTON_PART_8, "TONE SELECT D" },
+	{ SCEMU_BUTTON_UTILITY, "UTILITY" }, { SCEMU_BUTTON_EXIT, "EXIT" },
+	{ SCEMU_BUTTON_F1, "F1" }, { SCEMU_BUTTON_F2, "F2" }, { SCEMU_BUTTON_F3, "F3" },
+	{ SCEMU_BUTTON_F4, "F4" }, { SCEMU_BUTTON_F5, "F5" }, { SCEMU_BUTTON_F6, "F6" },
+	{ SCEMU_BUTTON_DEC, "DEC" }, { SCEMU_BUTTON_INC, "INC" },
+	{ SCEMU_BUTTON_CURSOR_UP, "▲" }, { SCEMU_BUTTON_CURSOR_DOWN, "▼" },
+	{ SCEMU_BUTTON_CURSOR_LEFT, "◀" }, { SCEMU_BUTTON_CURSOR_RIGHT, "▶" },
+	{ SCEMU_BUTTON_PREVIEW, "PREVIEW (push the knob)" }, { SCEMU_BUTTON_VALUE, "VALUE (push the dial)" },
+};
+
+static const char *label_in(const button_label_t *list, size_t count, scemu_button_t button)
+{
+	for (size_t n = 0; n < count; n++)
+		if (list[n].button == button)
+			return list[n].label;
+	return NULL;
+}
 
 const char *combo_button_label(panel_model_t panel, scemu_button_t button)
 {
 	if (button < 0 || button >= SCEMU_BUTTON_COUNT)
 		return NULL;
-	const char *const *own = panel == PANEL_MODEL_SC88 ? label_sc88
-	                       : panel == PANEL_MODEL_SC88VL ? label_sc88vl
-	                       : panel == PANEL_MODEL_SC55MK2 || panel == PANEL_MODEL_SC55 ? label_sc55mk2
-	                       : panel == PANEL_MODEL_SC8850 ? label_sc8850
-	                       : panel == PANEL_MODEL_SC8820 ? label_sc8820 : NULL;
-	if (own && own[button])
-		return own[button];
-	return panel == PANEL_MODEL_SC8850 || panel == PANEL_MODEL_SC8820 ? NULL : label_common[button];
+	const char *own = panel == PANEL_MODEL_SC88 ? label_in(LABELS(label_sc88), button)
+	                : panel == PANEL_MODEL_SC88VL ? label_in(LABELS(label_sc88vl), button)
+	                : panel == PANEL_MODEL_SC55MK2 || panel == PANEL_MODEL_SC55 ? label_in(LABELS(label_sc55mk2), button)
+	                : panel == PANEL_MODEL_SC8850 ? label_in(LABELS(label_sc8850), button)
+	                : panel == PANEL_MODEL_SC8820 ? label_in(LABELS(label_sc8820), button)
+	                : panel == PANEL_MODEL_JD990 ? label_in(LABELS(label_jd990), button) : NULL;
+	if (own)
+		return own;
+	return panel == PANEL_MODEL_SC8850 || panel == PANEL_MODEL_SC8820 || panel == PANEL_MODEL_JD990 ? NULL
+	                                                                                                : label_in(LABELS(label_common), button);
 }
 
 /* a key of a row's own panel; the table is checked against the panels in tests/test_menu.cpp,
@@ -1354,4 +1457,5 @@ void combo_text(const combo_t *c, char *out, size_t size)
 		n += (size_t)snprintf(out + n, size - n, " together");
 	if (together && c->timing == COMBO_TOGETHER_TWICE && n < size)
 		snprintf(out + n, size - n, ", twice");
+}
 }

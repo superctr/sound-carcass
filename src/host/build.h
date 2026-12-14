@@ -14,6 +14,9 @@
 #include "scemu/scemu.h"
 #include "host/files.h"
 
+namespace scemu::host
+{
+
 /* after a boot: a factory reset when the memory came up blank and none was given, always, or never */
 typedef enum scemu_build_factory { SCEMU_FACTORY_BLANK, SCEMU_FACTORY_ALWAYS, SCEMU_FACTORY_NEVER } scemu_build_factory_t;
 
@@ -31,12 +34,13 @@ typedef struct scemu_build
 	const scemu_board_file_t *boards;
 	int board_count;
 	const char *pcm_card;             /* NULL or "" for none */
-	/* the DATA card: an image given; else a file, a blank card where it is not there yet; else with card_wanted a
-	 * blank card */
+	/* the DATA card: an image given; else a file, a blank card where it is not there yet (a SmartMedia
+	 * then a drive, read in its file and written there where disks are writable); else with card_wanted a blank card */
 	const void *card;
 	size_t card_size;
 	const char *card_file;
 	bool card_wanted, card_protect;
+	bool card_writable;               /* a card that is a drive written back, as disks_writable has it for every drive */
 	unsigned simm[SCEMU_BUILD_SIMM_SLOTS];  /* MB, 0 for none */
 	const scemu_medium_file_t *media;  /* the drives' media: SCSI units and floppies */
 	int media_count;
@@ -55,7 +59,7 @@ typedef struct scemu_build
 	/* the computer switch, SCEMU_COMPUTER_*; -1 for the model's own: USB on the SC-8850 and the SC-8820, on an SD's
 	 * USB with usb, MIDI elsewhere */
 	int computer;
-	bool usb;
+	bool usb;                         /* a computer on the USB port: an SD's switch */
 	bool reset;                       /* the memory cleared before the boot, and a factory reset after it */
 	scemu_build_factory_t factory;
 	const void *state;                /* the whole machine, taken in place of the boot where it fits */
@@ -81,5 +85,7 @@ scemu_t *scemu_build_open(const scemu_build_t *b, scemu_built_t *built, char *er
  * factory reset did not complete */
 bool scemu_build_start(scemu_t *m, const scemu_build_t *b, scemu_built_t *built);
 void scemu_build_close_disks(scemu_built_t *built);
+
+}
 
 #endif

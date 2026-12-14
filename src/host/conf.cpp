@@ -16,8 +16,12 @@
 #include <direct.h>
 #endif
 #include "host/conf.h"
+#include "host/product.h"
 #include "host/keys.h"
 #include "host/files.h"
+
+namespace scemu::host
+{
 
 /* ---------------------------------------------------------------- paths */
 
@@ -108,6 +112,16 @@ bool scgui_cards_dir(char *out, size_t size)
 bool scgui_disks_dir(char *out, size_t size)
 {
 	return media_dir("disks", out, size);
+}
+
+int scgui_sysex_dirs(const scgui_settings_t *s, char out[][1024], int max)
+{
+	int n = 0;
+	for (int i = 0; i < s->sysex_count && n < max; i++)
+		scgui_settings_place(s->sysex[i], out[n++], 1024);
+	if (!n && max > 0 && media_dir("sysex", out[0], 1024))
+		n++;
+	return n;
 }
 
 bool scgui_profile_file(const char *profile, char *out, size_t size)
@@ -245,7 +259,10 @@ int scgui_profile_media(const scgui_profile_t *p, scemu_medium_file_t *out)
 		count++;
 	}
 	if (p->floppy[0])
-		out[count++] = (scemu_medium_file_t){ SCEMU_DRIVE_FLOPPY(0), SCEMU_MEDIUM_FLOPPY, p->floppy };
+	{
+		scemu_medium_file_t lit = { SCEMU_DRIVE_FLOPPY(0), SCEMU_MEDIUM_FLOPPY, p->floppy };
+		out[count++] = lit;
+	}
 	return count;
 }
 
@@ -354,7 +371,10 @@ int scgui_rom_paths(const scgui_settings_t *s, const scgui_profile_t *p, const c
 		n += at == n;
 	}
 	for (int f = 0; f < n; f++)
-		paths[f] = (scemu_rom_path_t){ out[f].role, out[f].path };
+	{
+		scemu_rom_path_t lit = { out[f].role, out[f].path };
+		paths[f] = lit;
+	}
 	return n;
 }
 
@@ -525,7 +545,7 @@ static void read_text(const char *name, const char *text, take_t take, void *tar
 static char *read_file(const char *path, bool *missing, char *err, size_t err_size)
 {
 	size_t size;
-	char *text = scemu_file_load(path, &size);
+	char *text = (char *)scemu_file_load(path, &size);
 	*missing = !text && errno == ENOENT;
 	if (!text && !*missing)
 		complain(err, err_size, "%s: %s\n", path, strerror(errno));
@@ -550,8 +570,8 @@ static size_t quoted(char *out, size_t size, const char *key, const char *value)
 
 static bool take_settings(void *target, const char *key, const char *value, char *why, size_t why_size)
 {
-	scgui_settings_t *s = target;
-	if (!strcmp(key, "profile"))
+	scgui_settings_t *s = (scgui_settings_t *)target;
+	if (!strcmp(key, PRODUCT_PROFILE_KEY))
 		return fits(s->profile, sizeof(s->profile), value, why, why_size);
 	if (!strcmp(key, "midi_in_a"))
 		return fits(s->midi_in_a, sizeof(s->midi_in_a), value, why, why_size);
@@ -666,6 +686,18 @@ static bool take_settings(void *target, const char *key, const char *value, char
 		s->sample_count++;
 		return true;
 	}
+	if (!strcmp(key, "sysex"))
+	{
+		if (s->sysex_count >= SCGUI_SYSEX_DIRS)
+			return snprintf(why, why_size, "no room for more than %d", SCGUI_SYSEX_DIRS), false;
+		if (!*value || !folder(s->sysex[s->sysex_count], sizeof(s->sysex[0]), value, why, why_size))
+			return *value ? false : (snprintf(why, why_size, "a folder"), false);
+		for (int n = 0; n < s->sysex_count; n++)
+			if (!strcmp(s->sysex[n], s->sysex[s->sysex_count]))
+				return true;
+		s->sysex_count++;
+		return true;
+	}
 	if (!strncmp(key, "file_", 5))
 	{
 		char model[16] = "";
@@ -732,7 +764,7 @@ void scgui_settings_text(const scgui_settings_t *s, char *text, size_t size)
 {
 	size_t n = (size_t)snprintf(text, size, "# scgui's settings, written by scgui; the machines are in profiles/\n");
 	if (s->profile[0])
-		n += quoted(text + n, size - n, "profile", s->profile);
+		n += quoted(text + n, size - n, PRODUCT_PROFILE_KEY, s->profile);
 	n += (size_t)snprintf(text + n, size - n, "audio_device = %d\naudio_buffer = %d\nsize = %dx%d\npanel = %s\neditor = %s\n",
 	                        s->audio_device, s->audio_buffer, s->width, s->height, s->panel, s->editor ? "yes" : "no");
 	if (s->midi_in_a[0])
@@ -779,6 +811,8 @@ void scgui_settings_text(const scgui_settings_t *s, char *text, size_t size)
 	}
 	for (int f = 0; f < s->sample_count && n < size; f++)
 		n += quoted(text + n, size - n, "samples", s->samples[f]);
+	for (int f = 0; f < s->sysex_count && n < size; f++)
+		n += quoted(text + n, size - n, "sysex", s->sysex[f]);
 	if (s->mame_samples[0] && n < size)
 		n += quoted(text + n, size - n, "mame_samples", s->mame_samples);
 	for (const char *at = s->rom_found; *at && n < size;)
@@ -797,7 +831,7 @@ bool scgui_settings_save(const scgui_settings_t *s)
 	char path[1024];
 	if (!scgui_settings_path(path, sizeof(path)))
 		return false;
-	char *text = malloc(SIZE);
+	char *text = (char *)malloc(SIZE);
 	if (!text)
 		return false;
 	scgui_settings_text(s, text, SIZE);
@@ -975,16 +1009,15 @@ bool scgui_profile_set_gain(scgui_profile_t *p, bool input, const char *key, int
 
 static bool take_profile(void *target, const char *key, const char *value, char *why, size_t why_size)
 {
-	scgui_profile_t *p = target;
+	scgui_profile_t *p = (scgui_profile_t *)target;
 	if (!strcmp(key, "model"))
 	{
 		const scemu_model_info_t *info = scemu_model_info(value);
 		if (!info)
-			return snprintf(why, why_size, "no model %s (jv880, jv1080, xv3080, xv5080)", value), false;
-		if (!info->emulated)
-			return snprintf(why, why_size, "the %s is not emulated yet", info->title), false;
+			return snprintf(why, why_size, "no model %s (jv880, jv1080, xv3080, xv5080 ...)", value), false;
 		snprintf(p->model, sizeof(p->model), "%s", info->name);
 		p->has_model = true;
+		p->foreign = !product_offers(info);
 		return true;
 	}
 	if (!strcmp(key, "rom"))
@@ -1012,7 +1045,7 @@ static bool take_profile(void *target, const char *key, const char *value, char 
 	{
 		scemu_board_file_t board;
 		if (!scemu_board_parse(value, &board))
-			return snprintf(why, why_size, "a board is KIND:SLOT=FILE (srjv80:A..D, srx:E..H)"), false;
+			return snprintf(why, why_size, "a board is KIND:SLOT=FILE (srjv80:A..D, srx:E..H; the JV-2080's srjv80:A..H)"), false;
 		const int index = (board.kind == SCEMU_SLOT_SRX ? SCEMU_SRJV80_SLOTS : 0) + board.slot;
 		return fits(p->board[index], sizeof(p->board[index]), board.path, why, why_size);
 	}
@@ -1127,6 +1160,8 @@ static bool take_profile(void *target, const char *key, const char *value, char 
 		return boolean(value, &p->fix_timer_relink) || (snprintf(why, why_size, "yes or no"), false);
 	if (!strcmp(key, "fix_xfer_masked"))
 		return boolean(value, &p->fix_xfer_masked) || (snprintf(why, why_size, "yes or no"), false);
+	if (!strcmp(key, "fix_dt1_dp"))
+		return boolean(value, &p->fix_dt1_dp) || (snprintf(why, why_size, "yes or no"), false);
 	if (!strcmp(key, "usb"))
 		return (p->has_usb = boolean(value, &p->usb)) || (snprintf(why, why_size, "yes or no"), false);
 	if (!strcmp(key, "data_card_protect"))
@@ -1145,10 +1180,11 @@ static bool take_profile(void *target, const char *key, const char *value, char 
 
 const char *const SCGUI_LEVEL_KEYS[SCGUI_LEVELS] = { "rec_level", "rec_level_l", "rec_level_r", "sens" };
 
-/* a computer on the SD-80's and SD-90's USB unless the profile says not */
+/* a computer on the USB of a model with one unless the profile says not */
 static bool usb_by_default(const char *model)
 {
-	return !strcmp(model, "sd80") || !strcmp(model, "sd90");
+	const scemu_model_info_t *info = scemu_model_info(model);
+	return info && info->usb;
 }
 
 /* the model's option board fitted unless the profile says not */
@@ -1158,7 +1194,7 @@ static bool option_board_by_default(const char *model)
 	return info && info->sockets.option_board;
 }
 
-bool scgui_profile_parse(scgui_profile_t *p, const char *path, const char *text, char *err, size_t err_size)
+static bool profile_parse(scgui_profile_t *p, const char *path, const char *text, bool any, char *err, size_t err_size)
 {
 	memset(p, 0, sizeof(*p));
 	snprintf(p->model, sizeof(p->model), "xv3080");
@@ -1181,7 +1217,12 @@ bool scgui_profile_parse(scgui_profile_t *p, const char *path, const char *text,
 		p->option_board = option_board_by_default(p->model);
 	if (!p->has_model)
 	{
-		complain(err, err_size, "%s: no model (model = jv880, jv1080, xv3080 or xv5080)\n", path);
+		complain(err, err_size, "%s: no model (model = jv880, jv1080, xv3080, xv5080 ...)\n", path);
+		return false;
+	}
+	if (p->foreign && !any)
+	{
+		complain(err, err_size, "%s: the %s is not one of " PRODUCT_GUI "'s machines yet\n", path, scemu_model_info(p->model)->title);
 		return false;
 	}
 	/* the files' roles, now that the model is known */
@@ -1205,7 +1246,12 @@ bool scgui_profile_parse(scgui_profile_t *p, const char *path, const char *text,
 	return true;
 }
 
-bool scgui_profile_load(scgui_profile_t *p, const char *path, char *err, size_t err_size)
+bool scgui_profile_parse(scgui_profile_t *p, const char *path, const char *text, char *err, size_t err_size)
+{
+	return profile_parse(p, path, text, false, err, err_size);
+}
+
+static bool profile_load(scgui_profile_t *p, const char *path, bool any, char *err, size_t err_size)
 {
 	if (err_size)
 		*err = 0;
@@ -1218,10 +1264,20 @@ bool scgui_profile_load(scgui_profile_t *p, const char *path, char *err, size_t 
 		return false;
 	}
 	char more[2048];
-	const bool ok = scgui_profile_parse(p, path, text, more, sizeof(more));
+	const bool ok = profile_parse(p, path, text, any, more, sizeof(more));
 	complain(err, err_size, "%s", more);
 	free(text);
 	return ok;
+}
+
+bool scgui_profile_load(scgui_profile_t *p, const char *path, char *err, size_t err_size)
+{
+	return profile_load(p, path, false, err, err_size);
+}
+
+bool scgui_profile_load_any(scgui_profile_t *p, const char *path, char *err, size_t err_size)
+{
+	return profile_load(p, path, true, err, err_size);
 }
 
 void scgui_profile_text(const scgui_profile_t *p, char *out, size_t size)
@@ -1238,17 +1294,17 @@ void scgui_profile_text(const scgui_profile_t *p, char *out, size_t size)
 		if (p->board[i][0])
 		{
 			char spec[1100];
-			snprintf(spec, sizeof(spec), "%s:%c=%s", i < SCEMU_SRJV80_SLOTS ? "srjv80" : "srx",
-			         i < SCEMU_SRJV80_SLOTS ? 'A' + i : 'E' + i - SCEMU_SRJV80_SLOTS, p->board[i]);
+			const scemu_model_info_t *info = scemu_model_info(p->model);
+			snprintf(spec, sizeof(spec), "%s:%c=%s", i < (info ? info->sockets.srjv80 : SCEMU_SRJV80_SLOTS) ? "srjv80" : "srx", 'A' + i,
+			         p->board[i]);
 			n += quoted(out + n, size - n, "board", spec);
 		}
 	if (p->pcm_card[0] && n < size)
 		n += quoted(out + n, size - n, "pcm_card", p->pcm_card);
 	if (p->data_card[0] && n < size)
-	{
 		n += quoted(out + n, size - n, "data_card", p->data_card);
-		n += (size_t)snprintf(out + n, n < size ? size - n : 0, "data_card_protect = %s\n", p->data_card_protect ? "yes" : "no");
-	}
+	if ((p->data_card[0] || p->data_card_protect) && n < size)
+		n += (size_t)snprintf(out + n, size - n, "data_card_protect = %s\n", p->data_card_protect ? "yes" : "no");
 	for (int slot = 0; slot < 3 && n < size; slot++)
 		if (p->simm[slot])
 			n += (size_t)snprintf(out + n, size - n, "simm_%c = %u\n", 'a' + slot, p->simm[slot]);
@@ -1290,6 +1346,8 @@ void scgui_profile_text(const scgui_profile_t *p, char *out, size_t size)
 		n += (size_t)snprintf(out + n, size - n, "fix_timer_relink = yes\n");
 	if (p->fix_xfer_masked && n < size)
 		n += (size_t)snprintf(out + n, size - n, "fix_xfer_masked = yes\n");
+	if (p->fix_dt1_dp && n < size)
+		n += (size_t)snprintf(out + n, size - n, "fix_dt1_dp = yes\n");
 	if (p->reset[0] && n < size)
 		n += (size_t)snprintf(out + n, size - n, "reset = %s\n", p->reset);
 	if (p->map[0] && n < size)
@@ -1380,4 +1438,5 @@ int scgui_profile_list(char *out, size_t size)
 		free(names[i]);
 	}
 	return count;
+}
 }

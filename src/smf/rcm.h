@@ -16,6 +16,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace scemu::smf
+{
+
 /* whether the path is a Recomposer song's, by its extension */
 bool rcm_is_song(const char *path);
 
@@ -23,5 +26,7 @@ bool rcm_is_song(const char *path);
  * *size; NULL, and why in `why`, where it is no Recomposer song or a control file it names is
  * missing.  `loops` is 1 to 255. */
 uint8_t *rcm_convert(const char *path, int loops, size_t *size, char *why, size_t why_size);
+
+}
 
 #endif

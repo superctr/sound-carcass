@@ -7,16 +7,21 @@
 
 #include <dirent.h>
 #include <stdarg.h>
-#include <stdatomic.h>
+#include "host/atomic.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <zlib.h>
+#include <chrono>
+#include <mutex>
 #include "host/roms.h"
 
 #define PATH_LEN 1024
+
+namespace scemu::host
+{
 
 /* ---------------------------------------------------------------- images */
 
@@ -30,7 +35,8 @@ enum
 	SET_8820_WAVE_JOINED, SET_55_WAVE_JOINED,
 	SET_8850_BOOT, SET_8850_TONE, SET_MK2_BOOT, SET_8820_BOOT, SET_55_BOOT,
 	SET_XV3080_CTL, SET_XV3080_BOOT, SET_XV5080_CTL, SET_XV5080_BOOT, SET_XV_WAVE, SET_XV_WAVE_JOINED,
-	SET_JV880_CTL, SET_JV880_BOOT, SET_JV880_WAVE, SET_JV1080_CTL, SET_JV1080_BOOT, SET_JV1080_WAVE,
+	SET_JV880_CTL, SET_JV880_BOOT, SET_JV880_WAVE, SET_JD990_CTL, SET_JD990_WAVE, SET_JV1080_CTL, SET_JV1080_BOOT, SET_JV1080_WAVE,
+	SET_JV2080_CTL, SET_JV2080_BOOT,
 	SET_SD80_CTL, SET_SD90_CTL, SET_SD_WAVE, SET_SD_WAVE_JOINED, SET_FANTOM_CTL, SET_SP700_CTL, SET_SP700_BOOT,
 	SET_S760_CTL, SET_S770_CTL, SET_S750_CTL, SET_T6963C_CG,
 	SET_NONE = -1
@@ -124,12 +130,19 @@ static const rom_image_t IMAGES[] =
 	{ 0x1348c0dc, 0x200000, SET_JV880_WAVE, 0, 0, NULL, false, "wave ROM A ic27", "roland-a_r15209312_lh5375n2.ic27" },
 	{ 0xd55fcf90, 0x200000, SET_JV880_WAVE, 1, 0, NULL, false, "wave ROM B ic25", "roland-b_r15209313_lh5375n3.ic25" },
 
+	{ 0x2555146f, 0x080000, SET_JD990_CTL,  0, 105, "1.05", true, "program ROM ic31", "jd990_v1.05.ic31" },
+	{ 0xac55642d, 0x200000, SET_JD990_WAVE, 0, 0, NULL, false, "wave ROM A ic15", "roland-a_r15209393_hn624116fbd10.ic15" },
+	{ 0x63a2f96e, 0x200000, SET_JD990_WAVE, 1, 0, NULL, false, "wave ROM B ic14", "roland-b_r15209394_hn624116fbd11.ic14" },
+	{ 0x2b5e790c, 0x200000, SET_JD990_WAVE, 2, 0, NULL, false, "wave ROM C ic13", "roland-c_r15209395_hn624116fbd12.ic13" },
+
 	{ 0x0e26e075, 0x100000, SET_JV1080_CTL, 0, 102, "1.02", false, "program ROM ic20", "jv1080_1.02.ic20" },
 	{ 0x609c8b8d, 0x010000, SET_JV1080_BOOT, 0, 0, NULL, false, "CPU ROM ic15", "roland_r00677323_6437034c12f.ic15" },
 	{ 0xf965d95f, 0x200000, SET_JV1080_WAVE, 0, 0, NULL, false, "wave ROM A ic29", "roland-a_r00459923_upd23c16000jgx-391.ic29" },
 	{ 0x78c3b1d8, 0x200000, SET_JV1080_WAVE, 1, 0, NULL, false, "wave ROM B ic28", "roland-b_r00459934_upd23c16000jgx-392.ic28" },
 	{ 0xedb5f1aa, 0x200000, SET_JV1080_WAVE, 2, 0, NULL, false, "wave ROM C ic27", "roland-c_r00459945_upd23c16000jgx-393.ic27" },
 	{ 0x4a877d28, 0x200000, SET_JV1080_WAVE, 3, 0, NULL, false, "wave ROM D ic26", "roland-d_r00459956_upd23c16000jgx-394.ic26" },
+	{ 0x8f2e7ede, 0x200000, SET_JV2080_CTL, 0, 102, "1.02", false, "program flash ic2", "jv2080_1.02.ic2" },
+	{ 0xf9fe58c0, 0x010000, SET_JV2080_BOOT, 0, 0, NULL, false, "CPU ROM ic1", "hd6437034sd09f.ic1" },
 
 	{ 0xe0cfce2e, 0x200000, SET_SD80_CTL,   0, 101, "1.01", false, "program flash ic3", "sd80_v1.01.ic3" },
 	{ 0xe44fb343, 0x300000, SET_SD90_CTL,   0, 103, "1.03", false, "program flash", "sd90_v1.03.bin" },
@@ -195,7 +208,9 @@ static const model_def_t MODELS[] =
 	{ "xv3080", SET_XV3080_CTL, { { SET_XV_WAVE, 2 }, { SET_XV_WAVE_JOINED, 1 } }, SET_XV3080_BOOT, NO, NO, false },
 	{ "xv5080", SET_XV5080_CTL, { { SET_XV_WAVE, 2 }, { SET_XV_WAVE_JOINED, 1 } }, SET_XV5080_BOOT, NO, NO, false },
 	{ "jv880", SET_JV880_CTL, { { SET_JV880_WAVE, 2 } }, SET_JV880_BOOT, NO, NO, true },
+	{ "jd990", SET_JD990_CTL, { { SET_JD990_WAVE, 3 } }, NO, NO, NO, true },
 	{ "jv1080", SET_JV1080_CTL, { { SET_JV1080_WAVE, 4 } }, SET_JV1080_BOOT, NO, NO, true },
+	{ "jv2080", SET_JV2080_CTL, { { SET_JV1080_WAVE, 4 } }, SET_JV2080_BOOT, NO, NO, true },
 	{ "sd80", SET_SD80_CTL, { { SET_SD_WAVE, 2 }, { SET_SD_WAVE_JOINED, 1 } }, NO, NO, NO, false },
 	{ "sd90", SET_SD90_CTL, { { SET_SD_WAVE, 2 }, { SET_SD_WAVE_JOINED, 1 } }, NO, NO, NO, false },
 	{ "fantom", SET_FANTOM_CTL, { { SET_XV_WAVE, 2 }, { SET_XV_WAVE_JOINED, 1 } }, NO, NO, NO, false },
@@ -305,12 +320,45 @@ typedef struct found
 	uint32_t offset, csize, usize, method;
 } found_t;
 
-/* what one place holds, each image's first copy */
+/* a file's or a directory's time, in nanoseconds; and the time now */
+static int64_t time_of(const struct stat *st)
+{
+#if defined(_WIN32)
+	return (int64_t)st->st_mtime * 1000000000;
+#elif defined(__APPLE__)
+	return (int64_t)st->st_mtimespec.tv_sec * 1000000000 + st->st_mtimespec.tv_nsec;
+#else
+	return (int64_t)st->st_mtim.tv_sec * 1000000000 + st->st_mtim.tv_nsec;
+#endif
+}
+
+static int64_t time_now(void)
+{
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+/* a file changed this close to when it was read may change again within its time's grain unseen: not trusted as read */
+#define SETTLED_NS 2000000000LL
+
+/* a file or directory as a scan saw it: a place is scanned again when one of them has changed */
+typedef struct stamp
+{
+	char *path;
+	int64_t mtime;
+	uint64_t size;
+	bool present;
+} stamp_t;
+
+/* what one place holds, each image's first copy, and what its scan looked at */
 typedef struct place
 {
 	char path[PATH_LEN];
-	bool built;
-	found_t found[IMAGE_COUNT];
+	bool built, settled;          /* settled: nothing it looked at had changed just before it was scanned */
+	unsigned used;
+	int64_t scanned;
+	found_t *found[IMAGE_COUNT];
+	stamp_t *stamps;
+	int stamp_count, stamp_room;
 } place_t;
 
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
@@ -319,10 +367,14 @@ static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); 
 static void record(place_t *c, int index, const char *path, bool in_zip, uint32_t offset, uint32_t csize,
                    uint32_t usize, uint32_t method)
 {
-	found_t *f = &c->found[index];
-	if (f->present)
+	if (c->found[index])
 		return;
-	*f = (found_t){ .present = true, .in_zip = in_zip, .offset = offset, .csize = csize, .usize = usize, .method = method };
+	found_t *f = (found_t *)malloc(sizeof(*f));
+	if (!f)
+		return;
+	found_t lit = { .present = true, .in_zip = in_zip, .offset = offset, .csize = csize, .usize = usize, .method = method };
+	*f = lit;
+	c->found[index] = f;
 	snprintf(f->path, sizeof(f->path), "%s", path);
 }
 
@@ -359,7 +411,7 @@ static bool scan_zip(place_t *c, const char *path)
 		return false;
 	}
 	const long tail = size > 66000 ? 66000 : size;
-	uint8_t *buf = malloc((size_t)tail);
+	uint8_t *buf = (uint8_t *)malloc((size_t)tail);
 	if (!buf || fseek(fp, size - tail, SEEK_SET) != 0 || fread(buf, 1, (size_t)tail, fp) != (size_t)tail)
 	{
 		free(buf);
@@ -379,7 +431,7 @@ static bool scan_zip(place_t *c, const char *path)
 	const int count = rd16(buf + eocd + 10);
 	const uint32_t dir_size = rd32(buf + eocd + 12), dir_offset = rd32(buf + eocd + 16);
 	free(buf);
-	uint8_t *dir = count > 0 && dir_size >= 46 && (uint64_t)dir_offset + dir_size <= (uint64_t)size ? malloc(dir_size) : NULL;
+	uint8_t *dir = count > 0 && dir_size >= 46 && (uint64_t)dir_offset + dir_size <= (uint64_t)size ? (uint8_t *)malloc(dir_size) : NULL;
 	if (!dir || fseek(fp, (long)dir_offset, SEEK_SET) != 0 || fread(dir, 1, dir_size, fp) != dir_size)
 	{
 		free(dir);
@@ -404,27 +456,142 @@ static bool scan_zip(place_t *c, const char *path)
 	return true;
 }
 
+static void stamp_add(place_t *c, const char *path, const struct stat *st)
+{
+	if (c->stamp_count == c->stamp_room)
+	{
+		const int room = c->stamp_room ? c->stamp_room * 2 : 16;
+		stamp_t *grown = (stamp_t *)realloc(c->stamps, (size_t)room * sizeof(*grown));
+		if (!grown)
+		{
+			c->settled = false;
+			return;
+		}
+		c->stamps = grown;
+		c->stamp_room = room;
+	}
+	stamp_t *t = &c->stamps[c->stamp_count];
+	if (!(t->path = strdup(path)))
+	{
+		c->settled = false;
+		return;
+	}
+	t->present = st != NULL;
+	t->mtime = st ? time_of(st) : 0;
+	t->size = st ? (uint64_t)st->st_size : 0;
+	if (st && t->mtime > c->scanned - SETTLED_NS)
+		c->settled = false;
+	c->stamp_count++;
+}
+
+/* whether every file and directory the place's scan looked at is as it was */
+static bool stamps_hold(const place_t *c)
+{
+	if (!c->settled)
+		return false;
+	for (int n = 0; n < c->stamp_count; n++)
+	{
+		const stamp_t *t = &c->stamps[n];
+		struct stat st;
+		const bool present = stat(t->path, &st) == 0;
+		if (present != t->present || (present && (time_of(&st) != t->mtime || (uint64_t)st.st_size != t->size)))
+			return false;
+	}
+	return true;
+}
+
+/* the files' CRCs as last read, by path, size and time: one file is read once however many places hold it */
+typedef struct crc_memo
+{
+	char *path;
+	int64_t mtime;
+	uint64_t size;
+	uint32_t crc;
+} crc_memo_t;
+static crc_memo_t *crcs;
+static int crc_count, crc_room;
+static std::mutex crc_lock;
+
+static bool crc_known(const char *path, const struct stat *st, uint32_t *crc)
+{
+	std::lock_guard<std::mutex> held(crc_lock);
+	for (int n = 0; n < crc_count; n++)
+		if (!strcmp(crcs[n].path, path))
+		{
+			if (crcs[n].mtime != time_of(st) || crcs[n].size != (uint64_t)st->st_size)
+				return false;
+			*crc = crcs[n].crc;
+			return true;
+		}
+	return false;
+}
+
+static void crc_keep(const char *path, const struct stat *st, uint32_t crc)
+{
+	if (time_of(st) > time_now() - SETTLED_NS)
+		return;
+	std::lock_guard<std::mutex> held(crc_lock);
+	crc_memo_t *m = NULL;
+	for (int n = 0; n < crc_count && !m; n++)
+		if (!strcmp(crcs[n].path, path))
+			m = &crcs[n];
+	if (!m)
+	{
+		if (crc_count == crc_room)
+		{
+			const int room = crc_room ? crc_room * 2 : 64;
+			crc_memo_t *grown = (crc_memo_t *)realloc(crcs, (size_t)room * sizeof(*grown));
+			if (!grown)
+				return;
+			crcs = grown;
+			crc_room = room;
+		}
+		char *copy = strdup(path);
+		if (!copy)
+			return;
+		m = &crcs[crc_count++];
+		m->path = copy;
+	}
+	m->mtime = time_of(st);
+	m->size = (uint64_t)st->st_size;
+	m->crc = crc;
+}
+
 static bool file_crc(const char *path, uint32_t *crc_out)
 {
 	FILE *fp = fopen(path, "rb");
 	if (!fp)
 		return false;
-	static uint8_t buf[1 << 20];
+	enum { CHUNK = 1 << 20 };
+	uint8_t *buf = (uint8_t *)malloc(CHUNK);
+	if (!buf)
+	{
+		fclose(fp);
+		return false;
+	}
 	uLong crc = crc32(0, NULL, 0);
 	size_t got;
-	while ((got = fread(buf, 1, sizeof(buf), fp)) > 0)
+	while ((got = fread(buf, 1, CHUNK, fp)) > 0)
 		crc = crc32(crc, buf, (uInt)got);
 	const bool ok = !ferror(fp);
 	fclose(fp);
+	free(buf);
 	*crc_out = (uint32_t)crc;
 	return ok;
 }
 
-static void scan_file(place_t *c, const char *path, uint64_t size)
+static void scan_file(place_t *c, const char *path, const struct stat *st)
 {
 	uint32_t crc;
-	if (!size_is_known(size) || !file_crc(path, &crc))
+	const uint64_t size = (uint64_t)st->st_size;
+	if (!size_is_known(size))
 		return;
+	if (!crc_known(path, st, &crc))
+	{
+		if (!file_crc(path, &crc))
+			return;
+		crc_keep(path, st, crc);
+	}
 	int indices[4];
 	const int found = image_indices(crc, size, indices, 4);
 	for (int k = 0; k < found; k++)
@@ -444,9 +611,14 @@ static int name_compare(const void *a, const void *b)
 
 static void scan_dir(place_t *c, const char *path, int depth)
 {
+	struct stat dir_st;
+	stamp_add(c, path, stat(path, &dir_st) == 0 ? &dir_st : NULL);
 	DIR *d = opendir(path);
 	if (!d)
+	{
+		c->settled = false;
 		return;
+	}
 	char **names = NULL;
 	size_t count = 0, room = 0;
 	const struct dirent *de;
@@ -457,7 +629,7 @@ static void scan_dir(place_t *c, const char *path, int depth)
 		if (count == room)
 		{
 			room = room ? room * 2 : 64;
-			char **grown = realloc(names, room * sizeof(*names));
+			char **grown = (char * *)(char * *)realloc(names, room * sizeof(*names));
 			if (!grown)
 				break;
 			names = grown;
@@ -478,8 +650,9 @@ static void scan_dir(place_t *c, const char *path, int depth)
 		{
 			if (S_ISREG(st.st_mode))
 			{
+				stamp_add(c, child, &st);
 				if (!ends_zip(names[n]) || !scan_zip(c, child))
-					scan_file(c, child, (uint64_t)st.st_size);
+					scan_file(c, child, &st);
 			}
 			else if (S_ISDIR(st.st_mode) && depth > 0)
 				scan_dir(c, child, depth - 1);
@@ -489,11 +662,11 @@ static void scan_dir(place_t *c, const char *path, int depth)
 	free(names);
 }
 
-/* the places, each scanned once: every call that reads them holds the lock, as a player may load on one thread while
+/* the places, each scanned once and kept while it is unchanged: every call that reads them holds the lock, as a player may load on one thread while
  * its window asks after every model's set on another */
-#define PLACES 24
+#define PLACES 64
 static place_t places[PLACES];
-static int place_next;
+static unsigned place_clock;
 static atomic_flag place_lock = ATOMIC_FLAG_INIT;
 
 static void hold(void)
@@ -507,21 +680,52 @@ static void release(void)
 	atomic_flag_clear_explicit(&place_lock, memory_order_release);
 }
 
+static void place_clear(place_t *c)
+{
+	for (int n = 0; n < IMAGE_COUNT; n++)
+		free(c->found[n]);
+	for (int n = 0; n < c->stamp_count; n++)
+		free(c->stamps[n].path);
+	free(c->stamps);
+	memset(c, 0, sizeof(*c));
+}
+
+/* a place as it is now: kept from its last scan while nothing it looked at has changed, else scanned again (into the
+ * slot used least lately, where it is new) */
 static const place_t *place_get(const char *path)
 {
-	for (int n = 0; n < PLACES; n++)
+	place_t *c = NULL;
+	for (int n = 0; n < PLACES && !c; n++)
 		if (places[n].built && !strcmp(places[n].path, path))
-			return &places[n];
-	place_t *const c = &places[place_next];
-	place_next = (place_next + 1) % PLACES;
-	memset(c, 0, sizeof(*c));
+			c = &places[n];
+	if (c && stamps_hold(c))
+	{
+		c->used = ++place_clock;
+		return c;
+	}
+	if (!c)
+	{
+		c = &places[0];
+		for (int n = 1; n < PLACES; n++)
+			if (!places[n].built || (c->built && places[n].used < c->used))
+				c = &places[n];
+	}
+	place_clear(c);
 	snprintf(c->path, sizeof(c->path), "%s", path);
 	c->built = true;
+	c->settled = true;
+	c->scanned = time_now();
+	c->used = ++place_clock;
 	struct stat st;
-	if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+	const bool present = stat(path, &st) == 0;
+	if (present && S_ISDIR(st.st_mode))
 		scan_dir(c, path, 1);
-	else if (stat(path, &st) == 0 && S_ISREG(st.st_mode) && (!ends_zip(path) || !scan_zip(c, path)))
-		scan_file(c, path, (uint64_t)st.st_size);
+	else
+	{
+		stamp_add(c, path, present ? &st : NULL);
+		if (present && S_ISREG(st.st_mode) && (!ends_zip(path) || !scan_zip(c, path)))
+			scan_file(c, path, &st);
+	}
 	return c;
 }
 
@@ -537,8 +741,8 @@ static void view_add(view_t *v, const char *path)
 		return;
 	const place_t *c = place_get(path);
 	for (int n = 0; n < IMAGE_COUNT; n++)
-		if (!v->found[n] && c->found[n].present)
-			v->found[n] = &c->found[n];
+		if (!v->found[n] && c->found[n])
+			v->found[n] = c->found[n];
 }
 
 static int find_program(const view_t *v, const model_def_t *d, const stand_in_t *s);
@@ -580,18 +784,20 @@ static void view_of(view_t *v, const char *dir)
 /* a set as a load took it from a directory: the images read and each one's file as it was then */
 #define MEMOS 8
 #define MEMO_IMAGES (6 + SCEMU_WAVE_CHIPS)
+struct memo_image
+{
+	int index;
+	found_t found;
+	int64_t mtime;
+	uint64_t size;
+};
+
 typedef struct memo
 {
 	bool live;
 	char model[16], dir[PATH_LEN];
 	int count;
-	struct memo_image
-	{
-		int index;
-		found_t found;
-		int64_t mtime;
-		uint64_t size;
-	} image[MEMO_IMAGES];
+	struct memo_image image[MEMO_IMAGES];
 } memo_t;
 
 static memo_t memos[MEMOS];
@@ -684,11 +890,49 @@ static bool view_remembered(view_t *v, const model_def_t *d, const char *dir, co
 	return check(v, d, s, NULL, 0);
 }
 
+/* the CRCs of the loose files under `path` (a folder one level deep, or a file) read into the memo, the places not
+ * held */
+static void warm_path(const char *path, int depth)
+{
+	struct stat st;
+	if (stat(path, &st) != 0)
+		return;
+	if (S_ISREG(st.st_mode))
+	{
+		uint32_t crc;
+		if (!ends_zip(path) && size_is_known((uint64_t)st.st_size) && !crc_known(path, &st, &crc) && file_crc(path, &crc))
+			crc_keep(path, &st, crc);
+		return;
+	}
+	DIR *d = S_ISDIR(st.st_mode) ? opendir(path) : NULL;
+	if (!d)
+		return;
+	for (const struct dirent *de; (de = readdir(d));)
+	{
+		if (de->d_name[0] == '.')
+			continue;
+		char child[PATH_LEN];
+		snprintf(child, sizeof(child), "%s/%s", path, de->d_name);
+		struct stat cs;
+		if (stat(child, &cs) == 0 && (S_ISREG(cs.st_mode) || (S_ISDIR(cs.st_mode) && depth > 0)))
+			warm_path(child, depth - 1);
+	}
+	closedir(d);
+}
+
+void roms_warm(const char *dir)
+{
+	char paths[VIEW_PLACES][PATH_LEN];
+	const int count = view_places(dir, paths);
+	for (int n = 0; n < count; n++)
+		warm_path(paths[n], 1);
+}
+
 void roms_rescan(void)
 {
 	hold();
 	for (int n = 0; n < PLACES; n++)
-		places[n].built = false;
+		place_clear(&places[n]);
 	for (int n = 0; n < MEMOS; n++)
 		memos[n].live = false;
 	release();
@@ -701,7 +945,7 @@ static void *read_whole(const char *path, size_t want)
 	FILE *fp = fopen(path, "rb");
 	if (!fp)
 		return NULL;
-	uint8_t *data = malloc(want ? want : 1);
+	uint8_t *data = (uint8_t *)malloc(want ? want : 1);
 	const size_t got = data ? fread(data, 1, want, fp) : 0;
 	const bool extra = fgetc(fp) != EOF;
 	fclose(fp);
@@ -725,7 +969,7 @@ static void *read_zip_entry(const found_t *f)
 		fclose(fp);
 		return NULL;
 	}
-	uint8_t *out = malloc(f->usize ? f->usize : 1);
+	uint8_t *out = (uint8_t *)malloc(f->usize ? f->usize : 1);
 	if (!out)
 	{
 		fclose(fp);
@@ -742,7 +986,7 @@ static void *read_zip_entry(const found_t *f)
 		}
 		return out;
 	}
-	uint8_t *in = malloc(f->csize ? f->csize : 1);
+	uint8_t *in = (uint8_t *)malloc(f->csize ? f->csize : 1);
 	const bool got = in && fread(in, 1, f->csize, fp) == f->csize;
 	fclose(fp);
 	int rc = Z_DATA_ERROR;
@@ -773,7 +1017,7 @@ static void *image_read(const view_t *v, int index)
 {
 	const rom_image_t *img = &IMAGES[index];
 	const found_t *f = v->found[index];
-	uint8_t *data = f->in_zip ? read_zip_entry(f) : read_whole(f->path, img->size);
+	uint8_t *data = f->in_zip ? (uint8_t *)read_zip_entry(f) : (uint8_t *)read_whole(f->path, img->size);
 	if (data)
 		memo_note(index, f);
 	for (uint32_t n = 0; data && img->word_swapped && n + 1 < img->size; n += 2)
@@ -1070,7 +1314,7 @@ bool roms_load(roms_found_t *out, const char *model, const char *dir, const scem
 	stand_in_t s;
 	stand_ins(paths, count, &s);
 	hold();
-	memo_t *const m = calloc(1, sizeof(*m));
+	memo_t *const m = (memo_t *)calloc(1, sizeof(*m));
 	if (m)
 	{
 		snprintf(m->model, sizeof(m->model), "%s", d->name);
@@ -1179,18 +1423,54 @@ int roms_roles(const char *model, scemu_rom_role_t *out, int max)
 	int count = 0;
 	const rom_image_t *img;
 	if (d && d->boot != SET_NONE && count < max && (img = set_image(d->boot, 0)))
-		out[count++] = (scemu_rom_role_t){ "cpu", img->name, img->size };
+	{
+		scemu_rom_role_t lit = { "cpu", img->name, img->size };
+		out[count++] = lit;
+	}
 	if (d && count < max && (img = set_image(d->program, 0)))
-		out[count++] = (scemu_rom_role_t){ "program", img->name, img->size };
+	{
+		scemu_rom_role_t lit = { "program", img->name, img->size };
+		out[count++] = lit;
+	}
 	const int chips = d ? d->waves[0].count : 0;
 	for (int n = 0; n < chips + (d && d->extra_wave != SET_NONE) && n < SCEMU_WAVE_CHIPS && count < max; n++)
 	{
 		img = n < chips ? set_image(d->waves[0].set, n) : set_image(d->extra_wave, 0);
 		snprintf(roles[n], sizeof(roles[n]), "wave%d", n + 1);
-		out[count++] = (scemu_rom_role_t){ roles[n], img->name, img->size };
+		scemu_rom_role_t lit = { roles[n], img->name, img->size };
+		out[count++] = lit;
 	}
 	if (d && d->tone != SET_NONE && count < max && (img = set_image(d->tone, 0)))
-		out[count++] = (scemu_rom_role_t){ "tone", img->name, img->size };
+	{
+		scemu_rom_role_t lit = { "tone", img->name, img->size };
+		out[count++] = lit;
+	}
+	return count;
+}
+
+int roms_in_dir(const char *model, const char *dir, scemu_rom_path_t *out, char (*store)[SCEMU_ROM_PATH_LEN], int max)
+{
+	scemu_rom_role_t roles[5 + SCEMU_WAVE_CHIPS];
+	int n_roles = roms_roles(model, roles, 4 + SCEMU_WAVE_CHIPS);
+	const model_def_t *d = model_def(model);
+	for (int k = 0; d && k < WAVE_OPTIONS && d->waves[k].count; k++)
+		if (d->waves[k].count == 1)
+		{
+			const rom_image_t *img = set_image(d->waves[k].set, 0);
+			if (img && img->name[0])
+			{
+				scemu_rom_role_t lit = { "wave", img->name, img->size };
+				roles[n_roles++] = lit;
+			}
+			break;
+		}
+	int count = 0;
+	for (int n = 0; dir && n < n_roles && count < max; n++)
+		if (snprintf(store[count], SCEMU_ROM_PATH_LEN, "%s/%s", dir, roles[n].name) < SCEMU_ROM_PATH_LEN && file_size(store[count]) >= 0)
+		{
+			scemu_rom_path_t lit = { roles[n].role, store[count] };
+			out[count++] = lit;
+		}
 	return count;
 }
 
@@ -1241,7 +1521,7 @@ size_t roms_found_text(const char *model, const char *dir, char *text, size_t si
 
 void roms_found_take(const char *text)
 {
-	memo_t *const m = calloc(1, sizeof(*m));
+	memo_t *const m = (memo_t *)calloc(1, sizeof(*m));
 	if (!m)
 		return;
 	bool open = false;
@@ -1288,8 +1568,9 @@ void roms_found_take(const char *text)
 				i->index = indices[k];
 				i->mtime = mtime;
 				i->size = fsize;
-				i->found = (found_t){ .present = true, .in_zip = !strcmp(kind, "zip"), .offset = offset, .csize = csize,
+				found_t lit = { .present = true, .in_zip = !strcmp(kind, "zip"), .offset = offset, .csize = csize,
 				                      .usize = size, .method = method };
+				i->found = lit;
 				snprintf(i->found.path, sizeof(i->found.path), "%s", line + path);
 			}
 		}
@@ -1303,4 +1584,5 @@ void roms_found_take(const char *text)
 	}
 	release();
 	free(m);
+}
 }

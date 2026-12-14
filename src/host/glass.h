@@ -16,6 +16,9 @@
 #define SCEMU_GLASS_PIXELS (1 << 21)
 #define SCEMU_GLASS_PITCH_MAX 32
 
+namespace scemu::host
+{
+
 /* the glass's size at a pixel a pitch, 0 by 0 for a model without one */
 void scemu_glass_size(const char *model, int *width, int *height);
 /* the glass blank, before the machine runs */
@@ -27,5 +30,7 @@ bool scemu_glass(scemu_t *m, const char *model, bool blink, int pitch, bool clea
 /* what a panel drawing shows of the glass beside its dots: whether the display is on (its unlit glass shown while it
  * is off) and whether the Sound Canvases' L and R marks are lit; false for a model without a glass */
 bool scemu_glass_state(scemu_t *m, const char *model, bool *display_on, bool *marks);
+
+}
 
 #endif

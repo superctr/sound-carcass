@@ -5,7 +5,7 @@
  */
 #include <math.h>
 #include <pthread.h>
-#include <stdatomic.h>
+#include "host/atomic.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +13,9 @@
 #include "host/contents.h"
 #include "host/library.h"
 #include "synthfs/synthfs.h"
+
+namespace scemu::host
+{
 
 enum { NONE, READING, READY, FAILED };
 
@@ -58,7 +61,7 @@ static int64_t prop(syfs_image *fs, syfs_node n, syfs_key key, int64_t none)
 static syfs_node *nodes_of(syfs_image *fs, size_t *count)
 {
 	const size_t n = syfs_list(fs, SYFS_ROOT, SYFS_REL_ALL, NULL, 0);
-	syfs_node *nodes = malloc((n ? n : 1) * sizeof(*nodes));
+	syfs_node *nodes = (syfs_node *)malloc((n ? n : 1) * sizeof(*nodes));
 	*count = nodes ? syfs_list(fs, SYFS_ROOT, SYFS_REL_ALL, nodes, n) : 0;
 	if (*count > n)
 		*count = n;
@@ -150,7 +153,7 @@ static char *list(syfs_image *fs, size_t *count)
 			sctext_put(&t, ",\"at\":%ld", at);
 		syfs_node few[64], *used = few;
 		size_t uses = syfs_list(fs, nodes[i], SYFS_REL_USES, few, 64);
-		if (uses > 64 && (used = malloc(uses * sizeof(*used))))
+		if (uses > 64 && (used = (syfs_node *)malloc(uses * sizeof(*used))))
 			uses = syfs_list(fs, nodes[i], SYFS_REL_USES, used, uses);
 		else if (uses > 64)
 			uses = 0;
@@ -203,7 +206,7 @@ static bool decode(syfs_image *fs, size_t i, auxmix_clip_t *k)
 	/* heard at middle C, as the key would play it */
 	if ((at_c || kind == SYFS_TYPE_WAVE) && s.key >= 0)
 		k->rate = (uint32_t)(s.rate * pow(2.0, (60 - s.key) / 12.0) + 0.5);
-	k->pcm = frames ? malloc(frames * (size_t)k->channels * sizeof(int16_t)) : NULL;
+	k->pcm = frames ? (int16_t *)malloc(frames * (size_t)k->channels * sizeof(int16_t)) : NULL;
 	if (!k->pcm)
 		return false;
 	const size_t frame = (size_t)k->channels * sizeof(int16_t);
@@ -229,7 +232,7 @@ static bool decode(syfs_image *fs, size_t i, auxmix_clip_t *k)
 
 static void *run(void *user)
 {
-	sccont_t *c = user;
+	sccont_t *c = (sccont_t *)user;
 	sclib_image_t *im = NULL;
 	pthread_mutex_lock(&c->lock);
 	while (!c->stop)
@@ -239,7 +242,7 @@ static void *run(void *user)
 			/* the sample asked for last, decoded with the lock let go, and played if none was asked for since */
 			const uint32_t asked = c->play_asked;
 			const long index = c->play_index;
-			auxmix_clip_t *k = calloc(1, sizeof(*k));
+			auxmix_clip_t *k = (auxmix_clip_t *)calloc(1, sizeof(*k));
 			pthread_mutex_unlock(&c->lock);
 			if (k && !(im && index >= 0 && decode(sclib_image_fs(im), (size_t)index, k)))
 			{
@@ -310,7 +313,7 @@ static void *run(void *user)
 
 sccont_t *sccont_create(void)
 {
-	sccont_t *c = calloc(1, sizeof(*c));
+	sccont_t *c = (sccont_t *)calloc(1, sizeof(*c));
 	if (!c)
 		return NULL;
 	pthread_mutex_init(&c->lock, NULL);
@@ -422,4 +425,5 @@ void sccont_mix(sccont_t *c, int32_t *out, size_t frames, uint32_t rate)
 bool sccont_sounding(sccont_t *c)
 {
 	return c && auxmix_player_sounding(&c->player);
+}
 }

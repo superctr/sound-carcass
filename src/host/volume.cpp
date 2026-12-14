@@ -6,6 +6,9 @@
 #include <string.h>
 #include "host/volume.h"
 
+namespace scemu::host
+{
+
 /* the model's fixed gain, and 64 times what is left of the gain that brings its sine to its family's
  * (docs/volume.md) */
 static const struct
@@ -16,9 +19,10 @@ static const struct
 } models[] = {
 	{ "sc55", 1, 65 }, { "sc55mk2", 1, 63 }, { "sc88", 1, 64 }, { "sc88vl", 1, 64 }, { "sc88pro", 1, 64 },
 	{ "vegspro", 1, 64 }, { "sc880", 1, 64 }, { "sc8820", 1, 70 }, { "sc8850", 1.41421356237, 62 },
-	{ "jv1080", 2, 74 }, { "xv3080", 1, 64 }, { "xv5080", 1, 64 }, { "fantom", 1, 64 },
+	{ "jv1080", 2, 74 }, { "jv2080", 1, 64 }, { "xv3080", 1, 64 }, { "xv5080", 1, 64 }, { "fantom", 1, 64 },
 	{ "sd80", 1, 64 }, { "sd90", 1, 64 },
 	{ "jv880", 1, 64 },
+	{ "jd990", 1, 64 },
 	{ "s760", 1, 64 }, { "sp700", 1, 64 }, { "s770", 2, 64 }, { "s750", 2, 64 },
 };
 
@@ -44,4 +48,5 @@ double scemu_volume_gain(const char *model, double position)
 	if (position > SCEMU_VOLUME_TOP)
 		position = SCEMU_VOLUME_TOP;
 	return (n < 0 ? 1 : models[n].fixed) * position / SCEMU_VOLUME_UNITY;
+}
 }

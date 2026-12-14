@@ -11,6 +11,9 @@
 #include "host/build.h"
 #include "host/keys.h"
 
+namespace scemu::host
+{
+
 static void say(const scemu_build_t *b, const char *format, ...)
 {
 	if (!b->progress)
@@ -100,6 +103,21 @@ scemu_t *scemu_build_open(const scemu_build_t *b, scemu_built_t *built, char *er
 			return fail(m, built);
 		}
 	}
+	else if (b->card_file && b->card_file[0] && scemu_card_drive_kind(b->model) != SCEMU_MEDIUM_NONE)
+	{
+		/* a SmartMedia is a drive, read and written in its file as a disk is */
+		say(b, "Opening the card: %s…", b->card_file);
+		char why[1100];
+		scemu_disk_t *disk = scemu_card_open(b->model, b->card_file, b->disks_writable || b->card_writable, why, sizeof(why));
+		if (!disk || !scemu_set_medium(m, SCEMU_DRIVE_CARD, scemu_card_drive_kind(b->model), disk))
+		{
+			snprintf(err, err_size, "the DATA card: %s", disk ? scemu_error(m) : why);
+			scemu_disk_close(disk);
+			return fail(m, built);
+		}
+		built->disks[SCEMU_DRIVE_CARD] = disk;
+		scemu_set_data_card_protect(m, b->card_protect);
+	}
 	else if ((b->card_file && b->card_file[0]) || b->card_wanted)
 	{
 		/* a card file not there yet is a blank card of the model's own kind */
@@ -182,7 +200,7 @@ scemu_t *scemu_build_open(const scemu_build_t *b, scemu_built_t *built, char *er
 	else if (filled(b->nvram_file) && !b->reset)
 	{
 		size_t size;
-		uint8_t *nvram = scemu_file_load(b->nvram_file, &size);
+		uint8_t *nvram = (uint8_t *)scemu_file_load(b->nvram_file, &size);
 		if (!nvram || !scemu_nvram_fits(m, size))
 		{
 			snprintf(err, err_size, "%s: the battery SRAM image must be %zu bytes", b->nvram_file, scemu_nvram_size(m));
@@ -199,9 +217,7 @@ scemu_t *scemu_build_open(const scemu_build_t *b, scemu_built_t *built, char *er
 		scemu_clear_memory(m);
 	if (b->computer >= 0)
 		scemu_set_computer_switch(m, (scemu_computer_switch_t)b->computer);
-	else if (!strcmp(b->model, "sc8850") || !strcmp(b->model, "sc8820"))
-		scemu_set_computer_switch(m, SCEMU_COMPUTER_MAC);
-	else if (!strcmp(b->model, "sd80") || !strcmp(b->model, "sd90"))
+	else if (scemu_model_info(b->model) && scemu_model_info(b->model)->usb)
 		scemu_set_computer_switch(m, b->usb ? SCEMU_COMPUTER_MAC : SCEMU_COMPUTER_MIDI);
 	return m;
 }
@@ -227,4 +243,5 @@ bool scemu_build_start(scemu_t *m, const scemu_build_t *b, scemu_built_t *built)
 		return scemu_factory_reset(m);
 	}
 	return true;
+}
 }

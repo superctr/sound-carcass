@@ -9,6 +9,9 @@
 
 #define REPLACEMENT 0xfffdu
 
+namespace scemu::smf
+{
+
 static size_t put_utf8(uint32_t code, char *out, size_t size, size_t used)
 {
 	uint8_t seq[3];
@@ -263,4 +266,5 @@ size_t sjis_fit(const char *text, int columns)
 		p += length;
 	}
 	return (size_t)(p - text);
+}
 }

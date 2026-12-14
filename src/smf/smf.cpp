@@ -13,6 +13,11 @@
 #include "smf/smf.h"
 #include "core/midi.h"
 
+namespace scemu::smf
+{
+using namespace scemu::core;
+
+
 static uint32_t read_be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 static uint16_t read_be16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
 
@@ -43,7 +48,7 @@ static smf_event_t *smf_add(smf_t *s, unsigned track)
 	if (s->count == s->capacity)
 	{
 		size_t want = s->capacity ? s->capacity * 2 : 1024;
-		smf_event_t *grown = realloc(s->events, want * sizeof(smf_event_t));
+		smf_event_t *grown = (smf_event_t *)realloc(s->events, want * sizeof(smf_event_t));
 		if (!grown)
 			return NULL;
 		s->events = grown;
@@ -100,7 +105,7 @@ static int parse_track(smf_t *s, unsigned track, const uint8_t *p, const uint8_t
 			}
 			else if (type == 0x58 && length >= 2 && p[0])
 			{
-				smf_meter_t *grown = realloc(s->meters, (s->meter_count + 1) * sizeof(smf_meter_t));
+				smf_meter_t *grown = (smf_meter_t *)realloc(s->meters, (s->meter_count + 1) * sizeof(smf_meter_t));
 				if (!grown)
 					return 0;
 				s->meters = grown;
@@ -195,7 +200,7 @@ static int parse_track(smf_t *s, unsigned track, const uint8_t *p, const uint8_t
 
 static int compare_events(const void *a, const void *b)
 {
-	const smf_event_t *x = a, *y = b;
+	const smf_event_t *x = (const smf_event_t *)a, *y = (const smf_event_t *)b;
 	if (x->tick != y->tick)
 		return x->tick < y->tick ? -1 : 1;
 	return x->order < y->order ? -1 : x->order > y->order;
@@ -203,7 +208,7 @@ static int compare_events(const void *a, const void *b)
 
 static int compare_meters(const void *a, const void *b)
 {
-	const smf_meter_t *x = a, *y = b;
+	const smf_meter_t *x = (const smf_meter_t *)a, *y = (const smf_meter_t *)b;
 	return x->tick < y->tick ? -1 : x->tick > y->tick;
 }
 
@@ -216,7 +221,7 @@ uint8_t *smf_read_file(const char *path, size_t *size)
 	long length = -1;
 	if (!fseek(fp, 0, SEEK_END) && (length = ftell(fp)) >= 0 && !fseek(fp, 0, SEEK_SET))
 	{
-		data = malloc(length ? (size_t)length : 1);
+		data = (uint8_t *)malloc(length ? (size_t)length : 1);
 		if (data && fread(data, 1, (size_t)length, fp) != (size_t)length)
 		{
 			free(data);
@@ -251,7 +256,7 @@ static int unroll(smf_t *s, int loops)
 			body++;
 	if (body && (size_t)(loops - 1) > SMF_UNROLLED_MAX / body)
 		loops = (int)(SMF_UNROLLED_MAX / body) + 1;
-	smf_event_t *out = malloc((s->count + body * (size_t)(loops - 1) + 1) * sizeof(*out));
+	smf_event_t *out = (smf_event_t *)malloc((s->count + body * (size_t)(loops - 1) + 1) * sizeof(*out));
 	if (!out)
 		return 0;
 	size_t put = 0, n = 0;
@@ -280,7 +285,7 @@ static int unroll(smf_t *s, int loops)
 	for (size_t m = 0; m < s->meter_count; m++)
 		if (s->meters[m].tick >= start && s->meters[m].tick < end)
 			meters_in++;
-	smf_meter_t *meters = malloc((s->meter_count + meters_in * (size_t)(loops - 1) + 1) * sizeof(*meters));
+	smf_meter_t *meters = (smf_meter_t *)malloc((s->meter_count + meters_in * (size_t)(loops - 1) + 1) * sizeof(*meters));
 	if (!meters)
 		return 0;
 	size_t had = 0;
@@ -355,7 +360,7 @@ int smf_parse(smf_t *s, uint8_t *data, size_t size, uint32_t rate, int loops)
 
 	/* the tempo map: one entry at the start, then one per tempo change, each with the seconds
 	 * at which it takes hold; every event's frame comes off it */
-	s->tempos = malloc((s->count + 1) * sizeof(smf_tempo_t));
+	s->tempos = (smf_tempo_t *)malloc((s->count + 1) * sizeof(smf_tempo_t));
 	if (!s->tempos)
 	{
 		smf_free(s);
@@ -373,7 +378,6 @@ int smf_parse(smf_t *s, uint8_t *data, size_t size, uint32_t rate, int loops)
 		smf_event_t *e = &s->events[n];
 		seconds += (double)(e->tick - last_tick) * tempo / 1e6 / s->division;
 		last_tick = e->tick;
-		e->frame = (uint32_t)(seconds * rate);
 		if (e->tempo_change)
 		{
 			tempo = e->tempo;
@@ -384,11 +388,29 @@ int smf_parse(smf_t *s, uint8_t *data, size_t size, uint32_t rate, int loops)
 			t->seconds = seconds;
 			t->tempo = tempo;
 		}
-		s->last_frame = e->frame;
 	}
 	if (s->last_tick < last_tick)
 		s->last_tick = last_tick;
+	smf_set_rate(s, rate);
 	return 1;
+}
+
+void smf_set_rate(smf_t *s, uint32_t rate)
+{
+	double seconds = 0;
+	uint64_t last_tick = 0;
+	uint32_t tempo = 500000;
+	s->last_frame = 0;
+	for (size_t n = 0; n < s->count; n++)
+	{
+		smf_event_t *e = &s->events[n];
+		seconds += (double)(e->tick - last_tick) * tempo / 1e6 / s->division;
+		last_tick = e->tick;
+		e->frame = (uint32_t)(seconds * rate);
+		if (e->tempo_change)
+			tempo = e->tempo;
+		s->last_frame = e->frame;
+	}
 }
 
 int smf_load(smf_t *s, const char *path, uint32_t rate)
@@ -584,7 +606,7 @@ static void put(bytes_t *b, const uint8_t *p, size_t n)
 		size_t want = b->cap ? b->cap * 2 : 1024;
 		while (want < b->used + n)
 			want *= 2;
-		uint8_t *grown = realloc(b->p, want);
+		uint8_t *grown = (uint8_t *)realloc(b->p, want);
 		if (!grown)
 		{
 			b->failed = true;
@@ -818,4 +840,5 @@ uint8_t *smf_write_takes(const smf_take_t *takes, size_t count, const uint8_t *b
 	}
 	*size = file.used;
 	return file.p;
+}
 }

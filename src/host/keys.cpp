@@ -7,6 +7,9 @@
 #include <string.h>
 #include "host/keys.h"
 
+namespace scemu::host
+{
+
 typedef struct key_name
 {
 	const char *name;
@@ -51,6 +54,7 @@ static const key_name_t KEYS[] = {
 	{ "edit3-left", SCEMU_BUTTON_EDIT3_LEFT }, { "edit3-right", SCEMU_BUTTON_EDIT3_RIGHT },
 	{ "map", SCEMU_BUTTON_MAP }, { "drum", SCEMU_BUTTON_DRUM }, { "solo", SCEMU_BUTTON_SOLO }, { "power", SCEMU_BUTTON_POWER },
 	{ "write", SCEMU_BUTTON_WRITE }, { "info", SCEMU_BUTTON_INFO }, { "tone", SCEMU_BUTTON_TONE }, { "mfx", SCEMU_BUTTON_EFFECTS },
+	{ "efx", SCEMU_BUTTON_EFFECTS }, { "chorus", SCEMU_BUTTON_CHORUS }, { "rx", SCEMU_BUTTON_RX }, { "category", SCEMU_BUTTON_PATCH_FINDER },
 	{ "inst", SCEMU_BUTTON_DRUM }, { "bypass", SCEMU_BUTTON_BYPASS }, { "track-down", SCEMU_BUTTON_TRACK_DOWN },
 	{ "digital-in", SCEMU_BUTTON_DIGITAL_IN }, { "line-in", SCEMU_BUTTON_LINE_IN }, { "mic-guitar", SCEMU_BUTTON_MIC_GUITAR },
 	{ "mode", SCEMU_BUTTON_MODE }, { "menu", SCEMU_BUTTON_MENU }, { "list", SCEMU_BUTTON_LIST }, { "jump", SCEMU_BUTTON_JUMP },
@@ -67,10 +71,11 @@ static const key_name_t KEYS[] = {
 	{ "next", SCEMU_BUTTON_NEXT }, { "previous", SCEMU_BUTTON_PREVIOUS }, { "home", SCEMU_BUTTON_HOME },
 	{ "mark", SCEMU_BUTTON_MARK }, { "index", SCEMU_BUTTON_INDEX }, { "graphic", SCEMU_BUTTON_GRAPHIC },
 	{ "sound", SCEMU_BUTTON_SOUND }, { "sound-play", SCEMU_BUTTON_SOUND_PLAY },
+	{ "reverb", SCEMU_BUTTON_REVERB },
 };
 
 /* the keys whose names mean another button on a model's panel: the Studio Canvases' EFFECTS and the SD-90's PAGE
- * keys, the Sound Canvases' EFFECTS */
+ * keys, the Sound Canvases' EFFECTS, and the JD-990's keys under what its panel prints */
 static const key_name_t SD_KEYS[] = {
 	{ "effects", SCEMU_BUTTON_EFFECTS }, { "up", SCEMU_BUTTON_PAGE_UP }, { "down", SCEMU_BUTTON_PAGE_DOWN },
 };
@@ -85,36 +90,61 @@ static const key_name_t FANTOM_KEYS[] = {
 	{ "f7", SCEMU_BUTTON_FAVORITE_7 }, { "f8", SCEMU_BUTTON_FAVORITE_8 },
 	{ "enter", SCEMU_BUTTON_FAVORITE_8 },
 };
+static const key_name_t JD_KEYS[] = {
+	{ "system-setup", SCEMU_BUTTON_SYSTEM }, { "user-int", SCEMU_BUTTON_USER },
+	{ "preset-a", SCEMU_BUTTON_SOUND_A }, { "preset-b", SCEMU_BUTTON_SOUND_B },
+	{ "tone-switch-1", SCEMU_BUTTON_PART_1 }, { "tone-switch-2", SCEMU_BUTTON_PART_2 },
+	{ "tone-switch-3", SCEMU_BUTTON_PART_3 }, { "tone-switch-4", SCEMU_BUTTON_PART_4 },
+	{ "tone-select-1", SCEMU_BUTTON_PART_5 }, { "tone-select-2", SCEMU_BUTTON_PART_6 },
+	{ "tone-select-3", SCEMU_BUTTON_PART_7 }, { "tone-select-4", SCEMU_BUTTON_PART_8 },
+};
 
 #define COUNT(a) (int)(sizeof(a) / sizeof((a)[0]))
 
-static const key_name_t *own_keys(const char *model, int *count)
+/* each model's own names for its keys, by its series (a series of "SC-" names every Sound Canvas) or by its name; and
+ * the names that mean a button beside its own, never given as its name */
+typedef struct model_keys
+{
+	const char *series;
+	const char *model;
+	const key_name_t *keys;
+	int count;
+} model_keys_t;
+
+#define KEYS(series, model, keys) { series, model, keys, COUNT(keys) }
+
+static const model_keys_t OWN_KEYS[] =
+{
+	KEYS("SD", NULL, SD_KEYS), KEYS("SC-", NULL, SC_KEYS), KEYS(NULL, "jd990", JD_KEYS),
+};
+
+static const model_keys_t ALIASES[] =
+{
+	KEYS(NULL, "fantom", FANTOM_KEYS),
+};
+
+static const key_name_t *keys_of(const model_keys_t *table, size_t size, const char *model, int *count)
 {
 	const scemu_model_info_t *info = model ? scemu_model_info(model) : NULL;
-	if (model && !strncmp(model, "sd", 2))
-	{
-		*count = COUNT(SD_KEYS);
-		return SD_KEYS;
-	}
-	if (info && (!strncmp(info->series, "SC-", 3)))
-	{
-		*count = COUNT(SC_KEYS);
-		return SC_KEYS;
-	}
+	for (size_t n = 0; model && n < size; n++)
+		if (table[n].model ? !strcmp(model, table[n].model)
+		                   : info && !strncmp(info->series, table[n].series, strlen(table[n].series)))
+		{
+			*count = table[n].count;
+			return table[n].keys;
+		}
 	*count = 0;
 	return NULL;
 }
 
-/* names that mean a button beside its own, never given as its name */
+static const key_name_t *own_keys(const char *model, int *count)
+{
+	return keys_of(OWN_KEYS, COUNT(OWN_KEYS), model, count);
+}
+
 static const key_name_t *aliases(const char *model, int *count)
 {
-	if (model && !strcmp(model, "fantom"))
-	{
-		*count = COUNT(FANTOM_KEYS);
-		return FANTOM_KEYS;
-	}
-	*count = 0;
-	return NULL;
+	return keys_of(ALIASES, COUNT(ALIASES), model, count);
 }
 
 int scemu_key_named(const char *model, const char *name)
@@ -197,4 +227,5 @@ int scemu_remote_key_named(const char *name)
 const char *scemu_remote_key_at(int n)
 {
 	return n >= 0 && n < SCEMU_REMOTE_KEY_COUNT ? REMOTE_KEYS[n] : NULL;
+}
 }

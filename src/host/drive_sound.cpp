@@ -19,6 +19,9 @@
 #define FADE_MS 4.0
 #define LEVEL 0.5
 
+namespace scemu::host
+{
+
 static const char *const FILES[DRIVE_SOUND_COUNT] = {
 	"35_spin_start_loaded.wav", "35_spin_start_empty.wav", "35_spin_loaded.wav", "35_spin_empty.wav", "35_spin_end.wav",
 	"35_step_1_1.wav", "35_seek_2ms.wav", "35_seek_6ms.wav", "35_seek_12ms.wav", "35_seek_20ms.wav",
@@ -37,7 +40,7 @@ static bool read_wav(const char *path, int16_t **pcm, uint32_t *len, uint32_t *r
 	fseek(f, 0, SEEK_END);
 	const long size = ftell(f);
 	fseek(f, 0, SEEK_SET);
-	uint8_t *d = size > 12 ? malloc((size_t)size) : NULL;
+	uint8_t *d = size > 12 ? (uint8_t *)malloc((size_t)size) : NULL;
 	const bool got = d && fread(d, 1, (size_t)size, f) == (size_t)size;
 	fclose(f);
 	if (!got || memcmp(d, "RIFF", 4) || memcmp(d + 8, "WAVE", 4))
@@ -62,7 +65,7 @@ static bool read_wav(const char *path, int16_t **pcm, uint32_t *len, uint32_t *r
 		else if (!memcmp(d + at, "data", 4) && le16(d + 20) == 1 && bits == 16 && (channels == 1 || channels == 2))
 		{
 			*len = n / (2u * (uint32_t)channels);
-			*pcm = malloc((size_t)*len * sizeof(int16_t) + 1);
+			*pcm = (int16_t *)malloc((size_t)*len * sizeof(int16_t) + 1);
 			for (uint32_t k = 0; *pcm && k < *len; k++)
 			{
 				int v = (int16_t)le16(c + 2 * (size_t)k * channels);
@@ -120,7 +123,10 @@ static int seek_for(double pace)
 void drive_sound_event(drive_sound_t *ds, scemu_drive_event_t event, bool disk, uint32_t frame)
 {
 	if (ds->event_count < DRIVE_SOUND_EVENTS)
-		ds->events[ds->event_count++] = (struct drive_sound_event){ event, disk, frame };
+	{
+		struct drive_sound_event lit = { event, disk, frame };
+		ds->events[ds->event_count++] = lit;
+	}
 }
 
 /* sound k from its start, the spins and the seeks gone round */
@@ -226,4 +232,5 @@ void drive_sound_mix(drive_sound_t *ds, int32_t *out, size_t frames, uint32_t ra
 	while (next < ds->event_count)
 		take(ds, &ds->events[next++], rate);
 	ds->event_count = 0;
+}
 }

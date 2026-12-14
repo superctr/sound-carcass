@@ -9,6 +9,9 @@
 #ifndef SCEMU_VOLUME_H
 #define SCEMU_VOLUME_H
 
+namespace scemu::host
+{
+
 #define SCEMU_VOLUME_TOP 127
 #define SCEMU_VOLUME_UNITY 64
 
@@ -16,5 +19,7 @@
 int scemu_volume_default(const char *model);
 /* the model's gain at a position: its own fixed gain, times 1.0 at SCEMU_VOLUME_UNITY */
 double scemu_volume_gain(const char *model, double position);
+
+}
 
 #endif

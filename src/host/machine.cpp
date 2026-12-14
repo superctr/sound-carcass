@@ -14,12 +14,21 @@
 #include <time.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <chrono>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "host/files.h"
 #include "host/glass.h"
 #include "host/combos.h"
 #include "host/keys.h"
 #include "host/build.h"
 #include "host/states.h"
+#include "host/product.h"
 #include "synthfs/synthfs.h"
+
+namespace scemu::host
+{
 
 void scmachine_queue_put(scmachine_queue_t *q, const uint8_t *bytes, size_t n)
 {
@@ -60,7 +69,7 @@ void sctext_put(sctext_t *t, const char *format, ...)
 			return;
 		}
 		t->cap = (t->cap + (size_t)n + 1) * 2;
-		char *grown = realloc(t->s, t->cap);
+		char *grown = (char *)realloc(t->s, t->cap);
 		if (!grown)
 			return;
 		t->s = grown;
@@ -113,12 +122,12 @@ static int list_dir(const char *dir, char ***out)
 	{
 		if (n == cap)
 		{
-			char **grown = realloc(names, (size_t)(cap = cap ? cap * 2 : 32) * sizeof(*names));
+			char **grown = (char * *)(char * *)realloc(names, (size_t)(cap = cap ? cap * 2 : 32) * sizeof(*names));
 			if (!grown)
 				break;
 			names = grown;
 		}
-		if ((names[n] = malloc(strlen(e->d_name) + 1)))
+		if ((names[n] = (char *)malloc(strlen(e->d_name) + 1)))
 			strcpy(names[n++], e->d_name);
 	}
 	closedir(d);
@@ -144,6 +153,57 @@ static void put_board(sctext_t *t, const scemu_board_info_t *info)
 	}
 }
 
+/* what each file looked at for a board said it was, by its path, size and time (in nanoseconds): a folder is walked
+ * again each time the ROM sets are asked for, its files read again only where they have changed, or had changed so
+ * shortly before they were read that a change after it could keep the time */
+static int64_t time_of(const struct stat *st)
+{
+#if defined(_WIN32)
+	return (int64_t)st->st_mtime * 1000000000;
+#elif defined(__APPLE__)
+	return (int64_t)st->st_mtimespec.tv_sec * 1000000000 + st->st_mtimespec.tv_nsec;
+#else
+	return (int64_t)st->st_mtim.tv_sec * 1000000000 + st->st_mtim.tv_nsec;
+#endif
+}
+
+typedef struct board_seen
+{
+	std::string path;
+	int64_t mtime;
+	uint64_t size;
+	bool board;
+	scemu_board_info_t info;
+} board_seen_t;
+static std::vector<board_seen_t> boards_seen;
+static std::mutex boards_seen_lock;
+
+static bool board_of_file(const char *path, const struct stat *st, scemu_board_info_t *info)
+{
+	std::lock_guard<std::mutex> hold(boards_seen_lock);
+	board_seen_t *seen = NULL;
+	for (board_seen_t &b : boards_seen)
+		if (b.path == path)
+			seen = &b;
+	if (seen && seen->mtime == time_of(st) && seen->size == (uint64_t)st->st_size)
+	{
+		*info = seen->info;
+		return seen->board;
+	}
+	if (!seen)
+	{
+		boards_seen.push_back(board_seen_t{ path, 0, 0, false, {} });
+		seen = &boards_seen.back();
+	}
+	const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+	const bool settled = time_of(st) < now - 2000000000LL;
+	seen->mtime = settled ? time_of(st) : -1;
+	seen->size = (uint64_t)st->st_size;
+	seen->board = scemu_board_identify_file(path, &seen->info);
+	*info = seen->info;
+	return seen->board;
+}
+
 /* the board and PCM card images under DIR, three levels deep (MAME's roland_srjv80/SET/FILE among them), known by
  * their contents; the reissues left out */
 void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first)
@@ -163,7 +223,7 @@ void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first)
 				scmachine_find_boards(t, path, depth - 1, first);
 			else if (S_ISREG(st.st_mode) && (st.st_size == 0x100000 || st.st_size == 0x200000 || st.st_size == 0x400000
 			                                 || st.st_size == 0x800000 || st.st_size == 0x2000000)
-			         && scemu_board_identify_file(path, &info) && !info.reissue)
+			         && board_of_file(path, &st, &info) && !info.reissue)
 			{
 				sctext_put(t, "%s{\"kind\":\"%s\",", *first ? "" : ",",
 				    info.kind == SCEMU_SLOT_SRX ? "srx" : info.kind == SCEMU_SLOT_PCM ? "pcm" : "srjv80");
@@ -215,8 +275,9 @@ void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole)
 	sctext_str(t, p->ext_port);
 	sctext_put(t, ",\"nvram\":");
 	sctext_str(t, p->nvram);
-	sctext_put(t, ",\"nvram_format\":\"%s\",\"fix_timer_relink\":%s,\"fix_xfer_masked\":%s,\"reset\":",
-	    p->nvram_mame ? "mame" : "native", p->fix_timer_relink ? "true" : "false", p->fix_xfer_masked ? "true" : "false");
+	sctext_put(t, ",\"nvram_format\":\"%s\",\"fix_timer_relink\":%s,\"fix_xfer_masked\":%s,\"fix_dt1_dp\":%s,\"reset\":",
+	    p->nvram_mame ? "mame" : "native", p->fix_timer_relink ? "true" : "false", p->fix_xfer_masked ? "true" : "false",
+	    p->fix_dt1_dp ? "true" : "false");
 	sctext_str(t, p->reset);
 	sctext_put(t, ",\"map\":");
 	sctext_str(t, p->map);
@@ -277,6 +338,24 @@ void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole)
 	sctext_put(t, "}");
 }
 
+bool scmachine_profile_changed(const scgui_profile_t *running, const scgui_profile_t *now)
+{
+	scgui_profile_t *p = (scgui_profile_t *)malloc(sizeof(*p));
+	if (!p)
+		return false;
+	*p = *now;
+	memcpy(p->reset, running->reset, sizeof(p->reset));
+	memcpy(p->map, running->map, sizeof(p->map));
+	sctext_t a = { 0 }, b = { 0 };
+	scmachine_put_profile(&a, running, false);
+	scmachine_put_profile(&b, p, false);
+	const bool changed = !a.s || !b.s || strcmp(a.s, b.s);
+	free(a.s);
+	free(b.s);
+	free(p);
+	return changed;
+}
+
 /* the emulated models with the ROM sets the settings s name: each one's directory, and with `look` whether the set is
  * there and what is wrong with it (found null without) */
 static void put_sets(sctext_t *t, const scgui_settings_t *s, bool look)
@@ -288,7 +367,7 @@ static void put_sets(sctext_t *t, const scgui_settings_t *s, bool look)
 	for (size_t m = 0; m < count && m < SCGUI_MODELS; m++)
 	{
 		const scemu_model_info_t *info = &models[m];
-		if (!info->emulated)
+		if (!product_offers(info))
 			continue;
 		char dir[1024], status[1024];
 		scgui_settings_romdir(s, info->name, dir, sizeof(dir));
@@ -297,8 +376,13 @@ static void put_sets(sctext_t *t, const scgui_settings_t *s, bool look)
 		const int count = scgui_rom_paths(s, NULL, info->name, paths, files, SCGUI_ROLES);
 		status[0] = 0;
 		const bool found = look && scemu_files_status(info->name, dir, paths, count, status, sizeof(status));
-		sctext_put(t, "%s{\"name\":\"%s\",\"title\":\"%s\",\"series\":\"%s\",\"dir\":", first ? "" : ",", info->name, info->title,
-		    info->series);
+		sctext_put(t, "%s{\"name\":\"%s\",\"title\":\"%s\",\"series\":\"%s\",\"category\":", first ? "" : ",", info->name,
+		    info->title, info->series);
+		if (info->category)
+			sctext_str(t, info->category);
+		else
+			sctext_put(t, "null");
+		sctext_put(t, ",\"dir\":");
 		sctext_str(t, dir);
 		sctext_put(t, ",\"own\":");
 		sctext_str(t, s->rom[m]);
@@ -394,12 +478,14 @@ bool scmachine_find_board(const char *dir, int depth, const scemu_board_info_t *
 
 int scmachine_groups(const char *model)
 {
-	return !strcmp(model, "sc8850") ? 4 : 2;
+	const scemu_model_info_t *info = scemu_model_info(model);
+	return info && info->midi_input_count > 2 ? info->midi_input_count : 2;
 }
 
 bool scmachine_studio_canvas(const char *model)
 {
-	return !strcmp(model, "sd80") || !strcmp(model, "sd90");
+	const scemu_model_info_t *info = scemu_model_info(model);
+	return info && !strcmp(info->series, "SD");
 }
 
 bool scmachine_sound_canvas(const char *model)
@@ -493,6 +579,10 @@ void scmachine_free(scmachine_t *mc)
 	pthread_mutex_destroy(&mc->card_lock);
 	pthread_mutex_destroy(&mc->lock);
 	pthread_mutex_destroy(&mc->progress_lock);
+	free(mc->listen_buf);
+	mc->listen_buf = NULL;
+	free(mc->display_frame);
+	mc->display_frame = NULL;
 }
 
 void scmachine_progress(scmachine_t *mc, const char *format, ...)
@@ -510,13 +600,45 @@ bool scmachine_ready(scmachine_t *mc)
 	return atomic_load(&mc->phase) == SCMACHINE_READY;
 }
 
+/* the boot's hook: a look waiting for the lock gets it, the boot standing still meanwhile */
+static void boot_look(void *user)
+{
+	scmachine_t *mc = (scmachine_t *)user;
+	if (!atomic_load(&mc->lookers))
+		return;
+	pthread_mutex_unlock(&mc->lock);
+	const struct timespec pause = { 0, 200000 };
+	while (atomic_load(&mc->lookers))
+		nanosleep(&pause, NULL);
+	pthread_mutex_lock(&mc->lock);
+}
+
+/* the machine's lock taken to look at it: running, or in a fast boot; false, and no lock, for neither */
+static bool look_begin(scmachine_t *mc, bool running)
+{
+	if (running)
+	{
+		pthread_mutex_lock(&mc->lock);
+		return true;
+	}
+	if (!atomic_load(&mc->booting))
+		return false;
+	atomic_fetch_add(&mc->lookers, 1);
+	pthread_mutex_lock(&mc->lock);
+	atomic_fetch_sub(&mc->lookers, 1);
+	return true;
+}
+
 bool scmachine_plan(scmachine_t *mc, char *err, size_t err_size)
 {
 	const scgui_profile_t *p = &mc->profile;
 	scgui_profile_romdir(p, mc->settings, mc->romdir, sizeof(mc->romdir));
 	mc->rom_path_count = scgui_rom_paths(mc->settings, p, p->model, mc->rom_paths, mc->rom_files, SCGUI_ROLES - 1);
 	if (p->program_version[0])
-		mc->rom_paths[mc->rom_path_count++] = (scemu_rom_path_t){ "version", p->program_version };
+	{
+		scemu_rom_path_t lit = { "version", p->program_version };
+		mc->rom_paths[mc->rom_path_count++] = lit;
+	}
 	char status[1024];
 	if (!scemu_files_status(p->model, mc->romdir, mc->rom_paths, mc->rom_path_count, status, sizeof(status)))
 	{
@@ -530,8 +652,9 @@ bool scmachine_plan(scmachine_t *mc, char *err, size_t err_size)
 			continue;
 		scemu_board_file_t *b = &mc->boards[mc->board_count++];
 		scgui_profile_place(p, p->board[n], mc->board_paths[n], sizeof(mc->board_paths[n]));
-		b->kind = n < SCEMU_SRJV80_SLOTS ? SCEMU_SLOT_SRJV80 : SCEMU_SLOT_SRX;
-		b->slot = n < SCEMU_SRJV80_SLOTS ? n : n - SCEMU_SRJV80_SLOTS;
+		const int srjv80 = scemu_model_info(p->model)->sockets.srjv80;
+		b->kind = n < srjv80 ? SCEMU_SLOT_SRJV80 : SCEMU_SLOT_SRX;
+		b->slot = n < srjv80 ? n : n - SCEMU_SRJV80_SLOTS;
 		b->path = mc->board_paths[n];
 	}
 	if (mc->keeps_memory)
@@ -547,7 +670,7 @@ bool scmachine_plan(scmachine_t *mc, char *err, size_t err_size)
 
 static void machine_out(int port, const uint8_t *bytes, size_t count, void *user)
 {
-	scmachine_t *mc = user;
+	scmachine_t *mc = (scmachine_t *)user;
 	/* the editor without the active sensing, which says nothing to it */
 	uint8_t kept[512];
 	size_t n = 0;
@@ -583,7 +706,7 @@ static void let_go(scemu_t *m)
 
 static void build_progress(void *user, const char *text)
 {
-	scmachine_progress(user, "%s", text);
+	scmachine_progress((scmachine_t *)user, "%s", text);
 }
 
 /* ---------------------------------------------------------------- the input's knobs */
@@ -604,13 +727,18 @@ static double level_gain(int v)
 	return pow(10, db / 20);
 }
 
-/* the knobs a model has: the S-760's REC LEVEL on both channels, the S-770's and S-750's L and R after SENS */
+/* the knobs a model has, as bits of SCGUI_LEVEL_KEYS: the S-760's REC LEVEL on both channels, the S-770's and S-750's
+ * L and R after SENS */
+static const struct { const char *model; uint32_t levels; } LEVELS_OF[] =
+{
+	{ "s760", 1u << 0 }, { "s770", 0xeu }, { "s750", 0xeu },
+};
+
 static bool level_known(const char *model, int k)
 {
-	if (!strcmp(model, "s760"))
-		return k == 0;
-	if (!strcmp(model, "s770") || !strcmp(model, "s750"))
-		return k > 0;
+	for (size_t n = 0; n < sizeof(LEVELS_OF) / sizeof(LEVELS_OF[0]); n++)
+		if (!strcmp(model, LEVELS_OF[n].model))
+			return (LEVELS_OF[n].levels >> k) & 1;
 	return false;
 }
 
@@ -619,6 +747,25 @@ static const char *player_insert(scmachine_t *mc, const char *path);
 #define CD_HELD 4                    /* the frames of a drive kept back, against its giving one less */
 
 /* the pairs' gains and the CD's from the profile */
+/* a model's digital input pairs, a bit each */
+static uint32_t digital_pairs_of(const scemu_model_info_t *info)
+{
+	uint32_t pairs = 0;
+	for (int k = 0; k < info->input_count && k < SCEMU_MAX_INPUTS; k++)
+		if (info->inputs[k].digital)
+			pairs |= 1u << k;
+	return pairs;
+}
+
+/* the DIGITAL IN pair a disc in the host's player feeds, or -1 */
+static int digital_pair_of(const scemu_model_info_t *info)
+{
+	for (int k = 0; k < info->input_count; k++)
+		if (!strcmp(info->inputs[k].key, "digital"))
+			return k;
+	return -1;
+}
+
 static void gains_apply(scmachine_t *mc)
 {
 	const scgui_profile_t *p = &mc->profile;
@@ -631,10 +778,8 @@ static void gains_apply(scmachine_t *mc)
 	}
 	atomic_store(&mc->cd_gain, (int)(level_gain(p->cd_gain) * 65536 + 0.5));
 	const scemu_model_info_t *info = scemu_model_info(p->model);
-	mc->digital_pair = -1;
-	for (int k = 0; info && k < info->input_count; k++)
-		if (!strcmp(info->inputs[k].key, "digital"))
-			mc->digital_pair = k;
+	mc->digital_pair = info ? digital_pair_of(info) : -1;
+	mc->digital_pairs = info ? digital_pairs_of(info) : 0;
 	/* with a digital input and no SCSI bus, a disc plays in the host's own player */
 	mc->player.external = info && mc->digital_pair >= 0 && !info->sockets.scsi_ids;
 }
@@ -656,6 +801,12 @@ static void levels_apply(scmachine_t *mc)
 		atomic_store(&mc->in_gain[c], (int)(g[c] * 65536 + 0.5));
 }
 
+/* a knob's place, its default where the profile has none */
+static int level_place(const scgui_profile_t *p, int k)
+{
+	return p->levels[k] >= 0 ? p->levels[k] : LEVEL_AS_IT_COMES;
+}
+
 /* "level NAME": a knob of the input's ({ level }, its place 0-127); "level NAME V" turns it */
 static char *level_request(scmachine_t *mc, const char *name, const char *value)
 {
@@ -671,7 +822,7 @@ static char *level_request(scmachine_t *mc, const char *name, const char *value)
 		levels_apply(mc);
 	}
 	sctext_t t = { 0 };
-	sctext_put(&t, "{\"level\":%d}", mc->profile.levels[k] < 0 ? LEVEL_AS_IT_COMES : mc->profile.levels[k]);
+	sctext_put(&t, "{\"level\":%d}", level_place(&mc->profile, k));
 	return t.s;
 }
 
@@ -716,7 +867,8 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 		}
 	const scemu_build_t b = {
 		.model = p->model, .romdir = mc->romdir, .rom_paths = mc->rom_paths, .rom_path_count = mc->rom_path_count,
-		.config = { .fixes = (p->fix_timer_relink ? SCEMU_FIX_TIMER_RELINK : 0) | (p->fix_xfer_masked ? SCEMU_FIX_XFER_MASKED : 0) },
+		.config = { .fixes = (p->fix_timer_relink ? SCEMU_FIX_TIMER_RELINK : 0) | (p->fix_xfer_masked ? SCEMU_FIX_XFER_MASKED : 0) |
+		            (p->fix_dt1_dp ? SCEMU_FIX_DT1_DP : 0) },
 		.boards = mc->boards, .board_count = mc->board_count, .pcm_card = pcm,
 		.card = g->card, .card_size = g->card_size, .card_file = mc->card, .card_wanted = g->card_wanted,
 		.card_protect = p->data_card_protect, .simm = { p->simm[0], p->simm[1], p->simm[2] },
@@ -732,13 +884,15 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 		return false;
 	memcpy(mc->disks, built.disks, sizeof(mc->disks));
 	memset(mc->media_in, 0, sizeof(mc->media_in));
+	if (mc->disks[SCEMU_DRIVE_CARD])
+		snprintf(mc->media_in[SCEMU_DRIVE_CARD], sizeof(mc->media_in[0]), "%s", mc->card);
 	for (int n = 0; n < media_count; n++)
 		if (media[n].path && mc->disks[media[n].drive])
 			snprintf(mc->media_in[media[n].drive], sizeof(mc->media_in[0]), "%s", media[n].path);
 	levels_apply(mc);
 	gains_apply(mc);
 	memset(&mc->cd, 0, sizeof(mc->cd));
-	mc->digital_declared = 0;
+	memset(mc->digital_declared, 0, sizeof(mc->digital_declared));
 	if (mc->player.external && mc->profile.cd_player[0])
 	{
 		const char *why = player_insert(mc, mc->profile.cd_player);
@@ -754,7 +908,14 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 		atomic_store(&mc->settling, true);
 	}
 	else
+	{
+		scemu_set_boot_hook(mc->m, boot_look, mc);
+		pthread_mutex_lock(&mc->lock);
+		atomic_store(&mc->booting, true);
 		scemu_build_start(mc->m, &b, &built);
+		atomic_store(&mc->booting, false);
+		pthread_mutex_unlock(&mc->lock);
+	}
 	mc->from_state = built.from_state;
 	if (g->state && !reset && !mc->slow_boot && !built.from_state)
 		fprintf(stderr, "the %s's state is another machine's or another version's: booted instead\n", p->model);
@@ -798,7 +959,7 @@ static void disks_close(scmachine_t *mc)
 
 static void *loader_thread(void *user)
 {
-	scmachine_t *mc = user;
+	scmachine_t *mc = (scmachine_t *)user;
 	char err[2048] = "";
 	if (scmachine_load(mc, mc->reset, err, sizeof(err)))
 	{
@@ -840,7 +1001,7 @@ void scmachine_save(scmachine_t *mc)
 	if (mc->nvram[0] && scemu_nvram_size(mc->m))
 	{
 		const size_t size = scemu_nvram_size(mc->m);
-		uint8_t *nvram = malloc(size);
+		uint8_t *nvram = (uint8_t *)malloc(size);
 		if (nvram && scemu_nvram_get(mc->m, nvram, size) == size)
 		{
 			if (mc->profile.nvram_mame)
@@ -879,16 +1040,65 @@ void scmachine_card_kept(scmachine_t *mc)
 
 void scmachine_save_card(scmachine_t *mc)
 {
-	if (mc->card[0] && scemu_has_data_card(mc->m) && !scemu_data_card_protected(mc->m))
+	if (mc->card[0] && !mc->disks[SCEMU_DRIVE_CARD] && scemu_has_data_card(mc->m) && !scemu_data_card_protected(mc->m))
 	{
 		const size_t want = scemu_data_card_size(mc->m);
-		uint8_t *card = malloc(want);
+		uint8_t *card = (uint8_t *)malloc(want);
 		const size_t size = card ? scemu_data_card_get(mc->m, card, want) : 0;
 		if (!size || !scemu_card_save(mc->card, card, size))
 			fprintf(stderr, "cannot save %s\n", mc->card);
 		free(card);
 		scmachine_card_kept(mc);
 	}
+}
+
+static bool card_there(const char *path)
+{
+	FILE *f = fopen(path, "rb");
+	if (f)
+		fclose(f);
+	return f != NULL;
+}
+
+const char *scmachine_card_insert(scmachine_t *mc, const char *path, bool write_protected)
+{
+	static char err[1200];
+	const scemu_medium_kind_t kind = scemu_card_drive_kind(mc->profile.model);
+	if (kind != SCEMU_MEDIUM_NONE)
+	{
+		scemu_disk_t *disk = NULL;
+		if (path[0] && !(disk = scemu_card_open(mc->profile.model, path, true, err, sizeof(err))))
+			return err;
+		if (!scemu_set_medium(mc->m, SCEMU_DRIVE_CARD, disk ? kind : SCEMU_MEDIUM_NONE, disk))
+		{
+			snprintf(err, sizeof(err), "%s", scemu_error(mc->m));
+			scemu_disk_close(disk);
+			return err;
+		}
+		scemu_disk_close(mc->disks[SCEMU_DRIVE_CARD]);
+		mc->disks[SCEMU_DRIVE_CARD] = disk;
+		snprintf(mc->media_in[SCEMU_DRIVE_CARD], sizeof(mc->media_in[0]), "%s", path);
+		if (disk)
+			scemu_set_data_card_protect(mc->m, write_protected);
+	}
+	else
+	{
+		size_t size = 0;
+		void *image = !path[0] ? NULL : card_there(path) ? scemu_card_load(path, &size) : scemu_data_card_blank(mc->profile.model, &size);
+		if (path[0] && !image)
+			return "the card's image cannot be read";
+		scmachine_save_card(mc);
+		const bool ok = scemu_set_data_card(mc->m, image, size, write_protected);
+		free(image);
+		if (!ok)
+		{
+			snprintf(err, sizeof(err), "%s", scemu_error(mc->m));
+			return err;
+		}
+	}
+	snprintf(mc->card, sizeof(mc->card), "%s", path);
+	scmachine_card_kept(mc);
+	return NULL;
 }
 
 /* One look at the card and its file.  The machine wrote to the card and has since let it be: the file is written.
@@ -902,7 +1112,7 @@ static void card_keep(scmachine_t *mc)
 	bool save = false, load = false;
 	uint32_t writes = 0;
 	pthread_mutex_lock(&mc->lock);
-	if (scmachine_ready(mc) && mc->m && mc->card[0] && scemu_has_data_card(mc->m))
+	if (scmachine_ready(mc) && mc->m && mc->card[0] && !mc->disks[SCEMU_DRIVE_CARD] && scemu_has_data_card(mc->m))
 	{
 		struct scmachine_card_file now;
 		writes = scemu_data_card_writes(mc->m);
@@ -914,7 +1124,7 @@ static void card_keep(scmachine_t *mc)
 		if (dirty && settled && !scemu_data_card_protected(mc->m))
 		{
 			size = scemu_data_card_size(mc->m);
-			image = malloc(size);
+			image = (uint8_t *)malloc(size);
 			save = image && scemu_data_card_get(mc->m, image, size) == size;
 		}
 		else if (!dirty && other)
@@ -925,7 +1135,7 @@ static void card_keep(scmachine_t *mc)
 	if (save && !scemu_card_save(path, image, size))
 		fprintf(stderr, "cannot save %s\n", path);
 	if (load)
-		image = scemu_card_load(path, &size);
+		image = (uint8_t *)scemu_card_load(path, &size);
 	if ((save || (load && image)))
 	{
 		pthread_mutex_lock(&mc->lock);
@@ -947,7 +1157,7 @@ static void card_keep(scmachine_t *mc)
 
 static void *card_keeper(void *user)
 {
-	scmachine_t *mc = user;
+	scmachine_t *mc = (scmachine_t *)user;
 	pthread_mutex_lock(&mc->card_lock);
 	while (!atomic_load(&mc->card_stop))
 	{
@@ -978,6 +1188,7 @@ void scmachine_close(scmachine_t *mc)
 		scemu_destroy(mc->m);
 	}
 	mc->m = NULL;
+	memset(&mc->wanted, 0, sizeof(mc->wanted));
 	disks_close(mc);
 	drive_sound_free(&mc->drive_sound);
 	pthread_mutex_unlock(&mc->card_lock);
@@ -990,7 +1201,7 @@ uint8_t *scmachine_state(scmachine_t *mc, size_t *size)
 		return NULL;
 	pthread_mutex_lock(&mc->lock);
 	const size_t want = scemu_state_size(mc->m);
-	uint8_t *data = malloc(want);
+	uint8_t *data = (uint8_t *)malloc(want);
 	*size = data ? scemu_state_save(mc->m, data, want) : 0;
 	pthread_mutex_unlock(&mc->lock);
 	if (!*size)
@@ -1008,7 +1219,7 @@ uint8_t *scmachine_nvram(scmachine_t *mc, size_t *size)
 		return NULL;
 	pthread_mutex_lock(&mc->lock);
 	const size_t want = scemu_nvram_size(mc->m);
-	uint8_t *data = want ? malloc(want) : NULL;
+	uint8_t *data = want ? (uint8_t *)malloc(want) : NULL;
 	*size = data ? scemu_nvram_get(mc->m, data, want) : 0;
 	pthread_mutex_unlock(&mc->lock);
 	if (!*size)
@@ -1025,8 +1236,8 @@ uint8_t *scmachine_card(scmachine_t *mc, size_t *size)
 	if (!scmachine_ready(mc))
 		return NULL;
 	pthread_mutex_lock(&mc->lock);
-	const size_t want = scemu_has_data_card(mc->m) ? scemu_data_card_size(mc->m) : 0;
-	uint8_t *data = want ? malloc(want) : NULL;
+	const size_t want = scemu_has_data_card(mc->m) && !mc->disks[SCEMU_DRIVE_CARD] ? scemu_data_card_size(mc->m) : 0;
+	uint8_t *data = want ? (uint8_t *)malloc(want) : NULL;
 	*size = data ? scemu_data_card_get(mc->m, data, want) : 0;
 	pthread_mutex_unlock(&mc->lock);
 	if (!*size)
@@ -1048,7 +1259,8 @@ static void timed_key(scmachine_t *mc, unsigned ms, scemu_button_t button, bool 
 	int n = mc->timed_count++;
 	for (; n > 0 && mc->timed[n - 1].at > at; n--)
 		mc->timed[n] = mc->timed[n - 1];
-	mc->timed[n] = (struct scmachine_timed){ at, button, down };
+	struct scmachine_timed lit = { at, button, down };
+	mc->timed[n] = lit;
 }
 
 /* a timeline's lines into the queue: "MS NAME 0|1", the key pressed or let go MS on from now; the lock held */
@@ -1151,7 +1363,15 @@ static void player_pull(scmachine_t *mc, size_t part)
 	scemu_cd_status_t st;
 	if (pl->state != SCEMU_CD_PLAYING || !player_status(mc, &st))
 		return;
-	const uint64_t due = (uint64_t)part * 44100 + pl->rest, end = (uint64_t)st.lead_out * 588;
+	const uint64_t due = (uint64_t)part * 44100 + pl->rest;
+	/* going round: the track it is in, from its start to the next one's */
+	uint64_t from = 0, end = (uint64_t)st.lead_out * 588;
+	for (unsigned k = 0; pl->loop && k < st.track_count; k++)
+		if ((uint64_t)st.tracks[k].start * 588 <= pl->frame)
+		{
+			from = (uint64_t)st.tracks[k].start * 588;
+			end = (uint64_t)(k + 1 < st.track_count ? st.tracks[k + 1].start : st.lead_out) * 588;
+		}
 	size_t frames = (size_t)(due / (mc->rate ? mc->rate : 44100));
 	pl->rest = due % (mc->rate ? mc->rate : 44100);
 	const size_t room = sizeof(cd->fifo) / sizeof(cd->fifo[0]) / 2 - cd->count;
@@ -1161,7 +1381,9 @@ static void player_pull(scmachine_t *mc, size_t part)
 	while (frames && pl->frame < end)
 	{
 		const uint32_t in = (uint32_t)(pl->frame % 588);
-		const size_t run = frames < 588 - in ? frames : 588 - in;
+		size_t run = frames < 588 - in ? frames : 588 - in;
+		if (pl->frame + run > end)
+			run = (size_t)(end - pl->frame);
 		if (!pl->disc->read_audio(pl->disc->user, (uint32_t)(pl->frame / 588), 1, sector))
 			memset(sector, 0, sizeof(sector));
 		for (size_t k = 0; k < 2 * run; k++)
@@ -1169,6 +1391,8 @@ static void player_pull(scmachine_t *mc, size_t part)
 		cd->count += run;
 		pl->frame += run;
 		frames -= run;
+		if (pl->loop && pl->frame >= end && end > from)
+			pl->frame = from;
 	}
 	if (pl->frame >= end)
 		pl->state = SCEMU_CD_STOPPED;
@@ -1269,22 +1493,34 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 			ins[p] = ins_at && ins_at[p] ? ins_at[p] + done * 2 : NULL;
 		/* a disc playing takes the digital input, which is a signal at its rate; else the host's, at the machine's */
 		const bool disc = cd_part(mc, part);
+		/* the host's audition, where its own player feeds the machine */
+		const bool heard = mc->player.external && mc->hooks.audition
+		                   && mc->hooks.audition(mc->hooks.user, mc->audition_part, part, mc->rate);
+		/* each digital input a signal at the machine's rate while the host feeds it, the player's pair at the disc's */
+		const uint32_t own = mc->rate == 44100 || mc->rate == 48000 || mc->rate == 32000 ? mc->rate : 0;
+		const bool drive = mc->digital_pair >= 0 && (disc || mc->cd.count || cd_active(mc));
+		for (int p = 0; p < SCEMU_MAX_INPUTS; p++)
+			if (mc->digital_pairs >> p & 1)
+			{
+				const bool player = p == mc->digital_pair;
+				const uint32_t signal = player && drive ? 44100 : (ins[p] || (player && heard)) ? own : 0;
+				if (signal != mc->digital_declared[p])
+				{
+					/* a machine whose digital input tells the firmware nothing of its signal takes none */
+					scemu_set_digital_input(mc->m, p, signal, player && signal == 44100 && mc->digital_emphasis);
+					mc->digital_declared[p] = signal;
+				}
+			}
 		if (mc->digital_pair >= 0)
 		{
 			const int dp = mc->digital_pair;
-			const uint32_t own = mc->rate == 44100 || mc->rate == 48000 || mc->rate == 32000 ? mc->rate : 0;
-			const bool drive = disc || mc->cd.count || cd_active(mc);
-			const uint32_t signal = drive ? 44100 : ins[dp] ? own : 0;
-			if (signal != mc->digital_declared)
-			{
-				/* a machine whose digital input tells the firmware nothing of its signal takes none */
-				scemu_set_digital_input(mc->m, signal, signal == 44100 && mc->digital_emphasis);
-				mc->digital_declared = signal;
-			}
-			if (drive)
+			if (drive || heard)
 			{
 				for (size_t n = 0; n < 2 * part; n++)
-					mc->in_feed[dp][n] = disc ? mc->cd.part[n] * 256 : 0;
+				{
+					const int64_t v = (drive ? (disc ? mc->cd.part[n] * 256 : 0) : ins[dp] ? ins[dp][n] : 0) + (heard ? mc->audition_part[n] : 0);
+					mc->in_feed[dp][n] = (int32_t)(v > 0x7fffff ? 0x7fffff : v < -0x800000 ? -0x800000 : v);
+				}
 				ins[dp] = mc->in_feed[dp];
 			}
 		}
@@ -1304,6 +1540,8 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 		if (mc->hooks.feed)
 			mc->hooks.feed(mc->hooks.user, part);
 		scemu_process(mc->m, ins, outs, part);
+		/* the rate follows the firmware's clock */
+		mc->rate = scemu_sample_rate(mc->m);
 		for (int p = 0; p < SCEMU_MAX_OUTPUTS; p++)
 		{
 			const int64_t g = atomic_load(&mc->out_gain[p]);
@@ -1327,6 +1565,14 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 			drive_sound_mix(&mc->drive_sound, outs[0], part, mc->rate);
 		mc->drive_sound.event_count = 0;
 		mc->lamps_seen |= scemu_leds(mc->m);
+		if (mc->listen_buf && mc->listen_have < mc->listen_want)
+		{
+			if (!outs[0])
+				mc->listen_unheard = true;
+			else
+				for (size_t n = 0; n < part && mc->listen_have < mc->listen_want; n++)
+					mc->listen_buf[mc->listen_have++] = (float)((double)outs[0][2 * n] + outs[0][2 * n + 1]) / (2.0 * 8388608.0);
+		}
 		mc->pos += part;
 		done += part;
 	}
@@ -1360,16 +1606,14 @@ bool scmachine_glass(scmachine_t *mc, int pitch, bool clear, uint64_t *version, 
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	struct scmachine_glass_seen seen;
 	memset(&seen, 0, sizeof(seen));
-	seen.ready = scmachine_ready(mc);
+	seen.ready = look_begin(mc, scmachine_ready(mc));
 	seen.blink = ((now.tv_sec * 1000 + now.tv_nsec / 1000000) / 409) & 1;
 	seen.clear = clear;
 	seen.pitch = pitch;
 	if (seen.ready)
-		pthread_mutex_lock(&mc->lock);
-	if (seen.ready)
 	{
 		seen.m = mc->m;
-		seen.generation = scemu_bitmap_generation(mc->m);
+		seen.generation = scemu_bitmap_generation(mc->m) + (scemu_video_count(mc->m) ? scemu_video_generation(mc->m, 0) : 0);
 		memcpy(&seen.lcd, scemu_lcd(mc->m), sizeof(seen.lcd));
 	}
 	seen.width = mc->glass_seen.width;
@@ -1406,9 +1650,8 @@ bool scmachine_glass(scmachine_t *mc, int pitch, bool clear, uint64_t *version, 
 
 bool scmachine_video(scmachine_t *mc, int output, uint32_t *generation, uint8_t *rgba, size_t size, int *width, int *height)
 {
-	if (!scmachine_ready(mc) || atomic_load(&mc->power) != SCMACHINE_ON)
+	if (!look_begin(mc, scmachine_ready(mc) && atomic_load(&mc->power) == SCMACHINE_ON))
 		return false;
-	pthread_mutex_lock(&mc->lock);
 	bool ok = output >= 0 && output < scemu_video_count(mc->m);
 	if (ok)
 	{
@@ -1464,16 +1707,22 @@ static char *answer_combos(scmachine_t *mc)
 	return t.s;
 }
 
-/* switched on: the machine reset and booted with the keys asked for held, the timeline after it from the boot's end */
+/* switched on: the settings wanted written into the battery memory, the machine reset and booted with the keys asked for
+ * held, the timeline after it from the boot's end */
 static void *booter_thread(void *user)
 {
-	scmachine_t *mc = user;
+	scmachine_t *mc = (scmachine_t *)user;
 	pthread_mutex_lock(&mc->lock);
+	scmachine_wanted_write(&mc->wanted, mc->m);
 	scemu_reset(mc->m);
 	for (int n = 0; n < mc->boot_hold_count; n++)
 		scemu_button(mc->m, mc->boot_hold[n], true);
 	if (!mc->slow_boot)
+	{
+		atomic_store(&mc->booting, true);
 		scemu_boot(mc->m);
+		atomic_store(&mc->booting, false);
+	}
 	mc->timed_count = 0;
 	timed_lines(mc, mc->boot_timeline);
 	pthread_mutex_unlock(&mc->lock);
@@ -1525,7 +1774,7 @@ static char *power_request(scmachine_t *mc, const char *request, const char *arg
 	return t.s;
 }
 
-/* "key", "timeline", "dial", "knob" and "lamps" */
+/* "key", "timeline", "dial", "knob", "lamps" */
 static char *panel_request(scmachine_t *mc, const char *request, const char *word, const char *arg, const char *arg2)
 {
 	if (!scmachine_ready(mc))
@@ -1612,7 +1861,8 @@ static char *panel_request(scmachine_t *mc, const char *request, const char *wor
 
 /* "video": the machine's video outputs ({ name, key, aspect }), the port's device and whether the firmware's pointer
  * can be placed; "pointer OUTPUT X Y" (scemu_pointer: { placed }); "mouse DX DY BUTTONS" (scemu_mouse); "remote NAME
- * 1|0" (a key of the RC-100's, host/keys.c's names); "remote-dial N" */
+ * 1|0" (a key of the RC-100's, host/keys.c's names); "remote-dial N"; "video-hash OUTPUT [PATH]" (its frame's size and
+ * FNV-1a hash, { size, hash }, the frame written at PATH as a PPM where given) */
 static char *ext_request(scmachine_t *mc, const char *request, const char *word)
 {
 	if (!scmachine_ready(mc))
@@ -1644,6 +1894,34 @@ static char *ext_request(scmachine_t *mc, const char *request, const char *word)
 		if (placed)
 			sctext_put(&t, ",\"at\":[%d,%d,%d]", o, x, y);
 		sctext_put(&t, "}");
+	}
+	else if (!strcmp(word, "video-hash"))
+	{
+		int o = 0, w = 0, h = 0;
+		char path[256] = "";
+		sscanf(request, "%*s %d %255s", &o, path);
+		scemu_video_size(mc->m, o, &w, &h);
+		const size_t size = (size_t)(w > 0 ? w : 0) * (size_t)(h > 0 ? h : 0) * 4;
+		uint8_t *rgba = size ? (uint8_t *)malloc(size) : NULL;
+		if (!rgba || !scemu_video(mc->m, o, rgba, size))
+		{
+			free(rgba);
+			pthread_mutex_unlock(&mc->lock);
+			return sctext_answer("no such video output");
+		}
+		uint32_t hash = 2166136261u;
+		for (size_t i = 0; i < size; i++)
+			hash = (hash ^ rgba[i]) * 16777619u;
+		FILE *f = path[0] ? fopen(path, "wb") : NULL;
+		if (f)
+		{
+			fprintf(f, "P6\n%d %d\n255\n", w, h);
+			for (size_t i = 0; i < size; i += 4)
+				fwrite(rgba + i, 1, 3, f);
+			fclose(f);
+		}
+		free(rgba);
+		sctext_put(&t, "{\"size\":[%d,%d],\"hash\":\"%08x\"}", w, h, (unsigned)hash);
 	}
 	else if (!strcmp(word, "pointer"))
 	{
@@ -1770,12 +2048,13 @@ static void cdp_stop(scmachine_t *mc, int drive)
 
 /* "cd-player": the drive a disc plays in, or the first with an audio disc ({ drive (-1 none), path, state: "stopped" |
  * "playing" | "paused", track (the one it is at, its number), sector, lead_out, gain (its level in the main output, as
- * "gain cd" sets it), tracks: [{ n, start, sectors, audio }]
+ * "gain cd" sets it), player, loop, tracks: [{ n, start, sectors, audio }]
  * }).  "cd-player play [N]" plays from track N (the track it is at without one, the first audio track at the disc's
  * end), "pause" (again to go on), "stop", "next", "prev" (the track's start, or the one before within its first two
  * seconds), "skip SECONDS" (back with a minus), "seek SECTOR".  A disc plays to its end.  On a machine with a digital
- * input and no drive the player is the host's own (player true, drive -1), its disc put in by "cd-player insert PATH"
- * and taken out by "eject", kept in the profile (cd_player). */
+ * input and no drive, the player is the host's own (player true, drive -1), its disc (a cue
+ * sheet, or a WAV file as a disc of one track) put in by "cd-player insert PATH" and taken out by "eject", kept in the
+ * profile (cd_player); "cd-player loop 1" has it go round the track it plays, "loop 0" not. */
 static char *cd_player_request(scmachine_t *mc, const char *request)
 {
 	if (!scmachine_ready(mc))
@@ -1784,6 +2063,14 @@ static char *cd_player_request(scmachine_t *mc, const char *request)
 	int rest = 0;
 	sscanf(request, "%15s %15s %n%31s", word, verb, &rest, arg);
 	const bool ext = mc->player.external;
+	/* the host's player goes round its track or not, with or without a disc */
+	if (!strcmp(verb, "loop"))
+	{
+		if (!ext)
+			return sctext_answer("the machine's own drives play their discs");
+		mc->player.loop = atoi(arg) != 0;
+		verb[0] = 0;
+	}
 	/* the host's player takes its disc here; a drive's goes in by "cd ID PATH" */
 	if (!strcmp(verb, "insert") || !strcmp(verb, "eject"))
 	{
@@ -1808,7 +2095,7 @@ static char *cd_player_request(scmachine_t *mc, const char *request)
 	pthread_mutex_lock(&mc->lock);
 	const int found = ext ? -1 : scmachine_cd_drive(mc);
 	const int drive = found >= 0 ? found : found < -1 ? -2 - found : -1;
-	scemu_cd_status_t st = { 0 };
+	scemu_cd_status_t st = { SCEMU_CD_STOPPED };
 	const bool disc = ext ? player_status(mc, &st) : drive >= 0 && scemu_cd_status(mc->m, drive, &st);
 	/* the track the drive is at, and the first and last that are audio */
 	int at = -1, first = -1, last = -1;
@@ -1903,7 +2190,8 @@ static char *cd_player_request(scmachine_t *mc, const char *request)
 	if (!why)
 	{
 		static const char *const STATES[] = { "stopped", "playing", "paused" };
-		sctext_put(&t, "{\"drive\":%d,\"player\":%s,\"path\":", disc ? drive : -1, ext ? "true" : "false");
+		sctext_put(&t, "{\"drive\":%d,\"player\":%s,\"loop\":%s,\"path\":", disc ? drive : -1, ext ? "true" : "false",
+		    mc->player.loop ? "true" : "false");
 		sctext_str(&t, !disc ? "" : ext ? mc->player.path : mc->media_in[drive]);
 		sctext_put(&t, ",\"state\":\"%s\",\"track\":%d,\"sector\":%u,\"lead_out\":%u,\"gain\":%d,\"tracks\":[", STATES[disc ? st.state : 0],
 		    disc && at >= 0 ? st.tracks[at].number : 0, disc ? st.sector : 0, disc ? st.lead_out : 0,
@@ -1961,31 +2249,80 @@ static char *cd_in_answer(scmachine_t *mc)
 	return t.s;
 }
 
-/* "controller": the sampler's Controller its battery memory keeps ({ controller }, null where it keeps none);
- * "controller N" sets it and starts the system again, which reads it as it starts */
-static char *controller_request(scmachine_t *mc, const char *arg)
+/* the settings wanted for the next start by key, and the highest value each takes */
+static const struct { const char *key; int max; } WANTED[SCMACHINE_WANTED] = {
+	{ "controller", 2 },
+};
+
+char *scmachine_wanted_request(scmachine_wanted_t *w, scemu_t *m, const char *request)
+{
+	char word[16] = "", key[32] = "";
+	sscanf(request, "%15s %31s", word, key);
+	sctext_t t = { 0 };
+	if (!strcmp(word, "wanted"))
+	{
+		if (!strcmp(key, "drop"))
+			memset(w, 0, sizeof(*w));
+		sctext_put(&t, "{\"wanted\":{");
+		for (int k = 0, n = 0; k < SCMACHINE_WANTED; k++)
+			if (w->value[k])
+				sctext_put(&t, "%s\"%s\":%d", n++ ? "," : "", WANTED[k].key, w->value[k] - 1);
+		sctext_put(&t, "}}");
+		return t.s;
+	}
+	if (strcmp(word, "controller"))
+		return NULL;
+	const int k = 0, now = scemu_controller(m);
+	if (key[0])
+	{
+		const int v = atoi(key);
+		if (now < 0)
+			return sctext_answer("the machine keeps no controller setting");
+		if (v < 0 || v > WANTED[k].max)
+			return sctext_answer("a controller is 0, 1 or 2");
+		w->value[k] = v == now ? 0 : v + 1;
+	}
+	if (now < 0)
+		sctext_put(&t, "{\"controller\":null,\"wanted\":null}");
+	else if (w->value[k])
+		sctext_put(&t, "{\"controller\":%d,\"wanted\":%d}", now, w->value[k] - 1);
+	else
+		sctext_put(&t, "{\"controller\":%d,\"wanted\":null}", now);
+	return t.s;
+}
+
+bool scmachine_wanted_write(scmachine_wanted_t *w, scemu_t *m)
+{
+	bool any = false;
+	for (int k = 0; k < SCMACHINE_WANTED; k++)
+		if (w->value[k])
+		{
+			any = true;
+			if (!scemu_set_controller(m, w->value[k] - 1))
+				fprintf(stderr, "%s not written: %s\n", WANTED[k].key, scemu_error(m));
+		}
+	memset(w, 0, sizeof(*w));
+	return any;
+}
+
+void scmachine_apply_wanted(scmachine_t *mc)
+{
+	if (!scmachine_ready(mc))
+		return;
+	pthread_mutex_lock(&mc->lock);
+	scmachine_wanted_write(&mc->wanted, mc->m);
+	pthread_mutex_unlock(&mc->lock);
+}
+
+/* "controller" and "wanted" (scmachine_wanted_request) on the running machine */
+static char *wanted_request(scmachine_t *mc, const char *request)
 {
 	if (!scmachine_ready(mc))
 		return sctext_answer("the machine is not running");
-	sctext_t t = { 0 };
 	pthread_mutex_lock(&mc->lock);
-	if (arg[0])
-	{
-		if (!scemu_set_controller(mc->m, atoi(arg)))
-		{
-			char *a = sctext_answer(scemu_error(mc->m));
-			pthread_mutex_unlock(&mc->lock);
-			return a;
-		}
-		scemu_reset(mc->m);
-	}
-	const int c = scemu_controller(mc->m);
+	char *a = scmachine_wanted_request(&mc->wanted, mc->m, request);
 	pthread_mutex_unlock(&mc->lock);
-	if (c < 0)
-		sctext_put(&t, "{\"controller\":null}");
-	else
-		sctext_put(&t, "{\"controller\":%d}", c);
-	return t.s;
+	return a;
 }
 
 /* the words of a request after its first n, a path that may hold spaces */
@@ -2013,7 +2350,7 @@ typedef struct state_entry
 
 static int newest_first(const void *a, const void *b)
 {
-	const state_entry_t *x = a, *y = b;
+	const state_entry_t *x = (const state_entry_t *)a, *y = (const state_entry_t *)b;
 	return x->time < y->time ? 1 : x->time > y->time ? -1 : strcmp(x->path, y->path);
 }
 
@@ -2039,7 +2376,7 @@ static char *states_list(scmachine_t *mc)
 			continue;
 		if (count == cap)
 		{
-			state_entry_t *more = realloc(list, sizeof(*list) * (size_t)(cap = cap ? 2 * cap : 16));
+			state_entry_t *more = (state_entry_t *)realloc(list, sizeof(*list) * (size_t)(cap = cap ? 2 * cap : 16));
 			if (!more)
 				break;
 			list = more;
@@ -2123,7 +2460,7 @@ static char *state_request(scmachine_t *mc, const char *path, bool save)
 	char refuse[2048], warn[2048];
 	if (state_media_check(mc, path, false, refuse, sizeof(refuse), warn, sizeof(warn)) && refuse[0])
 		return sctext_answer(refuse);
-	uint8_t *data = scemu_file_load(path, &size);
+	uint8_t *data = (uint8_t *)scemu_file_load(path, &size);
 	const char *model = NULL;
 	if (!data || !scemu_state_info(data, size, &model, NULL, NULL))
 	{
@@ -2139,7 +2476,7 @@ static char *state_request(scmachine_t *mc, const char *path, bool save)
 	}
 	pthread_mutex_lock(&mc->lock);
 	const size_t was_size = scemu_state_size(mc->m);
-	uint8_t *was = malloc(was_size);
+	uint8_t *was = (uint8_t *)malloc(was_size);
 	const size_t kept = was ? scemu_state_save(mc->m, was, was_size) : 0;
 	const bool ok = scemu_state_load(mc->m, data, size);
 	if (ok)
@@ -2193,20 +2530,241 @@ static char *state_file_request(scmachine_t *mc, const char *word, const char *r
 	return sctext_answer(rename(path, to) == 0 ? NULL : "the state could not be renamed");
 }
 
+/* The fundamental of the loudest stretch of what was heard (YIN's cumulative mean normalized difference over a window
+ * of 2048 frames, the first dip under 0.15, between 30 Hz and 4 kHz, placed between frames by a parabola), 0 where none
+ * is found */
+static double fundamental(const float *x, size_t n, uint32_t rate)
+{
+	const size_t W = 2048, lo = rate / 4000, hi = rate / 30;
+	if (!rate || n < W + hi + 1)
+		return 0;
+	size_t best = 0;
+	double loudest = -1;
+	for (size_t at = 0; at + W + hi < n; at += W / 2)
+	{
+		double e = 0;
+		for (size_t i = 0; i < W; i++)
+			e += (double)x[at + i] * x[at + i];
+		if (e > loudest)
+		{
+			loudest = e;
+			best = at;
+		}
+	}
+	if (loudest <= 0)
+		return 0;
+	const float *s = x + best;
+	double *d = (double *)calloc(hi + 2, sizeof(double));
+	if (!d)
+		return 0;
+	double sum = 0;
+	size_t found = 0;
+	d[0] = 1;
+	for (size_t tau = 1; tau <= hi + 1; tau++)
+	{
+		double v = 0;
+		for (size_t i = 0; i < W; i++)
+		{
+			const double e = (double)s[i] - s[i + tau];
+			v += e * e;
+		}
+		sum += v;
+		d[tau] = sum > 0 ? v * (double)tau / sum : 1;
+	}
+	for (size_t tau = lo > 2 ? lo : 2; tau <= hi; tau++)
+		if (d[tau] < 0.15)
+		{
+			while (tau + 1 <= hi && d[tau + 1] < d[tau])
+				tau++;
+			found = tau;
+			break;
+		}
+	double f0 = 0;
+	if (found)
+	{
+		const double a = d[found - 1], b = d[found], c = d[found + 1], den = a - 2 * b + c;
+		const double shift = den != 0 ? 0.5 * (a - c) / den : 0;
+		f0 = (double)rate / ((double)found + (shift > -1 && shift < 1 ? shift : 0));
+	}
+	free(d);
+	return f0;
+}
+
+static char *listen_request(scmachine_t *mc, const char *arg)
+{
+	if (!scmachine_ready(mc))
+		return sctext_answer("the machine is not running");
+	sctext_t t = { 0 };
+	pthread_mutex_lock(&mc->lock);
+	if (arg[0])
+	{
+		const double seconds = atof(arg);
+		const uint32_t rate = mc->rate ? mc->rate : scemu_sample_rate(mc->m);
+		free(mc->listen_buf);
+		mc->listen_have = 0;
+		mc->listen_rate = rate;
+		mc->listen_unheard = mc->listen_done = false;
+		mc->listen_want = (size_t)((seconds > 20 ? 20 : seconds > 0 ? seconds : 0) * rate);
+		mc->listen_buf = mc->listen_want ? (float *)malloc(mc->listen_want * sizeof(float)) : NULL;
+		if (!mc->listen_buf)
+			mc->listen_want = 0;
+	}
+	/* a whole one taken out from under the lock and looked at outside it, once: what it found kept */
+	float *heard = NULL;
+	const size_t have = mc->listen_have;
+	const uint32_t rate = mc->listen_rate;
+	if (mc->listen_unheard)
+	{
+		free(mc->listen_buf);
+		mc->listen_buf = NULL;
+		mc->listen_want = 0;
+		sctext_put(&t, "{\"error\":\"the main pair is not rendered here: nothing is heard\"}");
+	}
+	else if (mc->listen_done)
+		sctext_put(&t, "{\"state\":\"done\",\"seconds\":%.3f,\"peak\":%.2f,\"f0\":%.2f}", (double)have / rate,
+		           mc->listen_peak > 0 ? 20 * log10(mc->listen_peak) : -200.0, mc->listen_f0);
+	else if (!mc->listen_buf)
+		sctext_put(&t, "{\"state\":\"none\"}");
+	else if (mc->listen_have < mc->listen_want)
+		sctext_put(&t, "{\"state\":\"listening\",\"seconds\":%.3f}", (double)mc->listen_have / mc->listen_rate);
+	else
+	{
+		heard = mc->listen_buf;
+		mc->listen_buf = NULL;
+	}
+	pthread_mutex_unlock(&mc->lock);
+	if (!heard)
+		return t.s;
+	float peak = 0;
+	for (size_t i = 0; i < have; i++)
+		peak = fabsf(heard[i]) > peak ? fabsf(heard[i]) : peak;
+	const double f0 = fundamental(heard, have, rate);
+	free(heard);
+	pthread_mutex_lock(&mc->lock);
+	/* (unless another listen began meanwhile) */
+	if (!mc->listen_buf)
+	{
+		mc->listen_done = true;
+		mc->listen_peak = peak;
+		mc->listen_f0 = f0;
+	}
+	pthread_mutex_unlock(&mc->lock);
+	sctext_put(&t, "{\"state\":\"done\",\"seconds\":%.3f,\"peak\":%.2f,\"f0\":%.2f}", (double)have / rate,
+	           peak > 0 ? 20 * log10(peak) : -200.0, f0);
+	return t.s;
+}
+
+/* the display as text, or a graphic one's size and a hash of its dots */
+/* a graphic display's frame as a picture to look at: a grey image (PGM) of its dots, four pixels a dot, dark where
+ * driven; false where it cannot be written */
+static bool display_picture(const char *path, const uint8_t *frame, int width, int height)
+{
+	FILE *f = fopen(path, "wb");
+	if (!f)
+		return false;
+	const int scale = 4;
+	fprintf(f, "P5\n%d %d\n255\n", width * scale, height * scale);
+	std::vector<uint8_t> row((size_t)width * scale);
+	for (int y = 0; y < height; y++)
+	{
+		for (int x = 0; x < width * scale; x++)
+			row[x] = (uint8_t)(255 - frame[y * width + x / scale] * 3 / 4);
+		for (int k = 0; k < scale; k++)
+			fwrite(row.data(), 1, row.size(), f);
+	}
+	return !fclose(f);
+}
+
+/* "display [PATH]": the display as text, or a graphic one's size and hash (its picture written at PATH where given) */
+static char *display_request(scmachine_t *mc, const char *path)
+{
+	if (!scmachine_ready(mc))
+		return sctext_answer("the machine is not running");
+	sctext_t t = { 0 };
+	pthread_mutex_lock(&mc->lock);
+	const scemu_display_kind_t kind = scemu_display_kind(mc->m);
+	if (kind == SCEMU_DISPLAY_GRAPHIC)
+	{
+		if (!mc->display_frame)
+			mc->display_frame = (uint8_t *)malloc(SCEMU_BITMAP_PIXELS);
+		uint8_t *frame = mc->display_frame;
+		if (!frame)
+		{
+			pthread_mutex_unlock(&mc->lock);
+			return sctext_answer("out of memory");
+		}
+		int width = 0, height = 0;
+		scemu_bitmap(mc->m, frame);
+		scemu_bitmap_size(mc->m, &width, &height);
+		uint32_t hash = 2166136261u;
+		for (int i = 0; i < width * height; i++)
+			hash = (hash ^ frame[i]) * 16777619u;
+		sctext_put(&t, "{\"kind\":\"graphic\",\"width\":%d,\"height\":%d,\"generation\":%u,\"hash\":\"%08x\"", width, height,
+		           (unsigned)scemu_bitmap_generation(mc->m), (unsigned)hash);
+		if (path && path[0])
+		{
+			sctext_put(&t, ",\"picture\":");
+			sctext_str(&t, display_picture(path, frame, width, height) ? path : "");
+		}
+		sctext_put(&t, "}");
+	}
+	else if (kind == SCEMU_DISPLAY_NONE)
+		sctext_put(&t, "{\"kind\":\"none\"}");
+	else
+	{
+		char l1[41], l2[41];
+		scemu_lcd_text(mc->m, l1, l2);
+		sctext_put(&t, "{\"kind\":\"%s\",\"lines\":[", kind == SCEMU_DISPLAY_CANVAS ? "canvas" : "character");
+		sctext_str(&t, l1);
+		sctext_put(&t, ",");
+		sctext_str(&t, l2);
+		sctext_put(&t, "]}");
+	}
+	pthread_mutex_unlock(&mc->lock);
+	return t.s;
+}
+
+char *scmachine_folder_request(const char *request)
+{
+	char word[24] = "";
+	sscanf(request, "%23s", word);
+	if (strcmp(word, "folder-show"))
+		return NULL;
+	const char *path = request + strlen(word);
+	path += strspn(path, " ");
+	if (!*path)
+	{
+		sctext_t t = { 0 };
+		sctext_put(&t, "{\"can\":true}");
+		return t.s;
+	}
+	char dir[1024];
+	const size_t n = strcspn(path, "\n");
+	snprintf(dir, sizeof(dir), "%.*s", (int)(n < sizeof(dir) ? n : sizeof(dir) - 1), path);
+	struct stat st;
+	if (stat(dir, &st) || !S_ISDIR(st.st_mode))
+		return sctext_answer("the folder is not there");
+	return sctext_answer(scemu_open_folder(dir) ? NULL : "the file browser cannot be started");
+}
+
 char *scmachine_request(scmachine_t *mc, const char *request)
 {
 	char word[16] = "", arg[256] = "", arg2[64] = "";
 	sscanf(request, "%15s %255s %63s", word, arg, arg2);
 	if (!strcmp(word, "combos"))
 		return answer_combos(mc);
+	if (!strcmp(word, "listen"))
+		return listen_request(mc, arg);
+	if (!strcmp(word, "display"))
+		return display_request(mc, request_rest(request, 1));
 	if (!strcmp(word, "power"))
 		return power_request(mc, request, arg);
 	if (!strcmp(word, "key") || !strcmp(word, "timeline") || !strcmp(word, "dial") || !strcmp(word, "knob") || !strcmp(word, "lamps"))
 		return panel_request(mc, request, word, arg, arg2);
-	if (!strcmp(word, "video") || !strcmp(word, "pointer") || !strcmp(word, "mouse") || !strcmp(word, "remote") || !strcmp(word, "remote-dial"))
+	if (!strcmp(word, "video") || !strcmp(word, "video-hash") || !strcmp(word, "pointer") || !strcmp(word, "mouse") || !strcmp(word, "remote") || !strcmp(word, "remote-dial"))
 		return ext_request(mc, request, word);
-	if (!strcmp(word, "controller"))
-		return controller_request(mc, arg);
+	if (!strcmp(word, "controller") || !strcmp(word, "wanted"))
+		return wanted_request(mc, request);
 	if (!strcmp(word, "floppy"))
 		return floppy_request(mc, request_rest(request, 1));
 	if (!strcmp(word, "cd"))
@@ -2314,7 +2872,7 @@ char *scmachine_board_contents(const scemu_board_file_t *boards, int count, int 
 	if (!im)
 		return NULL;
 	const size_t n = syfs_list(im, SYFS_ROOT, SYFS_REL_ALL, NULL, 0);
-	syfs_node *nodes = malloc((n ? n : 1) * sizeof(*nodes));
+	syfs_node *nodes = (syfs_node *)malloc((n ? n : 1) * sizeof(*nodes));
 	const size_t got = nodes ? syfs_list(im, SYFS_ROOT, SYFS_REL_ALL, nodes, n) : 0;
 	sctext_t t = { 0 };
 	int64_t v;
@@ -2349,7 +2907,7 @@ char *scmachine_board_contents(const scemu_board_file_t *boards, int count, int 
 			continue;
 		syfs_node few[1];
 		const size_t k = syfs_list(im, nodes[i], SYFS_REL_CHILDREN, few, 0);
-		syfs_node *sounds = malloc((k ? k : 1) * sizeof(*sounds));
+		syfs_node *sounds = (syfs_node *)malloc((k ? k : 1) * sizeof(*sounds));
 		const size_t ks = sounds ? syfs_list(im, nodes[i], SYFS_REL_CHILDREN, sounds, k) : 0;
 		syfs_info s0 = { 0 };
 		if (ks)
@@ -2386,4 +2944,5 @@ char *scmachine_board_contents(const scemu_board_file_t *boards, int count, int 
 	free(nodes);
 	syfs_close(im);
 	return t.s;
+}
 }

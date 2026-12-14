@@ -9,6 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace scemu::smf
+{
+
 typedef struct smf_event
 {
 	uint64_t tick;
@@ -78,6 +81,8 @@ uint8_t *smf_read_file(const char *path, size_t *size);
 int smf_parse(smf_t *s, uint8_t *data, size_t size, uint32_t rate, int loops);
 /* the file at a path, its markers' loop played once */
 int smf_load(smf_t *s, const char *path, uint32_t rate);
+/* every event's frame again, for another sample rate */
+void smf_set_rate(smf_t *s, uint32_t rate);
 void smf_free(smf_t *s);
 
 /* The song's title for a display that takes ASCII, at most `size` characters: the sequence name
@@ -115,5 +120,7 @@ typedef struct smf_take
  * bytes, the caller's to free, with their count in *size; NULL with no message in the takes. */
 uint8_t *smf_write_takes(const smf_take_t *takes, size_t count, const uint8_t *bytes, uint64_t frames, uint32_t rate,
                          int tempo, size_t *size);
+
+}
 
 #endif
