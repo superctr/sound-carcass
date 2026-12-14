@@ -4,21 +4,24 @@
 
 #include "analog/analog.h"
 
-#define JV880_OUT_OVERSAMPLE 2
-#define JV880_OUT_POINTS 513
-#define JV880_OUT_ROWS 3
-#define JV880_OUT_I0 -0.008
-#define JV880_OUT_PER_I 32000
-#define JV880_OUT_VO0 -14
-#define JV880_OUT_PER_VO 0.0714285714
+namespace scemu::analog
+{
 
-static const double jv880_out_main_halfband_taps[9] = {
+constexpr int JV880_OUT_OVERSAMPLE = 2;
+constexpr int JV880_OUT_POINTS = 513;
+constexpr int JV880_OUT_ROWS = 3;
+constexpr double JV880_OUT_I0 = -0.008;
+constexpr int JV880_OUT_PER_I = 32000;
+constexpr int JV880_OUT_VO0 = -14;
+constexpr double JV880_OUT_PER_VO = 0.0714285714;
+
+constexpr double jv880_out_main_halfband_taps[9] = {
 	0.49998341447554523, 0.31304552743370223, -0.091224808140294725, 0.041536704659329036,
 	-0.019227637930234066, 0.0080203240102723096, -0.0027344414174941276, 0.00064225402557112072,
 	-4.9629878624347047e-05,
 };
-static const analog_halfband_def_t jv880_out_main_halfband = { 31, jv880_out_main_halfband_taps };
-#define JV880_OUT_MAIN_LATENCY 7.00
+constexpr HalfbandDef jv880_out_main_halfband = { 31, jv880_out_main_halfband_taps };
+constexpr double JV880_OUT_MAIN_LATENCY = 7.00;
 
 /* response at 128000 Hz
  *      Hz     dB0    deg0     dB1    deg1     dB2    deg2     dB3    deg3
@@ -39,7 +42,7 @@ static const analog_halfband_def_t jv880_out_main_halfband = { 31, jv880_out_mai
  *   18000    2.97   107.7  -47.15   -52.4   20.64   -51.5   18.47   119.1
  *   20000   -0.35    70.2  -49.82   -88.0   17.45   -87.0   15.19    82.8
  */
-static const double jv880_out_main_middle_u_coef[54] = {
+constexpr double jv880_out_main_middle_u_coef[54] = {
 	-1.0776475333530262, 0.62299634416220018, -1.4986053690151262, 0.29801906037229198, 0.004693132674547104, -0.0024277808393901269, 11.872933069013541, -5.2892544699292685, -9.2407655065358298, 3.1073473383674219,
 	-0.96945254207333365, 0.42025002923184657, 1.4491813382339789, -0.039436036526941269, -0.0046568461417349372, 0.0018099092266817295, -11.909048831499792, 3.2848139851675295, 9.1133811104131404, -1.5315343336067309,
 	-0.0028768995334129146, 2.0666963945370527e-06, -0.0012004032146277345, 1.5424185554238541e-08, 4.00959975571007e-05, 6.9448637528665511e-08, -0.01166010148729732, -4.9990395153487271e-06, 0.0018608778209449617, 2.2308002739594701e-06,
@@ -47,7 +50,7 @@ static const double jv880_out_main_middle_u_coef[54] = {
 	-1.0946448488416984, 0.094646470656539416, 0.049628904367840572, -0.049628673603339772, 0, -0, 0, -0, 0.13408093479772878, -0.13408070253181184,
 	0, 0, 0, 0,
 };
-static const analog_bank_def_t jv880_out_main_middle_u = { 5, 4, jv880_out_main_middle_u_coef };
+constexpr BankDef jv880_out_main_middle_u = { 5, 4, jv880_out_main_middle_u_coef };
 /* response at 128000 Hz
  *      Hz     dB0    deg0     dB1    deg1     dB2    deg2
  *      10  -13.47  -177.6  -70.63     0.2   -0.17     0.1
@@ -67,7 +70,7 @@ static const analog_bank_def_t jv880_out_main_middle_u = { 5, 4, jv880_out_main_
  *   18000    0.44   126.7  -50.20   -22.7   17.92   -30.1
  *   20000   -0.56   104.7  -51.27   -42.5   16.85   -50.2
  */
-static const double jv880_out_main_middle_e_coef[43] = {
+constexpr double jv880_out_main_middle_e_coef[43] = {
 	-1.0776475333530262, 0.62299634416220018, -0.43260600575212688, 0.31465589921007803, 0.00084612518421412408, -0.00096981837824036861, 2.4307818069432714, -2.4623859344098298,
 	-0.96945254207333365, 0.42025002923184657, 0.0072468117134180778, -0.0076634734546466941, -1.3113075807173264e-06, 1.2336520040424174e-05, -0.020896979334463644, 0.041359305503788371,
 	-1.9943458880173082, 0.99434607487811366, -0.00041222526445714607, 0.00041225347129180941, 0, -0, 0, -0,
@@ -75,7 +78,7 @@ static const double jv880_out_main_middle_e_coef[43] = {
 	0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0.00049662357873606847, 0.99344705007415823,
 };
-static const analog_bank_def_t jv880_out_main_middle_e = { 5, 3, jv880_out_main_middle_e_coef };
+constexpr BankDef jv880_out_main_middle_e = { 5, 3, jv880_out_main_middle_e_coef };
 /* response at 128000 Hz
  *      Hz     dB0    deg0     dB1    deg1     dB2    deg2
  *      10   72.58     2.3   15.42  -179.9   85.88  -180.0
@@ -95,14 +98,14 @@ static const analog_bank_def_t jv880_out_main_middle_e = { 5, 3, jv880_out_main_
  *   18000   80.29   -78.0   29.72   126.7   98.08   121.1
  *   20000   79.04  -100.4   28.76   105.8   97.06   100.7
  */
-static const double jv880_out_main_middle_j_coef[35] = {
+constexpr double jv880_out_main_middle_j_coef[35] = {
 	-1.0776475333530262, 0.62299634416220018, 4491.8272333357318, -1954.5205735673812, -11.705796970343673, 8.5254793019285273, -30961.061043270929, 20196.284268487783,
 	-0.96945254207333365, 0.42025002923184657, -108.43920787833336, 75.416579515202329, 0.13517034723798788, -0.16732326621745197, 515.94701042881502, -487.790765796865,
 	-1.9943458880173082, 0.99434607487811366, 8.4153301478304883, -8.4158912129346817, 0, -0, 0, -0,
 	-1.0946448488416984, 0.094646470656539416, -1647.9452590140377, 1647.9427017463988, 0, -0, 0, -0,
 	0, 0, 0,
 };
-static const analog_bank_def_t jv880_out_main_middle_j = { 4, 3, jv880_out_main_middle_j_coef };
+constexpr BankDef jv880_out_main_middle_j = { 4, 3, jv880_out_main_middle_j_coef };
 /* response at 128000 Hz
  *      Hz      dB     deg
  *      10   43.47     0.2
@@ -122,12 +125,12 @@ static const analog_bank_def_t jv880_out_main_middle_j = { 4, 3, jv880_out_main_
  *   18000   43.12   -55.1
  *   20000   43.05   -61.0
  */
-static const double jv880_out_main_middle_m_coef[5] = {
+constexpr double jv880_out_main_middle_m_coef[5] = {
 	-1.0946448488416924, 0.094646470656533532, 135.02640127845939, -135.02640127845939,
 	0,
 };
-static const analog_bank_def_t jv880_out_main_middle_m = { 1, 1, jv880_out_main_middle_m_coef };
-static const float jv880_out_main_middle_e_tab[1539] = {
+constexpr BankDef jv880_out_main_middle_m = { 1, 1, jv880_out_main_middle_m_coef };
+constexpr float jv880_out_main_middle_e_tab[1539] = {
 	1.14949848e+00f, 1.14483477e+00f, 1.14016343e+00f, 1.13548443e+00f, 1.13079772e+00f, 1.12610325e+00f,
 	1.12140098e+00f, 1.11669085e+00f, 1.11197282e+00f, 1.10724684e+00f, 1.10251287e+00f, 1.09777084e+00f,
 	1.09302071e+00f, 1.08826244e+00f, 1.08349596e+00f, 1.07872123e+00f, 1.07393820e+00f, 1.06914680e+00f,
@@ -386,7 +389,7 @@ static const float jv880_out_main_middle_e_tab[1539] = {
 	5.81174914e-02f, 5.84346514e-02f, 5.87520780e-02f, 5.90697696e-02f, 5.93877244e-02f, 5.97059407e-02f,
 	6.00244171e-02f, 6.03431517e-02f, 6.06621430e-02f,
 };
-static const float jv880_out_main_middle_j_tab[513] = {
+constexpr float jv880_out_main_middle_j_tab[513] = {
 	1.46652548e-05f, 1.45888084e-05f, 1.45123621e-05f, 1.44359158e-05f, 1.43594694e-05f, 1.42830231e-05f,
 	1.42065768e-05f, 1.41301304e-05f, 1.40536841e-05f, 1.39772378e-05f, 1.39007914e-05f, 1.38243451e-05f,
 	1.37478988e-05f, 1.36714524e-05f, 1.35950061e-05f, 1.35185597e-05f, 1.34421134e-05f, 1.33656671e-05f,
@@ -474,12 +477,12 @@ static const float jv880_out_main_middle_j_tab[513] = {
 	5.10713666e-07f, 5.13491488e-07f, 5.16271601e-07f, 5.19053991e-07f, 5.21838644e-07f, 5.24625544e-07f,
 	5.27414678e-07f, 5.30206031e-07f, 5.32999589e-07f,
 };
-#define JV880_OUT_MAIN_MIDDLE_VOLTS 5.7747
-#define JV880_OUT_MAIN_MIDDLE_PHONES_RIN 15000
-#define JV880_OUT_MAIN_MIDDLE_PHONES_RF 47000
-#define JV880_OUT_MAIN_MIDDLE_PHONES_SWING 13.6996438
+constexpr double JV880_OUT_MAIN_MIDDLE_VOLTS = 5.7747;
+constexpr int JV880_OUT_MAIN_MIDDLE_PHONES_RIN = 15000;
+constexpr int JV880_OUT_MAIN_MIDDLE_PHONES_RF = 47000;
+constexpr double JV880_OUT_MAIN_MIDDLE_PHONES_SWING = 13.6996438;
 
-static const double jv880_out_sub_halfband_taps[25] = {
+constexpr double jv880_out_sub_halfband_taps[25] = {
 	0.5000025001480467, 0.31777281693917975, -0.10449739784518697, 0.06101643339517715,
 	-0.041833907938827262, 0.030797848027638311, -0.023512874993346821, 0.018294632268816828,
 	-0.014360447944072078, 0.011297087652740659, -0.0088646826141472405, 0.0069128014076687491,
@@ -488,8 +491,8 @@ static const double jv880_out_sub_halfband_taps[25] = {
 	-0.00032347869768892539, 0.00019009963235433369, -0.00010195925284080484, 4.7122163190116782e-05,
 	-1.5839927593534812e-05,
 };
-static const analog_halfband_def_t jv880_out_sub_halfband = { 95, jv880_out_sub_halfband_taps };
-#define JV880_OUT_SUB_LATENCY 23.00
+constexpr HalfbandDef jv880_out_sub_halfband = { 95, jv880_out_sub_halfband_taps };
+constexpr double JV880_OUT_SUB_LATENCY = 23.00;
 
 /* response at 64000 Hz
  *      Hz     dB0    deg0     dB1    deg1     dB2    deg2
@@ -510,7 +513,7 @@ static const analog_halfband_def_t jv880_out_sub_halfband = { 95, jv880_out_sub_
  *   18000    2.17    79.3  -56.73   -80.1   13.17   -79.5
  *   20000   -1.48    38.6  -59.56  -118.2    9.70  -117.9
  */
-static const double jv880_out_sub_middle_u_coef[51] = {
+constexpr double jv880_out_sub_middle_u_coef[51] = {
 	0.084527659467129687, 0.39688540136410339, -2.7419048905485597, -0.4737975687033531, 0.0025413939438582427, -0.00045157239953627464, 8.8008507648656948, -0.6173963859914362,
 	-0.099455950038493307, 0.17652987155944536, 2.7223376404361876, 0.59888439356228829, -0.002530486535144537, 0.00024698056413813497, -9.136957094707137, -0.31162027976994311,
 	-1.0000018382822042, 4.2153787054912164e-05, -0.0040883382067177136, 0.0033556181028070509, 4.554875748731453e-05, -4.5519337294537707e-05, -0.013122461790920466, 0.013253284079071018,
@@ -519,7 +522,7 @@ static const double jv880_out_sub_middle_u_coef[51] = {
 	-0.010209152604907554, 0, 0.069616792689976448, 0, 0, 0, 0, 0,
 	0, 0, 0,
 };
-static const analog_bank_def_t jv880_out_sub_middle_u = { 6, 3, jv880_out_sub_middle_u_coef };
+constexpr BankDef jv880_out_sub_middle_u = { 6, 3, jv880_out_sub_middle_u_coef };
 /* response at 64000 Hz
  *      Hz     dB0    deg0     dB1    deg1     dB2    deg2
  *      10   -6.67  -179.4  -73.68     0.2   -0.12     0.1
@@ -539,7 +542,7 @@ static const analog_bank_def_t jv880_out_sub_middle_u = { 6, 3, jv880_out_sub_mi
  *   18000    6.98    95.3  -53.61   -48.8   16.96   -60.3
  *   20000    6.14    70.4  -54.99   -73.9   15.79   -85.6
  */
-static const double jv880_out_sub_middle_e_coef[43] = {
+constexpr double jv880_out_sub_middle_e_coef[43] = {
 	0.084527659467129687, 0.39688540136410339, -1.2883064783660509, 0.57251604712019333, 0.00056735576423471898, -0.00089383901129545275, 2.6306691849837067, -2.7094732131796304,
 	-0.099455950038493307, 0.17652987155944536, 0.013558975925440421, -0.015866867200725412, 9.9432085815441006e-06, 1.1549008691320085e-05, 0.0021409551783064251, 0.04649180914074371,
 	-1.9887532899537457, 0.9887536998915416, -0.0018048085419281479, 0.0018049535660734754, 0, -0, 0, -0,
@@ -547,7 +550,7 @@ static const double jv880_out_sub_middle_e_coef[43] = {
 	0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0.0004075284616423121, 0.99421561836191918,
 };
-static const analog_bank_def_t jv880_out_sub_middle_e = { 5, 3, jv880_out_sub_middle_e_coef };
+constexpr BankDef jv880_out_sub_middle_e = { 5, 3, jv880_out_sub_middle_e_coef };
 /* response at 64000 Hz
  *      Hz     dB0    deg0     dB1    deg1     dB2    deg2
  *      10   79.38     0.6   12.37  -180.0   85.93  -180.0
@@ -567,15 +570,15 @@ static const analog_bank_def_t jv880_out_sub_middle_e = { 5, 3, jv880_out_sub_mi
  *   18000   86.86  -104.8   27.21    96.0   98.00    89.6
  *   20000   85.53  -128.7   26.49    71.9   97.17    66.4
  */
-static const double jv880_out_sub_middle_j_coef[35] = {
+constexpr double jv880_out_sub_middle_j_coef[35] = {
 	0.084527659467129687, 0.39688540136410339, 16119.905175016876, -1012.9841502182409, -11.947049662475445, 5.9112542229814284, -44553.834828572377, 15187.520470937134,
 	-0.099455950038493307, 0.17652987155944536, -286.32700048428012, 124.20761886317845, 0.04223784441392181, -0.12845358804842136, 487.79596269901634, -444.34877830452263,
 	-1.9887532899537457, 0.9887536998915416, 36.83921689489798, -36.842103142900243, 0, -0, 0, -0,
 	-1.0102055719975249, 0.010209116049940365, -3978.8001600041257, 3978.7895050697944, 0, -0, 0, -0,
 	0, 0, 0,
 };
-static const analog_bank_def_t jv880_out_sub_middle_j = { 4, 3, jv880_out_sub_middle_j_coef };
-static const float jv880_out_sub_middle_e_tab[1539] = {
+constexpr BankDef jv880_out_sub_middle_j = { 4, 3, jv880_out_sub_middle_j_coef };
+constexpr float jv880_out_sub_middle_e_tab[1539] = {
 	1.16384215e+00f, 1.15923781e+00f, 1.15462604e+00f, 1.15000681e+00f, 1.14538006e+00f, 1.14074575e+00f,
 	1.13610384e+00f, 1.13145427e+00f, 1.12679702e+00f, 1.12213202e+00f, 1.11745923e+00f, 1.11277860e+00f,
 	1.10809009e+00f, 1.10339364e+00f, 1.09868921e+00f, 1.09397675e+00f, 1.08925621e+00f, 1.08452753e+00f,
@@ -834,7 +837,7 @@ static const float jv880_out_sub_middle_e_tab[1539] = {
 	6.37561680e-02f, 6.41007646e-02f, 6.44456356e-02f, 6.47907792e-02f, 6.51361937e-02f, 6.54818774e-02f,
 	6.58278286e-02f, 6.61740454e-02f, 6.65205264e-02f,
 };
-static const float jv880_out_sub_middle_j_tab[513] = {
+constexpr float jv880_out_sub_middle_j_tab[513] = {
 	1.49435389e-05f, 1.48673437e-05f, 1.47911485e-05f, 1.47149534e-05f, 1.46387582e-05f, 1.45625630e-05f,
 	1.44863678e-05f, 1.44101726e-05f, 1.43339775e-05f, 1.42577823e-05f, 1.41815871e-05f, 1.41053919e-05f,
 	1.40291967e-05f, 1.39530016e-05f, 1.38768064e-05f, 1.38006112e-05f, 1.37244160e-05f, 1.36482208e-05f,
@@ -922,6 +925,8 @@ static const float jv880_out_sub_middle_j_tab[513] = {
 	5.60326520e-07f, 5.63345666e-07f, 5.66367169e-07f, 5.69391014e-07f, 5.72417186e-07f, 5.75445669e-07f,
 	5.78476450e-07f, 5.81509512e-07f, 5.84544841e-07f,
 };
-#define JV880_OUT_SUB_MIDDLE_VOLTS 2.8216
+constexpr double JV880_OUT_SUB_MIDDLE_VOLTS = 2.8216;
+
+}
 
 #endif

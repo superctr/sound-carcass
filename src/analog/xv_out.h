@@ -16,7 +16,10 @@
 
 #include "analog/analog.h"
 
-typedef enum xv_out_machine
+namespace scemu::analog
+{
+
+enum XvOutMachine
 {
 	XV_OUT_XV5080,
 	XV_OUT_XV5080_48K,
@@ -31,11 +34,11 @@ typedef enum xv_out_machine
 	XV_OUT_S760_48K,
 	XV_OUT_S760_32K,
 	XV_OUT_MACHINES
-} xv_out_machine_t;
+};
 
-#define XV_OUT_CHANNELS 2            /* a pair; a circuit has its machine's pairs */
+/* linear circuits, a machine and rate each: the model is a Linear */
+extern const Circuit xv_out_circuits[XV_OUT_MACHINES];
 
-/* linear circuits, a machine and rate each: the model is an analog_linear_t */
-extern const analog_circuit_t xv_out_circuits[XV_OUT_MACHINES];
+}
 
 #endif

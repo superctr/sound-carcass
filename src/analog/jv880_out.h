@@ -13,18 +13,31 @@
 
 #include "analog/analog.h"
 
-#define JV880_OUT_CHANNELS 2
-
-typedef struct jv880_out
+namespace scemu::analog
 {
-	analog_bank_t u, e, j, m;
-	analog_halfband_t decimator[JV880_OUT_CHANNELS];
-	analog_table_t e_tab[3], j_tab;
+
+constexpr int JV880_OUT_CHANNELS = 2;
+
+struct Jv880Out
+{
+	Bank u, e, j, m;
+	Halfband decimator[JV880_OUT_CHANNELS];
+	Table e_tab[3], j_tab;
 	bool phones;
 	double phones_gain, phones_swing, phones_a, phones_b;
-} jv880_out_t;
 
-/* the main pair and the sub pair, a word pair a call, 24-bit: the model is a jv880_out_t */
-extern const analog_circuit_t jv880_out_main_circuit, jv880_out_sub_circuit;
+	void init(const Circuit *circuit, int variant);
+	void reset();
+	void run(const int32_t *words, int32_t *out);
+
+private:
+	double residual(double i, double vo) const;
+	void step(const double *x, double *y);
+};
+
+/* the main pair and the sub pair, a word pair a call, 24-bit: the model is a Jv880Out */
+extern const Circuit jv880_out_main_circuit, jv880_out_sub_circuit;
+
+}
 
 #endif

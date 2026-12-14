@@ -16,11 +16,16 @@
 
 #include "analog/analog.h"
 
-#define S770_OUT_SLOTS 8
-#define S770_OUT_CHANNELS 8
-#define DJ70_OUT_CHANNELS 3
+namespace scemu::analog
+{
 
-/* linear circuits: the model is an analog_linear_t.  The S-750 takes the S-770's */
-extern const analog_circuit_t s770_out_circuit, dj70_out_circuit;
+constexpr int S770_OUT_SLOTS = 8;
+constexpr int S770_OUT_CHANNELS = 8;
+constexpr int DJ70_OUT_CHANNELS = 3;
+
+/* linear circuits: the model is a Linear.  The S-750 takes the S-770's */
+extern const Circuit s770_out_circuit, dj70_out_circuit;
+
+}
 
 #endif

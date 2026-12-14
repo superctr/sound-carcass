@@ -4,6 +4,9 @@
 
 #include "analog/analog.h"
 
+namespace scemu::analog
+{
+
 /* response at 44100 Hz
  *      Hz      dB     deg
  *      10    0.01     3.3
@@ -23,7 +26,7 @@
  *   18000   -1.03   136.7
  *   20000   -1.56    71.5
  */
-static const double xv_out_xv5080_coef[25] = {
+constexpr double xv_out_xv5080_coef[25] = {
 	0.15652168824583121, 0.010352914909495537, 2653.8792817343801, 283.06160203902198,
 	-0.14997590562391794, -0.84997951978033026, -2.5273194961006165, 2.5270903414775683,
 	1.55, 0.60000000000000009, -2.1794617663672495, -2.2487832002404411,
@@ -32,10 +35,10 @@ static const double xv_out_xv5080_coef[25] = {
 	0, 0, -2759.0671992964249, 159.23555039266995,
 	-0.0020809577144973446,
 };
-static const analog_bank_def_t xv_out_xv5080 = { 6, 1, xv_out_xv5080_coef };
-#define XV_OUT_XV5080_RATE 44100.000
-#define XV_OUT_XV5080_LATENCY 3.500
-#define XV_OUT_XV5080_VOLTS 10.7629
+constexpr BankDef xv_out_xv5080 = { 6, 1, xv_out_xv5080_coef };
+constexpr double XV_OUT_XV5080_RATE = 44100.000;
+constexpr double XV_OUT_XV5080_LATENCY = 3.500;
+constexpr double XV_OUT_XV5080_VOLTS = 10.7629;
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -56,17 +59,17 @@ static const analog_bank_def_t xv_out_xv5080 = { 6, 1, xv_out_xv5080_coef };
  *   18000   -1.00    88.6
  *   20000   -1.56    58.1
  */
-static const double xv_out_xv5080_48k_coef[17] = {
+constexpr double xv_out_xv5080_48k_coef[17] = {
 	-0.24997786327030624, -0.74998339745272968, -0.40442205964403732, 0.4042669843198296,
 	1.05, 0.27000000000000002, -4.0027259292527884, -2.7331151762579231,
 	0.44999999999999996, 0.044999999999999998, -7.7856458602611767, -4.3293799657719019,
 	0, 0, 12.244040104463249, 0,
 	-0.0062481840709978087,
 };
-static const analog_bank_def_t xv_out_xv5080_48k = { 4, 1, xv_out_xv5080_48k_coef };
-#define XV_OUT_XV5080_48K_RATE 48000.000
-#define XV_OUT_XV5080_48K_LATENCY 1.500
-#define XV_OUT_XV5080_48K_VOLTS 10.7629
+constexpr BankDef xv_out_xv5080_48k = { 4, 1, xv_out_xv5080_48k_coef };
+constexpr double XV_OUT_XV5080_48K_RATE = 48000.000;
+constexpr double XV_OUT_XV5080_48K_LATENCY = 1.500;
+constexpr double XV_OUT_XV5080_48K_VOLTS = 10.7629;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -84,7 +87,7 @@ static const analog_bank_def_t xv_out_xv5080_48k = { 4, 1, xv_out_xv5080_48k_coe
  *   12000   -0.15   -38.3
  *   14000   -0.30  -105.7
  */
-static const double xv_out_xv3080_coef[25] = {
+constexpr double xv_out_xv3080_coef[25] = {
 	-0.049918302604731402, -0.94992238747449476, 0.18601805469144744, -0.18624724502101572,
 	1.55, 0.60000000000000009, 2.1130235461166804, 1.8375475421471721,
 	1.05, 0.27000000000000002, 10.970726214889812, 7.7274690543600215,
@@ -93,10 +96,10 @@ static const double xv_out_xv3080_coef[25] = {
 	0, 0, -91.118180567292029, 10.50869411355483,
 	0.0032730145800314858,
 };
-static const analog_bank_def_t xv_out_xv3080 = { 6, 1, xv_out_xv3080_coef };
-#define XV_OUT_XV3080_RATE 32000.000
-#define XV_OUT_XV3080_LATENCY 2.625
-#define XV_OUT_XV3080_VOLTS 10.7619
+constexpr BankDef xv_out_xv3080 = { 6, 1, xv_out_xv3080_coef };
+constexpr double XV_OUT_XV3080_RATE = 32000.000;
+constexpr double XV_OUT_XV3080_LATENCY = 2.625;
+constexpr double XV_OUT_XV3080_VOLTS = 10.7619;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -114,7 +117,7 @@ static const analog_bank_def_t xv_out_xv3080 = { 6, 1, xv_out_xv3080_coef };
  *   12000   -1.30  -176.5
  *   14000   -2.14    93.6
  */
-static const double xv_out_sc8850_coef[25] = {
+constexpr double xv_out_sc8850_coef[25] = {
 	0.13400837961420609, 0.01220091306196241, 1690.8221365336649, 114.9789930257689,
 	-0.1498117329133265, -0.84983997297632752, -2.4322409390587789, 2.4311865053226205,
 	1.55, 0.60000000000000009, -2.0716738539502275, -2.1430262003241904,
@@ -123,10 +126,10 @@ static const double xv_out_sc8850_coef[25] = {
 	0, 0, -1781.3971203917877, 134.44313698039187,
 	-0.0022406402713386342,
 };
-static const analog_bank_def_t xv_out_sc8850 = { 6, 1, xv_out_sc8850_coef };
-#define XV_OUT_SC8850_RATE 32000.000
-#define XV_OUT_SC8850_LATENCY 3.375
-#define XV_OUT_SC8850_VOLTS 4.8971
+constexpr BankDef xv_out_sc8850 = { 6, 1, xv_out_sc8850_coef };
+constexpr double XV_OUT_SC8850_RATE = 32000.000;
+constexpr double XV_OUT_SC8850_LATENCY = 3.375;
+constexpr double XV_OUT_SC8850_VOLTS = 4.8971;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -144,7 +147,7 @@ static const analog_bank_def_t xv_out_sc8850 = { 6, 1, xv_out_sc8850_coef };
  *   12000   -1.25   -57.5
  *   14000   -2.13  -127.6
  */
-static const double xv_out_sc8820_coef[29] = {
+constexpr double xv_out_sc8820_coef[29] = {
 	0.13402772522290296, 0.012208726885402154, 9.5864077146592308, -37.661862056287148,
 	-1.9993842039384977, 0.99938425346414528, -0.00095553101312642911, 0.00095559527026803023,
 	1.6499999999999999, 0.68000000000000005, 7.1957058834101622, 6.2493864118200042,
@@ -154,10 +157,10 @@ static const double xv_out_sc8820_coef[29] = {
 	0, 0, 300.17462694914349, 0,
 	-0.0015360838260676246,
 };
-static const analog_bank_def_t xv_out_sc8820 = { 7, 1, xv_out_sc8820_coef };
-#define XV_OUT_SC8820_RATE 32000.000
-#define XV_OUT_SC8820_LATENCY 2.500
-#define XV_OUT_SC8820_VOLTS 3.9760
+constexpr BankDef xv_out_sc8820 = { 7, 1, xv_out_sc8820_coef };
+constexpr double XV_OUT_SC8820_RATE = 32000.000;
+constexpr double XV_OUT_SC8820_LATENCY = 2.500;
+constexpr double XV_OUT_SC8820_VOLTS = 3.9760;
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -178,7 +181,7 @@ static const analog_bank_def_t xv_out_sc8820 = { 7, 1, xv_out_sc8820_coef };
  *   18000   -0.35   126.0
  *   20000   -0.55    59.1
  */
-static const double xv_out_sd80_coef[21] = {
+constexpr double xv_out_sd80_coef[21] = {
 	0.10324905960944224, 0.002695455006481415, 34147.722511475964, 2870.4675048876634,
 	-0.14980087691705524, -0.84983074537949688, 1.0410029128550864, -1.041206814687949,
 	1.55, 0.60000000000000009, -0.53982816320463445, -0.28304564177632563,
@@ -186,10 +189,10 @@ static const double xv_out_sd80_coef[21] = {
 	0, 0, -35323.339889628158, 826.81242022927438,
 	0.0010876692831516266,
 };
-static const analog_bank_def_t xv_out_sd80 = { 5, 1, xv_out_sd80_coef };
-#define XV_OUT_SD80_RATE 44100.000
-#define XV_OUT_SD80_LATENCY 3.625
-#define XV_OUT_SD80_VOLTS 5.4487
+constexpr BankDef xv_out_sd80 = { 5, 1, xv_out_sd80_coef };
+constexpr double XV_OUT_SD80_RATE = 44100.000;
+constexpr double XV_OUT_SD80_LATENCY = 3.625;
+constexpr double XV_OUT_SD80_VOLTS = 5.4487;
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -210,7 +213,7 @@ static const analog_bank_def_t xv_out_sd80 = { 5, 1, xv_out_sd80_coef };
  *   18000   -1.03   -80.4
  *   20000   -1.59  -129.8
  */
-static const double xv_out_xv5050_coef[21] = {
+constexpr double xv_out_xv5050_coef[21] = {
 	-0.14994071928595132, -0.84994961139305858, 2.0065138612802329, -2.006562963521477,
 	1.55, 0.60000000000000009, 1.384820371087832, 1.5032163934413243,
 	1.05, 0.27000000000000002, 12.459907128754157, 9.0353974595768971,
@@ -218,10 +221,10 @@ static const double xv_out_xv5050_coef[21] = {
 	0, 0, -106.8635527919579, 12.126957874654027,
 	0.0026658432694830481,
 };
-static const analog_bank_def_t xv_out_xv5050 = { 5, 1, xv_out_xv5050_coef };
-#define XV_OUT_XV5050_RATE 44100.000
-#define XV_OUT_XV5050_LATENCY 2.500
-#define XV_OUT_XV5050_VOLTS 10.7606
+constexpr BankDef xv_out_xv5050 = { 5, 1, xv_out_xv5050_coef };
+constexpr double XV_OUT_XV5050_RATE = 44100.000;
+constexpr double XV_OUT_XV5050_LATENCY = 2.500;
+constexpr double XV_OUT_XV5050_VOLTS = 10.7606;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -239,16 +242,16 @@ static const analog_bank_def_t xv_out_xv5050 = { 5, 1, xv_out_xv5050_coef };
  *   12000    0.00    90.8
  *   14000    0.02    45.8
  */
-static const double xv_out_xv2020_coef[13] = {
+constexpr double xv_out_xv2020_coef[13] = {
 	-0.099917935762474985, -0.89992614218622757, -0.0037103192464228419, 0.0034857668753823941,
 	0.29999999999999999, 0, -0.05379609954686547, 0,
 	0, 0, 0.062195628172209812, 0.98252845877482153,
 	-0.0013004371353386723,
 };
-static const analog_bank_def_t xv_out_xv2020 = { 3, 1, xv_out_xv2020_coef };
-#define XV_OUT_XV2020_RATE 32000.000
-#define XV_OUT_XV2020_LATENCY 1.875
-#define XV_OUT_XV2020_VOLTS 3.9844
+constexpr BankDef xv_out_xv2020 = { 3, 1, xv_out_xv2020_coef };
+constexpr double XV_OUT_XV2020_RATE = 32000.000;
+constexpr double XV_OUT_XV2020_LATENCY = 1.875;
+constexpr double XV_OUT_XV2020_VOLTS = 3.9844;
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -269,7 +272,7 @@ static const analog_bank_def_t xv_out_xv2020 = { 3, 1, xv_out_xv2020_coef };
  *   18000   -0.01   -86.8
  *   20000   -0.01  -136.4
  */
-static const double xv_out_s760_coef[21] = {
+constexpr double xv_out_s760_coef[21] = {
 	-0.049741154497281892, -0.94975409677241773, -0.22035706269679309, 0.21973222957370039,
 	1.6000000000000001, 0.63749999999999996, -0.37336871377286063, -0.39458075333943582,
 	0.75, 0.13500000000000001, -27.993161123236305, -13.738439257115131,
@@ -277,10 +280,10 @@ static const double xv_out_s760_coef[21] = {
 	0, 0, -98.794426911883562, 11.013576196467223,
 	-0.002287271320938089,
 };
-static const analog_bank_def_t xv_out_s760 = { 5, 1, xv_out_s760_coef };
-#define XV_OUT_S760_RATE 44100.000
-#define XV_OUT_S760_LATENCY 3.000
-#define XV_OUT_S760_VOLTS 6.0158
+constexpr BankDef xv_out_s760 = { 5, 1, xv_out_s760_coef };
+constexpr double XV_OUT_S760_RATE = 44100.000;
+constexpr double XV_OUT_S760_LATENCY = 3.000;
+constexpr double XV_OUT_S760_VOLTS = 6.0158;
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -301,16 +304,16 @@ static const analog_bank_def_t xv_out_s760 = { 5, 1, xv_out_s760_coef };
  *   18000   -0.04    84.0
  *   20000   -0.03    53.0
  */
-static const double xv_out_s760_48k_coef[13] = {
+constexpr double xv_out_s760_48k_coef[13] = {
 	-0.049762183193384657, -0.94977407403371539, 0.07925709710517008, -0.079759172289851007,
 	1.1000000000000001, 0.23999999999999999, 0.34343311796976028, 0.29980049167474948,
 	0, 0, -0.44427483124192341, 1.1246077949250415,
 	0.0044384509360972935,
 };
-static const analog_bank_def_t xv_out_s760_48k = { 3, 1, xv_out_s760_48k_coef };
-#define XV_OUT_S760_48K_RATE 48000.000
-#define XV_OUT_S760_48K_LATENCY 2.000
-#define XV_OUT_S760_48K_VOLTS 6.0158
+constexpr BankDef xv_out_s760_48k = { 3, 1, xv_out_s760_48k_coef };
+constexpr double XV_OUT_S760_48K_RATE = 48000.000;
+constexpr double XV_OUT_S760_48K_LATENCY = 2.000;
+constexpr double XV_OUT_S760_48K_VOLTS = 6.0158;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -328,17 +331,17 @@ static const analog_bank_def_t xv_out_s760_48k = { 3, 1, xv_out_s760_48k_coef };
  *   12000   -0.01    86.1
  *   14000   -0.05    40.1
  */
-static const double xv_out_s760_32k_coef[17] = {
+constexpr double xv_out_s760_32k_coef[17] = {
 	-0.049643295999730164, -0.9496611311997436, 0.18467879357523817, -0.18539430880540772,
 	1.6499999999999999, 0.68000000000000005, 0.042552244066567102, 0.078984127835352524,
 	1.05, 0.27000000000000002, -0.011934531545330029, 0.06307103314950406,
 	0, 0, -0.23188418299039334, 1.0751681759718819,
 	0.0039331211949598099,
 };
-static const analog_bank_def_t xv_out_s760_32k = { 4, 1, xv_out_s760_32k_coef };
-#define XV_OUT_S760_32K_RATE 32000.000
-#define XV_OUT_S760_32K_LATENCY 2.000
-#define XV_OUT_S760_32K_VOLTS 6.0158
+constexpr BankDef xv_out_s760_32k = { 4, 1, xv_out_s760_32k_coef };
+constexpr double XV_OUT_S760_32K_RATE = 32000.000;
+constexpr double XV_OUT_S760_32K_LATENCY = 2.000;
+constexpr double XV_OUT_S760_32K_VOLTS = 6.0158;
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -359,16 +362,18 @@ static const analog_bank_def_t xv_out_s760_32k = { 4, 1, xv_out_s760_32k_coef };
  *   18000   -3.55   -87.6
  *   20000   -4.47  -135.9
  */
-static const double xv_out_fantom_coef[17] = {
+constexpr double xv_out_fantom_coef[17] = {
 	-1.0544638215038158, 0.054519871907771099, 326.05609810156602, -326.03685476222898,
 	1.1000000000000001, 0.23999999999999999, -4.2972867514098869, -3.4285390490658298,
 	0.14999999999999999, 0, 11.488164885342599, 0,
 	0, 0, -333.25703714029697, -17.290865862009522,
 	0.0025541787035763264,
 };
-static const analog_bank_def_t xv_out_fantom = { 4, 1, xv_out_fantom_coef };
-#define XV_OUT_FANTOM_RATE 44100.000
-#define XV_OUT_FANTOM_LATENCY 2.250
-#define XV_OUT_FANTOM_VOLTS 9.4097
+constexpr BankDef xv_out_fantom = { 4, 1, xv_out_fantom_coef };
+constexpr double XV_OUT_FANTOM_RATE = 44100.000;
+constexpr double XV_OUT_FANTOM_LATENCY = 2.250;
+constexpr double XV_OUT_FANTOM_VOLTS = 9.4097;
+
+}
 
 #endif

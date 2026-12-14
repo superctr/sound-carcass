@@ -4,6 +4,9 @@
 
 #include "analog/analog.h"
 
+namespace scemu::analog
+{
+
 /* response at 32000 Hz
  *      Hz      dB     deg
  *      10    0.03  -174.4
@@ -20,17 +23,17 @@
  *   12000   -2.42    32.6
  *   14000   -3.40     8.0
  */
-static const double sc88_out_sc88_coef[17] = {
+constexpr double sc88_out_sc88_coef[17] = {
 	-0.049937761063990616, -0.949940873010791, 0.12900398392030102, -0.12861503656748777,
 	1.6499999999999999, 0.67500000000000004, -0.049493494108973558, -0.020902344595700669,
 	0.44999999999999996, 0.044999999999999998, 0.91558108408248806, 0.29170750295493675,
 	0, 0, -1.8285715872230068, 0,
 	-0.025420821880399735,
 };
-static const analog_bank_def_t sc88_out_sc88 = { 4, 1, sc88_out_sc88_coef };
-#define SC88_OUT_SC88_RATE 32000.000
-#define SC88_OUT_SC88_LATENCY 0.375
-#define SC88_OUT_SC88_VOLTS -5.0488
+constexpr BankDef sc88_out_sc88 = { 4, 1, sc88_out_sc88_coef };
+constexpr double SC88_OUT_SC88_RATE = 32000.000;
+constexpr double SC88_OUT_SC88_LATENCY = 0.375;
+constexpr double SC88_OUT_SC88_VOLTS = -5.0488;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -48,7 +51,7 @@ static const analog_bank_def_t sc88_out_sc88 = { 4, 1, sc88_out_sc88_coef };
  *   12000   -3.92    -3.1
  *   14000   -6.04   -94.8
  */
-static const double sc88_out_sc88pro_coef[29] = {
+constexpr double sc88_out_sc88pro_coef[29] = {
 	0.20646326772544643, 0.026754249756156083, -355.22426955692913, -166.04354364042919,
 	-1.9998661662390678, 0.99986616638669035, 0.00037629798749675781, -0.0003763542542811876,
 	1.6499999999999999, 0.67500000000000004, -0.37067102186211032, -0.33816724511139973,
@@ -58,10 +61,10 @@ static const double sc88_out_sc88pro_coef[29] = {
 	0, 0, 2087.5782693670108, -141.48643443689235,
 	0.0024706363547011279,
 };
-static const analog_bank_def_t sc88_out_sc88pro = { 7, 1, sc88_out_sc88pro_coef };
-#define SC88_OUT_SC88PRO_RATE 32000.000
-#define SC88_OUT_SC88PRO_LATENCY 2.625
-#define SC88_OUT_SC88PRO_VOLTS -4.8809
+constexpr BankDef sc88_out_sc88pro = { 7, 1, sc88_out_sc88pro_coef };
+constexpr double SC88_OUT_SC88PRO_RATE = 32000.000;
+constexpr double SC88_OUT_SC88PRO_LATENCY = 2.625;
+constexpr double SC88_OUT_SC88PRO_VOLTS = -4.8809;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -79,7 +82,7 @@ static const analog_bank_def_t sc88_out_sc88pro = { 7, 1, sc88_out_sc88pro_coef 
  *   12000   -3.44    -4.9
  *   14000   -5.71   -98.8
  */
-static const double sc88_out_sc88pro2_coef[21] = {
+constexpr double sc88_out_sc88pro2_coef[21] = {
 	-1.0519093365679948, 0.05191920576382187, -2508.6035522058446, 2508.5775084213792,
 	1.3500000000000001, 0.44999999999999996, 0.69283356182985478, 0.54162268005685754,
 	0.75, 0.13500000000000001, -34.443759742815402, -14.997318306531477,
@@ -87,10 +90,10 @@ static const double sc88_out_sc88pro2_coef[21] = {
 	0, 0, 2102.9704326377619, 185.72754169148095,
 	0.0020130064949626103,
 };
-static const analog_bank_def_t sc88_out_sc88pro2 = { 5, 1, sc88_out_sc88pro2_coef };
-#define SC88_OUT_SC88PRO2_RATE 32000.000
-#define SC88_OUT_SC88PRO2_LATENCY 2.625
-#define SC88_OUT_SC88PRO2_VOLTS -4.8940
+constexpr BankDef sc88_out_sc88pro2 = { 5, 1, sc88_out_sc88pro2_coef };
+constexpr double SC88_OUT_SC88PRO2_RATE = 32000.000;
+constexpr double SC88_OUT_SC88PRO2_LATENCY = 2.625;
+constexpr double SC88_OUT_SC88PRO2_VOLTS = -4.8940;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -108,7 +111,7 @@ static const analog_bank_def_t sc88_out_sc88pro2 = { 5, 1, sc88_out_sc88pro2_coe
  *   12000   -2.70    31.3
  *   14000   -4.17     5.3
  */
-static const double sc88_out_jv2080_coef[33] = {
+constexpr double sc88_out_jv2080_coef[33] = {
 	0.19869886577609569, 0.013273915145046104, -21.516475645889461, -1.5338803056799892,
 	-1.9833704907523582, 0.98337287456887057, -0.0077897435967580718, 0.0077943281623793718,
 	1.8500000000000001, 0.85499999999999998, -1.1774245631702347, -1.12772137852282,
@@ -119,10 +122,10 @@ static const double sc88_out_jv2080_coef[33] = {
 	0, 0, -2.8770508887773247, 0,
 	-0.05191782668519096,
 };
-static const analog_bank_def_t sc88_out_jv2080 = { 8, 1, sc88_out_jv2080_coef };
-#define SC88_OUT_JV2080_RATE 32000.000
-#define SC88_OUT_JV2080_LATENCY 0.000
-#define SC88_OUT_JV2080_VOLTS -21.2149
+constexpr BankDef sc88_out_jv2080 = { 8, 1, sc88_out_jv2080_coef };
+constexpr double SC88_OUT_JV2080_RATE = 32000.000;
+constexpr double SC88_OUT_JV2080_LATENCY = 0.000;
+constexpr double SC88_OUT_JV2080_VOLTS = -21.2149;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -140,7 +143,7 @@ static const analog_bank_def_t sc88_out_jv2080 = { 8, 1, sc88_out_jv2080_coef };
  *   12000   -2.70    31.3
  *   14000   -4.17     5.3
  */
-static const double sc88_out_jv2080dir_coef[33] = {
+constexpr double sc88_out_jv2080dir_coef[33] = {
 	0.19868833588863163, 0.013272325573703966, -20.541764232897506, -1.4841198969064939,
 	-1.983494301085867, 0.98349464390318553, -0.0080051078627788111, 0.0080056071948449558,
 	1.8500000000000001, 0.85499999999999998, -1.174907576632219, -1.1253220467111253,
@@ -151,9 +154,11 @@ static const double sc88_out_jv2080dir_coef[33] = {
 	0, 0, -2.7161685271160261, 0,
 	-0.051930596327203205,
 };
-static const analog_bank_def_t sc88_out_jv2080dir = { 8, 1, sc88_out_jv2080dir_coef };
-#define SC88_OUT_JV2080DIR_RATE 32000.000
-#define SC88_OUT_JV2080DIR_LATENCY 0.000
-#define SC88_OUT_JV2080DIR_VOLTS -21.2155
+constexpr BankDef sc88_out_jv2080dir = { 8, 1, sc88_out_jv2080dir_coef };
+constexpr double SC88_OUT_JV2080DIR_RATE = 32000.000;
+constexpr double SC88_OUT_JV2080DIR_LATENCY = 0.000;
+constexpr double SC88_OUT_JV2080DIR_VOLTS = -21.2155;
+
+}
 
 #endif

@@ -4,14 +4,17 @@
 
 #include "analog/analog.h"
 
-#define JD800_OUT_RATE 44100
-#define JD800_OUT_LATENCY 0.875
-#define JD800_OUT_VOLTS_MIX_L -4.0226
-#define JD800_OUT_VOLTS_MIX_R -4.0226
-#define JD800_OUT_VOLTS_DIRECT_L -4.0263
-#define JD800_OUT_VOLTS_DIRECT_R -4.0263
-#define JD800_OUT_VOLTS_NORMAL_L -4.0453
-#define JD800_OUT_VOLTS_NORMAL_R -4.0453
+namespace scemu::analog
+{
+
+constexpr int JD800_OUT_RATE = 44100;
+constexpr double JD800_OUT_LATENCY = 0.875;
+constexpr double JD800_OUT_VOLTS_MIX_L = -4.0226;
+constexpr double JD800_OUT_VOLTS_MIX_R = -4.0226;
+constexpr double JD800_OUT_VOLTS_DIRECT_L = -4.0263;
+constexpr double JD800_OUT_VOLTS_DIRECT_R = -4.0263;
+constexpr double JD800_OUT_VOLTS_NORMAL_L = -4.0453;
+constexpr double JD800_OUT_VOLTS_NORMAL_R = -4.0453;
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -32,7 +35,7 @@
  *   18000   -2.73    80.2
  *   20000   -3.59   -17.8
  */
-static const double jd800_out_mix_l_coef[25] = {
+constexpr double jd800_out_mix_l_coef[25] = {
 	1.6061403009805988, 0.69552699123539552, -0.058922680484682466, -0.11642049805730768,
 	0.44227187295009401, 0.21456535473779881, 0.77302839085144059, 1.314355390726774,
 	-1.9941777820426201, 0.99417792554071749, -0.0058468550364693091, 0.0058469919153682805,
@@ -41,7 +44,7 @@ static const double jd800_out_mix_l_coef[25] = {
 	0, 0, 1.7263976560308052, -0.53681429672703462,
 	-0.00086194296970987239,
 };
-static const analog_bank_def_t jd800_out_mix_l = { 6, 1, jd800_out_mix_l_coef };
+constexpr BankDef jd800_out_mix_l = { 6, 1, jd800_out_mix_l_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -62,7 +65,7 @@ static const analog_bank_def_t jd800_out_mix_l = { 6, 1, jd800_out_mix_l_coef };
  *   18000   -2.75    50.7
  *   20000   -3.60   -50.5
  */
-static const double jd800_out_mix_r_coef[29] = {
+constexpr double jd800_out_mix_r_coef[29] = {
 	1.6061403009805988, 0.69552699123539552, 0.082371200371896047, -0.021943851428763313,
 	0.44227187295009401, 0.21456535473779881, -0.59205295117515089, 1.143448549073768,
 	-1.9941777820426201, 0.99417792554071749, -0.0058559004436432738, 0.0058560398164477197,
@@ -72,7 +75,7 @@ static const double jd800_out_mix_r_coef[29] = {
 	0, 0, 4.8716905145433795, -0.98663956540303044,
 	0.00020948137758303176,
 };
-static const analog_bank_def_t jd800_out_mix_r = { 7, 1, jd800_out_mix_r_coef };
+constexpr BankDef jd800_out_mix_r = { 7, 1, jd800_out_mix_r_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -93,7 +96,7 @@ static const analog_bank_def_t jd800_out_mix_r = { 7, 1, jd800_out_mix_r_coef };
  *   18000   -0.55    77.8
  *   20000   -0.95   -21.6
  */
-static const double jd800_out_direct_l_coef[25] = {
+constexpr double jd800_out_direct_l_coef[25] = {
 	1.6061315049150753, 0.69551507929848355, -0.077775791925861537, -0.15548726874422469,
 	0.44237793535217745, 0.21451782142963924, 1.3548270093558437, 1.585174575623258,
 	-1.9941778119594664, 0.99417795546064502, -0.0058432961876814715, 0.0058434355470895977,
@@ -102,7 +105,7 @@ static const double jd800_out_direct_l_coef[25] = {
 	0, 0, 0.84079116524693875, -0.60576946347871252,
 	-0.00046225682484113406,
 };
-static const analog_bank_def_t jd800_out_direct_l = { 6, 1, jd800_out_direct_l_coef };
+constexpr BankDef jd800_out_direct_l = { 6, 1, jd800_out_direct_l_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -123,7 +126,7 @@ static const analog_bank_def_t jd800_out_direct_l = { 6, 1, jd800_out_direct_l_c
  *   18000   -0.58    48.4
  *   20000   -0.98   -54.1
  */
-static const double jd800_out_direct_r_coef[29] = {
+constexpr double jd800_out_direct_r_coef[29] = {
 	1.6061315049150753, 0.69551507929848355, 0.15007382322753074, 0.003682960864643287,
 	0.44237793535217745, 0.21451782142963924, -0.086194428254509958, 1.5436174341863531,
 	-1.9941778119594664, 0.99417795546064502, -0.0058511750646354803, 0.0058513156335892264,
@@ -133,7 +136,7 @@ static const double jd800_out_direct_r_coef[29] = {
 	0, 0, 3.6300268191528806, -1.0665212374492088,
 	0.00078272156521386194,
 };
-static const analog_bank_def_t jd800_out_direct_r = { 7, 1, jd800_out_direct_r_coef };
+constexpr BankDef jd800_out_direct_r = { 7, 1, jd800_out_direct_r_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -154,7 +157,7 @@ static const analog_bank_def_t jd800_out_direct_r = { 7, 1, jd800_out_direct_r_c
  *   18000   -2.80    13.7
  *   20000   -3.67   -91.6
  */
-static const double jd800_out_normal_l_coef[29] = {
+constexpr double jd800_out_normal_l_coef[29] = {
 	1.6061265576780126, 0.69551095904210714, 0.29578647880476783, 0.18394923878278416,
 	0.44237521337934271, 0.2144993692277187, -2.4078983702595149, 0.66689348718086561,
 	-1.993953583634861, 0.9939550271339771, -0.0056183812258672524, 0.005620088151127879,
@@ -164,7 +167,7 @@ static const double jd800_out_normal_l_coef[29] = {
 	0, 0, 20.401524574144737, -2.2990313592887648,
 	0.0011389223062394649,
 };
-static const analog_bank_def_t jd800_out_normal_l = { 7, 1, jd800_out_normal_l_coef };
+constexpr BankDef jd800_out_normal_l = { 7, 1, jd800_out_normal_l_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -185,7 +188,7 @@ static const analog_bank_def_t jd800_out_normal_l = { 7, 1, jd800_out_normal_l_c
  *   18000   -2.80   -15.7
  *   20000   -3.66  -124.2
  */
-static const double jd800_out_normal_r_coef[25] = {
+constexpr double jd800_out_normal_r_coef[25] = {
 	1.6061265576780126, 0.69551095904210714, 0.36028010935910254, 0.28785813718961789,
 	0.44237521337934271, 0.2144993692277187, -3.8529104994082153, -0.01876357784276917,
 	-1.993953583634861, 0.9939550271339771, -0.0056256737798451029, 0.0056273792150169002,
@@ -194,18 +197,18 @@ static const double jd800_out_normal_r_coef[25] = {
 	0, 0, 42.830741359659008, -3.897180372995571,
 	0.0013060497355752432,
 };
-static const analog_bank_def_t jd800_out_normal_r = { 6, 1, jd800_out_normal_r_coef };
+constexpr BankDef jd800_out_normal_r = { 6, 1, jd800_out_normal_r_coef };
 
-#define SP700_OUT_RATE 48000
-#define SP700_OUT_LATENCY 1.375
-#define SP700_OUT_VOLTS_A_L -6.0340
-#define SP700_OUT_VOLTS_A_R -6.0340
-#define SP700_OUT_VOLTS_B_L -6.0341
-#define SP700_OUT_VOLTS_B_R -6.0341
-#define SP700_OUT_VOLTS_C_L -6.0341
-#define SP700_OUT_VOLTS_C_R -6.0341
-#define SP700_OUT_VOLTS_D_L -6.0341
-#define SP700_OUT_VOLTS_D_R -6.0347
+constexpr int SP700_OUT_RATE = 48000;
+constexpr double SP700_OUT_LATENCY = 1.375;
+constexpr double SP700_OUT_VOLTS_A_L = -6.0340;
+constexpr double SP700_OUT_VOLTS_A_R = -6.0340;
+constexpr double SP700_OUT_VOLTS_B_L = -6.0341;
+constexpr double SP700_OUT_VOLTS_B_R = -6.0341;
+constexpr double SP700_OUT_VOLTS_C_L = -6.0341;
+constexpr double SP700_OUT_VOLTS_C_R = -6.0341;
+constexpr double SP700_OUT_VOLTS_D_L = -6.0341;
+constexpr double SP700_OUT_VOLTS_D_R = -6.0347;
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -226,14 +229,14 @@ static const analog_bank_def_t jd800_out_normal_r = { 6, 1, jd800_out_normal_r_c
  *   18000   -0.10    93.8
  *   20000   -0.38    -3.8
  */
-static const double sp700_out_a_l_coef[17] = {
+constexpr double sp700_out_a_l_coef[17] = {
 	1.4804889460821089, 0.716333620612011, -0.14657311483930835, -0.26969794394052271,
 	0.31935462309729618, 0.24307858577361979, 1.5803196304862313, 1.5605716586953031,
 	-1.3163268549091982, 0.31650254762600699, -2.0886500481030739, 2.0883274462734271,
 	0, 0, 0.6588457128081654, -0.48398344531898807,
 	-0.00057348099354648241,
 };
-static const analog_bank_def_t sp700_out_a_l = { 4, 1, sp700_out_a_l_coef };
+constexpr BankDef sp700_out_a_l = { 4, 1, sp700_out_a_l_coef };
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -254,14 +257,14 @@ static const analog_bank_def_t sp700_out_a_l = { 4, 1, sp700_out_a_l_coef };
  *   18000   -0.11    77.2
  *   20000   -0.37   -22.2
  */
-static const double sp700_out_a_r_coef[17] = {
+constexpr double sp700_out_a_r_coef[17] = {
 	1.4804889460821089, 0.716333620612011, -0.015046854930979625, -0.18604837402671937,
 	0.31935462309729618, 0.24307858577361979, 0.98621648211086077, 1.7416966162023335,
 	-1.3163268549091982, 0.31650254762600699, -2.4455902768013429, 2.4451759505626196,
 	0, 0, 1.4770398368969888, -0.58339083370273248,
 	-0.00017356466191920106,
 };
-static const analog_bank_def_t sp700_out_a_r = { 4, 1, sp700_out_a_r_coef };
+constexpr BankDef sp700_out_a_r = { 4, 1, sp700_out_a_r_coef };
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -282,14 +285,14 @@ static const analog_bank_def_t sp700_out_a_r = { 4, 1, sp700_out_a_r_coef };
  *   18000   -0.11    60.7
  *   20000   -0.37   -40.3
  */
-static const double sp700_out_b_l_coef[17] = {
+constexpr double sp700_out_b_l_coef[17] = {
 	1.4804889368436993, 0.71633361714353105, 0.12154376634721034, -0.080183049751859234,
 	0.31935456130043693, 0.24307855572642628, 0.2287957835975063, 1.8469905581724566,
 	-1.3165613256382844, 0.31657688978326559, -2.8778909524606, 2.8778410744249103,
 	0, 0, 2.5289243006260484, -0.66128966449478888,
 	-1.962280180478615e-05,
 };
-static const analog_bank_def_t sp700_out_b_l = { 4, 1, sp700_out_b_l_coef };
+constexpr BankDef sp700_out_b_l = { 4, 1, sp700_out_b_l_coef };
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -310,7 +313,7 @@ static const analog_bank_def_t sp700_out_b_l = { 4, 1, sp700_out_b_l_coef };
  *   18000   -0.10    44.3
  *   20000   -0.38   -59.1
  */
-static const double sp700_out_b_r_coef[21] = {
+constexpr double sp700_out_b_r_coef[21] = {
 	1.4804889368436993, 0.71633361714353105, 0.26012100268209448, 0.041606044863753466,
 	0.31935456130043693, 0.24307855572642628, -0.81295996265930448, 1.7886186523980889,
 	-1.3165613256382844, 0.31657688978326559, -3.218473178143574, 3.2184155052574628,
@@ -318,7 +321,7 @@ static const double sp700_out_b_r_coef[21] = {
 	0, 0, 7.1270169801318879, -1.2197163388121379,
 	0.00097776550285022523,
 };
-static const analog_bank_def_t sp700_out_b_r = { 5, 1, sp700_out_b_r_coef };
+constexpr BankDef sp700_out_b_r = { 5, 1, sp700_out_b_r_coef };
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -339,7 +342,7 @@ static const analog_bank_def_t sp700_out_b_r = { 5, 1, sp700_out_b_r_coef };
  *   18000   -0.11    27.7
  *   20000   -0.37   -77.6
  */
-static const double sp700_out_c_l_coef[21] = {
+constexpr double sp700_out_c_l_coef[21] = {
 	1.4804889368436993, 0.71633361714353105, 0.37066662117446425, 0.1620805168373185,
 	0.31935456130043693, 0.24307855572642628, -1.9099531175412916, 1.6486116344655932,
 	-1.3165613256382844, 0.31657688978326559, -3.7496743591259811, 3.7496046006699886,
@@ -347,7 +350,7 @@ static const double sp700_out_c_l_coef[21] = {
 	0, 0, 10.646724907184968, -1.5011231273808163,
 	0.0011710201269607978,
 };
-static const analog_bank_def_t sp700_out_c_l = { 5, 1, sp700_out_c_l_coef };
+constexpr BankDef sp700_out_c_l = { 5, 1, sp700_out_c_l_coef };
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -368,7 +371,7 @@ static const analog_bank_def_t sp700_out_c_l = { 5, 1, sp700_out_c_l_coef };
  *   18000   -0.12    11.1
  *   20000   -0.36   -96.0
  */
-static const double sp700_out_c_r_coef[21] = {
+constexpr double sp700_out_c_r_coef[21] = {
 	1.4804889368436993, 0.71633361714353105, 0.44664274177021623, 0.27017601137627389,
 	0.31935456130043693, 0.24307855572642628, -3.0967976923852332, 1.3708804231614264,
 	-1.3165613256382844, 0.31657688978326559, -4.3745524936680145, 4.3744685190142372,
@@ -376,7 +379,7 @@ static const double sp700_out_c_r_coef[21] = {
 	0, 0, 15.100835422289546, -1.7970212290546661,
 	0.0012529062036321648,
 };
-static const analog_bank_def_t sp700_out_c_r = { 5, 1, sp700_out_c_r_coef };
+constexpr BankDef sp700_out_c_r = { 5, 1, sp700_out_c_r_coef };
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -397,7 +400,7 @@ static const analog_bank_def_t sp700_out_c_r = { 5, 1, sp700_out_c_r_coef };
  *   18000   -0.09    -5.6
  *   20000   -0.41  -114.3
  */
-static const double sp700_out_d_l_coef[21] = {
+constexpr double sp700_out_d_l_coef[21] = {
 	1.4804889368436993, 0.71633361714353105, 0.47687185823546763, 0.35863121850577362,
 	0.31935456130043693, 0.24307855572642628, -4.240721692108786, 0.86749061469569844,
 	-1.3165613256382844, 0.31657688978326559, -4.9160939967739683, 4.9159976470876812,
@@ -405,7 +408,7 @@ static const double sp700_out_d_l_coef[21] = {
 	0, 0, 30.767718441970608, -3.1499901867533628,
 	0.00025570517570372431,
 };
-static const analog_bank_def_t sp700_out_d_l = { 5, 1, sp700_out_d_l_coef };
+constexpr BankDef sp700_out_d_l = { 5, 1, sp700_out_d_l_coef };
 
 /* response at 48000 Hz
  *      Hz      dB     deg
@@ -426,7 +429,7 @@ static const analog_bank_def_t sp700_out_d_l = { 5, 1, sp700_out_d_l_coef };
  *   18000    0.06   -21.9
  *   20000   -0.18  -132.6
  */
-static const double sp700_out_d_r_coef[21] = {
+constexpr double sp700_out_d_r_coef[21] = {
 	1.4804889368436993, 0.71633361714353105, 0.47008271289349807, 0.41281707031763043,
 	0.31935456130043693, 0.24307855572642628, -5.4110170432480551, 0.45976272220776976,
 	-0.84997722595424818, -0.14999658389313722, -12.279800993195366, 12.279547591942807,
@@ -434,18 +437,18 @@ static const double sp700_out_d_r_coef[21] = {
 	0, 0, 24.2876547765044, -1.6204273244242307,
 	0.00068309388652210146,
 };
-static const analog_bank_def_t sp700_out_d_r = { 5, 1, sp700_out_d_r_coef };
+constexpr BankDef sp700_out_d_r = { 5, 1, sp700_out_d_r_coef };
 
-#define SP700_44K_OUT_RATE 44100
-#define SP700_44K_OUT_LATENCY 1.250
-#define SP700_44K_OUT_VOLTS_A_L -6.0330
-#define SP700_44K_OUT_VOLTS_A_R -6.0330
-#define SP700_44K_OUT_VOLTS_B_L -6.0330
-#define SP700_44K_OUT_VOLTS_B_R -6.0330
-#define SP700_44K_OUT_VOLTS_C_L -6.0330
-#define SP700_44K_OUT_VOLTS_C_R -6.0330
-#define SP700_44K_OUT_VOLTS_D_L -6.0330
-#define SP700_44K_OUT_VOLTS_D_R -6.0346
+constexpr int SP700_44K_OUT_RATE = 44100;
+constexpr double SP700_44K_OUT_LATENCY = 1.250;
+constexpr double SP700_44K_OUT_VOLTS_A_L = -6.0330;
+constexpr double SP700_44K_OUT_VOLTS_A_R = -6.0330;
+constexpr double SP700_44K_OUT_VOLTS_B_L = -6.0330;
+constexpr double SP700_44K_OUT_VOLTS_B_R = -6.0330;
+constexpr double SP700_44K_OUT_VOLTS_C_L = -6.0330;
+constexpr double SP700_44K_OUT_VOLTS_C_R = -6.0330;
+constexpr double SP700_44K_OUT_VOLTS_D_L = -6.0330;
+constexpr double SP700_44K_OUT_VOLTS_D_R = -6.0346;
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -466,7 +469,7 @@ static const analog_bank_def_t sp700_out_d_r = { 5, 1, sp700_out_d_r_coef };
  *   18000   -0.53    90.1
  *   20000   -0.93    -7.9
  */
-static const double sp700_44k_out_a_l_coef[21] = {
+constexpr double sp700_44k_out_a_l_coef[21] = {
 	1.6061340108758357, 0.69550844136391465, -0.17843429925787657, -0.22737315065870928,
 	0.44237268458131346, 0.21449885618071798, 1.7662077060457577, 1.4853596957359609,
 	-0.099720188032162094, -0.89974816922894596, 0.086105310911377173, -0.085432307697792767,
@@ -474,7 +477,7 @@ static const double sp700_44k_out_a_l_coef[21] = {
 	0, 0, 0.32330403303613126, -0.51311700209602784,
 	-0.0012239736748167473,
 };
-static const analog_bank_def_t sp700_44k_out_a_l = { 5, 1, sp700_44k_out_a_l_coef };
+constexpr BankDef sp700_44k_out_a_l = { 5, 1, sp700_44k_out_a_l_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -495,7 +498,7 @@ static const analog_bank_def_t sp700_44k_out_a_l = { 5, 1, sp700_44k_out_a_l_coe
  *   18000   -0.53    73.6
  *   20000   -0.91   -26.3
  */
-static const double sp700_44k_out_a_r_coef[21] = {
+constexpr double sp700_44k_out_a_r_coef[21] = {
 	1.6061340108758357, 0.69550844136391465, -0.040110346421835918, -0.12785378240348141,
 	0.44237268458131346, 0.21449885618071798, 1.1843348740736315, 1.6153607411890185,
 	-0.099720188032162094, -0.89974816922894596, 0.10330800873319228, -0.10263012863342556,
@@ -503,7 +506,7 @@ static const double sp700_44k_out_a_r_coef[21] = {
 	0, 0, 1.0840430865151685, -0.64179560362185117,
 	-0.00012518878237877118,
 };
-static const analog_bank_def_t sp700_44k_out_a_r = { 5, 1, sp700_44k_out_a_r_coef };
+constexpr BankDef sp700_44k_out_a_r = { 5, 1, sp700_44k_out_a_r_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -524,7 +527,7 @@ static const analog_bank_def_t sp700_44k_out_a_r = { 5, 1, sp700_44k_out_a_r_coe
  *   18000   -0.53    57.1
  *   20000   -0.91   -44.5
  */
-static const double sp700_44k_out_b_l_coef[21] = {
+constexpr double sp700_44k_out_b_l_coef[21] = {
 	1.6061340032700555, 0.69550843769845094, 0.10898048345192801, -0.010643164149758045,
 	0.44237261488783203, 0.21449882732148148, 0.41485337273474965, 1.6668382454297266,
 	-0.099975211947953335, -0.89997769075315803, 0.11045221043736672, -0.11040208200655018,
@@ -532,7 +535,7 @@ static const double sp700_44k_out_b_l_coef[21] = {
 	0, 0, 2.0755532727039028, -0.7685681679332943,
 	0.00080250763283729043,
 };
-static const analog_bank_def_t sp700_44k_out_b_l = { 5, 1, sp700_44k_out_b_l_coef };
+constexpr BankDef sp700_44k_out_b_l = { 5, 1, sp700_44k_out_b_l_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -553,7 +556,7 @@ static const analog_bank_def_t sp700_44k_out_b_l = { 5, 1, sp700_44k_out_b_l_coe
  *   18000   -0.55    40.4
  *   20000   -0.95   -63.0
  */
-static const double sp700_44k_out_b_r_coef[25] = {
+constexpr double sp700_44k_out_b_r_coef[25] = {
 	1.6061340032700555, 0.69550843769845094, 0.21241275894630071, 0.056675691228204914,
 	0.44237261488783203, 0.21449882732148148, -0.58493839890281185, 1.491410099592269,
 	-0.099975211947953335, -0.89997769075315803, 0.25461720442629865, -0.25456358002151319,
@@ -562,7 +565,7 @@ static const double sp700_44k_out_b_r_coef[25] = {
 	0, 0, 4.4673725989177218, -1.162784381304615,
 	0.0010981466397108619,
 };
-static const analog_bank_def_t sp700_44k_out_b_r = { 6, 1, sp700_44k_out_b_r_coef };
+constexpr BankDef sp700_44k_out_b_r = { 6, 1, sp700_44k_out_b_r_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -583,7 +586,7 @@ static const analog_bank_def_t sp700_44k_out_b_r = { 6, 1, sp700_44k_out_b_r_coe
  *   18000   -0.55    23.8
  *   20000   -0.96   -81.5
  */
-static const double sp700_44k_out_c_l_coef[25] = {
+constexpr double sp700_44k_out_c_l_coef[25] = {
 	1.6061340032700555, 0.69550843769845094, 0.32302359844821338, 0.16127827613187334,
 	0.44237261488783203, 0.21449882732148148, -1.734668976422959, 1.2896068984979596,
 	-0.099975211947953335, -0.89997769075315803, 0.24640378895867079, -0.24635033054602901,
@@ -592,7 +595,7 @@ static const double sp700_44k_out_c_l_coef[25] = {
 	0, 0, 6.3457119620008111, -1.3501998858180579,
 	0.0014976169061160505,
 };
-static const analog_bank_def_t sp700_44k_out_c_l = { 6, 1, sp700_44k_out_c_l_coef };
+constexpr BankDef sp700_44k_out_c_l = { 6, 1, sp700_44k_out_c_l_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -613,7 +616,7 @@ static const analog_bank_def_t sp700_44k_out_c_l = { 6, 1, sp700_44k_out_c_l_coe
  *   18000   -0.55     7.4
  *   20000   -0.91   -99.9
  */
-static const double sp700_44k_out_c_r_coef[21] = {
+constexpr double sp700_44k_out_c_r_coef[21] = {
 	1.6061340032700555, 0.69550843769845094, 0.43292957429686107, 0.30386444286304887,
 	0.44237261488783203, 0.21449882732148148, -2.8488240797042415, 1.0693346286283352,
 	-0.84997521194795334, -0.14999628179219299, -6.4872237203443603, 6.4870916397785825,
@@ -621,7 +624,7 @@ static const double sp700_44k_out_c_r_coef[21] = {
 	0, 0, 12.646947216761768, -1.803455832294369,
 	0.0026129939975163552,
 };
-static const analog_bank_def_t sp700_44k_out_c_r = { 5, 1, sp700_44k_out_c_r_coef };
+constexpr BankDef sp700_44k_out_c_r = { 5, 1, sp700_44k_out_c_r_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -642,7 +645,7 @@ static const analog_bank_def_t sp700_44k_out_c_r = { 5, 1, sp700_44k_out_c_r_coe
  *   18000   -0.55    -9.4
  *   20000   -0.94  -118.3
  */
-static const double sp700_44k_out_d_l_coef[25] = {
+constexpr double sp700_44k_out_d_l_coef[25] = {
 	1.6061340032700555, 0.69550843769845094, 0.48184746741588375, 0.37127330503189926,
 	0.44237261488783203, 0.21449882732148148, -3.7966918113113746, 0.61284141431574635,
 	-0.24997521194795336, -0.74998140896096499, -0.080598718401160285, 0.08064030345493832,
@@ -651,7 +654,7 @@ static const double sp700_44k_out_d_l_coef[25] = {
 	0, 0, 30.504429729021645, -3.4160711393182002,
 	0.0018628342508009155,
 };
-static const analog_bank_def_t sp700_44k_out_d_l = { 6, 1, sp700_44k_out_d_l_coef };
+constexpr BankDef sp700_44k_out_d_l = { 6, 1, sp700_44k_out_d_l_coef };
 
 /* response at 44100 Hz
  *      Hz      dB     deg
@@ -672,7 +675,7 @@ static const analog_bank_def_t sp700_44k_out_d_l = { 6, 1, sp700_44k_out_d_l_coe
  *   18000   -0.15   -25.6
  *   20000   -0.53  -136.8
  */
-static const double sp700_44k_out_d_r_coef[25] = {
+constexpr double sp700_44k_out_d_r_coef[25] = {
 	1.6061340032700555, 0.69550843769845094, 0.48798505275019682, 0.40732831760061866,
 	0.44237261488783203, 0.21449882732148148, -5.3268497422222785, 0.091774613923118753,
 	-0.24997521194795336, -0.74998140896096499, -0.34866762094025538, 0.34870257641949493,
@@ -681,6 +684,8 @@ static const double sp700_44k_out_d_r_coef[25] = {
 	0, 0, 28.674088625611432, -3.403357981956713,
 	0.0013080662259028486,
 };
-static const analog_bank_def_t sp700_44k_out_d_r = { 6, 1, sp700_44k_out_d_r_coef };
+constexpr BankDef sp700_44k_out_d_r = { 6, 1, sp700_44k_out_d_r_coef };
+
+}
 
 #endif

@@ -12,7 +12,10 @@
 
 #include "analog/analog.h"
 
-typedef enum sc55_out_machine
+namespace scemu::analog
+{
+
+enum Sc55OutMachine
 {
 	SC55_OUT_SC55,
 	SC55_OUT_JV30,
@@ -21,11 +24,13 @@ typedef enum sc55_out_machine
 	SC55_OUT_SC88VL,
 	SC55_OUT_JV50,
 	SC55_OUT_MACHINES
-} sc55_out_machine_t;
+};
 
-#define SC55_OUT_CHANNELS 2
+constexpr int SC55_OUT_CHANNELS = 2;
 
-/* linear circuits, a machine each: the model is an analog_linear_t */
-extern const analog_circuit_t sc55_out_circuits[SC55_OUT_MACHINES];
+/* linear circuits, a machine each: the model is a Linear */
+extern const Circuit sc55_out_circuits[SC55_OUT_MACHINES];
+
+}
 
 #endif

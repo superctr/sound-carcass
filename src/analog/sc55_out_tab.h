@@ -4,6 +4,9 @@
 
 #include "analog/analog.h"
 
+namespace scemu::analog
+{
+
 /* response at 64000 Hz
  *      Hz      dB     deg
  *      10   -0.31  -156.2
@@ -23,17 +26,17 @@
  *   18000   -1.97   -27.2
  *   20000   -2.42   -50.0
  */
-static const double sc55_out_sc55_coef[17] = {
+constexpr double sc55_out_sc55_coef[17] = {
 	-1.999639952199159, 0.99963998211644201, 0.00041552176241961954, -0.00041549366464553947,
 	0.75, 0.13500000000000001, 2.7281302903884868, 1.3527566676224361,
 	0.14999999999999999, 0, -13.130092875386461, 0,
 	0, 0, 10.329353466395911, -2.0849393523104758,
 	0.0070776087115262953,
 };
-static const analog_bank_def_t sc55_out_sc55 = { 4, 1, sc55_out_sc55_coef };
-#define SC55_OUT_SC55_RATE 64000.000
-#define SC55_OUT_SC55_LATENCY 1.125
-#define SC55_OUT_SC55_VOLTS -10.8814
+constexpr BankDef sc55_out_sc55 = { 4, 1, sc55_out_sc55_coef };
+constexpr double SC55_OUT_SC55_RATE = 64000.000;
+constexpr double SC55_OUT_SC55_LATENCY = 1.125;
+constexpr double SC55_OUT_SC55_VOLTS = -10.8814;
 
 /* response at 64000 Hz
  *      Hz      dB     deg
@@ -54,17 +57,17 @@ static const analog_bank_def_t sc55_out_sc55 = { 4, 1, sc55_out_sc55_coef };
  *   18000   -1.67    15.3
  *   20000   -4.06   -22.1
  */
-static const double sc55_out_jv30_coef[17] = {
+constexpr double sc55_out_jv30_coef[17] = {
 	-0.22203087820656436, 0.32142501327183765, -2.8881734558258358, -0.14328555982605493,
 	-0.24992927667588638, -0.74994695750691476, -0.03082573081200702, 0.030645505845849148,
 	0.45000000000000001, 0, -0.049503426309570997, 0,
 	0, 0, 2.9607823662135959, 0.84445351238198252,
 	0.0014561789195514097,
 };
-static const analog_bank_def_t sc55_out_jv30 = { 4, 1, sc55_out_jv30_coef };
-#define SC55_OUT_JV30_RATE 64000.000
-#define SC55_OUT_JV30_LATENCY 1.500
-#define SC55_OUT_JV30_VOLTS 6.2826
+constexpr BankDef sc55_out_jv30 = { 4, 1, sc55_out_jv30_coef };
+constexpr double SC55_OUT_JV30_RATE = 64000.000;
+constexpr double SC55_OUT_JV30_LATENCY = 1.500;
+constexpr double SC55_OUT_JV30_VOLTS = 6.2826;
 
 /* response at 64000 Hz
  *      Hz      dB     deg
@@ -85,17 +88,17 @@ static const analog_bank_def_t sc55_out_jv30 = { 4, 1, sc55_out_jv30_coef };
  *   18000   -2.00    10.7
  *   20000   -4.45   -26.9
  */
-static const double sc55_out_scc1_coef[17] = {
+constexpr double sc55_out_scc1_coef[17] = {
 	-0.23518900892531364, 0.3256393866478044, -2.8029225903935417, -0.20486293620576659,
 	-0.099667594119838276, -0.89970083470785445, -0.014088832160696774, 0.013390239003606008,
 	0.44999999999999996, 0.044999999999999998, 2.4136069990809244, 0.84638408294399081,
 	0, 0, 0.3968270768539186, 1.1853033558332298,
 	0.001089088036138719,
 };
-static const analog_bank_def_t sc55_out_scc1 = { 4, 1, sc55_out_scc1_coef };
-#define SC55_OUT_SCC1_RATE 64000.000
-#define SC55_OUT_SCC1_LATENCY 1.500
-#define SC55_OUT_SCC1_VOLTS 12.0781
+constexpr BankDef sc55_out_scc1 = { 4, 1, sc55_out_scc1_coef };
+constexpr double SC55_OUT_SCC1_RATE = 64000.000;
+constexpr double SC55_OUT_SCC1_LATENCY = 1.500;
+constexpr double SC55_OUT_SCC1_VOLTS = 12.0781;
 
 /* response at 66206.9 Hz
  *      Hz      dB     deg
@@ -116,17 +119,17 @@ static const analog_bank_def_t sc55_out_scc1 = { 4, 1, sc55_out_scc1_coef };
  *   18000   -1.68    69.2
  *   20000   -2.07    57.1
  */
-static const double sc55_out_sc55mk2_coef[17] = {
+constexpr double sc55_out_sc55mk2_coef[17] = {
 	-0.099973218489728399, -0.89997589664075561, 0.15288654764759754, -0.15281534089074444,
 	1.3500000000000001, 0.44999999999999996, 0.66118425215613041, 0.57594335294474386,
 	0.59999999999999998, 0.067500000000000004, 0.76303220256579607, 0.68040257713843011,
 	0, 0, -2.3624859801873539, 0,
 	-0.025940724120161462,
 };
-static const analog_bank_def_t sc55_out_sc55mk2 = { 4, 1, sc55_out_sc55mk2_coef };
-#define SC55_OUT_SC55MK2_RATE 66206.897
-#define SC55_OUT_SC55MK2_LATENCY 0.250
-#define SC55_OUT_SC55MK2_VOLTS -4.9868
+constexpr BankDef sc55_out_sc55mk2 = { 4, 1, sc55_out_sc55mk2_coef };
+constexpr double SC55_OUT_SC55MK2_RATE = 66206.897;
+constexpr double SC55_OUT_SC55MK2_LATENCY = 0.250;
+constexpr double SC55_OUT_SC55MK2_VOLTS = -4.9868;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -144,7 +147,7 @@ static const analog_bank_def_t sc55_out_sc55mk2 = { 4, 1, sc55_out_sc55mk2_coef 
  *   12000   -2.89   -45.6
  *   14000   -4.01  -113.6
  */
-static const double sc55_out_sc88vl_coef[29] = {
+constexpr double sc55_out_sc88vl_coef[29] = {
 	-0.099878140110592484, -0.89989032609953323, -0.22453461456560775, 0.22414502582442228,
 	1.6499999999999999, 0.68000000000000005, -4.5214478449692077, -3.9535739577208462,
 	1.3500000000000001, 0.44999999999999996, -1.4828378322391869, -2.2236486749092235,
@@ -154,10 +157,10 @@ static const double sc55_out_sc88vl_coef[29] = {
 	0, 0, -105.47136406430067, 10.775169875923853,
 	0.0047330369360452096,
 };
-static const analog_bank_def_t sc55_out_sc88vl = { 7, 1, sc55_out_sc88vl_coef };
-#define SC55_OUT_SC88VL_RATE 32000.000
-#define SC55_OUT_SC88VL_LATENCY 2.125
-#define SC55_OUT_SC88VL_VOLTS 4.9278
+constexpr BankDef sc55_out_sc88vl = { 7, 1, sc55_out_sc88vl_coef };
+constexpr double SC55_OUT_SC88VL_RATE = 32000.000;
+constexpr double SC55_OUT_SC88VL_LATENCY = 2.125;
+constexpr double SC55_OUT_SC88VL_VOLTS = 4.9278;
 
 /* response at 66206.9 Hz
  *      Hz      dB     deg
@@ -178,7 +181,7 @@ static const analog_bank_def_t sc55_out_sc88vl = { 7, 1, sc55_out_sc88vl_coef };
  *   18000    2.82   152.7
  *   20000    2.11   127.8
  */
-static const double sc55_out_jv50_coef[21] = {
+constexpr double sc55_out_jv50_coef[21] = {
 	-0.4623683964383733, 0.054629208584917356, 50.890140927889178, -17.278937212872354,
 	-1.9995287418561076, 0.99952879737467315, -0.00055492257408770143, 0.00055485959411835076,
 	-0.027381898403596061, -0.83464370856323644, 0.060993311400732199, -0.019421444819933922,
@@ -186,9 +189,11 @@ static const double sc55_out_jv50_coef[21] = {
 	0, 0, -51.030153521753604, -4.9809353058138299,
 	-0.0048367848452812723,
 };
-static const analog_bank_def_t sc55_out_jv50 = { 5, 1, sc55_out_jv50_coef };
-#define SC55_OUT_JV50_RATE 66206.897
-#define SC55_OUT_JV50_LATENCY 1.000
-#define SC55_OUT_JV50_VOLTS 9.4018
+constexpr BankDef sc55_out_jv50 = { 5, 1, sc55_out_jv50_coef };
+constexpr double SC55_OUT_JV50_RATE = 66206.897;
+constexpr double SC55_OUT_JV50_LATENCY = 1.000;
+constexpr double SC55_OUT_JV50_VOLTS = 9.4018;
+
+}
 
 #endif

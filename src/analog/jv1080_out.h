@@ -13,17 +13,22 @@
 
 #include "analog/analog.h"
 
-typedef enum jv1080_out_machine
+namespace scemu::analog
+{
+
+enum Jv1080OutMachine
 {
 	JV1080_OUT_JV1080,
 	JV1080_OUT_XP50,
 	JV1080_OUT_MACHINES
-} jv1080_out_machine_t;
+};
 
-#define JV1080_OUT_JV1080_CHANNELS 6
-#define JV1080_OUT_XP50_CHANNELS 2
+constexpr int JV1080_OUT_JV1080_CHANNELS = 6;
+constexpr int JV1080_OUT_XP50_CHANNELS = 2;
 
-/* linear circuits, a machine each: the model is an analog_linear_t */
-extern const analog_circuit_t jv1080_out_circuits[JV1080_OUT_MACHINES];
+/* linear circuits, a machine each: the model is a Linear */
+extern const Circuit jv1080_out_circuits[JV1080_OUT_MACHINES];
+
+}
 
 #endif

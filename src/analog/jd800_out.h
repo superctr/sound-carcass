@@ -15,10 +15,15 @@
 
 #include "analog/analog.h"
 
-#define JD800_OUT_CHANNELS 4
-#define SP700_OUT_CHANNELS 8
+namespace scemu::analog
+{
 
-/* linear circuits: the model is an analog_linear_t */
-extern const analog_circuit_t jd800_out_circuit, jd800_out_plugged_circuit, sp700_out_circuit;
+constexpr int JD800_OUT_CHANNELS = 4;
+constexpr int SP700_OUT_CHANNELS = 8;
+
+/* linear circuits: the model is a Linear */
+extern const Circuit jd800_out_circuit, jd800_out_plugged_circuit, sp700_out_circuit;
+
+}
 
 #endif

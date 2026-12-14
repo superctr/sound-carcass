@@ -4,6 +4,9 @@
 
 #include "analog/analog.h"
 
+namespace scemu::analog
+{
+
 /* response at 32000 Hz
  *      Hz      dB     deg
  *      10    4.51     0.5
@@ -20,7 +23,7 @@
  *   12000   -0.84    87.4
  *   14000   -1.76    36.8
  */
-static const double jv1080_out_mix_coef[25] = {
+constexpr double jv1080_out_mix_coef[25] = {
 	0.40193507908298731, 0.040959058563247504, 102.15441792802145, 30.71770600307222,
 	-1.9857581802265125, 0.98575916648722994, 0.0099437060740735061, -0.0099462676327415067,
 	1.6499999999999999, 0.67500000000000004, -0.16413855074871753, -0.15701843130618631,
@@ -29,10 +32,10 @@ static const double jv1080_out_mix_coef[25] = {
 	0, 0, 14.896251248995021, 0,
 	-0.0064552873704144531,
 };
-static const analog_bank_def_t jv1080_out_mix = { 6, 1, jv1080_out_mix_coef };
-#define JV1080_OUT_MIX_RATE 32000.000
-#define JV1080_OUT_MIX_LATENCY 1.000
-#define JV1080_OUT_MIX_VOLTS 8.4107
+constexpr BankDef jv1080_out_mix = { 6, 1, jv1080_out_mix_coef };
+constexpr double JV1080_OUT_MIX_RATE = 32000.000;
+constexpr double JV1080_OUT_MIX_LATENCY = 1.000;
+constexpr double JV1080_OUT_MIX_VOLTS = 8.4107;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -50,7 +53,7 @@ static const analog_bank_def_t jv1080_out_mix = { 6, 1, jv1080_out_mix_coef };
  *   12000   -0.84    87.4
  *   14000   -1.76    36.9
  */
-static const double jv1080_out_direct_coef[25] = {
+constexpr double jv1080_out_direct_coef[25] = {
 	0.401944512310423, 0.040958864679360385, 101.51861904451445, 30.48445963548459,
 	-1.9857581797304731, 0.98575916599537317, 0.0099437092151705327, -0.0099462708641934565,
 	1.6499999999999999, 0.67500000000000004, -0.15985024137811352, -0.15302986477060437,
@@ -59,10 +62,10 @@ static const double jv1080_out_direct_coef[25] = {
 	0, 0, 14.862740413055516, 0,
 	-0.0065017878989408473,
 };
-static const analog_bank_def_t jv1080_out_direct = { 6, 1, jv1080_out_direct_coef };
-#define JV1080_OUT_DIRECT_RATE 32000.000
-#define JV1080_OUT_DIRECT_LATENCY 1.000
-#define JV1080_OUT_DIRECT_VOLTS 8.4107
+constexpr BankDef jv1080_out_direct = { 6, 1, jv1080_out_direct_coef };
+constexpr double JV1080_OUT_DIRECT_RATE = 32000.000;
+constexpr double JV1080_OUT_DIRECT_LATENCY = 1.000;
+constexpr double JV1080_OUT_DIRECT_VOLTS = 8.4107;
 
 /* response at 32000 Hz
  *      Hz      dB     deg
@@ -80,7 +83,7 @@ static const analog_bank_def_t jv1080_out_direct = { 6, 1, jv1080_out_direct_coe
  *   12000   -0.10  -167.7
  *   14000   -0.72    97.4
  */
-static const double jv1080_out_xp50_coef[29] = {
+constexpr double jv1080_out_xp50_coef[29] = {
 	0.50064387067142013, 0.062815102876415674, 2582.726907415592, 85.743294201382511,
 	-1.9833383089184997, 0.98334122408925806, 0.011765070235665486, -0.0117617260106927,
 	-0.09871961472064239, -0.89884765324857818, -0.2719089356732865, 0.26651697970168536,
@@ -90,9 +93,11 @@ static const double jv1080_out_xp50_coef[29] = {
 	0, 0, -1271.4867820819045, 82.61963650745821,
 	-0.0030443509349424858,
 };
-static const analog_bank_def_t jv1080_out_xp50 = { 7, 1, jv1080_out_xp50_coef };
-#define JV1080_OUT_XP50_RATE 32000.000
-#define JV1080_OUT_XP50_LATENCY 3.000
-#define JV1080_OUT_XP50_VOLTS 10.2405
+constexpr BankDef jv1080_out_xp50 = { 7, 1, jv1080_out_xp50_coef };
+constexpr double JV1080_OUT_XP50_RATE = 32000.000;
+constexpr double JV1080_OUT_XP50_LATENCY = 3.000;
+constexpr double JV1080_OUT_XP50_VOLTS = 10.2405;
+
+}
 
 #endif
