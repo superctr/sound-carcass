@@ -6,6 +6,8 @@ Available as a C library, with a desktop player, a command-line renderer and an 
 
 Clean-room, BSD-3.  You need your own ROM images: see `docs/roms.md`.
 
+Project Discord: https://discord.gg/ByEwYhusVN
+
 ## Emulated targets
 
 scemu can emulate the following targets:
