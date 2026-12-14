@@ -10,6 +10,11 @@
 
 #define SECTOR 512   /* the SB-55 reads a track a sector at a time into a buffer of its own */
 
+namespace scemu::scgui
+{
+using namespace scemu::smf;
+
+
 const char *const song_reset_words[SONG_RESET_COUNT] = { "none", "gm", "gs", "gm2", "xg", "sc88-single", "sc88-double",
                                                         "sd-native" };
 const char *const song_reset_names[SONG_RESET_COUNT] = {
@@ -122,12 +127,12 @@ void song_take(song_t *s, smf_t *smf, const char *path)
 	s->smf = *smf;
 	memset(smf, 0, sizeof(*smf));
 	s->loaded = true;
-	s->track_sectors = calloc(s->smf.tracks ? s->smf.tracks : 1, sizeof(uint32_t));
+	s->track_sectors = (uint32_t *)calloc(s->smf.tracks ? s->smf.tracks : 1, sizeof(uint32_t));
 	size_t longest = 1;
 	for (size_t n = 0; n < s->smf.count; n++)
 		if (s->smf.events[n].status[0] == 0xf0 && s->smf.events[n].bytes && s->smf.events[n].length > longest)
 			longest = s->smf.events[n].length;
-	s->sysex = malloc(longest);
+	s->sysex = (uint8_t *)malloc(longest);
 	size_t size;
 	s->lead = song_reset_message(s->reset, &size) ? s->rate / 4 : 0;
 	s->end = (uint64_t)s->smf.last_frame + s->lead + (uint64_t)(s->tail * s->rate);
@@ -186,6 +191,8 @@ static bool emit_event(song_t *s, const smf_event_t *e, uint32_t offset)
 	const int port = event_port(s, e);
 	if (port < 0)
 		return true;
+	if (s->ready && !s->ready(s->user, port, offset))
+		return false;
 	if (e->status[0] == 0xf0 && e->bytes)
 	{
 		if (!s->sysex)
@@ -261,6 +268,21 @@ void song_seek_bar(song_t *s, uint32_t bar)
 void song_set_tempo(song_t *s, double factor)
 {
 	s->tempo = factor < 0.01 ? 0.01 : factor > 20 ? 20 : factor;
+}
+
+void song_set_rate(song_t *s, uint32_t rate)
+{
+	if (!rate || rate == s->rate)
+		return;
+	const uint32_t was = s->rate;
+	s->rate = rate;
+	s->pos = (s->pos * rate + was / 2) / was;
+	s->quiet = (uint32_t)(((uint64_t)s->quiet * rate + was / 2) / was);
+	if (!s->loaded)
+		return;
+	smf_set_rate(&s->smf, rate);
+	s->lead = s->lead ? rate / 4 : 0;
+	s->end = (uint64_t)s->smf.last_frame + s->lead + (uint64_t)(s->tail * rate);
 }
 
 /* What the song has set before the position, sent at once, so a song joined part way through sounds as it would from
@@ -493,4 +515,5 @@ void song_state(const song_t *s, song_state_t *out)
 		out->bars = smf_bar_at_tick(&s->smf, s->smf.last_tick);
 		out->tempo = 6e7 / smf_tempo_at_tick(&s->smf, tick);
 	}
+}
 }

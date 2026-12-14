@@ -18,6 +18,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace scemu::scgui
+{
+
 typedef struct midi_io midi_io_t;
 
 enum { MIDI_IO_IN_A, MIDI_IO_IN_B, MIDI_IO_IN_C, MIDI_IO_IN_D, MIDI_IO_INPUT_COUNT };
@@ -47,9 +50,15 @@ int midi_io_list(midi_io_t *io, midi_port_info_t *out, int max);
 bool midi_io_connect_input(midi_io_t *io, int which, int id);
 bool midi_io_connect_output(midi_io_t *io, int which, int id);
 
-/* Pending bytes on one input, or 0; `which` says on which.  Whole
- * messages, but possibly several at once. */
+/* Pending bytes on one input, or 0; `which` says on which.  A stretch of the
+ * input's byte stream, which may end inside a message. */
 size_t midi_io_read(midi_io_t *io, int *which, uint8_t *buf, size_t max);
+/* The same, left in place, from the first input not in the `skip` mask (bit n
+ * for input n); midi_io_take then lets go of the first `count` of them. */
+size_t midi_io_peek(midi_io_t *io, unsigned skip, int *which, uint8_t *buf, size_t max);
+void midi_io_take(midi_io_t *io, int which, size_t count);
 void midi_io_write(midi_io_t *io, int which, const uint8_t *bytes, size_t count);
+
+}
 
 #endif

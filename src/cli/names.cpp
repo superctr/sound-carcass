@@ -27,6 +27,11 @@
 #include "scemu/scemu.h"
 #include "host/files.h"
 
+namespace scemu::cli
+{
+using namespace scemu::host;
+
+
 static scemu_t *m;
 
 static void run(double seconds)
@@ -345,4 +350,10 @@ int main(int argc, char **argv)
 	const int rc = !strcmp(argv[3], "list") ? lists() : !strcmp(argv[3], "notes") ? notes() : !strcmp(argv[3], "efx") ? efx() : display();
 	scemu_destroy(m);
 	return rc;
+}
+}
+
+int main(int argc, char **argv)
+{
+	return scemu::cli::main(argc, argv);
 }

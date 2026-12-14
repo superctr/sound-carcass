@@ -20,6 +20,9 @@
 #define TEMPO_MIN 5
 #define TEMPO_MAX 260
 
+namespace scemu::scgui
+{
+
 enum { SHOW_NONE, SHOW_TEMPO, SHOW_BAR };
 
 static const struct { char c; uint8_t mask; } font[] = {
@@ -1003,4 +1006,5 @@ bool brush_dirty(brush_t *b)
 	bool was = b->dirty;
 	b->dirty = false;
 	return was;
+}
 }

@@ -5,8 +5,9 @@
  * sends a song to.  Starting a song sends the reset chosen before it, then the song a quarter of a second later; a
  * start anywhere but the beginning first sends what the song set before that point (song_chase).  Pausing and
  * stopping sound all notes off and wait an eighth of a second for the machine to act on it before anything else
- * goes.  What the machine's queue cannot hold yet waits: the song's clock stands at that event until the wire has
- * taken enough, as a sequencer's stands at a busy cable, and everything after it goes that much later.  Nothing here
+ * goes.  What the machine's queue cannot hold yet, or what its wire would take too late (the host's `ready`), waits: the
+ * song's clock stands at that event until the wire has taken enough, as a sequencer's stands at a busy cable, and
+ * everything after it goes that much later.  Nothing here
  * takes a lock: the host calls everything from one thread at a time.
  *
  * Copyright (c) 2026 ian karlsson
@@ -19,6 +20,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "smf/smf.h"
+
+namespace scemu::scgui
+{
 
 /* the message sent before each song */
 typedef enum song_reset
@@ -37,10 +41,13 @@ const uint8_t *song_reset_message(song_reset_t reset, size_t *size);
 /* messages out on a port of the machine's, `offset` frames into the block about to be rendered: false when the
  * machine could not hold them yet, and then nothing of them went */
 typedef bool (*song_sink_fn)(void *user, int port, const uint8_t *bytes, size_t count, uint32_t offset);
+/* whether an event of the song's due `offset` frames into the block may go now; false holds the song's clock */
+typedef bool (*song_ready_fn)(void *user, int port, uint32_t offset);
 
 typedef struct song
 {
 	song_sink_fn sink;
+	song_ready_fn ready;      /* the host's, after song_init; NULL for always */
 	void *user;
 	uint32_t rate;
 	int ports;                /* the machine's port groups; events for others are left out */
@@ -48,7 +55,7 @@ typedef struct song
 	double tail;              /* seconds after the last event before the song is over */
 	bool titles;              /* the title to the display before the song, as the Sound Brush sends it */
 	/* the song */
-	smf_t smf;
+	smf::smf_t smf;
 	bool loaded, playing, paused;
 	bool started;             /* started at least once since it was loaded */
 	bool chase_pending;
@@ -89,7 +96,7 @@ void song_free(song_t *s);
 
 /* A song read in place of the one there, not started: `smf` loaded by the caller for this rate, taken over (it is
  * the song's to free from now on). */
-void song_take(song_t *s, smf_t *smf, const char *path);
+void song_take(song_t *s, smf::smf_t *smf, const char *path);
 /* the song gone, all notes off first where it may still sound */
 void song_unload(song_t *s);
 /* the loaded song from a frame of its clock (0 its start); the reset, the title where titles are sent, then the song */
@@ -101,6 +108,8 @@ void song_stop(song_t *s);
 /* to the start of a bar from 1 (past the last, the end), playing or not */
 void song_seek_bar(song_t *s, uint32_t bar);
 void song_set_tempo(song_t *s, double factor);
+/* the machine's rate moved: the song's clock, its events and its place on it at the new one */
+void song_set_rate(song_t *s, uint32_t rate);
 /* the title to the display now, where the song has one */
 void song_send_title(song_t *s);
 /* The events of the next `frames` sent, before the machine renders them.  The machine runs on meanwhile however the
@@ -108,5 +117,7 @@ void song_send_title(song_t *s);
 void song_feed(song_t *s, size_t frames);
 
 void song_state(const song_t *s, song_state_t *out);
+
+}
 
 #endif

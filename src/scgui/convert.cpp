@@ -15,6 +15,11 @@
 #define KEPT 16
 #define STACK (8u << 20)
 
+namespace scemu::scgui
+{
+using namespace scemu::smf;
+
+
 typedef struct entry
 {
 	char path[1024];
@@ -59,7 +64,7 @@ static entry_t *next_waiting(convert_t *c)
 
 static void *run(void *user)
 {
-	convert_t *c = user;
+	convert_t *c = (convert_t *)user;
 	pthread_mutex_lock(&c->lock);
 	while (!c->quit)
 	{
@@ -91,7 +96,7 @@ static void *run(void *user)
 
 convert_t *convert_open(void)
 {
-	convert_t *c = calloc(1, sizeof(*c));
+	convert_t *c = (convert_t *)calloc(1, sizeof(*c));
 	if (!c)
 		return NULL;
 	pthread_mutex_init(&c->lock, NULL);
@@ -189,7 +194,7 @@ convert_state_t convert_get(convert_t *c, const char *path, int loops, bool urge
 		/* the urgent ahead of all asked for before; one asked for ahead of time behind every urgent one */
 		e->asked = urgent ? c->clock + (UINT64_C(1) << 62) : c->clock;
 		state = e->state;
-		if (state == CONVERT_DONE && (*bytes = malloc(e->size ? e->size : 1)))
+		if (state == CONVERT_DONE && (*bytes = (uint8_t *)malloc(e->size ? e->size : 1)))
 		{
 			memcpy(*bytes, e->bytes, e->size);
 			*size = e->size;
@@ -203,4 +208,5 @@ convert_state_t convert_get(convert_t *c, const char *path, int loops, bool urge
 	}
 	pthread_mutex_unlock(&c->lock);
 	return state;
+}
 }

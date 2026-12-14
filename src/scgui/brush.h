@@ -19,6 +19,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+namespace scemu::scgui
+{
+
 typedef enum brush_key
 {
 	BRUSH_KEY_POWER, BRUSH_KEY_EJECT,
@@ -164,5 +167,7 @@ bool brush_dirty(brush_t *b);             /* the display or the lamps changed si
 
 /* the segment mask of a character the display can show ('0'-'9', '-', 'o', 'F', 'n', ' ') */
 uint8_t brush_glyph(char c);
+
+}
 
 #endif

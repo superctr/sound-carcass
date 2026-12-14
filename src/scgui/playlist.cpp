@@ -8,6 +8,11 @@
 #include <string.h>
 #include "scgui/playlist.h"
 
+namespace scemu::scgui
+{
+using namespace scemu::smf;
+
+
 const char *const playlist_mode_words[PLAYLIST_MODE_COUNT] = { "list", "brush" };
 
 /* what a mode does with the list's rows and keys; the rows themselves are moved before it is told */
@@ -181,12 +186,12 @@ static const playlist_mode_ops_t LIST = {
 
 static void brush_act_load(void *user, int song)
 {
-	hold(user, song);
+	hold((playlist_t *)user, song);
 }
 
 static void brush_act_start(void *user, int song, uint64_t frame)
 {
-	playlist_t *p = user;
+	playlist_t *p = (playlist_t *)user;
 	if (song != p->loaded || !p->seen.loaded)
 		hold(p, song);
 	p->player.start(p->player.user, frame);
@@ -194,50 +199,50 @@ static void brush_act_start(void *user, int song, uint64_t frame)
 
 static void brush_act_stop(void *user)
 {
-	playlist_t *p = user;
+	playlist_t *p = (playlist_t *)user;
 	p->player.stop(p->player.user);
 }
 
 static void brush_act_pause(void *user, bool paused)
 {
-	playlist_t *p = user;
+	playlist_t *p = (playlist_t *)user;
 	p->player.pause(p->player.user, paused);
 }
 
 static void brush_act_seek(void *user, uint32_t bar)
 {
-	playlist_t *p = user;
+	playlist_t *p = (playlist_t *)user;
 	p->player.seek(p->player.user, bar);
 }
 
 static void brush_act_tempo(void *user, double factor)
 {
-	playlist_t *p = user;
+	playlist_t *p = (playlist_t *)user;
 	p->player.tempo(p->player.user, factor);
 }
 
 static void brush_act_eject(void *user)
 {
-	playlist_clear(user, ((playlist_t *)user)->brush.now);
+	playlist_clear((playlist_t *)user, ((playlist_t *)user)->brush.now);
 }
 
 static void brush_act_settings(void *user)
 {
-	playlist_t *p = user;
+	playlist_t *p = (playlist_t *)user;
 	if (p->player.brush_settings)
 		p->player.brush_settings(p->player.user);
 }
 
 static void brush_act_record(void *user, bool on, int tempo)
 {
-	playlist_t *p = user;
+	playlist_t *p = (playlist_t *)user;
 	if (p->player.record)
 		p->player.record(p->player.user, on, tempo);
 }
 
 static void brush_act_prepare(void *user, int song)
 {
-	prepare(user, song);
+	prepare((playlist_t *)user, song);
 }
 
 static const brush_actions_t BRUSH_ACTIONS = {
@@ -411,7 +416,7 @@ void playlist_insert(playlist_t *p, int at, const char *const *paths, int count,
 		int cap = p->cap ? p->cap : 64;
 		while (cap < p->count + count)
 			cap *= 2;
-		char **grown = realloc(p->paths, (size_t)cap * sizeof(*grown));
+		char **grown = (char **)realloc(p->paths, (size_t)cap * sizeof(*grown));
 		if (!grown)
 			return;
 		p->paths = grown;
@@ -421,7 +426,7 @@ void playlist_insert(playlist_t *p, int at, const char *const *paths, int count,
 		at = p->count;
 	const bool was_empty = p->count == 0;
 	int put = 0;
-	char **row = malloc((size_t)count * sizeof(*row));
+	char **row = (char **)malloc((size_t)count * sizeof(*row));
 	if (!row)
 		return;
 	for (int n = 0; n < count; n++)
@@ -533,4 +538,5 @@ bool playlist_playing(const playlist_t *p)
 bool playlist_paused(const playlist_t *p)
 {
 	return p->mode->paused(p);
+}
 }

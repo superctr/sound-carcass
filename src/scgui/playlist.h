@@ -27,6 +27,9 @@
 #include "scgui/song.h"
 #include "scgui/brush.h"
 
+namespace scemu::scgui
+{
+
 /* the player, as the host runs it */
 typedef struct playlist_player
 {
@@ -100,5 +103,7 @@ void playlist_lost(playlist_t *p, uint64_t now);
 /* whether the list shows as playing, and as paused */
 bool playlist_playing(const playlist_t *p);
 bool playlist_paused(const playlist_t *p);
+
+}
 
 #endif

@@ -12,9 +12,10 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #define _POSIX_C_SOURCE 200809L
+#include <assert.h>
 #include <pthread.h>
 #include <stdarg.h>
-#include <stdatomic.h>
+#include "host/atomic.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,12 +31,13 @@
 #include "host/roms.h"
 #include "editor/window.h"
 #include "host/resample.h"
+#include "host/product.h"
 #include "core/midi.h"
 
 #define VENDOR "SoundCarcass"
 #define URL "https://github.com/superctr/sound-carcass"
 #define PLUGIN_VERSION "0.1.0"
-#define ID_PREFIX "net.superctr.sound-carcass."
+#define ID_PREFIX PRODUCT_PLUGIN_ID
 
 #define SOURCE_BLOCK 64            /* machine frames rendered per pull */
 #define MIDI_OUT_ARENA 8192        /* sysex the machine sends within one process call */
@@ -51,7 +53,14 @@
 #define WINDOW_API CLAP_WINDOW_API_X11
 #endif
 
-_Static_assert(SCMACHINE_PORTS == EDITOR_PORTS, "the machine's MIDI ports are the editor's");
+namespace scemu::plugin
+{
+using namespace scemu::core;
+using namespace scemu::editor;
+using namespace scemu::host;
+
+
+static_assert(SCMACHINE_PORTS == EDITOR_PORTS, "the machine's MIDI ports are the editor's");
 
 /* ---------------------------------------------------------------- the models */
 
@@ -89,17 +98,16 @@ static const struct
 	double min, max, def;
 	uint32_t flags;
 } param_infos[PARAM_COUNT] = {
-	[PARAM_VOLUME] = { "Volume", 0, 1, (double)SCEMU_VOLUME_UNITY / SCEMU_VOLUME_TOP, CLAP_PARAM_IS_AUTOMATABLE },
-	[PARAM_MAP] = { "Instrument map", 0, MAP_COUNT - 1, 0, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM | CLAP_PARAM_IS_AUTOMATABLE },
-	[PARAM_SENSING] = { "Active sensing", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
-	[PARAM_USB] = { "Computer on USB", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
-	[PARAM_PROTECT] = { "Card write protect", 0, 1, 0, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
-	[PARAM_ANALOG] = { "Analog simulation", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
+	{ "Volume", 0, 1, (double)SCEMU_VOLUME_UNITY / SCEMU_VOLUME_TOP, CLAP_PARAM_IS_AUTOMATABLE },
+	{ "Instrument map", 0, MAP_COUNT - 1, 0, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM | CLAP_PARAM_IS_AUTOMATABLE },
+	{ "Active sensing", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
+	{ "Computer on USB", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
+	{ "Card write protect", 0, 1, 0, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
+	{ "Analog simulation", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
 };
 
 static const char *const *const param_names[PARAM_COUNT] = {
-	[PARAM_MAP] = map_names, [PARAM_SENSING] = sensing_names, [PARAM_USB] = usb_names, [PARAM_PROTECT] = protect_names,
-	[PARAM_ANALOG] = analog_names,
+	NULL, map_names, sensing_names, usb_names, protect_names, analog_names,
 };
 
 /* ---------------------------------------------------------------- the instance */
@@ -120,7 +128,7 @@ typedef struct instance
 	scgui_profile_t kept;          /* the profile as the MACHINE page last kept it, taken at the next start */
 	bool started;
 	bool loading;                  /* a load's thread started, not yet joined */
-	_Atomic bool finished;         /* the load's thread has ended, not yet joined */
+	SCEMU_ATOMIC(bool) finished;         /* the load's thread has ended, not yet joined */
 	/* what the machine is made of in place of files, owned until the load has taken it */
 	uint8_t *given_state, *given_nvram, *given_card;
 	size_t given_state_size, given_nvram_size, given_card_size;
@@ -129,19 +137,21 @@ typedef struct instance
 	char panel[8];
 	bool editor_shown;
 	char *kept_text;
-	char pending[16];              /* what the MACHINE page asked for that waits for its call to end: restart, reset */
+	char pending[16];              /* what the MACHINE page asked for that waits for its call to end: restart, reset, or power
+	                                * (a restart the power switch asked for) */
+	char power_boot[4200];         /* switched on with the settings changed: "power 1"'s body, for the machine made again */
 	/* the sound: the resampler, made and freed against the process under the lock */
 	pthread_mutex_t lock;
-	_Atomic bool live;
+	SCEMU_ATOMIC(bool) live;
 	double host_rate;
 	uint32_t max_frames;
 	bool active;
-	_Atomic bool offline;          /* the host renders offline: a process call may wait for the load */
+	SCEMU_ATOMIC(bool) offline;          /* the host renders offline: a process call may wait for the load */
 	resample_t *rs;
 	float *out;
 	int pairs, channels;
 	uint32_t rate;
-	_Atomic uint64_t mframes;      /* machine frames rendered since the resampler was made */
+	SCEMU_ATOMIC(uint64_t) mframes;      /* machine frames rendered since the resampler was made */
 	uint64_t hframes;              /* host frames delivered */
 	double block_start;            /* the machine frame the current host block starts at */
 	int32_t raw[SCEMU_MAX_OUTPUTS][SOURCE_BLOCK * 2];
@@ -156,8 +166,8 @@ typedef struct instance
 	float in_conv[SOURCE_BLOCK * 2 * SCEMU_MAX_INPUTS];
 	int32_t raw_in[SCEMU_MAX_INPUTS][SOURCE_BLOCK * 2];
 	double params[PARAM_COUNT];
-	_Atomic float gain;
-	_Atomic int taken[PARAM_COUNT];  /* the settings the machine has (-1 not yet set), as the parameters last set them */
+	SCEMU_ATOMIC(float) gain;
+	SCEMU_ATOMIC(int) taken[PARAM_COUNT];  /* the settings the machine has (-1 not yet set), as the parameters last set them */
 	/* what the machine sends during a process call: it comes a byte at a time and leaves as messages */
 	const clap_process_t *proc;
 	uint8_t arena[MIDI_OUT_ARENA];
@@ -166,7 +176,7 @@ typedef struct instance
 	size_t msg_len, msg_want;
 	uint8_t running;
 	/* the volume turned in the window: the host hears at the next process or flush */
-	_Atomic bool knob_moved;
+	SCEMU_ATOMIC(bool) knob_moved;
 	/* the window, pumped by the host's timer */
 	editor_window_t *window;
 	bool gui, floating;
@@ -205,7 +215,7 @@ static char *copy_text(const char *s)
 {
 	if (!s)
 		return NULL;
-	char *out = malloc(strlen(s) + 1);
+	char *out = (char *)malloc(strlen(s) + 1);
 	if (out)
 		strcpy(out, s);
 	return out;
@@ -259,13 +269,16 @@ static void profile_defaults(instance_t *in, scgui_profile_t *p)
 {
 	memset(p, 0, sizeof(*p));
 	p->cd_gain = -1;
+	for (int k = 0; k < SCGUI_LEVELS; k++)
+		p->levels[k] = -1;
 	snprintf(p->model, sizeof(p->model), "%s", in->info->name);
 	snprintf(p->name, sizeof(p->name), "%s", in->info->title);
 	p->has_model = true;
-	p->fix_timer_relink = !strcmp(p->model, "xv3080");
-	p->fix_xfer_masked = !strcmp(p->model, "xv5080");
+	p->fix_timer_relink = (scemu_model_info(p->model)->fixes & SCEMU_FIX_TIMER_RELINK) != 0;
+	p->fix_xfer_masked = (scemu_model_info(p->model)->fixes & SCEMU_FIX_XFER_MASKED) != 0;
+	p->fix_dt1_dp = (scemu_model_info(p->model)->fixes & SCEMU_FIX_DT1_DP) != 0;
 	p->volume = -1;
-	p->usb = scmachine_studio_canvas(p->model);
+	p->usb = scemu_model_info(p->model)->usb;
 	if (scmachine_sound_canvas(p->model))
 		snprintf(p->reset, sizeof(p->reset), "gs");
 }
@@ -423,7 +436,7 @@ static void given_free(instance_t *in)
 /* on the loading thread: the main thread is asked to take the machine over */
 static void machine_finished(void *user)
 {
-	instance_t *in = user;
+	instance_t *in = (instance_t *)user;
 	atomic_store(&in->finished, true);
 	in->host->request_callback(in->host);
 }
@@ -472,7 +485,7 @@ static void sound_start(instance_t *in)
 	resample_close(in->rs);
 	free(in->out);
 	in->rs = resample_open(in->rate, (uint32_t)(in->host_rate + 0.5), in->channels, source, in);
-	in->out = malloc((size_t)in->max_frames * in->channels * sizeof(float));
+	in->out = (float *)malloc((size_t)in->max_frames * in->channels * sizeof(float));
 	atomic_store(&in->mframes, 0);
 	in->hframes = 0;
 	bool inputs = true;
@@ -482,7 +495,7 @@ static void sound_start(instance_t *in)
 		free(in->fifo);
 		in->in_rs = resample_open((uint32_t)(in->host_rate + 0.5), in->rate, in->in_channels, in_source, in);
 		in->fifo_cap = (size_t)in->max_frames * 8 + 4096;
-		in->fifo = calloc(in->fifo_cap * in->in_channels, sizeof(float));
+		in->fifo = (float *)calloc(in->fifo_cap * in->in_channels, sizeof(float));
 		in->fifo_r = 0;
 		in->fifo_w = (uint32_t)(in->host_rate + 0.5) == in->rate ? 0 : in->max_frames + 128;
 		inputs = in->in_rs && in->fifo;
@@ -527,6 +540,14 @@ static void machine_take(instance_t *in)
 		machine_param(in, id);
 	pthread_mutex_unlock(&in->mc->lock);
 	sound_start(in);
+	if (in->power_boot[0])
+	{
+		char on[sizeof(in->power_boot) + 16];
+		snprintf(on, sizeof(on), "power 1\n%s", in->power_boot);
+		in->power_boot[0] = 0;
+		free(scmachine_request(in->mc, "power 0"));
+		free(scmachine_request(in->mc, on));
+	}
 }
 
 /* the machine of mc->profile loaded on its own thread, of the given images where there are any */
@@ -566,12 +587,14 @@ static void machine_stop(instance_t *in)
 	in->started = false;
 }
 
-/* started again with the kept profile, its memory and card carried over (none of them with `reset`) */
+/* started again with the kept profile, its memory (the settings wanted written into it) and card carried over (none
+ * of them with `reset`) */
 static void machine_restart(instance_t *in, bool reset)
 {
 	given_free(in);
 	if (!reset && scmachine_ready(in->mc))
 	{
+		scmachine_apply_wanted(in->mc);
 		in->given_nvram = scmachine_nvram(in->mc, &in->given_nvram_size);
 		in->given_card = scmachine_card(in->mc, &in->given_card_size);
 	}
@@ -632,7 +655,7 @@ static void push_message(instance_t *in, int port, const uint8_t *bytes, size_t 
  * passed in between; the active sensing left out, as a host has no use for it */
 static void midi_out(void *user, int port, const uint8_t *bytes, size_t count)
 {
-	instance_t *in = user;
+	instance_t *in = (instance_t *)user;
 	for (size_t k = 0; k < count; k++)
 	{
 		uint8_t b = bytes[k];
@@ -750,7 +773,7 @@ static void report_knob(instance_t *in, const clap_output_events_t *out)
  * and the volume; the machine's lock held by the process call */
 static size_t source(void *user, const float **frames, size_t want)
 {
-	instance_t *in = user;
+	instance_t *in = (instance_t *)user;
 	size_t n = SOURCE_BLOCK;
 	if (want && want < n)
 		n = want;
@@ -788,7 +811,7 @@ static size_t source(void *user, const float **frames, size_t want)
 /* the input converter's source: the host's frames as they were queued, silence where the queue is dry */
 static size_t in_source(void *user, const float **frames, size_t want)
 {
-	instance_t *in = user;
+	instance_t *in = (instance_t *)user;
 	size_t n = SOURCE_BLOCK;
 	if (want && want < n)
 		n = want;
@@ -921,9 +944,36 @@ static void offline_wait(instance_t *in)
 	machine_take(in);
 }
 
+/* the machine's rate changed as it rendered (the XV-5080's master frequency): both
+ * converters from here at the new one (a pass-through's taken up, or given back where the rates meet again), and the
+ * machine's lead over the host's frames, by which MIDI is placed, kept in time; an input that starts converting
+ * queued as far ahead as one converting from the start.  Nothing is allocated: the converters were made with the
+ * sound. */
+static void rate_follow(instance_t *in)
+{
+	const uint32_t rate = in->mc->rate;
+	if (!rate || rate == in->rate)
+		return;
+	const double lead = (double)atomic_load(&in->mframes) - (double)in->hframes * in->rate / in->host_rate;
+	const uint32_t host = (uint32_t)(in->host_rate + 0.5);
+	if (!resample_set_rates(in->rs, rate, host))
+		logf_(in, CLAP_LOG_ERROR, "%s: no converter for %u Hz to %u Hz: the machine plays at the wrong pitch", in->info->title,
+		      rate, host);
+	const bool passed = in->in_rs && !resample_converts(in->in_rs);
+	if (!resample_set_rates(in->in_rs, host, rate))
+		logf_(in, CLAP_LOG_ERROR, "%s: no converter for its input at %u Hz", in->info->title, rate);
+	const size_t mark = in->max_frames + 128;
+	if (passed && resample_converts(in->in_rs) && in->fifo)
+		for (; in->fifo_w - in->fifo_r < mark && in->fifo_w - in->fifo_r < in->fifo_cap; in->fifo_w++)
+			memset(in->fifo + (in->fifo_w % in->fifo_cap) * in->in_channels, 0, in->in_channels * sizeof(float));
+	atomic_store(&in->mframes, lead > 0 ? (uint64_t)(lead * rate / in->rate + 0.5) : 0);
+	in->hframes = 0;
+	in->rate = rate;
+}
+
 static clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_process_t *p)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	silence(p);
 	if (atomic_load(&in->offline) && !atomic_load(&in->live) && in->loading)
 		offline_wait(in);
@@ -968,6 +1018,7 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
 		}
 	}
 	in->hframes += frames;
+	rate_follow(in);
 	pthread_mutex_unlock(&in->lock);
 	return CLAP_PROCESS_CONTINUE;
 }
@@ -976,21 +1027,21 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
 
 static bool plugin_init(const clap_plugin_t *plugin)
 {
-	instance_t *in = plugin->plugin_data;
-	in->log = in->host->get_extension(in->host, CLAP_EXT_LOG);
-	in->host_params = in->host->get_extension(in->host, CLAP_EXT_PARAMS);
-	in->host_gui = in->host->get_extension(in->host, CLAP_EXT_GUI);
-	in->host_timer = in->host->get_extension(in->host, CLAP_EXT_TIMER_SUPPORT);
-	in->host_state = in->host->get_extension(in->host, CLAP_EXT_STATE);
+	instance_t *in = (instance_t *)plugin->plugin_data;
+	in->log = (const clap_host_log_t *)in->host->get_extension(in->host, CLAP_EXT_LOG);
+	in->host_params = (const clap_host_params_t *)in->host->get_extension(in->host, CLAP_EXT_PARAMS);
+	in->host_gui = (const clap_host_gui_t *)in->host->get_extension(in->host, CLAP_EXT_GUI);
+	in->host_timer = (const clap_host_timer_support_t *)in->host->get_extension(in->host, CLAP_EXT_TIMER_SUPPORT);
+	in->host_state = (const clap_host_state_t *)in->host->get_extension(in->host, CLAP_EXT_STATE);
 	char err[1024] = "";
 	scgui_settings_load(&in->settings, err, sizeof(err));
 	roms_found_take(in->settings.rom_found);
 	snprintf(in->panel, sizeof(in->panel), "%s", in->settings.panel[0] ? in->settings.panel : "full");
 	in->editor_shown = true;
-	in->mc = calloc(1, sizeof(*in->mc));
+	in->mc = (scmachine_t *)calloc(1, sizeof(*in->mc));
 	if (!in->mc)
 		return false;
-	const scmachine_hooks_t hooks = { in, midi_out, NULL, NULL, NULL, machine_finished };
+	const scmachine_hooks_t hooks = { .user = in, .midi_out = midi_out, .finished = machine_finished };
 	scmachine_init(in->mc, &in->settings, &hooks);
 	in->mc->keeps_memory = true;
 	profile_defaults(in, &in->kept);
@@ -1003,7 +1054,7 @@ static void gui_destroy(const clap_plugin_t *plugin);
 
 static void plugin_destroy(const clap_plugin_t *plugin)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (in->gui)
 		gui_destroy(plugin);
 	if (in->mc)
@@ -1020,7 +1071,7 @@ static void plugin_destroy(const clap_plugin_t *plugin)
 
 static bool plugin_activate(const clap_plugin_t *plugin, double sample_rate, uint32_t min_frames, uint32_t max_frames)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	(void)min_frames;
 	if (in->active && (in->host_rate != sample_rate || in->max_frames < max_frames))
 		sound_stop(in);
@@ -1036,7 +1087,7 @@ static bool plugin_activate(const clap_plugin_t *plugin, double sample_rate, uin
 
 static void plugin_deactivate(const clap_plugin_t *plugin)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	in->active = false;
 	sound_stop(in);
 	/* the machine stays: it keeps its state and the next activation is instant */
@@ -1047,7 +1098,7 @@ static void plugin_stop_processing(const clap_plugin_t *plugin) { (void)plugin; 
 
 static void plugin_reset(const clap_plugin_t *plugin)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (!atomic_load(&in->live))
 		return;
 	pthread_mutex_lock(&in->mc->lock);
@@ -1066,20 +1117,20 @@ static void plugin_reset(const clap_plugin_t *plugin)
 
 static void plugin_on_main_thread(const clap_plugin_t *plugin)
 {
-	machine_take(plugin->plugin_data);
+	machine_take((instance_t *)plugin->plugin_data);
 }
 
 /* ---------------------------------------------------------------- audio and note ports */
 
 static uint32_t audio_ports_count(const clap_plugin_t *plugin, bool is_input)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	return (uint32_t)(is_input ? in->info->input_count : in->info->output_count);
 }
 
 static bool audio_ports_get(const clap_plugin_t *plugin, uint32_t index, bool is_input, clap_audio_port_info_t *info)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (index >= audio_ports_count(plugin, is_input))
 		return false;
 	info->id = index;
@@ -1095,13 +1146,13 @@ static const clap_plugin_audio_ports_t audio_ports_ext = { audio_ports_count, au
 
 static uint32_t note_ports_count(const clap_plugin_t *plugin, bool is_input)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	return (uint32_t)(is_input ? in->info->midi_input_count : in->info->midi_output_count);
 }
 
 static bool note_ports_get(const clap_plugin_t *plugin, uint32_t index, bool is_input, clap_note_port_info_t *info)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (index >= note_ports_count(plugin, is_input))
 		return false;
 	info->id = index;
@@ -1117,7 +1168,7 @@ static const clap_plugin_note_ports_t note_ports_ext = { note_ports_count, note_
 
 static uint32_t params_count(const clap_plugin_t *plugin)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	uint32_t n = 0;
 	for (int id = 0; id < PARAM_COUNT; id++)
 		n += param_has(in, id);
@@ -1126,7 +1177,7 @@ static uint32_t params_count(const clap_plugin_t *plugin)
 
 static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_param_info_t *info)
 {
-	const int id = param_at(plugin->plugin_data, index);
+	const int id = param_at((const instance_t *)plugin->plugin_data, index);
 	if (id < 0)
 		return false;
 	memset(info, 0, sizeof *info);
@@ -1134,14 +1185,14 @@ static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_pa
 	info->flags = param_infos[id].flags;
 	snprintf(info->name, sizeof info->name, "%s", param_infos[id].name);
 	info->min_value = param_infos[id].min;
-	info->max_value = param_infos[id].flags & CLAP_PARAM_IS_STEPPED ? param_top(plugin->plugin_data, id) : param_infos[id].max;
-	info->default_value = param_default(plugin->plugin_data, id);
+	info->max_value = param_infos[id].flags & CLAP_PARAM_IS_STEPPED ? param_top((const instance_t *)plugin->plugin_data, id) : param_infos[id].max;
+	info->default_value = param_default((const instance_t *)plugin->plugin_data, id);
 	return true;
 }
 
 static bool params_get_value(const clap_plugin_t *plugin, clap_id id, double *value)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (id >= PARAM_COUNT || !param_has(in, (int)id))
 		return false;
 	*value = in->params[id];
@@ -1150,25 +1201,25 @@ static bool params_get_value(const clap_plugin_t *plugin, clap_id id, double *va
 
 static bool params_value_to_text(const clap_plugin_t *plugin, clap_id id, double value, char *out, uint32_t size)
 {
-	if (id >= PARAM_COUNT || !param_has(plugin->plugin_data, (int)id))
+	if (id >= PARAM_COUNT || !param_has((const instance_t *)plugin->plugin_data, (int)id))
 		return false;
 	if (id == PARAM_VOLUME)
 		snprintf(out, size, "%d", (int)(value * 127 + 0.5));
 	else
 	{
-		const int top = param_top(plugin->plugin_data, (int)id), v = (int)(value + 0.5);
-		snprintf(out, size, "%s", param_text(plugin->plugin_data, (int)id, v < 0 ? 0 : v > top ? top : v));
+		const int top = param_top((const instance_t *)plugin->plugin_data, (int)id), v = (int)(value + 0.5);
+		snprintf(out, size, "%s", param_text((const instance_t *)plugin->plugin_data, (int)id, v < 0 ? 0 : v > top ? top : v));
 	}
 	return true;
 }
 
 static bool params_text_to_value(const clap_plugin_t *plugin, clap_id id, const char *text, double *value)
 {
-	if (id >= PARAM_COUNT || !param_has(plugin->plugin_data, (int)id))
+	if (id >= PARAM_COUNT || !param_has((const instance_t *)plugin->plugin_data, (int)id))
 		return false;
 	if (id != PARAM_VOLUME)
-		for (int n = 0; n <= param_top(plugin->plugin_data, (int)id); n++)
-			if (!strcmp(param_text(plugin->plugin_data, (int)id, n), text) || (id == PARAM_MAP && !strcmp(map_words[n], text)))
+		for (int n = 0; n <= param_top((const instance_t *)plugin->plugin_data, (int)id); n++)
+			if (!strcmp(param_text((const instance_t *)plugin->plugin_data, (int)id, n), text) || (id == PARAM_MAP && !strcmp(map_words[n], text)))
 			{
 				*value = n;
 				return true;
@@ -1183,7 +1234,7 @@ static bool params_text_to_value(const clap_plugin_t *plugin, clap_id id, const 
 
 static void params_flush(const clap_plugin_t *plugin, const clap_input_events_t *events, const clap_output_events_t *out)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	report_knob(in, out);
 	const uint32_t n = events ? events->size(events) : 0;
 	if (!n)
@@ -1209,7 +1260,7 @@ static const clap_plugin_params_t params_ext = {
 
 static bool write_all(const clap_ostream_t *s, const void *data, size_t size)
 {
-	const uint8_t *p = data;
+	const uint8_t *p = (const uint8_t *)data;
 	while (size)
 	{
 		const int64_t n = s->write(s, p, size);
@@ -1243,7 +1294,7 @@ static void mem_chunk(membuf_t *m, const char *tag, const void *data, size_t siz
 		size_t want = m->cap ? m->cap : 1 << 20;
 		while (want < m->size + 8 + size)
 			want *= 2;
-		uint8_t *grown = realloc(m->data, want);
+		uint8_t *grown = (uint8_t *)realloc(m->data, want);
 		if (!grown)
 		{
 			m->ok = false;
@@ -1281,8 +1332,8 @@ static const char *editor_kept(instance_t *in)
  * still loading. */
 static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream)
 {
-	instance_t *in = plugin->plugin_data;
-	char *text = malloc(PROFILE_TEXT);
+	instance_t *in = (instance_t *)plugin->plugin_data;
+	char *text = (char *)malloc(PROFILE_TEXT);
 	if (!text)
 		return false;
 	bool ok = write_all(stream, STATE_MAGIC, 8);
@@ -1347,7 +1398,7 @@ static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream
 	if (mem.ok && mem.size)
 	{
 		uLongf packed = compressBound((uLong)mem.size);
-		uint8_t *z = malloc(4 + packed);
+		uint8_t *z = (uint8_t *)malloc(4 + packed);
 		if (z && compress2(z + 4, &packed, mem.data, (uLong)mem.size, 1) == Z_OK)
 		{
 			put_u32(z, (uint32_t)mem.size);
@@ -1367,12 +1418,12 @@ static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream
 static uint8_t *read_stream(const clap_istream_t *s, size_t *size)
 {
 	size_t cap = 1 << 20, n = 0;
-	uint8_t *data = malloc(cap);
+	uint8_t *data = (uint8_t *)malloc(cap);
 	while (data)
 	{
 		if (n == cap)
 		{
-			uint8_t *grown = realloc(data, cap * 2);
+			uint8_t *grown = (uint8_t *)realloc(data, cap * 2);
 			if (!grown)
 				break;
 			data = grown;
@@ -1394,7 +1445,7 @@ static uint8_t *read_stream(const clap_istream_t *s, size_t *size)
 
 static uint8_t *chunk_copy(const uint8_t *data, size_t size)
 {
-	uint8_t *out = malloc(size ? size : 1);
+	uint8_t *out = (uint8_t *)malloc(size ? size : 1);
 	if (out)
 		memcpy(out, data, size);
 	return out;
@@ -1415,7 +1466,7 @@ static void memory_chunk(instance_t *in, const uint8_t *tag, const uint8_t *body
 
 static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	size_t size = 0;
 	uint8_t *data = read_stream(stream, &size);
 	if (!data || size < 8 || memcmp(data, STATE_MAGIC, 8))
@@ -1498,7 +1549,7 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 		else if (!memcmp(tag, "ZMEM", 4) && n >= 4)
 		{
 			uLongf raw = get_u32(body);
-			uint8_t *mem = malloc(raw ? raw : 1);
+			uint8_t *mem = (uint8_t *)malloc(raw ? raw : 1);
 			if (mem && uncompress(mem, &raw, body + 4, (uLong)(n - 4)) == Z_OK)
 				for (size_t m = 0; m + 8 <= raw;)
 				{
@@ -1640,8 +1691,8 @@ static const char *import_profile(instance_t *in, const char *path)
 	scgui_profile_nvram(&p, nvram_path, sizeof(nvram_path));
 	scgui_profile_place(&p, p.data_card, card_path, sizeof(card_path));
 	size_t nvram_size = 0, card_size = 0;
-	uint8_t *nvram = nvram_path[0] ? scemu_file_load(nvram_path, &nvram_size) : NULL;
-	uint8_t *card = card_path[0] ? scemu_card_load(card_path, &card_size) : NULL;
+	uint8_t *nvram = nvram_path[0] ? (uint8_t *)scemu_file_load(nvram_path, &nvram_size) : NULL;
+	uint8_t *card = card_path[0] ? (uint8_t *)scemu_card_load(card_path, &card_size) : NULL;
 	if (nvram && p.nvram_mame)
 	{
 		if (!scmachine_ready(in->mc) || !scemu_nvram_fits(in->mc->m, nvram_size))
@@ -1713,13 +1764,54 @@ static const char *export_profile(instance_t *in, const char *path)
 	return ok ? NULL : "the profile is written, but not all of its memory";
 }
 
+/* "power 1 [TAB]" with the machine off and the settings kept changed since it was made: the machine made again of
+ * them, as "restart" makes it, its memory and card carried over, the editor on MACHINE again where TAB is that, else
+ * on the machine's mode; the keys held through the boot follow once it stands */
+static char *power_rebuild(instance_t *in, const char *request)
+{
+	scmachine_t *mc = in->mc;
+	char first[64] = "", word[16] = "", arg[16] = "", tab[16] = "", dir[1024];
+	snprintf(first, sizeof(first), "%.*s", (int)strcspn(request, "\n"), request);
+	sscanf(first, "%15s %15s %15s", word, arg, tab);
+	if (strcmp(word, "power") || arg[0] != '1' || !scmachine_ready(mc) || atomic_load(&mc->power) != SCMACHINE_OFF)
+		return NULL;
+	scgui_profile_t *next = (scgui_profile_t *)malloc(sizeof(*next));
+	if (!next)
+		return NULL;
+	*next = in->kept;
+	profile_from_params(in, next);
+	scgui_profile_romdir(&in->kept, &in->settings, dir, sizeof(dir));
+	const bool changed = scmachine_profile_changed(&mc->profile, next) || (dir[0] && strcmp(dir, mc->romdir));
+	free(next);
+	if (!changed)
+		return NULL;
+	const char *body = strchr(request, '\n');
+	in->power_boot[0] = 0;
+	if (body)
+	{
+		const char *keys = body + 1;
+		if (!strncmp(keys, "hold", 4))
+			keys += 4;
+		if (keys[strspn(keys, " \r\n\t")])
+			snprintf(in->power_boot, sizeof(in->power_boot), "%s", body + 1);
+	}
+	snprintf(in->pending, sizeof(in->pending), "%s", !strcmp(tab, "MACHINE") ? "restart" : "power");
+	atomic_store(&mc->power, SCMACHINE_BOOTING);
+	sctext_t t = { 0 };
+	sctext_put(&t, "{\"power\":\"booting\"}");
+	return t.s;
+}
+
 static char *op_machine(void *user, const char *request)
 {
-	instance_t *in = user;
+	instance_t *in = (instance_t *)user;
 	scmachine_t *mc = in->mc;
 	char word[16] = "", arg[256] = "", arg2[64] = "", err[2048];
 	sscanf(request, "%15s %255s %63s", word, arg, arg2);
-	char *got = scmachine_request(mc, request);
+	char *got = power_rebuild(in, request);
+	if (got)
+		return got;
+	got = scmachine_request(mc, request);
 	if (got)
 		return got;
 	if (!strcmp(word, "get"))
@@ -1800,12 +1892,12 @@ static char *op_machine(void *user, const char *request)
 		if (!scgui_keys_path(path, sizeof(path)))
 			return sctext_answer("no home");
 		size_t size;
-		char *text = scemu_file_load(path, &size);
+		char *text = (char *)scemu_file_load(path, &size);
 		sctext_t t = { 0 };
 		sctext_put(&t, "{\"path\":");
 		sctext_str(&t, path);
 		sctext_put(&t, ",\"text\":");
-		char *z = text ? realloc(text, size + 1) : NULL;
+		char *z = text ? (char *)realloc(text, size + 1) : NULL;
 		if (z)
 		{
 			z[size] = 0;
@@ -1899,7 +1991,7 @@ static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, si
 
 static void op_log(void *user, const char *text)
 {
-	logf_(user, CLAP_LOG_INFO, "[editor] %s", text);
+	logf_((instance_t *)user, CLAP_LOG_INFO, "[editor] %s", text);
 }
 
 static bool op_glass(void *user, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height)
@@ -1915,7 +2007,7 @@ static bool op_video(void *user, int output, uint32_t *generation, uint8_t *rgba
 /* the editor asks for another size: the host decides */
 static void op_resize(void *user, int width, int height)
 {
-	instance_t *in = user;
+	instance_t *in = (instance_t *)user;
 	if (in->host_gui && in->host_gui->request_resize)
 		in->host_gui->request_resize(in->host, (uint32_t)(width * in->scale + 0.5), (uint32_t)(height * in->scale + 0.5));
 }
@@ -1978,21 +2070,21 @@ static void window_close(instance_t *in)
 
 static void on_timer(const clap_plugin_t *plugin, clap_id timer_id)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (timer_id != in->timer)
 		return;
 	machine_take(in);
 	if (in->pending[0])
 	{
-		const bool reset = !strcmp(in->pending, "reset");
+		const bool reset = !strcmp(in->pending, "reset"), power = !strcmp(in->pending, "power");
 		in->pending[0] = 0;
 		machine_restart(in, reset);
 		if (in->window)
 		{
 			char err[256];
 			snprintf(in->run, sizeof(in->run), "%s", in->mc->run);
-			editor_window_restart(in->window, "{\"run\":\"1\",\"mode\":\"MACHINE\",\"sub\":\"Hardware\"}", in->files, in->info->title,
-			                      err, sizeof(err));
+			editor_window_restart(in->window, power ? "{\"run\":\"1\"}" : "{\"run\":\"1\",\"mode\":\"MACHINE\",\"sub\":\"Hardware\"}",
+			                      in->files, in->info->title, err, sizeof(err));
 		}
 	}
 	if (!in->window)
@@ -2035,7 +2127,7 @@ static bool gui_get_preferred_api(const clap_plugin_t *plugin, const char **api,
 
 static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_floating)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (strcmp(api, WINDOW_API) || in->gui)
 		return false;
 	if (!in->host_timer || !in->host_timer->register_timer)
@@ -2063,7 +2155,7 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 
 static void gui_destroy(const clap_plugin_t *plugin)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (in->timer_on)
 		in->host_timer->unregister_timer(in->host, in->timer);
 	in->timer_on = false;
@@ -2073,7 +2165,7 @@ static void gui_destroy(const clap_plugin_t *plugin)
 
 static bool gui_set_scale(const clap_plugin_t *plugin, double scale)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (scale <= 0)
 		return false;
 	in->scale = scale;
@@ -2082,7 +2174,7 @@ static bool gui_set_scale(const clap_plugin_t *plugin, double scale)
 
 static bool gui_get_size(const clap_plugin_t *plugin, uint32_t *width, uint32_t *height)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (!in->gui)
 		return false;
 	if (in->window)
@@ -2111,7 +2203,7 @@ static bool gui_get_resize_hints(const clap_plugin_t *plugin, clap_gui_resize_hi
 
 static bool gui_adjust_size(const clap_plugin_t *plugin, uint32_t *width, uint32_t *height)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	const uint32_t min_w = (uint32_t)(640 * in->scale), min_h = (uint32_t)(240 * in->scale);
 	if (*width < min_w)
 		*width = min_w;
@@ -2122,7 +2214,7 @@ static bool gui_adjust_size(const clap_plugin_t *plugin, uint32_t *width, uint32
 
 static bool gui_set_size(const clap_plugin_t *plugin, uint32_t width, uint32_t height)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (!in->gui)
 		return false;
 	in->width = width;
@@ -2134,7 +2226,7 @@ static bool gui_set_size(const clap_plugin_t *plugin, uint32_t width, uint32_t h
 
 static bool gui_set_parent(const clap_plugin_t *plugin, const clap_window_t *window)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (!in->gui || strcmp(window->api, WINDOW_API) || in->window)
 		return false;
 #ifdef _WIN32
@@ -2151,7 +2243,7 @@ static void gui_suggest_title(const clap_plugin_t *plugin, const char *title) {}
 
 static bool gui_show(const clap_plugin_t *plugin)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (!in->gui || !window_open(in))
 		return false;
 	return editor_window_show(in->window);
@@ -2159,7 +2251,7 @@ static bool gui_show(const clap_plugin_t *plugin)
 
 static bool gui_hide(const clap_plugin_t *plugin)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	return in->gui;
 }
 
@@ -2175,7 +2267,7 @@ static bool render_hard_realtime(const clap_plugin_t *plugin) { return false; }
 
 static bool render_set(const clap_plugin_t *plugin, clap_plugin_render_mode mode)
 {
-	instance_t *in = plugin->plugin_data;
+	instance_t *in = (instance_t *)plugin->plugin_data;
 	atomic_store(&in->offline, mode == CLAP_RENDER_OFFLINE);
 	return true;
 }
@@ -2224,7 +2316,7 @@ static const clap_plugin_t *factory_create(const clap_plugin_factory_t *f, const
 		n++;
 	if (n == model_count)
 		return NULL;
-	instance_t *in = calloc(1, sizeof *in);
+	instance_t *in = (instance_t *)calloc(1, sizeof *in);
 	if (!in)
 		return NULL;
 	in->host = host;
@@ -2264,14 +2356,14 @@ static bool entry_init(const char *plugin_path)
 	(void)plugin_path;
 	size_t count;
 	const scemu_model_info_t *list = scemu_models(&count);
-	models = calloc(count ? count : 1, sizeof(*models));
-	descriptors = calloc(count ? count : 1, sizeof(*descriptors));
+	models = (model_entry_t *)calloc(count ? count : 1, sizeof(*models));
+	descriptors = (clap_plugin_descriptor_t *)calloc(count ? count : 1, sizeof(*descriptors));
 	if (!models || !descriptors)
 		return false;
 	model_count = 0;
 	for (size_t n = 0; n < count; n++)
 	{
-		if (!list[n].emulated)
+		if (!product_offers(&list[n]))
 			continue;
 		model_entry_t *m = &models[model_count];
 		m->info = &list[n];
@@ -2307,4 +2399,7 @@ static const void *entry_get_factory(const char *id)
 	return strcmp(id, CLAP_PLUGIN_FACTORY_ID) == 0 ? &factory : NULL;
 }
 
-CLAP_EXPORT const clap_plugin_entry_t clap_entry = { CLAP_VERSION_INIT, entry_init, entry_deinit, entry_get_factory };
+}
+
+const clap_plugin_entry_t clap_entry = { CLAP_VERSION_INIT, scemu::plugin::entry_init, scemu::plugin::entry_deinit,
+                                            scemu::plugin::entry_get_factory };

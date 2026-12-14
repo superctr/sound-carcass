@@ -15,6 +15,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace scemu::scgui
+{
+
 typedef struct convert convert_t;
 
 typedef enum convert_state { CONVERT_WAITING, CONVERT_DONE, CONVERT_FAILED } convert_state_t;
@@ -26,5 +29,7 @@ void convert_close(convert_t *c);
  * *size), failed (why in `why`), or waiting, asked for now; `urgent` puts it before every other waiting. */
 convert_state_t convert_get(convert_t *c, const char *path, int loops, bool urgent, uint8_t **bytes, size_t *size,
                             char *why, size_t why_size);
+
+}
 
 #endif

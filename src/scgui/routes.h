@@ -19,6 +19,9 @@
 #define ROUTE_DEFAULT (-1)         /* the host's default device */
 #define ROUTES_MAX_CHANNELS 64
 
+namespace scemu::scgui
+{
+
 /* what a pair asks for: a device by its index (or ROUTE_DEFAULT, ROUTE_OFF) and the first of its two channels, from 0 */
 typedef struct route_want
 {
@@ -62,9 +65,11 @@ void routes_plan(routes_t *r, const route_want_t *out, int out_count, const rout
 void routes_mix(const routes_t *r, int32_t *const pairs[SCEMU_MAX_OUTPUTS], size_t frames, int64_t gain,
                 int16_t *const streams[SCEMU_MAX_OUTPUTS]);
 
-/* The input streams' samples (interleaved, as many channels as each was opened with) to the input pairs as 24-bit
- * words; a pair with no stream gets NULL in `in`. */
-void routes_split(const routes_t *r, const int16_t *const streams[SCEMU_MAX_INPUTS], size_t frames,
+/* The input streams' 24-bit words (interleaved, as many channels as each was opened with) to the input pairs; a pair
+ * with no stream gets NULL in `in`. */
+void routes_split(const routes_t *r, const int32_t *const streams[SCEMU_MAX_INPUTS], size_t frames,
                   int32_t *const pairs[SCEMU_MAX_INPUTS], const int32_t *in[SCEMU_MAX_INPUTS]);
+
+}
 
 #endif

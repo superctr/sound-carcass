@@ -13,12 +13,20 @@
 #include "scgui/midi_io.h"
 #include "core/midi.h"
 
-#define IN_FIFO 8192
+/* an input's bytes held while the machine's queue is full: a song's setup sent at a computer's speed fits */
+#define IN_FIFO (1u << 18)
 #define READ_EVENTS 256
+/* PortMidi's own queue, which need hold only what comes between two reads */
+#define PM_EVENTS 4096
 #define SYSEX_MAX (1u << 20)
 /* what a device sends in the first moments after it is opened is what it held while no one listened (a USB keyboard
  * keeps the keys played meanwhile, and loses some of their note-offs): dropped */
 #define SETTLE_MS 250
+
+namespace scemu::scgui
+{
+using namespace scemu::core;
+
 
 typedef struct in_stream
 {
@@ -88,7 +96,7 @@ static void create_ports(midi_io_t *io)
 		in->own_id = Pm_CreateVirtualInput(input_names[n], NULL, &sd);
 		in->own.stream = NULL;
 		in->own.in_sysex = false;
-		if (in->own_id >= 0 && Pm_OpenInput(&in->own.stream, in->own_id, &sd, READ_EVENTS, NULL, NULL) != pmNoError)
+		if (in->own_id >= 0 && Pm_OpenInput(&in->own.stream, in->own_id, &sd, PM_EVENTS, NULL, NULL) != pmNoError)
 			in->own.stream = NULL;
 	}
 	for (int n = 0; n <= io->groups; n++)
@@ -178,7 +186,7 @@ static bool open_input_device(input_t *in, int id)
 	const PmDeviceInfo *d = Pm_GetDeviceInfo(id);
 	if (!d || !d->input)
 		return false;
-	if (Pm_OpenInput(&in->dev.stream, id, NULL, READ_EVENTS, NULL, NULL) != pmNoError)
+	if (Pm_OpenInput(&in->dev.stream, id, NULL, PM_EVENTS, NULL, NULL) != pmNoError)
 	{
 		in->dev.stream = NULL;
 		return false;
@@ -249,7 +257,7 @@ int midi_io_list(midi_io_t *io, midi_port_info_t *out, int max)
 
 midi_io_t *midi_io_open(const char *client_name, int groups)
 {
-	midi_io_t *io = calloc(1, sizeof(*io));
+	midi_io_t *io = (midi_io_t *)calloc(1, sizeof(*io));
 	if (!io)
 		return NULL;
 	snprintf(io->client, sizeof(io->client), "%s", client_name);
@@ -394,12 +402,14 @@ static void unpack(input_t *in, in_stream_t *s, PmMessage m)
 		fifo_push(in, b[k]);
 }
 
+/* PortMidi's events into the fifo while it has room for a read's worth (an event is at most four bytes), so that the
+ * fifo never drops a byte: what does not fit waits in PortMidi's queue, which cuts an exclusive whole if it overflows */
 static void fill(input_t *in, in_stream_t *s)
 {
 	if (!s->stream)
 		return;
 	PmEvent events[READ_EVENTS];
-	for (;;)
+	while (IN_FIFO - in->fifo_count >= 4 * READ_EVENTS)
 	{
 		int got = Pm_Read(s->stream, events, READ_EVENTS);
 		if (got <= 0)
@@ -411,7 +421,7 @@ static void fill(input_t *in, in_stream_t *s)
 	}
 }
 
-size_t midi_io_read(midi_io_t *io, int *which, uint8_t *buf, size_t max)
+size_t midi_io_peek(midi_io_t *io, unsigned skip, int *which, uint8_t *buf, size_t max)
 {
 	if (!io)
 		return 0;
@@ -420,21 +430,37 @@ size_t midi_io_read(midi_io_t *io, int *which, uint8_t *buf, size_t max)
 	for (int n = 0; n < MIDI_IO_INPUT_COUNT && !got; n++)
 	{
 		input_t *in = &io->in[n];
-		if (!in->fifo_count)
-		{
-			fill(in, &in->own);
-			fill(in, &in->dev);
-		}
-		while (in->fifo_count && got < max)
-		{
-			buf[got++] = in->fifo[in->fifo_head];
-			in->fifo_head = (in->fifo_head + 1) % IN_FIFO;
-			in->fifo_count--;
-		}
+		fill(in, &in->own);
+		fill(in, &in->dev);
+		if (skip & (1u << n))
+			continue;
+		for (size_t at = in->fifo_head; got < in->fifo_count && got < max; at = (at + 1) % IN_FIFO)
+			buf[got++] = in->fifo[at];
 		if (got)
 			*which = n;
 	}
 	pthread_mutex_unlock(&io->lock);
+	return got;
+}
+
+void midi_io_take(midi_io_t *io, int which, size_t count)
+{
+	if (!io || which < 0 || which >= MIDI_IO_INPUT_COUNT)
+		return;
+	pthread_mutex_lock(&io->lock);
+	input_t *in = &io->in[which];
+	if (count > in->fifo_count)
+		count = in->fifo_count;
+	in->fifo_head = (in->fifo_head + count) % IN_FIFO;
+	in->fifo_count -= count;
+	pthread_mutex_unlock(&io->lock);
+}
+
+size_t midi_io_read(midi_io_t *io, int *which, uint8_t *buf, size_t max)
+{
+	const size_t got = midi_io_peek(io, 0, which, buf, max);
+	if (got)
+		midi_io_take(io, *which, got);
 	return got;
 }
 
@@ -455,7 +481,7 @@ static void sysex_append(output_t *out, uint8_t byte)
 		size_t cap = out->sysex_cap ? out->sysex_cap * 2 : 1024;
 		if (cap > SYSEX_MAX)
 			return;
-		uint8_t *grown = realloc(out->sysex, cap);
+		uint8_t *grown = (uint8_t *)realloc(out->sysex, cap);
 		if (!grown)
 			return;
 		out->sysex = grown;
@@ -534,4 +560,5 @@ void midi_io_write(midi_io_t *io, int which, const uint8_t *bytes, size_t count)
 		for (size_t n = 0; n < count; n++)
 			out_byte(out, bytes[n]);
 	pthread_mutex_unlock(&io->lock);
+}
 }

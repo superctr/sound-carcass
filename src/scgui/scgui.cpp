@@ -18,14 +18,16 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <signal.h>
+#include <assert.h>
 #include <stdarg.h>
-#include <stdatomic.h>
+#include "host/atomic.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include "scemu/scemu.h"
+#include "host/product.h"
 #include "host/files.h"
 #include "host/glass.h"
 #include "host/conf.h"
@@ -44,13 +46,23 @@
 #include "scgui/convert.h"
 #include "scgui/song.h"
 #include "scgui/playlist.h"
+#include "scgui/control.h"
 
 /* the sound card's block, the settings' time in frames up to this */
 #define BLOCK_MAX 2048u
 #define LIST_WIDTH 520             /* the playlist's window as it opens */
 #define LIST_HEIGHT 640
 
-_Static_assert(SCMACHINE_PORTS == EDITOR_PORTS, "the machine's MIDI ports are the editor's");
+namespace scemu::scgui
+{
+using namespace scemu::editor;
+using namespace scemu::host;
+using namespace scemu::smf;
+
+
+static_assert(SCMACHINE_PORTS == EDITOR_PORTS, "the machine's MIDI ports are the editor's");
+
+enum { LOOK_NONE, LOOK_LOOKING, LOOK_DONE };
 
 typedef struct app
 {
@@ -64,12 +76,24 @@ typedef struct app
 	routes_t routes;
 	char out_note[SCEMU_MAX_OUTPUTS][200], in_note[SCEMU_MAX_INPUTS][200];
 	/* the streams' dropouts once the first second has settled them, which the page counts from */
-	_Atomic uint32_t out_settled[SCEMU_MAX_OUTPUTS], in_settled[SCEMU_MAX_INPUTS];
+	SCEMU_ATOMIC(uint32_t) out_settled[SCEMU_MAX_OUTPUTS], in_settled[SCEMU_MAX_INPUTS];
 	atomic_bool settled;
 	midi_io_t *midi;
 	pthread_t thread;
 	atomic_bool running;
+	/* the ROM sets and board images looked for the first time, on a thread of its own (LOOK_*), and what it looks
+	 * through: the settings, and the machine's model, ROM folder and board folder as they were when it began */
+	pthread_t look_thread;
+	bool look_started;
+	atomic_int look;
+	scgui_settings_t look_settings;
+	char look_model[32], look_romdir[1024], look_boards[1024];
 	atomic_uint_fast64_t frames; /* rendered */
+	/* the machine's time rendered, in microseconds, which a change of its rate does not move (the machine's thread
+	 * keeps the remainder); and the rate the streams were last told, the thread's */
+	atomic_uint_fast64_t clock_us;
+	uint64_t clock_rest;
+	uint32_t stream_rate;
 	atomic_int gain;             /* the VOLUME knob's, 65536 the whole */
 	atomic_int speed;            /* blocks rendered to each one played; 0 as fast as the host can */
 	atomic_int actual;           /* the machine's time to the host's over the last half second, in thousandths */
@@ -85,6 +109,15 @@ typedef struct app
 	char pending[1200];
 	/* the tab the editor asks to start on again (MACHINE or LIBRARY, as it was on), with a switch, restart or reset */
 	char pending_page[16];
+	/* a start with another medium than the profile's, for that start alone ("run"): the card in the slot ("card") or the
+	 * disk in the floppy drive with no instant boot ("floppy"); the one asked for, and the one the machine runs (its
+	 * profile as its file had it in run_file) */
+	char next_run[8], next_run_path[1024];
+	char run_key[8];
+	scgui_profile_t run_file;
+	/* the power switch turned on with the profile changed: the keys held through the boot and the timeline after it
+	 * ("power 1"'s body), for the machine made again */
+	char power_boot[4200];
 	/* the song played into the machine (under the lock, fed on the machine's thread), the playlist in front of it
 	 * (the main thread's) and its window; a pause holds the song alone, the machine running on */
 	song_t song;
@@ -131,7 +164,7 @@ static void ties_again(app_t *a, bool extra);
 
 static void machine_out(void *user, int port, const uint8_t *bytes, size_t count)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (a->midi)
 		midi_io_write(a->midi, MIDI_IO_OUT, bytes, count);
 }
@@ -144,7 +177,7 @@ static void take_down(app_t *a, int port, const uint8_t *bytes, size_t n)
 	if (a->take_count == a->take_cap)
 	{
 		const size_t want = a->take_cap ? a->take_cap * 2 : 1024;
-		smf_take_t *grown = realloc(a->takes, want * sizeof(*grown));
+		smf_take_t *grown = (smf_take_t *)realloc(a->takes, want * sizeof(*grown));
 		if (!grown)
 			return;
 		a->takes = grown;
@@ -155,7 +188,7 @@ static void take_down(app_t *a, int port, const uint8_t *bytes, size_t n)
 		size_t want = a->take_bytes_cap ? a->take_bytes_cap * 2 : 16384;
 		while (want < a->take_used + n)
 			want *= 2;
-		uint8_t *grown = realloc(a->take_bytes, want);
+		uint8_t *grown = (uint8_t *)realloc(a->take_bytes, want);
 		if (!grown)
 			return;
 		a->take_bytes = grown;
@@ -166,11 +199,17 @@ static void take_down(app_t *a, int port, const uint8_t *bytes, size_t n)
 	a->take_used += n;
 }
 
+/* the song waits while the machine's wire is behind it */
+static bool song_ready(void *user, int port, uint32_t offset)
+{
+	return scemu_midi_due(((app_t *)user)->mc.m, port, offset);
+}
+
 /* the song's events to the machine, to the song's own outputs for a unit beside it, and to the editor; the lock held.
  * Nothing goes anywhere until the machine has room for it. */
 static bool song_out(void *user, int port, const uint8_t *bytes, size_t count, uint32_t offset)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (!scemu_midi_write(a->mc.m, port, bytes, count, offset))
 		return false;
 	if (a->midi && port < a->groups)
@@ -199,9 +238,12 @@ static void song_let_go(app_t *a)
 static bool take_song(app_t *a, const char *path, uint8_t *bytes, size_t size)
 {
 	smf_t smf = { 0 };
-	const bool ok = bytes && smf_parse(&smf, bytes, size, a->mc.rate, a->settings.song_loops);
+	const uint32_t rate = a->mc.rate;
+	const bool ok = bytes && smf_parse(&smf, bytes, size, rate, a->settings.song_loops);
 	if (song_hold(a))
 	{
+		if (ok && a->song.rate != rate)
+			smf_set_rate(&smf, a->song.rate);
 		if (ok)
 			song_take(&a->song, &smf, path);
 		else
@@ -269,7 +311,7 @@ static void export_poll(app_t *a)
 
 static void player_load(void *user, const char *path)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (!scmachine_ready(&a->mc))
 		return;
 	if (a->convert && rcm_is_song(path))
@@ -296,7 +338,7 @@ static void player_load(void *user, const char *path)
 
 static void player_prepare(void *user, const char *path)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (!a->convert || !rcm_is_song(path))
 		return;
 	uint8_t *bytes;
@@ -308,7 +350,7 @@ static void player_prepare(void *user, const char *path)
 
 static void player_stop(void *user)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	a->conversion.start = false;
 	if (song_hold(a))
 	{
@@ -319,7 +361,7 @@ static void player_stop(void *user)
 
 static void player_unload(void *user)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	conversion_drop(a);
 	if (song_hold(a))
 	{
@@ -330,7 +372,7 @@ static void player_unload(void *user)
 
 static void player_start(void *user, uint64_t frame)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (a->conversion.on)
 	{
 		a->conversion.start = true;
@@ -347,7 +389,7 @@ static void player_start(void *user, uint64_t frame)
 
 static void player_pause(void *user, bool paused)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (a->conversion.on)
 		a->conversion.paused = paused && a->conversion.start;
 	if (song_hold(a))
@@ -359,7 +401,7 @@ static void player_pause(void *user, bool paused)
 
 static void player_seek(void *user, uint32_t bar)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (a->conversion.on)
 		return;
 	if (song_hold(a))
@@ -371,7 +413,7 @@ static void player_seek(void *user, uint32_t bar)
 
 static void player_tempo(void *user, double factor)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (song_hold(a))
 	{
 		song_set_tempo(&a->song, factor);
@@ -381,7 +423,7 @@ static void player_tempo(void *user, double factor)
 
 static void player_brush(void *user, bool on)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (song_hold(a))
 	{
 		a->song.titles = on;
@@ -393,7 +435,7 @@ static void player_brush(void *user, bool on)
 
 static void player_brush_settings(void *user)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	a->settings.sb55_interval = a->list.brush.interval;
 	a->settings.sb55_auto_play = a->list.brush.auto_play;
 	a->settings.sb55_auto_rewind = a->list.brush.auto_rewind;
@@ -403,7 +445,7 @@ static void player_brush_settings(void *user)
 /* REC on the Brush: the recorder started afresh, or stopped and its take made a file for the page to keep */
 static void player_record(void *user, bool on, int tempo)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	if (!song_hold(a))
 		return;
 	if (on)
@@ -440,6 +482,16 @@ static void list_tick(app_t *a)
 	playlist_tick(&a->list, (uint64_t)a->now, &st);
 }
 
+/* the machine's time moved on by `frames` at the rate the streams have */
+static void clock_add(app_t *a, size_t frames)
+{
+	const uint32_t rate = a->stream_rate ? a->stream_rate : 1;
+	a->clock_rest += (uint64_t)frames * 1000000;
+	atomic_fetch_add(&a->clock_us, a->clock_rest / rate);
+	a->clock_rest %= rate;
+	atomic_fetch_add(&a->frames, frames);
+}
+
 /* one block of the machine's, or silence where it is off or booting; what comes on MIDI goes in first */
 static void render_block(app_t *a, int32_t *const wanted[SCEMU_MAX_OUTPUTS], const int32_t *const ins[SCEMU_MAX_INPUTS],
                          size_t frames, bool on)
@@ -452,15 +504,22 @@ static void render_block(app_t *a, int32_t *const wanted[SCEMU_MAX_OUTPUTS], con
 		scmachine_drop_editor(&a->mc);
 		while (a->midi && midi_io_read(a->midi, &which, buf, sizeof(buf)))
 			;
-		atomic_fetch_add(&a->frames, frames);
+		clock_add(a, frames);
 		return;
 	}
 	pthread_mutex_lock(&a->mc.lock);
 	scmachine_take_editor(&a->mc);
-	while (a->midi && (n = midi_io_read(a->midi, &which, buf, sizeof(buf))))
+	/* what the machine cannot hold yet stays with the input for the next block: dropped, it would cut an exclusive */
+	unsigned full = 0;
+	while (a->midi && (n = midi_io_peek(a->midi, full, &which, buf, sizeof(buf))))
 	{
 		const int port = which - MIDI_IO_IN_A;
-		scemu_midi_write(a->mc.m, port, buf, n, 0);
+		if (!scemu_midi_write(a->mc.m, port, buf, n, 0))
+		{
+			full |= 1u << which;
+			continue;
+		}
+		midi_io_take(a->midi, which, n);
 		if (a->recording)
 			take_down(a, port, buf, n);
 		if (port < EDITOR_PORTS)
@@ -470,19 +529,49 @@ static void render_block(app_t *a, int32_t *const wanted[SCEMU_MAX_OUTPUTS], con
 	if (a->recording)
 		a->take_frames += frames;
 	pthread_mutex_unlock(&a->mc.lock);
-	atomic_fetch_add(&a->frames, frames);
+	clock_add(a, frames);
+}
+
+/* the machine's rate changed as it rendered (the XV-5080's master frequency): every stream
+ * converts from the next frames at the new one, the blocks follow in time, and the song's clock with them */
+static void rate_follow(app_t *a)
+{
+	const uint32_t rate = a->mc.rate;
+	if (!rate || rate == a->stream_rate)
+		return;
+	pthread_mutex_lock(&a->mc.lock);
+	song_set_rate(&a->song, rate);
+	/* a take being recorded: what it has so far stamped on the new clock, as the file is written at the rate it ends
+	 * at */
+	if (a->recording && a->stream_rate)
+	{
+		const uint64_t was = a->stream_rate;
+		for (size_t n = 0; n < a->take_count; n++)
+			a->takes[n].frame = (a->takes[n].frame * rate + was / 2) / was;
+		a->take_frames = (a->take_frames * rate + was / 2) / was;
+	}
+	pthread_mutex_unlock(&a->mc.lock);
+	size_t block = (size_t)rate * (size_t)a->settings.audio_buffer / 1000;
+	if (block > BLOCK_MAX)
+		block = BLOCK_MAX;
+	for (int s = 0; s < SCEMU_MAX_OUTPUTS; s++)
+		audio_set_rate(a->out_stream[s], rate, block);
+	for (int s = 0; s < SCEMU_MAX_INPUTS; s++)
+		audio_set_rate(a->in_stream[s], rate, block);
+	a->block = block;
+	a->stream_rate = rate;
 }
 
 static void *machine_thread(void *user)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	static int32_t pair_buf[SCEMU_MAX_OUTPUTS][BLOCK_MAX * 2];
 	static int32_t in_buf[SCEMU_MAX_INPUTS][BLOCK_MAX * 2];
 	static int16_t pcm[SCEMU_MAX_OUTPUTS][BLOCK_MAX * ROUTES_MAX_CHANNELS];
-	static int16_t in_pcm[SCEMU_MAX_INPUTS][BLOCK_MAX * ROUTES_MAX_CHANNELS];
+	static int32_t in_pcm[SCEMU_MAX_INPUTS][BLOCK_MAX * ROUTES_MAX_CHANNELS];
 	const routes_t *r = &a->routes;
 	int16_t *streams[SCEMU_MAX_OUTPUTS];
-	const int16_t *in_streams[SCEMU_MAX_INPUTS] = { NULL };
+	const int32_t *in_streams[SCEMU_MAX_INPUTS] = { NULL };
 	int32_t *in_pairs[SCEMU_MAX_INPUTS];
 	int32_t *wanted[SCEMU_MAX_OUTPUTS] = { NULL }, *const none[SCEMU_MAX_OUTPUTS] = { NULL };
 	for (int s = 0; s < SCEMU_MAX_OUTPUTS; s++)
@@ -499,7 +588,7 @@ static void *machine_thread(void *user)
 			only_first[p] = first_pair = wanted[p];
 	const int32_t *const no_ins[SCEMU_MAX_INPUTS] = { NULL };
 	bool started = false;
-	uint64_t rendered = 0, mark_frames = atomic_load(&a->frames);
+	uint64_t rendered = 0, mark_us = atomic_load(&a->clock_us);
 	struct timespec mark;
 	clock_gettime(CLOCK_MONOTONIC, &mark);
 	atomic_store(&a->actual, 0);
@@ -510,10 +599,10 @@ static void *machine_thread(void *user)
 		const double held = (double)(now.tv_sec - mark.tv_sec) + (double)(now.tv_nsec - mark.tv_nsec) / 1e9;
 		if (held >= 0.5)
 		{
-			const uint64_t f = atomic_load(&a->frames);
-			atomic_store(&a->actual, (int)((double)(f - mark_frames) * 1000.0 / a->mc.rate / held + 0.5));
+			const uint64_t us = atomic_load(&a->clock_us);
+			atomic_store(&a->actual, (int)((double)(us - mark_us) / 1000.0 / held + 0.5));
 			mark = now;
-			mark_frames = f;
+			mark_us = us;
 		}
 		/* the queue topped up by what it has room for, a block at most */
 		size_t frames = audio_space(a->out_stream[0]);
@@ -547,9 +636,12 @@ static void *machine_thread(void *user)
 		routes_split(r, in_streams, frames, in_pairs, ins);
 		/* switched off, or booting: silence, and what comes on MIDI is lost */
 		render_block(a, wanted, ins, frames, on);
+		if (on)
+			rate_follow(a);
 		/* the DAC's 24 bits as 16 on each device's channels, through the VOLUME knob */
-		/* a sample played from LIBRARY's contents, heard on the first pair whether or not the machine is on */
-		const bool heard = sccont_sounding(a->contents) && first_pair;
+		/* a sample played from LIBRARY's contents, heard on the first pair while the machine is off or booting, and
+		 * while it runs where the host's own player does not feed it (into which the machine took it as it rendered) */
+		const bool heard = sccont_sounding(a->contents) && first_pair && !(on && a->mc.player.external);
 		if (heard)
 		{
 			if (!on)
@@ -595,7 +687,7 @@ static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, si
 
 static char *op_board(void *user, int socket)
 {
-	const app_t *a = user;
+	const app_t *a = (const app_t *)user;
 	return scmachine_board_contents(a->mc.boards, a->mc.board_count, socket);
 }
 
@@ -631,136 +723,55 @@ static bool write_ppm(const char *path, const uint8_t *rgba, int width, int heig
 	return fclose(fp) == 0;
 }
 
-/* --control DIR: the window driven from outside, for tests: DIR/cmd, a file of lines, taken (and removed) a few times
- * a second.  "shot NAME" draws the window into DIR/NAME.ppm; "click X Y" and "dbl X Y" press the mouse there; "wheel X
- * Y DY [DX]" turns the wheel there (DY lines, positive down; DX sideways, positive right); "text STRING" types; "key NAME" presses a key (the editor's names:
- * Enter, Escape, ArrowLeft..., after Shift+, Ctrl+ and Alt+ as held with it), "down NAME" and "up NAME" hold it and let
- * it go; "mdown X Y BUTTON MODS" and "mup X Y BUTTON MODS" press and let go one mouse button there (0 left, 1 middle,
- * 2 right; MODS 1 Shift, 2 Ctrl, 4 Alt); "move X Y" moves the pointer there, a button held or not.  A line led by "list " goes to the playlist's window (its shots at its size
- * now); "req REQUEST" makes one of the editor's requests ("\n" a new line) and logs the answer; "browse PATH" answers the
- * next file dialog with PATH, opening none ("browse " alone: cancelled). */
-static const char *control_mods(const char *name, int *mods)
+static volatile sig_atomic_t stopping;
+
+/* --control's questions of scgui (control.h): the machine booted, an end asked for */
+static int control_booted(void *user, char *why, size_t why_size)
 {
-	static const struct { const char *prefix; int mod; } MODS[] = { { "Shift+", 1 }, { "Ctrl+", 2 }, { "Alt+", 4 } };
-	*mods = 0;
-	for (bool more = true; more;)
+	app_t *a = (app_t *)user;
+	if (!a->has_machine)
 	{
-		more = false;
-		for (size_t i = 0; i < sizeof(MODS) / sizeof(MODS[0]); i++)
-			if (!strncmp(name, MODS[i].prefix, strlen(MODS[i].prefix)) && name[strlen(MODS[i].prefix)])
-			{
-				*mods |= MODS[i].mod;
-				name += strlen(MODS[i].prefix);
-				more = true;
-			}
+		snprintf(why, why_size, "%s", a->problem[0] ? a->problem : "no machine");
+		return -1;
 	}
-	if (!strcmp(name, "Shift"))
-		*mods |= 1;
-	return name;
+	const int phase = atomic_load(&a->mc.phase);
+	if (phase == SCMACHINE_FAILED)
+	{
+		pthread_mutex_lock(&a->mc.progress_lock);
+		snprintf(why, why_size, "%s", a->mc.progress);
+		pthread_mutex_unlock(&a->mc.progress_lock);
+		return -1;
+	}
+	return phase == SCMACHINE_READY && atomic_load(&a->mc.power) == SCMACHINE_ON && !atomic_load(&a->mc.booting);
 }
 
-static void control(app_t *a, editor_window_t *main_window, const char *dir, int main_width, int main_height)
+static void control_quit(void *user)
 {
-	static struct timespec last;
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	if ((double)(now.tv_sec - last.tv_sec) + (double)(now.tv_nsec - last.tv_nsec) / 1e9 < 0.1)
-		return;
-	last = now;
-	char path[1100], line[600];
-	snprintf(path, sizeof(path), "%s/cmd", dir);
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return;
-	static char text[65536];
-	const size_t got = fread(text, 1, sizeof(text) - 1, f);
-	text[got] = 0;
-	fclose(f);
-	remove(path);
-	for (const char *at = text; *at;)
+	stopping = 1;
+}
+
+static bool control_busy(void *user, char *why, size_t why_size)
+{
+	app_t *a = (app_t *)user;
+	sclib_state_t st;
+	sclib_state(a->library, &st);
+	if (st.scanning)
 	{
-		const size_t n = strcspn(at, "\r\n");
-		snprintf(line, sizeof(line), "%.*s", (int)(n < sizeof(line) ? n : sizeof(line) - 1), at);
-		at += n;
-		at += strspn(at, "\r\n");
-		/* "list ..." for the playlist's window, "req ..." a request of the editor's ("\\n" a new line) */
-		editor_window_t *w = main_window;
-		int width = main_width, height = main_height;
-		if (!strncmp(line, "list ", 5))
-		{
-			if (!a->list_window)
-				continue;
-			memmove(line, line + 5, strlen(line + 5) + 1);
-			w = a->list_window;
-			editor_window_size(w, &width, &height);
-		}
-		if (!strncmp(line, "browse ", 7))
-		{
-			editor_window_browse_as(w, line + 7);
-			continue;
-		}
-		if (!strncmp(line, "req ", 4))
-		{
-			char req[600];
-			size_t n = 0;
-			for (const char *c = line + 4; *c && n + 1 < sizeof(req); c++)
-				req[n++] = c[0] == '\\' && c[1] == 'n' ? (c++, '\n') : *c;
-			req[n] = 0;
-			char *got = op_machine(a, req);
-			fprintf(stderr, "control: %s\n", got ? got : "(none)");
-			free(got);
-			continue;
-		}
-		editor_host_t *h = editor_window_host(w);
-		double x, y, dy;
-		int button, mods;
-		char name[400];
-		if (sscanf(line, "shot %399s", name) == 1)
-		{
-			uint8_t *rgba = malloc((size_t)width * height * 4);
-			char out[1600];
-			snprintf(out, sizeof(out), "%s/%s.ppm", dir, name);
-			if (!rgba || !editor_window_snapshot(w, rgba, width, height) || !write_ppm(out, rgba, width, height))
-				fprintf(stderr, "control: %s not drawn\n", name);
-			free(rgba);
-		}
-		else if (sscanf(line, "mdown %lf %lf %d %d", &x, &y, &button, &mods) == 4 || sscanf(line, "mup %lf %lf %d %d", &x, &y, &button, &mods) == 4)
-		{
-			editor_host_input(h, "move", x, y, 0, 0, mods, NULL);
-			editor_host_input(h, line[1] == 'd' ? "down" : "up", x, y, button, 0, mods, NULL);
-		}
-		else if (sscanf(line, "move %lf %lf", &x, &y) == 2)
-			editor_host_input(h, "move", x, y, 0, 0, 0, NULL);
-		else if (sscanf(line, "click %lf %lf", &x, &y) == 2 || sscanf(line, "dbl %lf %lf", &x, &y) == 2)
-		{
-			editor_host_input(h, "move", x, y, 0, 0, 0, NULL);
-			for (int n = line[0] == 'd' ? 2 : 1; n > 0; n--)
-			{
-				editor_host_input(h, "down", x, y, 0, 0, 0, NULL);
-				editor_host_input(h, "up", x, y, 0, 0, 0, NULL);
-			}
-		}
-		else if (sscanf(line, "wheel %lf %lf %lf", &x, &y, &dy) == 3)
-		{
-			double dx = 0;
-			sscanf(line, "wheel %*f %*f %*f %lf", &dx);
-			editor_host_input(h, "move", x, y, 0, 0, 0, NULL);
-			editor_host_input(h, "wheel", x, y, dx, dy, 0, NULL);
-		}
-		else if (!strncmp(line, "text ", 5))
-			editor_host_input(h, "text", 0, 0, 0, 0, 0, line + 5);
-		else if (!strncmp(line, "key ", 4) || !strncmp(line, "down ", 5) || !strncmp(line, "up ", 3))
-		{
-			int mods;
-			const char *key = control_mods(strchr(line, ' ') + 1, &mods);
-			if (line[0] != 'u')
-				editor_host_input(h, "key", 0, 0, 0, 0, mods, key);
-			if (line[0] != 'd')
-				editor_host_input(h, "keyup", 0, 0, 0, 0, line[0] == 'u' && !strcmp(key, "Shift") ? 0 : mods, key);
-		}
-		else if (line[0])
-			fprintf(stderr, "control: no such command: %s\n", line);
+		snprintf(why, why_size, "the library is being walked");
+		return true;
 	}
+	if (atomic_load(&a->look) == LOOK_LOOKING)
+	{
+		snprintf(why, why_size, "the ROM sets are being looked for");
+		return true;
+	}
+	sctext_t t = { 0 };
+	sccont_put_state(a->contents, &t);
+	const bool reading = t.s && strstr(t.s, "\"state\":\"reading\"");
+	free(t.s);
+	if (reading)
+		snprintf(why, why_size, "an image's contents are being read");
+	return reading;
 }
 
 /* --shots DIR: every page (js/pageshots.js) drawn into DIR/<page>.ppm, the machine run as fast as it goes */
@@ -780,7 +791,7 @@ static int shots(app_t *a, editor_window_t *w, const char *dir, int width, int h
 	uint8_t buf[4096];
 	const size_t block = a->mc.rate / 1000;
 	uint64_t frames = 0;
-	uint8_t *rgba = malloc((size_t)width * height * 4);
+	uint8_t *rgba = (uint8_t *)malloc((size_t)width * height * 4);
 	int count = 0;
 	while (rgba && !editor_host_done(h) && (double)frames / a->mc.rate < 1800)
 	{
@@ -823,7 +834,8 @@ static int shots(app_t *a, editor_window_t *w, const char *dir, int width, int h
 /* the requests a window of page shots answers: what the pages read, nothing they change */
 static char *op_machine_shown(void *user, const char *request)
 {
-	static const char *const READS[] = { "get", "library", "library-state", "library-view", "library-tree", "library-syx", "cd-in", "floppy-in", "card-in", "pcm-in", NULL };
+	static const char *const READS[] = { "get", "library", "library-state", "library-view", "library-tree", "library-syx", "cd-in", "floppy-in", "card-in", "pcm-in",
+		"software-file", NULL };
 	char word[32] = "";
 	sscanf(request, "%31s", word);
 	for (int i = 0; READS[i]; i++)
@@ -839,8 +851,8 @@ static int snapshot(app_t *a, const char *model, const scemu_board_file_t *board
 	scemu_editor_config(model, boards, count, run, sizeof(run));
 	const char *files[] = { "run/config.json", run, NULL, NULL };
 	/* every page drawn, the machine's requests that change nothing answered */
-	const editor_host_ops_t ops = { op_midi_send, op_read, op_log, a, op_glass, dir ? op_machine_shown : op_machine, .video = op_video, .board = op_board };
-	editor_window_t *w = editor_window_create(&ops, options, files, "scgui", width, height, 0, dir ? SHOTS_ENTRY : NULL, err, sizeof(err));
+	const editor_host_ops_t ops = { .midi_send = op_midi_send, .read = op_read, .log = op_log, .user = a, .glass = op_glass, .machine = dir ? op_machine_shown : op_machine, .video = op_video, .board = op_board };
+	editor_window_t *w = editor_window_create(&ops, options, files, PRODUCT_GUI, width, height, 0, dir ? SHOTS_ENTRY : NULL, err, sizeof(err));
 	if (!w)
 	{
 		fprintf(stderr, "%s\n", err);
@@ -867,7 +879,7 @@ static int snapshot(app_t *a, const char *model, const scemu_board_file_t *board
 		if (frames % (block * 16) == 0)
 			editor_window_pump(w, 0);
 	}
-	uint8_t *rgba = malloc((size_t)width * height * 4);
+	uint8_t *rgba = (uint8_t *)malloc((size_t)width * height * 4);
 	int rc = 1;
 	if (rgba && editor_window_snapshot(w, rgba, width, height))
 		rc = write_ppm(path, rgba, width, height) ? 0 : 1;
@@ -892,9 +904,10 @@ static bool exists(const char *path)
  * SC-8850's C and D with them; on the loading thread */
 static void machine_loaded(void *user)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	const scgui_profile_t *p = &a->mc.profile;
 	song_init(&a->song, a->mc.rate, scmachine_groups(p->model), song_out, a);
+	a->song.ready = song_ready;
 	const int groups = scmachine_groups(p->model);
 	if (groups != a->groups)
 	{
@@ -907,15 +920,27 @@ static void machine_loaded(void *user)
 	atomic_store(&a->speed, 1);
 }
 
-/* the power switch turned off: the song goes, and the playlist hears it */
+/* the power switch turned off: the song goes, and the playlist hears it; the battery memory is kept in its file */
 static void machine_power_off(void *user)
 {
-	app_t *a = user;
+	app_t *a = (app_t *)user;
 	pthread_mutex_lock(&a->mc.lock);
 	song_unload(&a->song);
+	scmachine_save(&a->mc);
 	pthread_mutex_unlock(&a->mc.lock);
 	conversion_drop(a);
 	playlist_lost(&a->list, (uint64_t)a->now);
+}
+
+/* a sample played from LIBRARY's contents, into the machine where the host's own player feeds it */
+static bool machine_audition(void *user, int32_t *pair, size_t frames, uint32_t rate)
+{
+	app_t *a = (app_t *)user;
+	if (!sccont_sounding(a->contents))
+		return false;
+	memset(pair, 0, frames * 2 * sizeof(*pair));
+	sccont_mix(a->contents, pair, frames, rate);
+	return true;
 }
 
 static void song_feeding(void *user, size_t frames)
@@ -1043,6 +1068,7 @@ static void routes_noted(app_t *a)
 
 static bool sound_start(app_t *a, char *err, size_t err_size)
 {
+	a->stream_rate = a->mc.rate;
 	a->block = (size_t)a->mc.rate * (size_t)a->settings.audio_buffer / 1000;
 	if (a->block > BLOCK_MAX)
 		a->block = BLOCK_MAX;
@@ -1054,7 +1080,8 @@ static bool sound_start(app_t *a, char *err, size_t err_size)
 	{
 		routes_wanted(a, attempt == 1);
 		const routes_t *r = &a->routes;
-		a->out_stream[0] = audio_open_channels(a->mc.rate, 0, r->out_device[0], a->block, r->out_channels[0], false, err, err_size);
+		a->out_stream[0] = audio_open_channels(a->mc.rate, 0, r->out_device[0], a->block, r->out_channels[0], false, false,
+		                                       err, err_size);
 		if (a->out_stream[0])
 			break;
 		if (attempt == 1 || (r->out_device[0] == ROUTE_DEFAULT && r->out_channels[0] == 2))
@@ -1068,11 +1095,12 @@ static bool sound_start(app_t *a, char *err, size_t err_size)
 	const routes_t *r = &a->routes;
 	char why[256];
 	for (int s = 1; s < r->out_streams; s++)
-		if (!(a->out_stream[s] = audio_open_channels(a->mc.rate, 0, r->out_device[s], a->block, r->out_channels[s], true, why, sizeof(why))))
+		if (!(a->out_stream[s] = audio_open_channels(a->mc.rate, 0, r->out_device[s], a->block, r->out_channels[s], true, false,
+		                                             why, sizeof(why))))
 			fprintf(stderr, "no sound on %s: %s\n", device_title(a, r->out_device[s], false), why);
 	for (int s = 0; s < r->in_streams; s++)
 	{
-		if (!(a->in_stream[s] = audio_open_input(a->mc.rate, r->in_device[s], a->block, r->in_channels[s], why, sizeof(why))))
+		if (!(a->in_stream[s] = audio_open_input(a->mc.rate, 0, r->in_device[s], a->block, r->in_channels[s], why, sizeof(why))))
 			fprintf(stderr, "no input from %s: %s\n", device_title(a, r->in_device[s], true), why);
 		else
 			audio_pause(a->in_stream[s], false);
@@ -1082,6 +1110,8 @@ static bool sound_start(app_t *a, char *err, size_t err_size)
 	routes_noted(a);
 	atomic_store(&a->settled, false);
 	atomic_store(&a->frames, 0);
+	atomic_store(&a->clock_us, 0);
+	a->clock_rest = 0;
 	atomic_store(&a->running, true);
 	pthread_create(&a->thread, NULL, machine_thread, a);
 	return true;
@@ -1159,14 +1189,81 @@ static void ties_again(app_t *a, bool extra)
 
 /* ---------------------------------------------------------------- the MACHINE page's requests */
 
+/* the first look through the ROM and board folders, its answer thrown away: what it read is kept (host/roms.h's
+ * places, the board images seen), so that the window's own looks after it read nothing that has not changed */
+static void *look_thread(void *arg)
+{
+	app_t *a = (app_t *)arg;
+	/* the files' CRCs read first, without holding the ROM finder's places, which the window and the machine's load
+	 * take too */
+	size_t count;
+	const scemu_model_info_t *models = scemu_models(&count);
+	for (size_t m = 0; m < count; m++)
+		if (product_offers(&models[m]))
+		{
+			char dir[1024];
+			scgui_settings_romdir(&a->look_settings, models[m].name, dir, sizeof(dir));
+			roms_warm(dir);
+		}
+	sctext_t t = { 0 };
+	scmachine_put_romsets(&t, &a->look_settings, true);
+	char versions[8][16];
+	if (a->look_model[0])
+		scemu_program_versions(a->look_model, a->look_romdir, versions, 8);
+	bool first = true;
+	scmachine_find_boards(&t, a->look_boards, 3, &first);
+	free(t.s);
+	atomic_store(&a->look, LOOK_DONE);
+	return NULL;
+}
+
+/* whether the folders have been looked through once; the look begun where it has not */
+static bool looked_once(app_t *a, const char *boards)
+{
+	int state = atomic_load(&a->look);
+	if (state == LOOK_NONE)
+	{
+		a->look_settings = a->settings;
+		snprintf(a->look_model, sizeof(a->look_model), "%s", a->mc.profile.model);
+		snprintf(a->look_romdir, sizeof(a->look_romdir), "%s", a->mc.romdir);
+		snprintf(a->look_boards, sizeof(a->look_boards), "%s", boards);
+		atomic_store(&a->look, LOOK_LOOKING);
+		a->look_started = !pthread_create(&a->look_thread, NULL, look_thread, a);
+		if (!a->look_started)
+			atomic_store(&a->look, LOOK_DONE);
+		state = atomic_load(&a->look);
+	}
+	return state == LOOK_DONE;
+}
+
+static void look_join(app_t *a)
+{
+	if (a->look_started)
+		pthread_join(a->look_thread, NULL);
+}
+
 /* with `look` the ROM sets as found, the program ROM's versions and the board images found, which looks through the
- * ROM and board folders: left until the page asks where a machine stands, made of the set as it was found last */
+ * ROM and board folders: left until the page asks where a machine stands, made of the set as it was found last.  The
+ * first look of a machine that stands is made on a thread of its own: until it is done the answer is as without
+ * `look`, and says "looking" */
 static char *answer_get(app_t *a, bool look)
 {
 	const scgui_profile_t *p = &a->mc.profile;
+	char boards[1024];
+	if (a->has_machine)
+		scgui_profile_board_dir(p, &a->settings, boards, sizeof(boards));
+	else
+		scgui_settings_board_dir(&a->settings, boards, sizeof(boards));
+	bool looking = false;
+	if (look && a->has_machine && atomic_load(&a->mc.phase) != SCMACHINE_FAILED && !looked_once(a, boards))
+	{
+		look = false;
+		looking = true;
+	}
 	look = look || !a->has_machine || atomic_load(&a->mc.phase) == SCMACHINE_FAILED;
 	sctext_t t = { 0 };
-	sctext_put(&t, "{\"machine\":%s,\"running\":%s,\"problem\":", a->has_machine ? "true" : "false", scmachine_ready(&a->mc) ? "true" : "false");
+	sctext_put(&t, "{\"machine\":%s,\"running\":%s,\"looking\":%s,\"problem\":", a->has_machine ? "true" : "false",
+	    scmachine_ready(&a->mc) ? "true" : "false", looking ? "true" : "false");
 	sctext_str(&t, a->problem);
 	sctext_put(&t, ",\"romsets\":");
 	scmachine_put_romsets(&t, &a->settings, look);
@@ -1178,6 +1275,19 @@ static char *answer_get(app_t *a, bool look)
 		sctext_str(&t, a->settings.samples[n]);
 	}
 	sctext_put(&t, "]");
+	/* the sound library's folders of system exclusive files, as they are walked (the settings' own, else the default) */
+	{
+		static char sysex[SCGUI_SYSEX_DIRS][1024];
+		const int n_sysex = scgui_sysex_dirs(&a->settings, sysex, SCGUI_SYSEX_DIRS);
+		sctext_put(&t, ",\"sysex\":[");
+		for (int n = 0; n < n_sysex; n++)
+		{
+			if (n)
+				sctext_put(&t, ",");
+			sctext_str(&t, sysex[n]);
+		}
+		sctext_put(&t, "],\"sysex_own\":%s", a->settings.sysex_count ? "true" : "false");
+	}
 	sctext_put(&t, ",\"mame_samples\":");
 	sctext_str(&t, a->settings.mame_samples);
 	char dir[1024], err[2048];
@@ -1188,6 +1298,13 @@ static char *answer_get(app_t *a, bool look)
 		scgui_profile_t file;
 		sctext_put(&t, ",\"profile\":");
 		scmachine_put_profile(&t, p, true);
+		/* a start with another medium: the key the machine runs with in place of its file's */
+		if (a->run_key[0])
+		{
+			sctext_put(&t, ",\"run\":{\"key\":\"%s\",\"path\":", a->run_key);
+			sctext_str(&t, !strcmp(a->run_key, "card") ? p->data_card : p->floppy);
+			sctext_put(&t, "}");
+		}
 		if (scgui_profile_load(&file, p->path, err, sizeof(err)))
 		{
 			sctext_put(&t, ",\"file\":");
@@ -1230,7 +1347,10 @@ static char *answer_get(app_t *a, bool look)
 	{
 		char path[1024];
 		scgui_profile_t q;
+		q.foreign = false;
 		const bool ok = scgui_profile_file(name, path, sizeof(path)) && scgui_profile_load(&q, path, err, sizeof(err));
+		if (!ok && q.foreign)
+			continue;
 		sctext_put(&t, "%s{\"name\":", first ? "" : ",");
 		sctext_str(&t, name);
 		int boards = 0;
@@ -1245,16 +1365,12 @@ static char *answer_get(app_t *a, bool look)
 		    a->has_machine && !strcmp(path, p->path) ? "true" : "false", boards, nvram[0] && exists(nvram) ? "true" : "false");
 		first = false;
 	}
-	if (a->has_machine)
-		scgui_profile_board_dir(p, &a->settings, dir, sizeof(dir));
-	else
-		scgui_settings_board_dir(&a->settings, dir, sizeof(dir));
 	sctext_put(&t, "],\"board_dir\":");
-	sctext_str(&t, dir);
+	sctext_str(&t, boards);
 	sctext_put(&t, ",\"found\":[");
 	bool first_board = true;
 	if (look)
-		scmachine_find_boards(&t, dir, 3, &first_board);
+		scmachine_find_boards(&t, boards, 3, &first_board);
 	sctext_put(&t, "],\"audio\":{\"device\":%d,\"buffer\":%d,\"buffers\":[%d,%d]", a->settings.audio_device,
 	    a->settings.audio_buffer, SCGUI_BUFFER_MIN, SCGUI_BUFFER_MAX);
 	/* the time from the machine to the jack, while it plays */
@@ -1445,7 +1561,7 @@ static void keep_disc(app_t *a, int id, const char *path)
 	char why[256], spec[sizeof(a->mc.profile.scsi[0])];
 	if ((size_t)snprintf(spec, sizeof(spec), "%s%.1018s", path[0] ? "cd:" : "cd", path) >= sizeof(spec))
 		return;
-	scgui_profile_t *file = malloc(sizeof(*file));
+	scgui_profile_t *file = (scgui_profile_t *)malloc(sizeof(*file));
 	if (!file)
 		return;
 	if (!scgui_profile_load(file, a->mc.profile.path, why, sizeof(why)))
@@ -1480,27 +1596,16 @@ static char *card_request(app_t *a, const char *word, const char *path)
 		sctext_put(&t, "}");
 		return t.s;
 	}
-	size_t size = 0;
-	void *image = !path[0] ? NULL : exists(path) ? scemu_card_load(path, &size) : scemu_data_card_blank(a->mc.profile.model, &size);
-	if (path[0] && !image)
-		return sctext_answer("the card's image cannot be read");
 	pthread_mutex_lock(&a->mc.lock);
-	scmachine_save_card(&a->mc);
-	const bool ok = scemu_set_data_card(a->mc.m, image, size, a->mc.profile.data_card_protect);
-	char err[300] = "";
-	if (ok)
-	{
-		snprintf(a->mc.card, sizeof(a->mc.card), "%s", path);
-		scmachine_card_kept(&a->mc);
-	}
-	else
-		snprintf(err, sizeof(err), "%s", scemu_error(a->mc.m));
+	const char *why_not = scmachine_card_insert(&a->mc, path, a->mc.profile.data_card_protect);
+	char err[1200] = "";
+	if (why_not)
+		snprintf(err, sizeof(err), "%s", why_not);
 	pthread_mutex_unlock(&a->mc.lock);
-	free(image);
-	if (!ok)
+	if (err[0])
 		return sctext_answer(err);
 	char why[256];
-	scgui_profile_t *file = malloc(sizeof(*file));
+	scgui_profile_t *file = (scgui_profile_t *)malloc(sizeof(*file));
 	if (file)
 	{
 		if (!scgui_profile_load(file, a->mc.profile.path, why, sizeof(why)))
@@ -1510,6 +1615,13 @@ static char *card_request(app_t *a, const char *word, const char *path)
 		free(file);
 	}
 	snprintf(a->mc.profile.data_card, sizeof(a->mc.profile.data_card), "%s", path);
+	/* the card a start took for itself alone is out: the slot is the profile's again */
+	if (!strcmp(a->run_key, "card"))
+	{
+		snprintf(a->run_file.data_card, sizeof(a->run_file.data_card), "%s", path);
+		if (!scmachine_profile_changed(&a->run_file, &a->mc.profile))
+			a->run_key[0] = 0;
+	}
 	return sctext_answer(NULL);
 }
 
@@ -1552,7 +1664,7 @@ static char *pcm_request(app_t *a, const char *word, const char *path)
 	if (!ok)
 		return sctext_answer(err);
 	char why[256];
-	scgui_profile_t *file = malloc(sizeof(*file));
+	scgui_profile_t *file = (scgui_profile_t *)malloc(sizeof(*file));
 	if (file)
 	{
 		if (!scgui_profile_load(file, a->mc.profile.path, why, sizeof(why)))
@@ -1703,6 +1815,70 @@ static char *library_request(app_t *a, const char *request, const char *word, co
 	else
 		return sctext_answer("no such request");
 	return t.s;
+}
+
+static void keep_page(app_t *a, const char *page);
+
+/* The Software page's requests: "software-file\nPATH" (a file from elsewhere as the page lists it: a system disk the
+ * model boots); "run card|floppy [TAB]\nPATH"
+ * (the machine started again with that card in the slot, an empty line none, or that disk in the floppy drive and no
+ * instant boot, for that start alone: the profile's file is not changed).  NULL for another */
+static char *software_request(app_t *a, const char *request, const char *word, const char *arg)
+{
+	const char *nl = strchr(request, '\n');
+	if (!strcmp(word, "software-file"))
+	{
+		/* "software-file\nPATH": a file from elsewhere as the Software page lists it, for the model playing */
+		const char *path = nl ? nl + 1 : "";
+		const char *model = a->has_machine ? a->mc.profile.model : "";
+		sctext_t t = { 0 };
+		struct stat st;
+		if (!path[0] || stat(path, &st))
+			return sctext_answer("no such file");
+		const char *slash = strrchr(path, '/');
+		uint8_t s0[512] = { 0 };
+		FILE *f = fopen(path, "rb");
+		const size_t n = f ? fread(s0, 1, sizeof(s0), f) : 0;
+		if (f)
+			fclose(f);
+		sclib_system_t sys;
+		if (!sclib_system_disk(s0, n, &sys) || !sclib_system_takes(model, sys.type))
+			return sctext_answer("not a system disk this machine boots");
+		sctext_put(&t, "{\"path\":");
+		sctext_str(&t, path);
+		sctext_put(&t, ",\"system\":");
+		sctext_str(&t, sys.name);
+		sctext_put(&t, ",\"version\":");
+		sctext_str(&t, sys.version);
+		sctext_put(&t, ",\"for\":\"%s\",\"size\":%llu,\"folder\":", sys.type == 'P' ? "S-760" : "S-770, S-750", (unsigned long long)st.st_size);
+		char folder[1024];
+		snprintf(folder, sizeof(folder), "%.*s", slash ? (int)(slash - path) : 0, path);
+		sctext_str(&t, folder);
+		sctext_put(&t, "}");
+		return t.s;
+	}
+	if (!strcmp(word, "run"))
+	{
+		char first[64] = "", tab[16] = "";
+		snprintf(first, sizeof(first), "%.*s", (int)strcspn(request, "\n"), request);
+		sscanf(first, "%*s %*s %15s", tab);
+		if (!a->has_machine)
+			return sctext_answer("no profile is playing");
+		if (strcmp(arg, "card") && strcmp(arg, "floppy"))
+			return sctext_answer("run card|floppy [TAB], and on the next line the image");
+		const scemu_model_info_t *info = scemu_model_info(a->mc.profile.model);
+		if (!info || (!strcmp(arg, "card") ? !info->sockets.data_card_kind : !info->sockets.floppy_drives))
+			return sctext_answer(!strcmp(arg, "card") ? "the machine has no card slot" : "the machine has no floppy drive");
+		const char *path = nl ? nl + 1 : "";
+		if (strlen(path) >= sizeof(a->next_run_path) || (path[0] && !exists(path)))
+			return sctext_answer("no such image");
+		snprintf(a->next_run, sizeof(a->next_run), "%s", arg);
+		snprintf(a->next_run_path, sizeof(a->next_run_path), "%s", path);
+		snprintf(a->pending, sizeof(a->pending), "restart");
+		keep_page(a, tab);
+		return sctext_answer(NULL);
+	}
+	return NULL;
 }
 
 /* "route output|input KEY off|N [DEVICE]": an audio pair of the machine's routed, off or from channel N (from 1) and the
@@ -1945,8 +2121,10 @@ static char *playlist_request(app_t *a, const char *request)
  * performance, rhythm, gm, multitimbre or null where the firmware is not one scemu knows, patch, performance and
  * rhythm: the patch mode's patch, the performance mode's performance and the rhythm mode's set where the unit reports
  * none of them over MIDI, scemu_slot, else null }); "timeline" and lines "MS NAME 0|1" (panel keys pressed and let go on the machine's
- * clock, MS from now); "power [0|1]" (the power switch: { power: on, off or booting }; switched on, the body a line
- * "hold NAME ..." of keys held through the boot and a timeline as "timeline" has it, from the boot's end); "combos"
+ * clock, MS from now); "power [0|1 [TAB]]" (the power switch: { power: on, off or booting }; switched off, the battery
+ * memory kept in its file; switched on, the body a line "hold NAME ..." of keys held through the boot and a timeline as
+ * "timeline" has it, from the boot's end, and where the profile's file has changed since the machine was made, the
+ * machine made again of it as "restart TAB" makes it); "combos"
  * (the panel's button combinations: { combos }); "volume [N]" (the VOLUME knob, 0 to 127 with 64 the machine's own level, kept in the profile: { volume }); "view
  * [panel full|compact|none | editor 0|1]" (the panel shown, compact a sampler's CRT beside its RC-100, and the editor shown below it, kept in the settings:
  * { panel, editor }); "keys" (the key bindings' file: { path, text }, text null when there is none); "keys-write" and the file's whole text on the lines after (written); "playlist ..." (the
@@ -1965,12 +2143,69 @@ static void keep_page(app_t *a, const char *page)
 	snprintf(a->pending_page, sizeof(a->pending_page), "%s", !strcmp(page, "MACHINE") || !strcmp(page, "LIBRARY") ? page : "");
 }
 
+/* whether the profile's file asks for another machine than the one running: its keys changed (the MACHINE page's
+ * WRITE), or the ROM set it and the settings name now */
+static bool profile_changed(app_t *a)
+{
+	char why[256], dir[1024];
+	scgui_profile_t *file = (scgui_profile_t *)malloc(sizeof(*file));
+	if (!file)
+		return false;
+	bool changed = false;
+	if (scgui_profile_load(file, a->mc.profile.path, why, sizeof(why)))
+	{
+		scgui_profile_romdir(file, &a->settings, dir, sizeof(dir));
+		changed = scmachine_profile_changed(a->run_key[0] ? &a->run_file : &a->mc.profile, file) || (dir[0] && strcmp(dir, a->mc.romdir));
+	}
+	free(file);
+	return changed;
+}
+
+/* "power 1 [TAB]" with the machine off and its profile changed: the machine made again of the profile, as
+ * "restart" makes it, its battery memory kept on the way; the keys held through the boot follow once it stands.
+ * The panel sends none for a model whose power key is the firmware's standby key (its map's soft power). */
+static char *power_rebuild(app_t *a, const char *request)
+{
+	char first[64] = "", word[16] = "", arg[16] = "", tab[16] = "";
+	snprintf(first, sizeof(first), "%.*s", (int)strcspn(request, "\n"), request);
+	sscanf(first, "%15s %15s %15s", word, arg, tab);
+	if (strcmp(word, "power") || arg[0] != '1' || !a->has_machine || !scmachine_ready(&a->mc)
+	    || atomic_load(&a->mc.power) != SCMACHINE_OFF || !profile_changed(a))
+		return NULL;
+	/* the body kept where it holds a key or times one: "hold NAME ...", then the timeline's lines */
+	const char *body = strchr(request, '\n');
+	a->power_boot[0] = 0;
+	if (body)
+	{
+		const char *keys = body + 1;
+		if (!strncmp(keys, "hold", 4))
+			keys += 4;
+		if (keys[strspn(keys, " \r\n\t")])
+			snprintf(a->power_boot, sizeof(a->power_boot), "%s", body + 1);
+	}
+	snprintf(a->pending, sizeof(a->pending), "restart");
+	keep_page(a, tab);
+	atomic_store(&a->mc.power, SCMACHINE_BOOTING);
+	sctext_t t = { 0 };
+	sctext_put(&t, "{\"power\":\"booting\"}");
+	return t.s;
+}
+
 static char *op_machine(void *user, const char *request)
 {
-	app_t *a = user;
-	char word[16] = "", arg[256] = "", arg2[64] = "", err[2048];
-	sscanf(request, "%15s %255s %63s", word, arg, arg2);
-	char *got = library_request(a, request, word, arg);
+	app_t *a = (app_t *)user;
+	char word[24] = "", arg[256] = "", arg2[64] = "", err[2048];
+	sscanf(request, "%23s %255s %63s", word, arg, arg2);
+	char *got = power_rebuild(a, request);
+	if (got)
+		return got;
+	got = library_request(a, request, word, arg);
+	if (got)
+		return got;
+	got = scmachine_folder_request(request);
+	if (got)
+		return got;
+	got = software_request(a, request, word, arg);
 	if (got)
 		return got;
 	if (!strcmp(word, "card") || !strcmp(word, "card-in"))
@@ -2132,6 +2367,23 @@ static char *op_machine(void *user, const char *request)
 		scgui_settings_save(&a->settings);
 		return sctext_answer(NULL);
 	}
+	/* scgui's own work for the editor under way, for a test's waits (js/scripting.js's app.idle): { busy: why or "" } */
+	/* "looking": whether the first look through the ROM and board folders is under way ({ looking }) */
+	if (!strcmp(word, "looking"))
+	{
+		sctext_t t = { 0 };
+		sctext_put(&t, "{\"looking\":%s}", atomic_load(&a->look) == LOOK_LOOKING ? "true" : "false");
+		return t.s;
+	}
+	if (!strcmp(word, "busy"))
+	{
+		char why[300] = "";
+		sctext_t t = { 0 };
+		sctext_put(&t, "{\"busy\":");
+		sctext_str(&t, control_busy(a, why, sizeof(why)) ? why : "");
+		sctext_put(&t, "}");
+		return t.s;
+	}
 	if (!strcmp(word, "view"))
 	{
 		if (!strcmp(arg, "panel") && (!strcmp(arg2, "full") || !strcmp(arg2, "sb55") || !strcmp(arg2, "compact") || !strcmp(arg2, "crt") || !strcmp(arg2, "none")))
@@ -2157,14 +2409,14 @@ static char *op_machine(void *user, const char *request)
 		if (!scgui_keys_path(path, sizeof(path)))
 			return sctext_answer("no home");
 		size_t size;
-		char *text = scemu_file_load(path, &size);
+		char *text = (char *)scemu_file_load(path, &size);
 		sctext_t t = { 0 };
 		sctext_put(&t, "{\"path\":");
 		sctext_str(&t, path);
 		sctext_put(&t, ",\"text\":");
 		if (text)
 		{
-			char *z = realloc(text, size + 1);
+			char *z = (char *)realloc(text, size + 1);
 			if (z)
 			{
 				z[size] = 0;
@@ -2253,7 +2505,7 @@ static char *op_machine(void *user, const char *request)
 			return sctext_answer("the path is too long");
 		if (path[0])
 		{
-			drive_sound_t *ds = calloc(1, sizeof(*ds));
+			drive_sound_t *ds = (drive_sound_t *)calloc(1, sizeof(*ds));
 			char place[1024], why[1200];
 			scgui_settings_place(path, place, sizeof(place));
 			const bool ok = ds && drive_sound_load(ds, place, why, sizeof(why));
@@ -2266,14 +2518,19 @@ static char *op_machine(void *user, const char *request)
 		snprintf(a->settings.mame_samples, sizeof(a->settings.mame_samples), "%s", path);
 		return sctext_answer(scgui_settings_save(&a->settings) ? NULL : "the settings could not be written");
 	}
-	if (!strcmp(word, "samples"))
+	/* "samples" or "sysex", then a folder a line: the list of either, every profile's */
+	if (!strcmp(word, "samples") || !strcmp(word, "sysex"))
 	{
+		const bool sysex = !strcmp(word, "sysex");
 		const char *body = strchr(request, '\n');
-		scgui_settings_t *s = malloc(sizeof(*s));
+		scgui_settings_t *s = (scgui_settings_t *)malloc(sizeof(*s));
 		if (!s)
 			return sctext_answer("out of memory");
 		*s = a->settings;
-		s->sample_count = 0;
+		if (sysex)
+			s->sysex_count = 0;
+		else
+			s->sample_count = 0;
 		sctext_t text = { 0 };
 		for (const char *line = body ? body + 1 : ""; *line;)
 		{
@@ -2281,7 +2538,7 @@ static char *op_machine(void *user, const char *request)
 			const int len = end ? (int)(end - line) : (int)strlen(line);
 			if (len)
 			{
-				sctext_put(&text, "samples = ");
+				sctext_put(&text, sysex ? "sysex = " : "samples = ");
 				char path[1024];
 				snprintf(path, sizeof(path), "%.*s", len, line);
 				sctext_str(&text, path);
@@ -2342,14 +2599,14 @@ static char *op_machine(void *user, const char *request)
 		if (!scgui_profile_name_ok(arg))
 			return sctext_answer("a profile's name is letters, digits, '-', '_' and '.'");
 		const scemu_model_info_t *info = scemu_model_info(arg2);
-		if (!info || !info->emulated)
+		if (!product_offers(info))
 			return sctext_answer("no such model");
 		snprintf(p.model, sizeof(p.model), "%s", info->name);
 		if (!scgui_profile_file(arg, p.path, sizeof(p.path)) || exists(p.path))
 			return sctext_answer("there is a profile of that name");
 		snprintf(p.name, sizeof(p.name), "%s", arg);
 		p.has_model = true;
-		if (!strcmp(p.model, "jv1080") || !strcmp(p.model, "jv880"))
+		if (info->sockets.data_card && info->sockets.data_card_kind && !strncmp(info->sockets.data_card_kind, "M-", 2))
 		{
 			/* its DATA card in the player's cards folder, else beside the profile */
 			char cards[900];
@@ -2358,10 +2615,15 @@ static char *op_machine(void *user, const char *request)
 			else
 				snprintf(p.data_card, sizeof(p.data_card), "%s.card", arg);
 		}
-		p.fix_timer_relink = !strcmp(p.model, "xv3080");
-		p.fix_xfer_masked = !strcmp(p.model, "xv5080");
+		p.fix_timer_relink = (scemu_model_info(p.model)->fixes & SCEMU_FIX_TIMER_RELINK) != 0;
+		p.fix_xfer_masked = (scemu_model_info(p.model)->fixes & SCEMU_FIX_XFER_MASKED) != 0;
+		p.fix_dt1_dp = (scemu_model_info(p.model)->fixes & SCEMU_FIX_DT1_DP) != 0;
 		p.volume = -1;
-		p.usb = scmachine_studio_canvas(p.model);
+		/* the knobs and the CD's gain where the input is taken as it comes, as a file without their keys has them */
+		p.cd_gain = -1;
+		for (int k = 0; k < SCGUI_LEVELS; k++)
+			p.levels[k] = -1;
+		p.usb = scemu_model_info(p.model)->usb;
 		if (scmachine_sound_canvas(p.model))
 			snprintf(p.reset, sizeof(p.reset), "gs");
 		/* "create NAME MODEL FROM": the battery SRAM a copy of another profile's of the model, the one playing's
@@ -2420,7 +2682,7 @@ static char *op_machine(void *user, const char *request)
 			char other[1024], file[1024];
 			scgui_profile_t o;
 			if (scgui_profile_file(name, other, sizeof(other)) && strcmp(other, path)
-			    && scgui_profile_load(&o, other, err, sizeof(err)))
+			    && scgui_profile_load_any(&o, other, err, sizeof(err)))
 			{
 				scgui_profile_nvram(&o, file, sizeof(file));
 				if (!strcmp(file, nvram))
@@ -2527,9 +2789,13 @@ static void usage(const char *argv0)
 {
 	char settings[1024], dir[1024];
 	fprintf(stderr, "usage: %s [PROFILE] [--page MODE/PAGE] [--panel full|sb55|compact|crt|none] [--shot FILE.ppm [--after SECONDS]] [--shots DIR [--only MODE/PAGE,...]] [--size WxH]\n"
-	                "       [--control DIR] [--slow-boot] [--no-analog]\n"
+	                "       [--control DIR] [--eval LINE]... [--slow-boot] [--no-analog]\n"
 	                "PROFILE is NAME for %s/NAME.conf, or a file; by default the one %s names.\n"
-	                "--control DIR drives the window from DIR/cmd, for tests: shot NAME, click X Y, dbl X Y, wheel X Y DY, text STRING, key NAME.\n"
+	                "--control DIR drives the window from DIR/cmd for tests, each command answered in DIR/out: press TEXT, find TEXT, wait idle|boot|text TEXT,\n"
+	                "  shot NAME, click X Y, dbl X Y, wheel X Y DY, text STRING, key NAME, req REQUEST, quit (src/scgui/control.h); any other\n"
+	                "  line is JavaScript run in the editor (app.help() lists what it can do), answered with its value, a promise waited for.\n"
+	                "--eval LINE runs a line of JavaScript as a control line is run, after the window opens, one after the other, each\n"
+	                "  answered on standard output (and before DIR/cmd's with --control).\n"
 	                "--slow-boot lets the machine boot as it plays, from power on, rather than restoring its state or booting it ahead.\n"
 	                "--no-analog leaves the analog output stages' models out whatever a profile says: the outputs are the D/A's words.\n"
 	                "--size WxH draws a test window at that size (1600x1000 by default).\n"
@@ -2537,8 +2803,6 @@ static void usage(const char *argv0)
 	        argv0, scgui_profiles_dir(dir, sizeof(dir)) ? dir : "~/.config/scemu/profiles",
 	        scgui_settings_path(settings, sizeof(settings)) ? settings : "~/.config/scemu/settings.conf");
 }
-
-static volatile sig_atomic_t stopping;
 
 static void stop(int signal)
 {
@@ -2600,6 +2864,8 @@ int main(int argc, char **argv)
 	const char *profile = NULL, *shot = NULL, *page = NULL, *shot_dir = NULL, *only = NULL;
 	double after = 10;
 	const char *panel = NULL, *control_dir = NULL;
+	const char *evals[64];
+	int eval_count = 0;
 	int size_w = 1600, size_h = 1000;
 	bool slow_boot = false, no_analog = false;
 	for (int n = 1; n < argc; n++)
@@ -2621,6 +2887,8 @@ int main(int argc, char **argv)
 			only = argv[++n];
 		else if (!strcmp(argv[n], "--control") && more)
 			control_dir = argv[++n];
+		else if (!strcmp(argv[n], "--eval") && more && eval_count < 64)
+			evals[eval_count++] = argv[++n];
 		else if (!strcmp(argv[n], "--no-analog"))
 			no_analog = true;
 		else if (!strcmp(argv[n], "--slow-boot"))
@@ -2648,13 +2916,17 @@ int main(int argc, char **argv)
 	}
 	if (!profile)
 		profile = a.settings.profile[0] ? a.settings.profile : NULL;
-	/* none named: the first there is */
+	/* none named: the first there is, of this program's */
 	static char names[16384];
 	if (!profile && scgui_profile_list(names, sizeof(names)))
-	{
-		names[strcspn(names, "\n")] = 0;
-		profile = names;
-	}
+		for (char *name = strtok(names, "\n"); name && !profile; name = strtok(NULL, "\n"))
+		{
+			char path[1024], why[512];
+			scgui_profile_t *q = (scgui_profile_t *)calloc(1, sizeof(*q));
+			if (q && !(scgui_profile_file(name, path, sizeof(path)) && !scgui_profile_load(q, path, why, sizeof(why)) && q->foreign))
+				profile = name;
+			free(q);
+		}
 	if (tests && !profile)
 	{
 		fprintf(stderr, "no profile: name one, or write one and name it in the settings (profile = NAME)\n\n");
@@ -2663,7 +2935,8 @@ int main(int argc, char **argv)
 	}
 	a.library = sclib_create(NULL);
 	a.contents = sccont_create();
-	const scmachine_hooks_t hooks = { &a, machine_out, song_feeding, machine_loaded, machine_power_off };
+	const scmachine_hooks_t hooks = { .user = &a, .midi_out = machine_out, .feed = song_feeding, .loaded = machine_loaded,
+	                                  .power_off = machine_power_off, .audition = machine_audition };
 	scmachine_init(&a.mc, &a.settings, &hooks);
 	a.mc.slow_boot = slow_boot;
 	a.mc.no_analog = no_analog;
@@ -2719,7 +2992,7 @@ int main(int argc, char **argv)
 	}
 	}
 
-	a.midi = midi_io_open("scemu", 2);
+	a.midi = midi_io_open(PRODUCT_NAME, 2);
 	/* the devices tied last time, where they are still there */
 	a.groups = 2;
 	ties_again(&a, false);
@@ -2727,7 +3000,12 @@ int main(int argc, char **argv)
 	signal(SIGINT, stop);
 	signal(SIGTERM, stop);
 	editor_window_t *w = NULL;
-	const editor_host_ops_t ops = { op_midi_send, op_read, op_log, &a, op_glass, op_machine, .video = op_video, .board = op_board };
+	const control_ops_t control_ops = { &a, op_machine, control_booted, control_quit, control_busy };
+	control_t *control = control_dir || eval_count ? control_open(control_dir, &control_ops) : NULL;
+	for (int n = 0; control && n < eval_count; n++)
+		control_add(control, evals[n]);
+	const editor_host_ops_t ops = { .midi_send = op_midi_send, .read = op_read, .log = op_log, .user = &a, .glass = op_glass, .machine = op_machine, .video = op_video, .board = op_board,
+		                            .scripting = control_dir || eval_count };
 	static const char *files[] = { "run/config.json", NULL, NULL, NULL };
 	uint8_t buf[4096];
 	bool reset = false;
@@ -2750,7 +3028,7 @@ int main(int argc, char **argv)
 		if (a.has_machine)
 			snprintf(title, sizeof(title), "%s - %s", a.mc.profile.name, scemu_model_title(a.mc.profile.model));
 		else
-			snprintf(title, sizeof(title), "scgui");
+			snprintf(title, sizeof(title), PRODUCT_GUI);
 		/* the machine loaded and booted behind the window, which stands meanwhile: the editor shows how far it is */
 		if (a.has_machine)
 			scmachine_start(&a.mc, reset);
@@ -2806,7 +3084,17 @@ int main(int argc, char **argv)
 						scmachine_progress(&a.mc, "No sound: %.1100s", err);
 					}
 					ready_at = wall;
+					/* switched on with the profile changed and keys held: booted again with them, on the machine
+					 * made anew */
+					if (a.power_boot[0])
+					{
+						char on[sizeof(a.power_boot) + 16];
+						snprintf(on, sizeof(on), "power 1\n%s", a.power_boot);
+						free(scmachine_request(&a.mc, "power 0"));
+						free(scmachine_request(&a.mc, on));
+					}
 				}
+				a.power_boot[0] = 0;
 			}
 			size_t n;
 			for (int port = 0; port < EDITOR_PORTS; port++)
@@ -2815,13 +3103,13 @@ int main(int argc, char **argv)
 			for (int port = 0; port < EDITOR_PORTS; port++)
 				while ((n = scmachine_queue_take(&a.mc.heard[port], buf, sizeof(buf))))
 					editor_window_heard(w, port, buf, n);
-			a.now = sounding ? ready_at + 1000.0 * (double)atomic_load(&a.frames) / a.mc.rate : wall;
+			a.now = sounding ? ready_at + (double)atomic_load(&a.clock_us) / 1000.0 : wall;
 			editor_window_advance(w, a.now);
 			list_tick(&a);
 			list_window(&a, &ops, options, files);
 			editor_window_pump(w, 1.0 / 120);
-			if (control_dir)
-				control(&a, w, control_dir, a.settings.width, a.settings.height);
+			if (control)
+				control_run(control, w, a.list_window);
 			/* what the MACHINE page asks waits for the load */
 			if (!loaded)
 				continue;
@@ -2831,7 +3119,7 @@ int main(int argc, char **argv)
 				a.pending[0] = 0;
 				if (!sounding)
 					continue;
-				const uint64_t at = atomic_load(&a.frames);
+				const uint64_t at = atomic_load(&a.frames), at_us = atomic_load(&a.clock_us);
 				sound_stop(&a);
 				sounding = false;
 				if (!sound_start(&a, err, sizeof(err)))
@@ -2843,6 +3131,7 @@ int main(int argc, char **argv)
 				}
 				sounding = true;
 				atomic_store(&a.frames, at);
+				atomic_store(&a.clock_us, at_us);
 			}
 			else if (a.pending[0])
 				break;
@@ -2851,6 +3140,9 @@ int main(int argc, char **argv)
 			scmachine_join(&a.mc);
 		if (sounding)
 			sound_stop(&a);
+		/* a restart (APPLY, or the power switch with the profile changed) takes the settings wanted with it */
+		if (!strcmp(a.pending, "restart"))
+			scmachine_apply_wanted(&a.mc);
 		machine_close(&a);
 		if (editor_window_closed(w) || stopping || !a.pending[0])
 			break;
@@ -2869,7 +3161,22 @@ int main(int argc, char **argv)
 			       || scmachine_queue_take(&a.mc.heard[port], buf, sizeof(buf)))
 				;
 		a.problem[0] = 0;
-		if (next[0] && load_profile(&a, next, err, sizeof(err)) && scmachine_plan(&a.mc, err, sizeof(err)))
+		/* a start with another medium, for this start alone */
+		a.run_key[0] = 0;
+		if (next[0] && a.next_run[0] && load_profile(&a, next, err, sizeof(err)))
+		{
+			a.run_file = a.mc.profile;
+			if (!strcmp(a.next_run, "card"))
+				snprintf(a.mc.profile.data_card, sizeof(a.mc.profile.data_card), "%s", a.next_run_path);
+			else
+			{
+				snprintf(a.mc.profile.floppy, sizeof(a.mc.profile.floppy), "%s", a.next_run_path);
+				a.mc.profile.system_disk[0] = 0;
+			}
+			snprintf(a.run_key, sizeof(a.run_key), "%s", a.next_run);
+		}
+		a.next_run[0] = 0;
+		if (next[0] && (a.run_key[0] || load_profile(&a, next, err, sizeof(err))) && scmachine_plan(&a.mc, err, sizeof(err)))
 		{
 			a.has_machine = true;
 			set_volume(&a, volume_of(&a.mc.profile));
@@ -2887,6 +3194,7 @@ int main(int argc, char **argv)
 				snprintf(a.problem, sizeof(a.problem), "%s", why);
 		}
 	}
+	control_close(control);
 	if (a.list_window)
 		editor_window_destroy(a.list_window);
 	if (w)
@@ -2896,9 +3204,16 @@ int main(int argc, char **argv)
 	free(a.takes);
 	free(a.take_bytes);
 	free(a.take);
+	look_join(&a);
 	sccont_destroy(a.contents);
 	sclib_destroy(a.library);
 	if (a.midi)
 		midi_io_close(a.midi);
 	return 0;
+}
+}
+
+int main(int argc, char **argv)
+{
+	return scemu::scgui::main(argc, argv);
 }

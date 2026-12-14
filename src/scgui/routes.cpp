@@ -6,6 +6,9 @@
 #include <string.h>
 #include "scgui/routes.h"
 
+namespace scemu::scgui
+{
+
 /* a device's channels one way, from the listing; the defaults by their flags, and a device not listed as two */
 static int channels_of(int device, bool input, const audio_device_info_t *devices, int count)
 {
@@ -144,7 +147,7 @@ void routes_mix(const routes_t *r, int32_t *const pairs[SCEMU_MAX_OUTPUTS], size
 	}
 }
 
-void routes_split(const routes_t *r, const int16_t *const streams[SCEMU_MAX_INPUTS], size_t frames,
+void routes_split(const routes_t *r, const int32_t *const streams[SCEMU_MAX_INPUTS], size_t frames,
                   int32_t *const pairs[SCEMU_MAX_INPUTS], const int32_t *in[SCEMU_MAX_INPUTS])
 {
 	for (int p = 0; p < SCEMU_MAX_INPUTS; p++)
@@ -155,13 +158,14 @@ void routes_split(const routes_t *r, const int16_t *const streams[SCEMU_MAX_INPU
 		if (rp->stream < 0 || !streams[rp->stream])
 			continue;
 		const int ch = r->in_channels[rp->stream];
-		const int16_t *from = streams[rp->stream] + rp->channel;
+		const int32_t *from = streams[rp->stream] + rp->channel;
 		const int right = rp->mono ? 0 : 1;
 		for (size_t n = 0; n < frames; n++, from += ch)
 		{
-			pairs[p][2 * n] = (int32_t)from[0] * 256;
-			pairs[p][2 * n + 1] = (int32_t)from[right] * 256;
+			pairs[p][2 * n] = from[0];
+			pairs[p][2 * n + 1] = from[right];
 		}
 		in[p] = pairs[p];
 	}
+}
 }
