@@ -1,11 +1,22 @@
 #ifndef SCEMU_XV_H
 #define SCEMU_XV_H
 
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
+#include <memory>
+#include <array>
+#include <cstdint>
+#include <cstddef>
 #include "core/jit.h"
 #include "core/bus.h"
+#include "core/ring.h"
+#include "core/ring.h"
+
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::dsp
+{
 
 /* Roland XV tone generator (TC223C660CF): 64 voices, a three-word-row effect DSP, one frame per sample. */
 
@@ -35,11 +46,11 @@ enum
 	XV_BANK_BYTE_WIDE = 1
 };
 
-#define XV_PHASE_MASK 0x1fffffu
-#define XV_PHASE_LAP (1u << 21)
-#define XV_ADDRESS_MASK 0x0fffffffu
-#define XV_PAGE_MASK 0x000fffffu
-#define XV_INDEX_MASK 0x01ffffffu
+constexpr uint32_t XV_PHASE_MASK = 0x1fffffu;
+constexpr uint32_t XV_PHASE_LAP = 1u << 21;
+constexpr uint32_t XV_ADDRESS_MASK = 0x0fffffffu;
+constexpr uint32_t XV_PAGE_MASK = 0x000fffffu;
+constexpr uint32_t XV_INDEX_MASK = 0x01ffffffu;
 
 enum
 {
@@ -109,8 +120,15 @@ enum { XV_OUT_SDO4 = 0, XV_OUT_SDO5 = 1, XV_OUT_SDO6 = 2, XV_OUT_SDO7 = 3, XV_OU
 enum
 {
 	XV_IBUS_STATIC = 0x200, XV_IBUS_IRAM_END = 0x280, XV_IBUS_MIX = 0x280, XV_IBUS_TRANSPORT = 0x2c0, XV_IBUS_STAGING = 0x300,
-	XV_IBUS_BANK = 0x380, XV_IBUS_BANK_END = 0x3c0, XV_IBUS_SERIAL_CELLS = 0x40
+	XV_IBUS_BANK = 0x380, XV_IBUS_BANK_END = 0x3c0, XV_IBUS_SERIAL_CELLS = 0x40,
+	XV_IBUS_HIGH_QUARTER = 0x3d5, XV_IBUS_HIGH_HALF = 0x3d6
 };
+
+//! The constant cells above the parameter bank: a quarter, a half, zero elsewhere.
+static inline int32_t xv_high_cell(int address)
+{
+	return address == XV_IBUS_HIGH_QUARTER ? 0x20'0000 : address == XV_IBUS_HIGH_HALF ? 0x40'0000 : 0;
+}
 
 enum
 {
@@ -144,123 +162,159 @@ enum
 
 /* ---------------------------------------------------------------- the chip */
 
-typedef struct xv_link
-{
-	void (*irq)(void *user, bool state);
-	uint64_t (*switches)(void *user);
-	void (*led)(void *user, unsigned number, uint8_t level);
-	void (*lcd)(void *user, unsigned rs, uint8_t data);
-	void *user;
-} xv_link_t;
-
-typedef struct xv_dsp_state
-{
-	int32_t acc[2];
-	int64_t product;
-	int32_t latch[4];
-	int32_t flag;
-	int32_t last;
-	uint8_t flag_carry;
-	uint8_t last_carry;
-	uint8_t last_hold;
-	uint8_t product_shift;
-	uint32_t steps;
-	uint32_t tap_count;
-	uint32_t late_count;
-	uint32_t cursor;
-	uint32_t work_phase;
-} xv_dsp_state_t;
-
-typedef struct xv_fields
-{
-	uint8_t left;
-	uint8_t right;
-	uint8_t source;
-	uint8_t shift;
-	bool negate_left;
-	bool negate_right;
-	bool clamp;
-	bool multiply;
-	bool cell_coefficient;
-	int32_t immediate;
-} xv_fields_t;
-
-typedef struct xv_row
-{
-	uint16_t w0;
-	uint16_t w1;
-	uint16_t operand;
-	uint8_t kind;
-	uint8_t condition;
-	uint8_t predicate;
-	uint8_t argument;
-	uint16_t target;
-	int16_t displacement;
-	bool gated;
-	bool special;
-	bool hold;
-	bool wrap;
-	bool to_b;
-	bool inert;
-	uint8_t mode;
-	uint16_t address;
-	bool second;
-	uint8_t mode2;
-	uint16_t address2;
-	int32_t coefficient;
-	xv_fields_t fields[2];
-} xv_row_t;
-
-typedef struct xv_voice
-{
-	bool backward;
-	bool fetching;
-	bool lap;
-	uint8_t region;
-	bool scaled;
-	int8_t end_cell;
-	int32_t filter_low;
-	int32_t filter_band;
-	int32_t pair_smooth;
-	int32_t pair_ceiling;
-} xv_voice_t;
-
-typedef struct xv_transfer
-{
-	uint16_t slot;
-	uint8_t kind;
-	uint16_t cell;
-	uint32_t offset;
-} xv_transfer_t;
-
-typedef struct xv_io_receive
-{
-	uint16_t cell;
-	int16_t index;
-} xv_io_receive_t;
-
 typedef struct xv_recompiler xv_recompiler_t;
 
-typedef struct xv
+/* frees a recompiler's memory; its compiled code is the allocator's */
+struct XvRecompilerFree
 {
-	xv_link_t link;
-	const bus_t *wave;             /* the wave bus, a 16-bit cell an address */
-	jit_alloc_t *jit;
-	xv_recompiler_t *recompiler;
+	void operator()(xv_recompiler_t *rc) const;
+};
+
+class Xv
+{
+public:
+	struct Link
+	{
+		void (*irq)(void *user, bool state);
+		uint64_t (*switches)(void *user);
+		void (*led)(void *user, unsigned number, uint8_t level);
+		void (*lcd)(void *user, unsigned rs, uint8_t data);
+		void *user;
+	};
+
+	struct DspState
+	{
+		int32_t acc[2];
+		int64_t product;
+		int32_t latch[4];
+		int32_t flag;
+		int32_t last;
+		uint8_t flag_carry;
+		uint8_t last_carry;
+		uint8_t last_hold;
+		uint8_t product_shift;
+		uint32_t steps;
+		uint32_t tap_count;
+		uint32_t late_count;
+		uint32_t cursor;
+		uint32_t work_phase;
+	};
+
+	struct Fields
+	{
+		uint8_t left;
+		uint8_t right;
+		uint8_t source;
+		uint8_t shift;
+		bool negate_left;
+		bool negate_right;
+		bool clamp;
+		bool multiply;
+		bool cell_coefficient;
+		int32_t immediate;
+	};
+
+	struct Row
+	{
+		uint16_t w0;
+		uint16_t w1;
+		uint16_t operand;
+		uint8_t kind;
+		uint8_t condition;
+		uint8_t predicate;
+		uint8_t argument;
+		uint16_t target;
+		int16_t displacement;
+		bool gated;
+		bool special;
+		bool hold;
+		bool wrap;
+		bool to_b;
+		bool inert;
+		uint8_t mode;
+		uint16_t address;
+		bool second;
+		uint8_t mode2;
+		uint16_t address2;
+		int32_t coefficient;
+		Fields fields[2];
+	};
+
+	struct Voice
+	{
+		bool backward;
+		bool fetching;
+		bool lap;
+		uint8_t region;
+		bool scaled;
+		int8_t end_cell;
+		int32_t filter_low;
+		int32_t filter_band;
+		int32_t pair_smooth;
+		int32_t pair_ceiling;
+	};
+
+	struct Transfer
+	{
+		uint16_t slot;
+		uint8_t kind;
+		uint16_t cell;
+		uint32_t offset;
+	};
+
+	struct IoReceive
+	{
+		uint16_t cell;
+		int16_t index;
+	};
+
+	bool init(const Link *wiring, core::JitAlloc *alloc, const core::Bus *wave_bus, uint32_t clock_hz);
+	void reset();
+	/* the chip whose transport slots this one's are linked to; run_frame on this one runs the other's frame too */
+	void set_link(Xv *partner);
+	/* the clock on the CKI pin; a linked chip takes its master's */
+	void set_clock(uint32_t hz);
+	uint32_t internal_clock() const;
+	uint32_t sample_rate() const;
+	/* the 512 byte window, byte wide; peek reads without the side effects a read has */
+	uint8_t read(uint32_t offset);
+	uint8_t peek(uint32_t offset);
+	void write(uint32_t offset, uint8_t data);
+	/* one output sample, the linked chip's included; the five serial outputs' left and right words follow */
+	void run_frame();
+	int32_t output(int channel) const;
+	/* the panel scanner's pass over the switch lines, which run_frame makes every 4 ms of sample time */
+	void scan_switches();
+	void frame();
+	void serial_out();
+	void exchange();
+	void run_dsp(const int64_t *mix, uint64_t claimed);
+	/* a word of the internal RAM by its own address: the ring's 512, then the static cells */
+	uint32_t iram_r(uint16_t address) const;
+	int32_t cell_r(uint16_t at) const;
+	void cell_w(uint16_t at, int32_t value);
+	bool running(int voice) const;
+	void state(core::StateRegistry *reg);
+
+	Link link;
+	const core::Bus *wave;             /* the wave bus, a 16-bit cell an address */
+	core::JitAlloc *jit;
+	std::unique_ptr<xv_recompiler_t, XvRecompilerFree> recompiler;
 	uint32_t clock;
-	struct xv *other;
-	struct xv *master;
+	Xv *other;
+	Xv *master;
 	uint32_t scan_phase;
 
-	uint32_t *space;
-	uint32_t iram[XV_IBUS_IRAM_END];
-	int32_t work[2 * XV_WORK_CELLS];
+	std::unique_ptr<uint32_t[]> space;
+	core::WindowRing<uint32_t, XV_RING_CELLS> ring;
+	std::array<uint32_t, XV_IBUS_IRAM_END - XV_IBUS_STATIC> iram_static;
+	std::array<int32_t, 2 * XV_WORK_CELLS> work;
 	int32_t *bus;
 	int32_t *bus_other;
-	xv_dsp_state_t dsp;
+	DspState dsp;
 	uint8_t ramp_phase;
 
-	uint16_t regs[0x100];
+	std::array<uint16_t, 0x100> regs;
 	uint16_t object_regs[XV_OBJECTS][XV_OBJECT_END - XV_OBJECT_BASE];
 	uint32_t cache[XV_OBJECTS][XV_CACHE_CELLS];
 	uint16_t address;
@@ -269,14 +323,14 @@ typedef struct xv
 	uint32_t read_latch;
 	bool run_pending;
 	uint16_t row_stage[2];
-	uint16_t fifo[XV_FIFO_DEPTH];
+	std::array<uint16_t, XV_FIFO_DEPTH> fifo;
 	int fifo_write;
 	int fifo_read;
 	int scan_select;
 	int scan_read;
 	int scan_write;
 	int led_select;
-	uint16_t led[16];
+	std::array<uint16_t, 16> led;
 	uint16_t scan[16];
 	uint64_t switch_state;
 	uint64_t switch_changed;
@@ -284,83 +338,53 @@ typedef struct xv
 	uint16_t irq_enable;
 	uint16_t irq_pending;
 	uint8_t irq_voice[XV_IRQ_REASONS];
-	uint64_t irq_waiting[XV_IRQ_REASONS];
+	std::array<uint64_t, XV_IRQ_REASONS> irq_waiting;
 	bool int_state;
 	uint64_t run_mask;
-	xv_voice_t voices[XV_OBJECTS];
+	std::array<Voice, XV_OBJECTS> voices;
 
-	xv_row_t rows[XV_DSP_ROWS];
+	std::array<Row, XV_DSP_ROWS> rows;
 	int rows_end;
-	int32_t *eram;
-	int32_t bank[XV_IBUS_BANK_END - XV_IBUS_BANK];
-	int32_t bank_next[XV_IBUS_BANK_END - XV_IBUS_BANK];
+	std::unique_ptr<int32_t[]> eram;
+	std::array<int32_t, XV_IBUS_BANK_END - XV_IBUS_BANK> bank;
+	std::array<int32_t, XV_IBUS_BANK_END - XV_IBUS_BANK> bank_next;
 	uint64_t bank_live;
 	uint8_t threshold;
-	uint16_t tap_cell[XV_TAPS];
-	int32_t tap_delay[XV_TAPS];
-	uint16_t tap_slot[XV_TAPS];
+	std::array<uint16_t, XV_TAPS> tap_cell;
+	std::array<int32_t, XV_TAPS> tap_delay;
+	std::array<uint16_t, XV_TAPS> tap_slot;
 	uint16_t late_cell[2];
-	xv_transfer_t transfers[2 * XV_RECORDS];
+	Transfer transfers[2 * XV_RECORDS];
 	int transfer_count;
 	bool transfers_stale;
-	xv_transfer_t tap_events[5 * XV_TAPS];
+	Transfer tap_events[5 * XV_TAPS];
 	int32_t fetched[XV_RECORDS];
 	int32_t tap_fetched[XV_TAPS][2];
 	int16_t return_order[2][XV_WORK_CELLS];
 	uint16_t io_transmit[XV_IORAM_WORDS];
 	int io_transmit_count;
-	xv_io_receive_t io_receive[XV_IORAM_WORDS];
+	IoReceive io_receive[XV_IORAM_WORDS];
 	int io_receive_count;
 	int16_t io_out[XV_OUTPUTS];
 	bool io_stale;
-	int32_t out[XV_OUTPUTS];
+	std::array<int32_t, XV_OUTPUTS> out;
 	int16_t interp_weights[3][128];
-} xv_t;
+};
 
-bool xv_init(xv_t *xv, const xv_link_t *link, jit_alloc_t *jit, const bus_t *wave, uint32_t clock);
-void xv_release(xv_t *xv);
-void xv_reset(xv_t *xv);
-
-/* the chip whose transport slots this one's are linked to; xv_run_frame on this one runs the other's frame too */
-void xv_set_link(xv_t *xv, xv_t *other);
-/* the clock on the CKI pin; a linked chip takes its master's */
-void xv_set_clock(xv_t *xv, uint32_t clock);
-uint32_t xv_internal_clock(const xv_t *xv);
-uint32_t xv_sample_rate(const xv_t *xv);
-
-/* the 512 byte window, byte wide; peek reads without the side effects a read has */
-uint8_t xv_read(xv_t *xv, uint32_t offset);
-uint8_t xv_peek(xv_t *xv, uint32_t offset);
-void xv_write(xv_t *xv, uint32_t offset, uint8_t data);
-
-/* one output sample, the linked chip's included; the five serial outputs' left and right words follow */
-void xv_run_frame(xv_t *xv);
-int32_t xv_output(const xv_t *xv, int channel);
-
-/* the panel scanner's pass over the switch lines, which xv_run_frame makes every 4 ms of sample time */
-void xv_scan_switches(xv_t *xv);
-
-void xv_frame(xv_t *xv);
-void xv_serial_out(xv_t *xv);
-void xv_exchange(xv_t *xv);
-void xv_run_dsp(xv_t *xv, const int64_t *mix, uint64_t claimed);
-int32_t xv_cell_r(const xv_t *xv, uint16_t address);
-void xv_cell_w(xv_t *xv, uint16_t address, int32_t value);
-bool xv_running(const xv_t *xv, int voice);
 uint8_t xv_ramp_threshold(uint8_t phase);
 uint32_t xv_bank_slot(int index);
 
+uint16_t xv_ramp(uint16_t current, uint16_t target, uint16_t *control, int32_t *slope, int use, bool event_free, uint8_t threshold);
+
 /* the effect DSP's rows translated through sljit (xv_drc.c); none where the host has no translator, and then the DSP
    does not run and the serial outputs are zero */
-xv_recompiler_t *xv_recompiler_create(xv_t *device, jit_alloc_t *jit);
+xv_recompiler_t *xv_recompiler_create(Xv *device, core::JitAlloc *jit);
 void xv_recompiler_release(xv_recompiler_t *rc);
 void xv_recompiler_reset(xv_recompiler_t *rc);
 void xv_recompiler_touched(xv_recompiler_t *rc, int row);
 bool xv_recompiler_run(xv_recompiler_t *rc);
 bool xv_recompiler_failed(const xv_recompiler_t *rc);
-uint16_t xv_ramp(uint16_t current, uint16_t target, uint16_t *control, int32_t *slope, int use, bool event_free, uint8_t threshold);
 
-struct state_registry;
-void xv_state(xv_t *xv, struct state_registry *reg);
+}
 
 #endif

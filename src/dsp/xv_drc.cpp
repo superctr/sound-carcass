@@ -1,9 +1,14 @@
-#include <stdlib.h>
-#include <string.h>
-#include <stddef.h>
+#include <cstdlib>
+#include <cstring>
+#include <cstddef>
 #include "dsp/xv.h"
 
-#define BIT(x, n) (((x) >> (n)) & 1)
+constexpr auto bit(auto x, int n) { return (x >> n) & 1; }
+
+namespace scemu::dsp
+{
+using namespace scemu::core;
+
 
 #if (defined SLJIT_64BIT_ARCHITECTURE && SLJIT_64BIT_ARCHITECTURE)
 
@@ -38,6 +43,7 @@ enum { SCALE_x1 = 0, SCALE_x2 = 1, SCALE_x4 = 2, SCALE_x8 = 3 };
 
 #define DEVICE SLJIT_S0
 #define NEAR SLJIT_S3
+#define RING SLJIT_S4
 
 static const uint32_t LABEL_ROW = 1;
 static const uint32_t LABEL_LOCAL = 0x1000;
@@ -53,6 +59,7 @@ typedef struct parameter
 static parameter_t reg(sljit_s32 r) { parameter_t v = { r, 0 }; return v; }
 static parameter_t imm(sljit_sw value) { parameter_t v = { SLJIT_IMM, value }; return v; }
 static parameter_t dev_mem(size_t offset) { parameter_t v = { SLJIT_MEM1(DEVICE), (sljit_sw)offset }; return v; }
+static parameter_t ring_mem(size_t offset) { parameter_t v = { SLJIT_MEM1(RING), (sljit_sw)offset }; return v; }
 static parameter_t near_mem(size_t offset) { parameter_t v = { SLJIT_MEM1(NEAR), (sljit_sw)offset }; return v; }
 
 #define REG_T reg(SLJIT_R0)
@@ -63,8 +70,9 @@ static parameter_t near_mem(size_t offset) { parameter_t v = { SLJIT_MEM1(NEAR),
 #define REG_A reg(SLJIT_S1)
 #define REG_B reg(SLJIT_S2)
 
-#define DEV(field) dev_mem(offsetof(xv_t, field))
-#define DEV_AT(field, i) dev_mem(offsetof(xv_t, field) + (size_t)(i) * sizeof(((xv_t *)0)->field[0]))
+#define DEV(field) dev_mem(offsetof(Xv, field))
+#define DEV_AT(field, i) dev_mem(offsetof(Xv, field) + (size_t)(i) * sizeof(((Xv *)0)->field[0]))
+#define RING_AT(i) ring_mem((size_t)(i) * sizeof(uint32_t))
 #define STATE(field) DEV(dsp.field)
 #define STATE_AT(field, i) DEV_AT(dsp.field, i)
 #define NEAR_OF(field) near_mem(offsetof(near_state_t, field))
@@ -104,6 +112,11 @@ static chain_value_t chain_in(uint8_t kind) { chain_value_t v = { kind, 0 }; ret
 enum { HOLD_CLEAR = 0, HOLD_SET = 1, HOLD_DYNAMIC = 2 };
 enum { DYNAMIC = -1 };
 
+enum { HELD_PRODUCT, HELD_R, HELD_C, HELD_S, HELD_M, HELD_VALUES };
+enum { HELD_REGISTERS = SLJIT_NUMBER_OF_REGISTERS - 10 < HELD_VALUES ? SLJIT_NUMBER_OF_REGISTERS - 10 : HELD_VALUES };
+
+static const uint8_t held_latch[4] = { HELD_R, HELD_S, HELD_M, HELD_C };
+
 typedef struct context
 {
 	chain_value_t flag;
@@ -111,11 +124,29 @@ typedef struct context
 	int last_hold;
 	int product_shift;
 	bool narrow[2];
+	bool cell_wide[4];
+	bool scratch_wide[4];
+	int waiting;
+	parameter_t waits[4];
+	JitHeld held[HELD_VALUES];
 } context_t;
 
 static context_t context_fresh(void)
 {
-	context_t c = { { CHAIN_IN_FLAG, 0 }, { CHAIN_IN_LAST, 0 }, HOLD_DYNAMIC, DYNAMIC, { false, false } };
+	context_t c = { { CHAIN_IN_FLAG, 0 }, { CHAIN_IN_LAST, 0 }, HOLD_DYNAMIC, DYNAMIC, { false, false }, { true, true, true, true }, { true, true, true, true }, 0, {}, {} };
+	for (int v = 0; v < HELD_VALUES; v++)
+		c.held[v].reg = v < HELD_REGISTERS ? SLJIT_S(5 + v) : 0;
+	c.held[HELD_PRODUCT].base = SLJIT_MEM1(DEVICE);
+	c.held[HELD_PRODUCT].offset = offsetof(Xv, dsp.product);
+	c.held[HELD_PRODUCT].load = c.held[HELD_PRODUCT].store = SLJIT_MOV;
+	for (int latch = 0; latch < 4; latch++)
+	{
+		JitHeld *h = &c.held[held_latch[latch]];
+		h->base = SLJIT_MEM1(DEVICE);
+		h->offset = offsetof(Xv, dsp.latch) + (size_t)latch * sizeof(int32_t);
+		h->load = SLJIT_MOV_S32;
+		h->store = SLJIT_MOV32;
+	}
 	return c;
 }
 
@@ -131,7 +162,7 @@ typedef struct clamp_stub
 
 typedef struct label_jump
 {
-	struct sljit_jump *jump;
+	sljit_jump *jump;
 	uint32_t label;
 } label_jump_t;
 
@@ -139,20 +170,20 @@ typedef struct hash_entry
 {
 	int mode;
 	int row;
-	struct sljit_label *label;
+	sljit_label *label;
 } hash_entry_t;
 
 struct xv_recompiler
 {
 	near_state_t near;
-	xv_t *device;
-	jit_alloc_t *jit;
-	jit_code_t static_code;
-	void (*entry)(xv_t *);
+	Xv *device;
+	JitAlloc *jit;
+	JitCode static_code;
+	void (*entry)(Xv *);
 	void *nocode;
 	void *exit;
 	void *finish;
-	jit_code_t code[MODES][PAGES];
+	JitCode code[MODES][PAGES];
 	bool dirty;
 	bool dry;
 	bool handback;
@@ -166,7 +197,7 @@ struct xv_recompiler
 	uint32_t segment_length[SEGMENTS];
 	clamp_stub_t *stubs;
 	int stub_count, stub_capacity;
-	struct sljit_label **labels;
+	sljit_label **labels;
 	uint32_t label_capacity;
 	label_jump_t *jumps;
 	int jump_count, jump_capacity;
@@ -185,7 +216,7 @@ struct xv_recompiler
 /* the emitter; without a compiler the walk only looks */
 typedef struct sink
 {
-	struct sljit_compiler *c;
+	sljit_compiler *c;
 	xv_recompiler_t *rc;
 	sljit_s32 compare_op;
 	parameter_t compare_a;
@@ -204,6 +235,23 @@ static void op2(sink_t *b, sljit_s32 op, parameter_t d, parameter_t x, parameter
 {
 	if (b->c)
 		sljit_emit_op2(b->c, op, d.p, d.w, x.p, x.w, y.p, y.w);
+}
+
+static parameter_t latch_in(sink_t *b, context_t *c, int latch, parameter_t temp) { return reg(c->held[held_latch[latch]].read(b->c, temp.p)); }
+static void latch_set(sink_t *b, context_t *c, int latch, parameter_t s) { c->held[held_latch[latch]].write(b->c, s.p, s.w); }
+static parameter_t product_in(sink_t *b, context_t *c, parameter_t temp) { return reg(c->held[HELD_PRODUCT].read(b->c, temp.p)); }
+static void product_set(sink_t *b, context_t *c, parameter_t s) { c->held[HELD_PRODUCT].write(b->c, s.p, s.w); }
+
+static void emit_flush(sink_t *b, const context_t *c)
+{
+	for (const JitHeld &h : c->held)
+		h.flush(b->c);
+}
+
+static void forget(context_t *c)
+{
+	for (JitHeld &h : c->held)
+		h.forget();
 }
 
 #define UML_MOV(b, d, s) op1(b, SLJIT_MOV32, d, s)
@@ -263,16 +311,16 @@ static void movc(sink_t *b, sljit_s32 cond, parameter_t d, parameter_t s, sljit_
 #define UML_MOVc(b, cond, d, s) movc(b, cond, d, s, SLJIT_32)
 #define UML_DMOVc(b, cond, d, s) movc(b, cond, d, s, 0)
 
-static struct sljit_label **label_slot(xv_recompiler_t *rc, uint32_t label)
+static sljit_label **label_slot(xv_recompiler_t *rc, uint32_t label)
 {
 	if (label >= rc->label_capacity)
 	{
 		uint32_t capacity = rc->label_capacity ? rc->label_capacity : 0x2000;
 		while (capacity <= label)
 			capacity *= 2;
-		struct sljit_label **grown = realloc(rc->labels, capacity * sizeof(*grown));
+		sljit_label **grown = static_cast<sljit_label **>(realloc(rc->labels, capacity * sizeof(*grown)));
 		if (!grown)
-			return NULL;
+			return nullptr;
 		memset(grown + rc->label_capacity, 0, (capacity - rc->label_capacity) * sizeof(*grown));
 		rc->labels = grown;
 		rc->label_capacity = capacity;
@@ -284,20 +332,20 @@ static void UML_LABEL(sink_t *b, uint32_t label)
 {
 	if (!b->c)
 		return;
-	struct sljit_label **slot = label_slot(b->rc, label);
+	sljit_label **slot = label_slot(b->rc, label);
 	if (slot)
 		*slot = sljit_emit_label(b->c);
 	else
 		b->rc->failed = true;
 }
 
-static void jump_to(sink_t *b, struct sljit_jump *jump, uint32_t label)
+static void jump_to(sink_t *b, sljit_jump *jump, uint32_t label)
 {
 	xv_recompiler_t *rc = b->rc;
 	if (rc->jump_count == rc->jump_capacity)
 	{
 		const int capacity = rc->jump_capacity ? 2 * rc->jump_capacity : 1024;
-		label_jump_t *grown = realloc(rc->jumps, (size_t)capacity * sizeof(*grown));
+		label_jump_t *grown = static_cast<label_jump_t *>(realloc(rc->jumps, (size_t)capacity * sizeof(*grown)));
 		if (!grown)
 		{
 			rc->failed = true;
@@ -374,7 +422,7 @@ static void UML_HASHJMP(sink_t *b, int mode, int n)
 		return;
 	UML_MOV(b, NEAR_OF(pc), imm(n));
 	UML_MOV(b, NEAR_OF(mode), imm(mode));
-	const parameter_t target = NEAR_HASH(mode, n);
+	parameter_t target = NEAR_HASH(mode, n);
 	sljit_emit_ijump(b->c, SLJIT_JUMP, target.p, target.w);
 }
 
@@ -386,7 +434,7 @@ static void hashjmp_dynamic(sink_t *b, int mode, parameter_t n)
 	UML_MOV(b, NEAR_OF(pc), n);
 	UML_MOV(b, NEAR_OF(mode), imm(mode));
 	sljit_emit_op1(b->c, SLJIT_MOV_U32, SLJIT_R4, 0, n.p, n.w);
-	sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_IMM, (sljit_sw)(offsetof(near_state_t, hash) / sizeof(void *) + (size_t)mode * ROWS));
+	sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_IMM, offsetof(near_state_t, hash) / sizeof(void *) + (size_t)mode * ROWS);
 	sljit_emit_ijump(b->c, SLJIT_JUMP, SLJIT_MEM2(NEAR, SLJIT_R4), SCALE_x8);
 }
 
@@ -395,15 +443,15 @@ static void hashjmp_dynamic(sink_t *b, int mode, parameter_t n)
 static void flush(xv_recompiler_t *rc);
 static void refresh(xv_recompiler_t *rc);
 static bool compile(xv_recompiler_t *rc, int page, int mode);
-static void walk(xv_recompiler_t *rc, int page, int mode, struct sljit_compiler *block);
-static void walk_handback(xv_recompiler_t *rc, int page, int mode, struct sljit_compiler *block);
+static void walk(xv_recompiler_t *rc, int page, int mode, sljit_compiler *block);
+static void walk_handback(xv_recompiler_t *rc, int page, int mode, sljit_compiler *block);
 static int emit_branch(sink_t *b, context_t *c, int n, int mode, int start, int end, bool *reachable);
 static void emit_any_row(sink_t *b, context_t *c, int n, int mode);
 static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int predicate);
-static void emit_special(sink_t *b, const context_t *c, const xv_row_t *r, const xv_fields_t *f, int n);
-static void emit_access(sink_t *b, const context_t *c, int mode, uint16_t address, int bus_mode, uint8_t consumed, uint8_t *deferred);
-static void emit_alternative(sink_t *b, const context_t *c, const xv_row_t *r, int bus_mode, uint8_t consumed, uint8_t *deferred);
-static void emit_cell_read(sink_t *b, uint16_t address, int bus_mode);
+static void emit_special(sink_t *b, context_t *c, const Xv::Row *r, const Xv::Fields *f, int n);
+static void emit_access(sink_t *b, context_t *c, int mode, uint16_t address, int bus_mode, uint8_t consumed, uint8_t *deferred);
+static void emit_alternative(sink_t *b, context_t *c, const Xv::Row *r, int bus_mode, uint8_t consumed, uint8_t *deferred);
+static bool emit_cell_read(sink_t *b, uint16_t address, int bus_mode);
 static void emit_cell_write(sink_t *b, uint16_t address, int bus_mode);
 static void emit_clamp(sink_t *b, parameter_t reg, int64_t low, int64_t high);
 static void emit_stubs(sink_t *b);
@@ -418,8 +466,8 @@ static void open_segment(sink_t *b, const context_t *c, int n, int mode);
 static void close_segment(xv_recompiler_t *rc);
 static void save_registers(sink_t *b);
 static void load_registers(sink_t *b);
-static uint8_t consumed_latches(const xv_row_t *r, const xv_fields_t *f);
-static bool same_fields(const xv_fields_t *a, const xv_fields_t *b);
+static uint8_t consumed_latches(const Xv::Row *r, const Xv::Fields *f);
+static bool same_fields(const Xv::Fields *a, const Xv::Fields *b);
 static uint64_t code_key(const xv_recompiler_t *rc, int n);
 static uint64_t signature(const xv_recompiler_t *rc, int page);
 static void execute(xv_recompiler_t *rc);
@@ -429,13 +477,13 @@ static void demand_carry(xv_recompiler_t *rc, chain_value_t v) { if (v.kind == C
 
 static bool build_static(xv_recompiler_t *rc);
 
-xv_recompiler_t *xv_recompiler_create(xv_t *device, jit_alloc_t *jit)
+xv_recompiler_t *xv_recompiler_create(Xv *device, JitAlloc *jit)
 {
 	if (!jit)
-		return NULL;
-	xv_recompiler_t *rc = calloc(1, sizeof(*rc));
+		return nullptr;
+	xv_recompiler_t *rc = static_cast<xv_recompiler_t *>(calloc(1, sizeof(*rc)));
 	if (!rc)
-		return NULL;
+		return nullptr;
 	rc->device = device;
 	rc->jit = jit;
 	rc->dirty = true;
@@ -445,7 +493,7 @@ xv_recompiler_t *xv_recompiler_create(xv_t *device, jit_alloc_t *jit)
 	if (!build_static(rc))
 	{
 		xv_recompiler_release(rc);
-		return NULL;
+		return nullptr;
 	}
 	flush(rc);
 	return rc;
@@ -457,8 +505,13 @@ void xv_recompiler_release(xv_recompiler_t *rc)
 		return;
 	for (int mode = 0; mode < MODES; mode++)
 		for (int page = 0; page < PAGES; page++)
-			jit_code_free(rc->jit, &rc->code[mode][page]);
-	jit_code_free(rc->jit, &rc->static_code);
+			rc->jit->free(&rc->code[mode][page]);
+	rc->jit->free(&rc->static_code);
+	XvRecompilerFree()(rc);
+}
+
+void XvRecompilerFree::operator()(xv_recompiler_t *rc) const
+{
 	free(rc->stubs);
 	free(rc->labels);
 	free(rc->jumps);
@@ -478,18 +531,18 @@ bool xv_recompiler_failed(const xv_recompiler_t *rc)
 
 /* ---------------------------------------------------------------- the static code */
 
-static bool begin_function(struct sljit_compiler **c)
+static bool begin_function(sljit_compiler **c)
 {
-	*c = sljit_create_compiler(NULL);
+	*c = sljit_create_compiler(nullptr);
 	if (!*c)
 		return false;
-	sljit_emit_enter(*c, 0, SLJIT_ARGS1V(P), 5, 4, 0);
+	sljit_emit_enter(*c, 0, SLJIT_ARGS1V(P), 5, 5 + HELD_REGISTERS, 0);
 	return true;
 }
 
-static void *end_function(xv_recompiler_t *rc, struct sljit_compiler *c, jit_code_t *code)
+static void *end_function(xv_recompiler_t *rc, sljit_compiler *c, JitCode *code)
 {
-	void *entry = sljit_generate_code(c, 0, (void *)rc->jit->config);
+	void *entry = rc->jit->generate(c);
 	code->entry = entry;
 	code->size = entry ? sljit_get_generated_code_size(c) : 0;
 	return entry;
@@ -499,35 +552,39 @@ static void *end_function(xv_recompiler_t *rc, struct sljit_compiler *c, jit_cod
    asks for the page; the exit stores them and ends the sample; the finish ends a sample whose fetch left the mapped rows */
 static bool build_static(xv_recompiler_t *rc)
 {
-	struct sljit_compiler *c;
+	sljit_compiler *c;
 	if (!begin_function(&c))
 		return false;
 	sink_t s = { c, rc, 0, { 0, 0 }, { 0, 0 } };
 	sink_t *b = &s;
 
-	sljit_emit_op1(c, SLJIT_MOV, NEAR, 0, SLJIT_MEM1(DEVICE), (sljit_sw)offsetof(xv_t, recompiler));
+	sljit_emit_op1(c, SLJIT_MOV, NEAR, 0, SLJIT_MEM1(DEVICE), offsetof(Xv, recompiler));
+	sljit_emit_op1(c, SLJIT_MOV_U32, RING, 0, SLJIT_MEM1(DEVICE), offsetof(Xv, ring.pos));
+	sljit_emit_op2(c, SLJIT_SHL, RING, 0, RING, 0, SLJIT_IMM, 2);
+	sljit_emit_op2(c, SLJIT_ADD, RING, 0, RING, 0, DEVICE, 0);
+	sljit_emit_op2(c, SLJIT_ADD, RING, 0, RING, 0, SLJIT_IMM, offsetof(Xv, ring.cells));
 	load_registers(b);
-	sljit_emit_op1(c, SLJIT_MOV_U32, SLJIT_R4, 0, SLJIT_MEM1(NEAR), (sljit_sw)offsetof(near_state_t, mode));
+	sljit_emit_op1(c, SLJIT_MOV_U32, SLJIT_R4, 0, SLJIT_MEM1(NEAR), offsetof(near_state_t, mode));
 	sljit_emit_op2(c, SLJIT_SHL, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_IMM, 10);
-	sljit_emit_op1(c, SLJIT_MOV_U32, SLJIT_R3, 0, SLJIT_MEM1(NEAR), (sljit_sw)offsetof(near_state_t, pc));
+	sljit_emit_op1(c, SLJIT_MOV_U32, SLJIT_R3, 0, SLJIT_MEM1(NEAR), offsetof(near_state_t, pc));
 	sljit_emit_op2(c, SLJIT_ADD, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_R3, 0);
-	sljit_emit_op2(c, SLJIT_ADD, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_IMM, (sljit_sw)(offsetof(near_state_t, hash) / sizeof(void *)));
+	sljit_emit_op2(c, SLJIT_ADD, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_IMM, offsetof(near_state_t, hash) / sizeof(void *));
 	sljit_emit_ijump(c, SLJIT_JUMP, SLJIT_MEM2(NEAR, SLJIT_R4), SCALE_x8);
 
-	struct sljit_label *nocode = sljit_emit_label(c);
+	sljit_label *nocode = sljit_emit_label(c);
 	save_registers(b);
 	UML_MOV(b, NEAR_OF(result), imm(EXECUTE_MISSING_CODE));
 	sljit_emit_return_void(c);
 
-	struct sljit_label *exit = sljit_emit_label(c);
+	sljit_label *exit = sljit_emit_label(c);
 	save_registers(b);
 	UML_MOV(b, NEAR_OF(result), imm(EXECUTE_DONE));
 	sljit_emit_return_void(c);
 
-	struct sljit_label *finish = sljit_emit_label(c);
-	struct sljit_jump *spent = sljit_emit_cmp(c, SLJIT_GREATER_EQUAL | SLJIT_32, SLJIT_MEM1(DEVICE), (sljit_sw)offsetof(xv_t, dsp.steps), SLJIT_IMM, XV_DSP_ROW_BUDGET);
-	sljit_emit_op1(c, SLJIT_MOV_U8, SLJIT_R1, 0, SLJIT_MEM1(DEVICE), (sljit_sw)offsetof(xv_t, dsp.last_hold));
-	struct sljit_jump *held = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
+	sljit_label *finish = sljit_emit_label(c);
+	sljit_jump *spent = sljit_emit_cmp(c, SLJIT_GREATER_EQUAL | SLJIT_32, SLJIT_MEM1(DEVICE), offsetof(Xv, dsp.steps), SLJIT_IMM, XV_DSP_ROW_BUDGET);
+	sljit_emit_op1(c, SLJIT_MOV_U8, SLJIT_R1, 0, SLJIT_MEM1(DEVICE), offsetof(Xv, dsp.last_hold));
+	sljit_jump *held = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
 	UML_MOV(b, STATE(flag), STATE(last));
 	op1(b, SLJIT_MOV_U8, STATE(flag_carry), STATE(last_carry));
 	op1(b, SLJIT_MOV_U8, STATE(last_hold), imm(1));
@@ -535,13 +592,13 @@ static bool build_static(xv_recompiler_t *rc)
 	sljit_set_label(spent, exit);
 	sljit_set_label(held, exit);
 
-	const bool ok = end_function(rc, c, &rc->static_code) != NULL;
+	const bool ok = end_function(rc, c, &rc->static_code) != nullptr;
 	if (ok)
 	{
-		rc->entry = (void (*)(xv_t *))rc->static_code.entry;
-		rc->nocode = (void *)sljit_get_label_addr(nocode);
-		rc->exit = (void *)sljit_get_label_addr(exit);
-		rc->finish = (void *)sljit_get_label_addr(finish);
+		rc->entry = (void (*)(Xv *))rc->static_code.entry;
+		rc->nocode = reinterpret_cast<void *>(sljit_get_label_addr(nocode));
+		rc->exit = reinterpret_cast<void *>(sljit_get_label_addr(exit));
+		rc->finish = reinterpret_cast<void *>(sljit_get_label_addr(finish));
 	}
 	sljit_free_compiler(c);
 	return ok;
@@ -561,7 +618,7 @@ static void flush(xv_recompiler_t *rc)
 	{
 		for (int mode = 0; mode < MODES; mode++)
 		{
-			jit_code_free(rc->jit, &rc->code[mode][page]);
+			rc->jit->free(&rc->code[mode][page]);
 			rc->compiled[mode][page] = false;
 		}
 		unhash_page(rc, page);
@@ -594,7 +651,7 @@ bool xv_recompiler_run(xv_recompiler_t *rc)
 
 static void execute(xv_recompiler_t *rc)
 {
-	xv_dsp_state_t *s = &rc->device->dsp;
+	Xv::DspState *s = &rc->device->dsp;
 	s->steps = 0;
 	rc->near.pc = 0;
 	rc->near.mode = s->work_phase & 1;
@@ -602,7 +659,7 @@ static void execute(xv_recompiler_t *rc)
 	for (;;)
 	{
 		rc->entry(rc->device);
-		if (rc->near.result != EXECUTE_MISSING_CODE || !compile(rc, (int)rc->near.pc / PAGE, (int)rc->near.mode))
+		if (rc->near.result != EXECUTE_MISSING_CODE || !compile(rc, (int)rc->near.pc / PAGE, rc->near.mode))
 			break;
 	}
 }
@@ -611,13 +668,13 @@ static void execute(xv_recompiler_t *rc)
 
 static uint64_t code_key(const xv_recompiler_t *rc, int n)
 {
-	const xv_row_t *r = &rc->device->rows[n];
+	const Xv::Row *r = &rc->device->rows[n];
 	return (uint64_t)r->w0 | ((uint64_t)r->w1 << 16) | ((uint64_t)r->mode2 << 32) | ((uint64_t)r->address2 << 35) | ((uint64_t)r->second << 45);
 }
 
 void xv_recompiler_touched(xv_recompiler_t *rc, int n)
 {
-	const xv_row_t *r = &rc->device->rows[n];
+	const Xv::Row *r = &rc->device->rows[n];
 	rc->near.immediate[n][0] = r->fields[0].immediate;
 	rc->near.immediate[n][1] = r->fields[1].immediate;
 	rc->near.coefficient[n] = r->coefficient;
@@ -639,12 +696,12 @@ static uint64_t signature(const xv_recompiler_t *rc, int page)
 
 static void refresh(xv_recompiler_t *rc)
 {
-	const xv_t *d = rc->device;
+	const Xv *d = rc->device;
 	rc->dirty = false;
 	rc->rows_end = d->rows_end;
 	for (int n = 0; n < ROWS; n++)
 	{
-		const xv_row_t *r = &d->rows[n];
+		const Xv::Row *r = &d->rows[n];
 		rc->near.immediate[n][0] = r->fields[0].immediate;
 		rc->near.immediate[n][1] = r->fields[1].immediate;
 		rc->near.coefficient[n] = r->coefficient;
@@ -656,7 +713,7 @@ static void refresh(xv_recompiler_t *rc)
 		rc->entry_row[n] = true;
 	for (int n = 0; n <= d->rows_end && n < ROWS; n++)
 	{
-		const xv_row_t *r = &d->rows[n];
+		const Xv::Row *r = &d->rows[n];
 		if (r->kind == XV_ROW_BRANCH)
 			rc->entry_row[(n + 1 + r->displacement) & (ROWS - 1)] = true;
 		else if (r->kind == XV_ROW_JUMP)
@@ -664,7 +721,7 @@ static void refresh(xv_recompiler_t *rc)
 	}
 	for (int n = 0; n + 2 < ROWS; n++)
 	{
-		const xv_row_t *r = &d->rows[n];
+		const Xv::Row *r = &d->rows[n];
 		if ((r->kind == XV_ROW_BRANCH || r->kind == XV_ROW_JUMP) && n <= d->rows_end && rc->entry_row[n + 1])
 			rc->entry_row[n + 2] = true;
 	}
@@ -678,7 +735,7 @@ static void refresh(xv_recompiler_t *rc)
 			{
 				for (int m = 0; m < MODES; m++)
 				{
-					jit_code_free(rc->jit, &rc->code[m][page]);
+					rc->jit->free(&rc->code[m][page]);
 					rc->compiled[m][page] = false;
 				}
 				unhash_page(rc, page);
@@ -694,15 +751,15 @@ static bool compile(xv_recompiler_t *rc, int page, int mode)
 		rc->failed = true;
 		return false;
 	}
-	void (*walker)(xv_recompiler_t *, int, int, struct sljit_compiler *) = (mode & MODE_HANDBACK) ? walk_handback : walk;
+	void (*walker)(xv_recompiler_t *, int, int, sljit_compiler *) = (mode & MODE_HANDBACK) ? walk_handback : walk;
 	memset(rc->demand_raw, 0, sizeof(rc->demand_raw));
 	memset(rc->demand_carry, 0, sizeof(rc->demand_carry));
 	rc->segment_count = 0;
 	rc->dry = true;
-	walker(rc, page, mode, NULL);
+	walker(rc, page, mode, nullptr);
 	rc->dry = false;
 
-	struct sljit_compiler *c;
+	sljit_compiler *c;
 	if (!begin_function(&c))
 	{
 		rc->failed = true;
@@ -715,18 +772,18 @@ static bool compile(xv_recompiler_t *rc, int page, int mode)
 	walker(rc, page, mode, c);
 	for (int i = 0; i < rc->jump_count && !rc->failed; i++)
 	{
-		struct sljit_label *target = rc->jumps[i].label < rc->label_capacity ? rc->labels[rc->jumps[i].label] : NULL;
+		sljit_label *target = rc->jumps[i].label < rc->label_capacity ? rc->labels[rc->jumps[i].label] : nullptr;
 		if (!target)
 			rc->failed = true;
 		else
 			sljit_set_label(rc->jumps[i].jump, target);
 	}
-	jit_code_t *code = &rc->code[mode][page];
+	JitCode *code = &rc->code[mode][page];
 	if (!rc->failed && !end_function(rc, c, code))
 		rc->failed = true;
 	if (!rc->failed)
 		for (int i = 0; i < rc->entry_count; i++)
-			rc->near.hash[rc->entries[i].mode][rc->entries[i].row] = (void *)sljit_get_label_addr(rc->entries[i].label);
+			rc->near.hash[rc->entries[i].mode][rc->entries[i].row] = reinterpret_cast<void *>(sljit_get_label_addr(rc->entries[i].label));
 	sljit_free_compiler(c);
 	if (rc->failed)
 		return false;
@@ -741,7 +798,7 @@ static bool compile(xv_recompiler_t *rc, int page, int mode)
    emits the code.  Rows run in order to a branch, whose delay slot runs before the jump.  A straight run starts by
    checking that it ends short of the budget's last slot, and hands the sample to the hand-back code otherwise. */
 
-static void walk(xv_recompiler_t *rc, int page, int mode, struct sljit_compiler *block)
+static void walk(xv_recompiler_t *rc, int page, int mode, sljit_compiler *block)
 {
 	sink_t sb = { block, rc, 0, { 0, 0 }, { 0, 0 } };
 	sink_t *b = &sb;
@@ -795,7 +852,7 @@ static void walk(xv_recompiler_t *rc, int page, int mode, struct sljit_compiler 
 			continue;
 		}
 
-		const xv_row_t *r = &rc->device->rows[n];
+		const Xv::Row *r = &rc->device->rows[n];
 		if (r->kind == XV_ROW_BRANCH || r->kind == XV_ROW_JUMP)
 		{
 			const int next = emit_branch(b, &c, n, mode, start, end, &reachable);
@@ -868,8 +925,8 @@ static void close_segment(xv_recompiler_t *rc)
 static int emit_branch(sink_t *b, context_t *c, int n, int mode, int start, int end, bool *reachable)
 {
 	xv_recompiler_t *rc = b->rc;
-	const xv_t *d = rc->device;
-	const xv_row_t *r = &d->rows[n];
+	const Xv *d = rc->device;
+	const Xv::Row *r = &d->rows[n];
 	const int slot = n + 1;
 
 	if (slot >= LAST_ROW || d->rows[slot].kind == XV_ROW_BRANCH || d->rows[slot].kind == XV_ROW_JUMP)
@@ -887,7 +944,7 @@ static int emit_branch(sink_t *b, context_t *c, int n, int mode, int start, int 
 		UML_SETc(b, cond, NEAR_OF(taken));
 	}
 
-	const xv_row_t *slot_row = &d->rows[slot];
+	const Xv::Row *slot_row = &d->rows[slot];
 	if (r->inert && target == n && slot_row->inert && slot_row->kind == XV_ROW_PLAIN && c->last_hold != HOLD_CLEAR)
 	{
 		const uint32_t go = rc->label++;
@@ -949,20 +1006,25 @@ static int emit_branch(sink_t *b, context_t *c, int n, int mode, int start, int 
 static void emit_any_row(sink_t *b, context_t *c, int n, int mode)
 {
 	xv_recompiler_t *rc = b->rc;
-	const xv_row_t *r = &rc->device->rows[n];
+	const Xv::Row *r = &rc->device->rows[n];
 	if (r->kind != XV_ROW_PREDICATED || r->condition <= 1)
 		emit_row(b, c, n, mode, r->kind != XV_ROW_PREDICATED || r->condition == 1, 1);
 	else if (!same_fields(&r->fields[0], &r->fields[1]))
 	{
 		const uint32_t other = rc->label++;
 		const uint32_t join = rc->label++;
+		emit_flush(b, c);
+		forget(c);
 		const sljit_s32 cond = emit_condition(b, c, r->condition ^ 1);
 		UML_JMPc(b, cond, other);
 		context_t taken = *c;
 		emit_row(b, &taken, n, mode, 1, 1);
+		emit_flush(b, &taken);
 		UML_JMP(b, join);
 		UML_LABEL(b, other);
 		emit_row(b, c, n, mode, 0, 0);
+		emit_flush(b, c);
+		forget(c);
 		UML_LABEL(b, join);
 		if (!chain_same(taken.flag, c->flag) || !chain_same(taken.last, c->last) || taken.last_hold != c->last_hold)
 			rc->failed = true;
@@ -970,6 +1032,8 @@ static void emit_any_row(sink_t *b, context_t *c, int n, int mode)
 			c->product_shift = DYNAMIC;
 		c->narrow[0] = c->narrow[0] && taken.narrow[0];
 		c->narrow[1] = c->narrow[1] && taken.narrow[1];
+		for (int latch = 0; latch < 4; latch++)
+			c->cell_wide[latch] = c->cell_wide[latch] || taken.cell_wide[latch];
 	}
 	else if (r->gated || (r->second && r->predicate >= XV_PREDICATE_PARAMETER))
 		emit_row(b, c, n, mode, DYNAMIC, DYNAMIC);
@@ -979,7 +1043,7 @@ static void emit_any_row(sink_t *b, context_t *c, int n, int mode)
 	rc->counted++;
 }
 
-static bool same_fields(const xv_fields_t *a, const xv_fields_t *b)
+static bool same_fields(const Xv::Fields *a, const Xv::Fields *b)
 {
 	return a->left == b->left && a->right == b->right && a->source == b->source && a->shift == b->shift
 			&& a->negate_left == b->negate_left && a->negate_right == b->negate_right && a->clamp == b->clamp
@@ -987,7 +1051,7 @@ static bool same_fields(const xv_fields_t *a, const xv_fields_t *b)
 }
 
 /* the latches a row's ALU and multiplier read as it was entered, so a read into one of them lands after */
-static uint8_t consumed_latches(const xv_row_t *r, const xv_fields_t *f)
+static uint8_t consumed_latches(const Xv::Row *r, const Xv::Fields *f)
 {
 	uint8_t consumed = 0;
 	if (!r->hold)
@@ -1014,10 +1078,10 @@ static uint8_t consumed_latches(const xv_row_t *r, const xv_fields_t *f)
 static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int predicate)
 {
 	xv_recompiler_t *rc = b->rc;
-	const xv_t *d = rc->device;
-	const xv_row_t *r = &d->rows[n];
+	const Xv *d = rc->device;
+	const Xv::Row *r = &d->rows[n];
 	const int field = predicate == 0 ? 1 : 0;
-	const xv_fields_t *f = &r->fields[field];
+	const Xv::Fields *f = &r->fields[field];
 	const int bus_mode = mode & 1;
 
 	if (r->inert)
@@ -1035,6 +1099,7 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 
 	const uint8_t consumed = consumed_latches(r, f);
 	uint8_t deferred = 0;
+	c->waiting = !r->hold && r->special ? 2 : 0;
 	if (r->mode != XV_MEM_NONE || r->address)
 		emit_access(b, c, r->mode, r->address, bus_mode, consumed, &deferred);
 	if (r->second)
@@ -1048,9 +1113,15 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 		else
 		{
 			const uint8_t maybe = consumed & ((r->mode2 >= XV_MEM_READ_R) ? (1 << (r->mode2 - XV_MEM_READ_R)) : 0);
+			c->waiting = 2;
 			for (int latch = 0; latch < 4; latch++)
-				if (BIT(maybe, latch) && !BIT(deferred, latch))
-					UML_MOV(b, NEAR_AT(scratch, latch), STATE_AT(latch, latch));
+				if (bit(maybe, latch) && !bit(deferred, latch))
+				{
+					c->waits[latch] = NEAR_AT(scratch, latch);
+					UML_MOV(b, NEAR_AT(scratch, latch), latch_in(b, c, latch, REG_X));
+				}
+			if (r->mode2 == XV_MEM_STORE_P)
+				product_in(b, c, REG_X);
 			const uint32_t other = rc->label++;
 			const uint32_t join = rc->label++;
 			UML_TEST(b, NEAR_OF(commit), imm(1));
@@ -1060,6 +1131,8 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 			UML_LABEL(b, other);
 			emit_alternative(b, c, r, bus_mode, consumed, &deferred);
 			UML_LABEL(b, join);
+			for (int latch = 0; latch < 4; latch++)
+				c->cell_wide[latch] = c->scratch_wide[latch] = true;
 		}
 	}
 
@@ -1068,6 +1141,12 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 	else if (!r->hold)
 	{
 		bool have_left = true, have_right = true;
+		const int64_t wide = (int64_t)1 << 40;
+		int64_t low = 0, high = 0;
+		const auto bound = [&](bool negate, int64_t from, int64_t to) {
+			low += negate ? -to : from;
+			high += negate ? -from : to;
+		};
 		switch (f->left)
 		{
 		case XV_LEFT_ZERO:
@@ -1076,14 +1155,18 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 		case XV_LEFT_R:
 		case XV_LEFT_S:
 		case XV_LEFT_M:
-			UML_DSEXT(b, REG_X, STATE_AT(latch, f->left - XV_LEFT_R), SIZE_DWORD);
-			UML_DSHL(b, REG_X, REG_X, imm(4));
+			UML_DSHL(b, REG_X, latch_in(b, c, f->left - XV_LEFT_R, REG_X), imm(4));
+			if (c->cell_wide[f->left - XV_LEFT_R])
+				bound(false, -wide, wide);
+			else
+				bound(f->negate_left, -0x8000000, 0x7fffff0);
 			break;
 		case XV_LEFT_A:
 		case XV_LEFT_B:
 			UML_DMOV(b, REG_X, f->left == XV_LEFT_A ? REG_A : REG_B);
 			if (!c->narrow[f->left - XV_LEFT_A])
 				emit_clamp(b, REG_X, -0x8000000, 0x7ffffff);
+			bound(f->negate_left, -0x8000000, 0x7ffffff);
 			break;
 		default:
 			UML_DMOV(b, REG_X, f->left == XV_LEFT_MAG_A ? REG_A : REG_B);
@@ -1092,6 +1175,7 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 			UML_DSAR(b, REG_T, REG_X, imm(63));
 			UML_DXOR(b, REG_X, REG_X, REG_T);
 			UML_DSUB(b, REG_X, REG_X, REG_T);
+			bound(f->negate_left, 0, 0x8000000);
 			break;
 		}
 		switch (f->right)
@@ -1104,13 +1188,17 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 			UML_DMOV(b, REG_Y, f->right == XV_RIGHT_A ? REG_A : REG_B);
 			if (!c->narrow[f->right - XV_RIGHT_A])
 				emit_clamp(b, REG_Y, -0x8000000, 0x7ffffff);
+			bound(f->negate_right, -0x8000000, 0x7ffffff);
 			break;
 		case XV_RIGHT_R:
-			UML_DSEXT(b, REG_Y, STATE_AT(latch, 0), SIZE_DWORD);
-			UML_DSHL(b, REG_Y, REG_Y, imm(4));
+			UML_DSHL(b, REG_Y, latch_in(b, c, 0, REG_Y), imm(4));
+			if (c->cell_wide[0])
+				bound(false, -wide, wide);
+			else
+				bound(f->negate_right, -0x8000000, 0x7fffff0);
 			break;
 		case XV_RIGHT_P:
-			UML_DMOV(b, REG_Y, STATE(product));
+			UML_DMOV(b, REG_Y, product_in(b, c, REG_Y));
 			emit_clamp(b, REG_Y, -0x8000000, 0x7ffffff);
 			if (c->product_shift == DYNAMIC)
 			{
@@ -1119,9 +1207,11 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 			}
 			else if (c->product_shift)
 				UML_DSAR(b, REG_Y, REG_Y, imm(c->product_shift));
+			bound(f->negate_right, -0x8000000, 0x7ffffff);
 			break;
 		default:
 			UML_DSEXT(b, REG_Y, NEAR_IMMEDIATE(n, field), SIZE_DWORD);
+			bound(false, -wide, wide);
 			break;
 		}
 
@@ -1155,8 +1245,11 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 		}
 		else
 			UML_DMOV(b, REG_T, imm(0));
-		UML_DSHL(b, REG_T, REG_T, imm(35));
-		UML_DSAR(b, REG_T, REG_T, imm(35));
+		if (low < -0x10000000 || high > 0xfffffff)
+		{
+			UML_DSHL(b, REG_T, REG_T, imm(35));
+			UML_DSAR(b, REG_T, REG_T, imm(35));
+		}
 		if (rc->demand_raw[n])
 			UML_MOV(b, NEAR_AT(raw, n), REG_T);
 
@@ -1216,16 +1309,17 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 	if (coefficient != COEFFICIENT_NONE)
 	{
 		if (f->source == XV_SOURCE_ZERO)
-			UML_DMOV(b, STATE(product), imm(0));
+			product_set(b, c, imm(0));
 		else
 		{
+			parameter_t source = REG_X;
 			switch (f->source)
 			{
 			case XV_SOURCE_R:
 			case XV_SOURCE_S:
 			case XV_SOURCE_M:
 			case XV_SOURCE_C:
-				UML_DSEXT(b, REG_X, STATE_AT(latch, f->source), SIZE_DWORD);
+				source = latch_in(b, c, f->source, REG_X);
 				break;
 			case XV_SOURCE_A:
 			case XV_SOURCE_B:
@@ -1234,8 +1328,7 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 					emit_clamp(b, REG_X, -0x800000, 0x7fffff);
 				break;
 			default:
-				UML_DMOV(b, REG_X, STATE(product));
-				UML_DSAR(b, REG_X, REG_X, imm(4));
+				UML_DSAR(b, REG_X, product_in(b, c, REG_X), imm(4));
 				UML_DSEXT(b, REG_X, REG_X, SIZE_DWORD);
 				emit_clamp(b, REG_X, -0x800000, 0x7fffff);
 				break;
@@ -1243,16 +1336,14 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 			switch (coefficient)
 			{
 			case COEFFICIENT_LOW:
-				UML_DSEXT(b, REG_Y, STATE_AT(latch, 3), SIZE_DWORD);
-				UML_DAND(b, REG_Y, REG_Y, imm(0xff));
+				UML_DAND(b, REG_Y, latch_in(b, c, 3, REG_Y), imm(0xff));
 				UML_DSHL(b, REG_Y, REG_Y, imm(15));
 				break;
 			case COEFFICIENT_OPERAND:
 				UML_DSEXT(b, REG_Y, NEAR_AT(coefficient, n), SIZE_DWORD);
 				break;
 			case COEFFICIENT_CELL:
-				UML_DSEXT(b, REG_Y, STATE_AT(latch, 3), SIZE_DWORD);
-				UML_DSAR(b, REG_Y, REG_Y, imm(8));
+				UML_DSAR(b, REG_Y, latch_in(b, c, 3, REG_Y), imm(8));
 				UML_DSHL(b, REG_Y, REG_Y, imm(8));
 				break;
 			case COEFFICIENT_A:
@@ -1263,16 +1354,15 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 				UML_DSHL(b, REG_Y, REG_Y, imm(8));
 				break;
 			default:
-				UML_DSEXT(b, REG_Y, STATE_AT(latch, 3), SIZE_DWORD);
-				UML_DSAR(b, REG_Y, REG_Y, imm(8));
+				UML_DSAR(b, REG_Y, latch_in(b, c, 3, REG_Y), imm(8));
 				UML_DOR(b, REG_Y, REG_Y, imm(0x8000));
 				UML_DSEXT(b, REG_Y, REG_Y, SIZE_WORD);
 				UML_DSHL(b, REG_Y, REG_Y, imm(8));
 				break;
 			}
-			UML_DMULSLW(b, REG_X, REG_X, REG_Y);
+			UML_DMULSLW(b, REG_X, source, REG_Y);
 			UML_DSAR(b, REG_X, REG_X, imm(19 - f->shift));
-			UML_DMOV(b, STATE(product), REG_X);
+			product_set(b, c, REG_X);
 		}
 		const int shift = f->multiply && f->cell_coefficient ? 15 : 0;
 		if (c->product_shift != shift)
@@ -1300,8 +1390,11 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 	}
 
 	for (int latch = 0; latch < 4; latch++)
-		if (BIT(deferred, latch))
-			UML_MOV(b, STATE_AT(latch, latch), NEAR_AT(scratch, latch));
+		if (bit(deferred, latch))
+		{
+			latch_set(b, c, latch, c->waits[latch]);
+			c->cell_wide[latch] = c->scratch_wide[latch];
+		}
 
 	emit_merge(b, c);
 	if (r->hold)
@@ -1325,7 +1418,7 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 
 /* the left shift and the special ALU (predicate modes 3 and 4) into REG_T, its result as the flag chain sees it into
    the row's buffer and its carry beside it; the left operand in REG_X, the right in REG_Y, the shifted left in REG_Z */
-static void emit_special(sink_t *b, const context_t *c, const xv_row_t *r, const xv_fields_t *f, int n)
+static void emit_special(sink_t *b, context_t *c, const Xv::Row *r, const Xv::Fields *f, int n)
 {
 	xv_recompiler_t *rc = b->rc;
 	bool overflows = false;
@@ -1339,8 +1432,7 @@ static void emit_special(sink_t *b, const context_t *c, const xv_row_t *r, const
 	case XV_LEFT_R:
 	case XV_LEFT_S:
 	case XV_LEFT_M:
-		UML_DSEXT(b, REG_X, STATE_AT(latch, f->left - XV_LEFT_R), SIZE_DWORD);
-		UML_DSHL(b, REG_X, REG_X, imm(4));
+		UML_DSHL(b, REG_X, latch_in(b, c, f->left - XV_LEFT_R, REG_X), imm(4));
 		UML_DMOV(b, REG_Z, REG_X);
 		break;
 	case XV_LEFT_A:
@@ -1374,11 +1466,10 @@ static void emit_special(sink_t *b, const context_t *c, const xv_row_t *r, const
 			emit_clamp(b, REG_Y, -0x8000000, 0x7ffffff);
 		break;
 	case XV_RIGHT_R:
-		UML_DSEXT(b, REG_Y, STATE_AT(latch, 0), SIZE_DWORD);
-		UML_DSHL(b, REG_Y, REG_Y, imm(4));
+		UML_DSHL(b, REG_Y, latch_in(b, c, 0, REG_Y), imm(4));
 		break;
 	case XV_RIGHT_P:
-		UML_DMOV(b, REG_Y, STATE(product));
+		UML_DMOV(b, REG_Y, product_in(b, c, REG_Y));
 		emit_clamp(b, REG_Y, -0x8000000, 0x7ffffff);
 		if (c->product_shift == DYNAMIC)
 		{
@@ -1549,19 +1640,19 @@ static void emit_special(sink_t *b, const context_t *c, const xv_row_t *r, const
 
 /* one memory operation; a read into a latch this row reads lands in its scratch until the row's end.  In the hand-back
    code a store into the work cells in the budget's last slot is the late cells' */
-static void emit_access(sink_t *b, const context_t *c, int mode, uint16_t address, int bus_mode, uint8_t consumed, uint8_t *deferred)
+static void emit_access(sink_t *b, context_t *c, int mode, uint16_t address, int bus_mode, uint8_t consumed, uint8_t *deferred)
 {
 	xv_recompiler_t *rc = b->rc;
 	switch (mode)
 	{
 	case XV_MEM_NONE:
-		if (BIT(address, 9))
+		if (bit(address, 9))
 		{
 			const uint32_t skip = rc->label++;
 			UML_MOV(b, REG_X, STATE(tap_count));
 			UML_CMP(b, REG_X, imm(XV_TAPS));
 			UML_JMPc(b, COND_AE, skip);
-			UML_DSAR(b, REG_Y, BIT(address, 8) ? REG_B : REG_A, imm(4));
+			UML_DSAR(b, REG_Y, bit(address, 8) ? REG_B : REG_A, imm(4));
 			UML_STORE(b, DEV(tap_delay), REG_X, REG_Y, SIZE_DWORD, SCALE_x4);
 			UML_STORE(b, DEV(tap_cell), REG_X, imm(address | 0x100), SIZE_WORD, SCALE_x2);
 			UML_ADD(b, REG_Y, STATE(steps), imm(rc->steps_pending));
@@ -1573,8 +1664,7 @@ static void emit_access(sink_t *b, const context_t *c, int mode, uint16_t addres
 	case XV_MEM_STORE_P:
 		if (address < XV_IBUS_BANK)
 		{
-			UML_DMOV(b, REG_X, STATE(product));
-			UML_DSAR(b, REG_X, REG_X, imm(4));
+			UML_DSAR(b, REG_X, product_in(b, c, REG_X), imm(4));
 			UML_DSEXT(b, REG_X, REG_X, SIZE_DWORD);
 			emit_clamp(b, REG_X, -0x800000, 0x7fffff);
 			emit_cell_write(b, address, bus_mode);
@@ -1611,43 +1701,50 @@ static void emit_access(sink_t *b, const context_t *c, int mode, uint16_t addres
 	default:
 	{
 		const int latch = mode - XV_MEM_READ_R;
-		emit_cell_read(b, address, bus_mode);
-		if (BIT(consumed, latch))
+		const bool wide = emit_cell_read(b, address, bus_mode);
+		if (bit(consumed, latch))
 		{
-			UML_MOV(b, NEAR_AT(scratch, latch), REG_X);
+			if (!bit(*deferred, latch))
+			{
+				c->waits[latch] = c->waiting == 0 ? REG_Z : c->waiting == 1 ? REG_W : NEAR_AT(scratch, latch);
+				c->waiting++;
+			}
+			UML_MOV(b, c->waits[latch], REG_X);
 			*deferred |= 1 << latch;
+			c->scratch_wide[latch] = wide;
 		}
 		else
-			UML_MOV(b, STATE_AT(latch, latch), REG_X);
+		{
+			latch_set(b, c, latch, REG_X);
+			c->cell_wide[latch] = wide;
+		}
 		break;
 	}
 	}
 }
 
 /* a parameter-bank row's second operation when its predicate fails */
-static void emit_alternative(sink_t *b, const context_t *c, const xv_row_t *r, int bus_mode, uint8_t consumed, uint8_t *deferred)
+static void emit_alternative(sink_t *b, context_t *c, const Xv::Row *r, int bus_mode, uint8_t consumed, uint8_t *deferred)
 {
 	if (r->mode2 >= XV_MEM_READ_R)
-		emit_access(b, c, r->mode2, (uint16_t)(XV_IBUS_BANK + r->argument), bus_mode, consumed, deferred);
+		emit_access(b, c, r->mode2, XV_IBUS_BANK + r->argument, bus_mode, consumed, deferred);
 	else if (r->predicate == XV_PREDICATE_PARAMETER_STORE)
 		emit_access(b, c, r->mode2, r->address2, bus_mode, consumed, deferred);
 }
 
 /* a cell into REG_X as a 32-bit value; the ring's index and the row count go through REG_Y */
-static void emit_cell_read(sink_t *b, uint16_t address, int bus_mode)
+static bool emit_cell_read(sink_t *b, uint16_t address, int bus_mode)
 {
 	xv_recompiler_t *rc = b->rc;
 	if (address < XV_IBUS_STATIC)
 	{
-		UML_ADD(b, REG_Y, STATE(cursor), imm(address));
-		UML_AND(b, REG_Y, REG_Y, imm(XV_RING_CELLS - 1));
-		UML_LOAD(b, REG_X, DEV(iram), REG_Y, SIZE_DWORD, SCALE_x4);
+		UML_MOV(b, REG_X, RING_AT(address));
 		UML_SHL(b, REG_X, REG_X, imm(8));
 		UML_SAR(b, REG_X, REG_X, imm(8));
 	}
 	else if (address < XV_IBUS_MIX)
 	{
-		UML_MOV(b, REG_X, DEV_AT(iram, address));
+		UML_MOV(b, REG_X, DEV_AT(iram_static, address - XV_IBUS_STATIC));
 		UML_SHL(b, REG_X, REG_X, imm(8));
 		UML_SAR(b, REG_X, REG_X, imm(8));
 	}
@@ -1662,7 +1759,8 @@ static void emit_cell_read(sink_t *b, uint16_t address, int bus_mode)
 		UML_MOVc(b, COND_AE, REG_X, DEV_AT(bank_next, index));
 	}
 	else
-		UML_MOV(b, REG_X, imm(0));
+		UML_MOV(b, REG_X, imm(xv_high_cell(address)));
+	return address >= XV_IBUS_MIX && address < XV_IBUS_BANK_END;
 }
 
 /* REG_X into a cell; the ring's index goes through REG_Y */
@@ -1670,12 +1768,10 @@ static void emit_cell_write(sink_t *b, uint16_t address, int bus_mode)
 {
 	if (address < XV_IBUS_STATIC)
 	{
-		UML_ADD(b, REG_Y, STATE(cursor), imm(address));
-		UML_AND(b, REG_Y, REG_Y, imm(XV_RING_CELLS - 1));
-		UML_STORE(b, DEV(iram), REG_Y, REG_X, SIZE_DWORD, SCALE_x4);
+		UML_MOV(b, RING_AT(address), REG_X);
 	}
 	else if (address < XV_IBUS_MIX)
-		UML_MOV(b, DEV_AT(iram, address), REG_X);
+		UML_MOV(b, DEV_AT(iram_static, address - XV_IBUS_STATIC), REG_X);
 	else if (address < XV_IBUS_BANK)
 		UML_MOV(b, DEV_AT(work, bus_mode * XV_WORK_CELLS + address - XV_IBUS_MIX), REG_X);
 }
@@ -1701,7 +1797,7 @@ static void emit_clamp(sink_t *b, parameter_t reg, int64_t low, int64_t high)
 	if (rc->stub_count == rc->stub_capacity)
 	{
 		const int capacity = rc->stub_capacity ? 2 * rc->stub_capacity : 256;
-		clamp_stub_t *grown = realloc(rc->stubs, (size_t)capacity * sizeof(*grown));
+		clamp_stub_t *grown = static_cast<clamp_stub_t *>(realloc(rc->stubs, (size_t)capacity * sizeof(*grown)));
 		if (!grown)
 		{
 			rc->failed = true;
@@ -1739,7 +1835,7 @@ static void emit_stubs(sink_t *b)
 static sljit_s32 emit_condition(sink_t *b, const context_t *c, int code)
 {
 	xv_recompiler_t *rc = b->rc;
-	const chain_value_t v = c->flag;
+	chain_value_t v = c->flag;
 	const parameter_t value = v.kind == CHAIN_ROW ? NEAR_AT(raw, v.row) : v.kind == CHAIN_IN_LAST ? STATE(last) : STATE(flag);
 	const bool wants_value = code != 4 && code != 5;
 	const bool wants_carry = code == 4 || code == 5 || code >= 0xc;
@@ -1819,6 +1915,7 @@ static void emit_merge(sink_t *b, context_t *c)
 static void emit_materialize(sink_t *b, const context_t *c)
 {
 	xv_recompiler_t *rc = b->rc;
+	emit_flush(b, c);
 	emit_store_flag(b, c);
 	if (c->last.kind == CHAIN_ROW)
 	{
@@ -1886,11 +1983,11 @@ static void emit_handback(sink_t *b, const context_t *c, int n, int mode)
    each, the chain lives in memory between them, and the redirect waiting for the row after a delay slot is the near
    block's pending row. */
 
-static void walk_handback(xv_recompiler_t *rc, int page, int mode, struct sljit_compiler *block)
+static void walk_handback(xv_recompiler_t *rc, int page, int mode, sljit_compiler *block)
 {
 	sink_t sb = { block, rc, 0, { 0, 0 }, { 0, 0 } };
 	sink_t *b = &sb;
-	const xv_t *d = rc->device;
+	const Xv *d = rc->device;
 	const int start = page * PAGE;
 	const int end = start + PAGE;
 	const int rows_end = d->rows_end;
@@ -1903,7 +2000,7 @@ static void walk_handback(xv_recompiler_t *rc, int page, int mode, struct sljit_
 
 	for (int n = start; n < end && n <= LAST_ROW; n++)
 	{
-		const xv_row_t *r = &d->rows[n];
+		const Xv::Row *r = &d->rows[n];
 		const bool flow = r->kind == XV_ROW_BRANCH || r->kind == XV_ROW_JUMP;
 		const bool dynamic = r->kind == XV_ROW_BRANCH && r->condition > 1;
 		const int target = r->kind == XV_ROW_JUMP ? r->target : (n + 1 + r->displacement) & (ROWS - 1);
@@ -1941,7 +2038,7 @@ static void walk_handback(xv_recompiler_t *rc, int page, int mode, struct sljit_
 				const sljit_s32 cond = emit_condition(b, &c, r->condition);
 				UML_SETc(b, cond, NEAR_OF(taken));
 			}
-			const xv_row_t *slot_row = &d->rows[n + 1];
+			const Xv::Row *slot_row = &d->rows[n + 1];
 			if (r->inert && n + 1 < XV_DSP_ROWS_MAPPED && target == n && slot_row->inert && slot_row->kind == XV_ROW_PLAIN)
 			{
 				const uint32_t go = rc->label++;
@@ -2019,11 +2116,13 @@ static void walk_handback(xv_recompiler_t *rc, int page, int mode, struct sljit_
 
 #else
 
-xv_recompiler_t *xv_recompiler_create(xv_t *device, jit_alloc_t *jit) { (void)device; (void)jit; return NULL; }
+xv_recompiler_t *xv_recompiler_create(Xv *device, JitAlloc *jit) { (void)device; (void)jit; return nullptr; }
 void xv_recompiler_release(xv_recompiler_t *rc) { (void)rc; }
+void XvRecompilerFree::operator()(xv_recompiler_t *rc) const { (void)rc; }
 void xv_recompiler_reset(xv_recompiler_t *rc) { (void)rc; }
 void xv_recompiler_touched(xv_recompiler_t *rc, int n) { (void)rc; (void)n; }
 bool xv_recompiler_run(xv_recompiler_t *rc) { (void)rc; return false; }
 bool xv_recompiler_failed(const xv_recompiler_t *rc) { (void)rc; return true; }
 
 #endif
+}

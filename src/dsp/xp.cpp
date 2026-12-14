@@ -1,10 +1,23 @@
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
-#include <stddef.h>
+#include "core/renew.h"
+#include <algorithm>
+#include <bit>
+#include <type_traits>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <cstddef>
 #include "dsp/xp.h"
 #include "dsp/pcm_interp.h"
 #include "core/state.h"
+
+namespace scemu::dsp
+{
+
+static_assert(std::is_standard_layout_v<Xp>, "the JIT and the state address the fields in one class");
+static_assert(sizeof(std::unique_ptr<int32_t[]>) == sizeof(int32_t *) && std::is_standard_layout_v<std::unique_ptr<int32_t[]>>,
+              "the compiled code loads eram as a plain pointer");
+using namespace scemu::core;
+
 
 static const uint32_t hold_masks[4] = { 0, 7, 31, 127 };
 static const uint8_t hold_shifts[4] = { 0, 3, 5, 7 };
@@ -26,17 +39,24 @@ static const ramp_pages_t RAMPS[5] = {
 	{ XP_PAGE_TVA1_SEED, XP_PAGE_TVA1_CONTROL, XP_PAGE_TVA1_TARGET, XP_PAGE_TVA1_STEP, XP_IRQ_VOICE_DONE },
 };
 
-static inline int32_t clamp24(int64_t v) { return (int32_t)(v > 0x7fffff ? 0x7fffff : v < -0x800000 ? -0x800000 : v); }
-static inline int32_t clamp16(int64_t v) { return (int32_t)(v > 0x7fff ? 0x7fff : v < -0x8000 ? -0x8000 : v); }
-static inline int32_t wrap29(int64_t v) { return (int32_t)((int64_t)((uint64_t)v << 35) >> 35); }
+static inline int32_t clamp24(int64_t v)
+{
+	if (v > 0x7fffff)
+		return 0x7fffff;
+	if (v < -0x800000)
+		return -0x800000;
+	return v;
+}
+static inline int32_t clamp16(int64_t v) { return v > 0x7fff ? 0x7fff : v < -0x8000 ? -0x8000 : v; }
+static inline int32_t wrap29(int64_t v) { return (int64_t)((uint64_t)v << 35) >> 35; }
 static inline int32_t wrap24(int32_t v) { return (int32_t)((uint32_t)v << 8) >> 8; }
 static inline int32_t wrap20(int32_t v) { return (int32_t)((uint32_t)v << 12) >> 12; }
 static inline int32_t wrap18(int32_t v) { return (int32_t)((uint32_t)v << 14) >> 14; }
 static inline int32_t gain_current(int32_t cell) { return (int16_t)(cell >> 10); }
-static inline int voice_count(const xp_t *xp) { return (xp->regs[XP_HIGHEST_VOICE >> 1] & 0x3f) + 1; }
-static inline int slot_count(const xp_t *xp) { return voice_count(xp) * 4; }
-static inline uint32_t rate_of(const xp_t *xp) { return XP_CLOCK / (3u * (uint32_t)slot_count(xp)); }
-static inline int ramp_base(const xp_t *xp) { return 256 - ((xp->regs[XP_DSP_CONFIG >> 1] >> 8) & 0x1f); }
+static inline int voice_count(const Xp *xp) { return (xp->regs[XP_HIGHEST_VOICE >> 1] & 0x3f) + 1; }
+static inline int slot_count(const Xp *xp) { return voice_count(xp) * 4; }
+static inline uint32_t rate_of(const Xp *xp) { return XP_CLOCK / (3u * (uint32_t)slot_count(xp)); }
+static inline int ramp_base(const Xp *xp) { return 256 - ((xp->regs[XP_DSP_CONFIG >> 1] >> 8) & 0x1f); }
 static inline int32_t min32(int32_t a, int32_t b) { return a < b ? a : b; }
 static inline int32_t max32(int32_t a, int32_t b) { return a > b ? a : b; }
 static inline bool bit(uint32_t v, int n) { return (v >> n) & 1; }
@@ -50,7 +70,7 @@ static inline int cell_of(int word, int parity)
 	return 0x80 | (word & 0x3f);
 }
 
-static inline int cell(const xp_t *xp, int word) { return cell_of(word, xp->parity); }
+static inline int cell(const Xp *xp, int word) { return cell_of(word, xp->parity); }
 
 static int32_t gain_goal(int32_t cell)
 {
@@ -83,54 +103,45 @@ static int bit_reverse4(int v)
 
 /* ---------------------------------------------------------------- device */
 
-static inline int32_t exp_sum(const xp_t *xp, int32_t value)
+static inline int32_t exp_sum(const Xp *xp, int32_t value)
 {
 	const int index = (value >> 6) & 0xff;
 	const int fraction = value & 0x3f;
 	return (((64 - fraction) * xp->exp_table[index]) >> 2) + ((fraction * xp->exp_table[index + 1]) >> 2);
 }
 
-static int32_t exp_decode(const xp_t *xp, int32_t value)
+static int32_t exp_decode(const Xp *xp, int32_t value)
 {
 	if (value == 0)
 		return 0;
 	return (exp_sum(xp, value) >> 1) >> (15 - ((value >> 14) & 15));
 }
 
-static int32_t cutoff_decode(const xp_t *xp, int32_t value)
+static int32_t cutoff_decode(const Xp *xp, int32_t value)
 {
 	if (value == 0)
 		return 0;
 	return ((exp_sum(xp, value) << 1) >> (15 - ((value >> 14) & 15))) & 0xffffe;
 }
 
-bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const bus_t *wave)
+bool Xp::init(const Xp::Link *wiring, JitAlloc *alloc, const Bus *wave_bus)
 {
-	memset(xp, 0, sizeof(*xp));
-	xp->state_strobes = XP_STROBES_STATE;
-	xp->frame_rate = XP_CLOCK / 768;
-	xp->link = *link;
-	xp->jit = jit;
-	pcm_interp_gp_weights(xp->interp_weights);
-	xp->wave = wave;
-	xp->eram = calloc(XP_ERAM_SIZE, sizeof(int32_t));
-	if (!xp->eram)
+	renew(this);
+	state_strobes = XP_STROBES_STATE;
+	frame_rate = XP_CLOCK / 768;
+	link = *wiring;
+	jit = alloc;
+	pcm_interp_gp_weights(interp_weights);
+	wave = wave_bus;
+	eram.reset(new (std::nothrow) int32_t[XP_ERAM_SIZE]());
+	if (!eram)
 		return false;
 	for (int i = 0; i <= 256; i++)
-		xp->exp_table[i] = (int32_t)floor(exp2(14.0 + i / 256.0) + 0.5);
+		exp_table[i] = (int32_t)floor(exp2(14.0 + i / 256.0) + 0.5);
 	return true;
 }
 
-void xp_release(xp_t *xp)
-{
-	jit_code_free(xp->jit, &xp->code[0]);
-	jit_code_free(xp->jit, &xp->code[1]);
-	xp->frame[0] = xp->frame[1] = NULL;
-	free(xp->eram);
-	xp->eram = NULL;
-}
-
-static void update_int(xp_t *xp)
+static void update_int(Xp *xp)
 {
 	if (xp->irq_active != xp->int_state)
 	{
@@ -139,45 +150,45 @@ static void update_int(xp_t *xp)
 	}
 }
 
-void xp_reset(xp_t *xp)
+void Xp::reset()
 {
-	memset(xp->regs, 0, sizeof(xp->regs));
-	memset(xp->eram, 0, XP_ERAM_SIZE * sizeof(int32_t));
-	memset(xp->iram, 0, sizeof(xp->iram));
-	memset(xp->iram_ramping, 0, sizeof(xp->iram_ramping));
-	memset(xp->voices, 0, sizeof(xp->voices));
-	memset(xp->still, 0, sizeof(xp->still));
-	memset(&xp->dsp, 0, sizeof(xp->dsp));
-	xp->dsp.latch = -0x800000;
-	memset(xp->port_word, 0, sizeof(xp->port_word));
-	memset(xp->port_a_out, 0, sizeof(xp->port_a_out));
-	xp->program_dirty = true;
-	xp->dsp_enabled = false;
-	xp->parity = 0;
-	xp->named_words = 0;
-	xp->send_mask = 0;
-	xp->sends_dirty = true;
-	memset(xp->live, 0, sizeof(xp->live));
-	xp->strobe_count = 0;
-	xp->run_mask = 0;
-	xp->run_pending = 0;
-	xp->read_latch = 0;
-	xp->write_latch = 0;
-	xp->frame_counter = 0;
-	xp->irq_event = 0;
-	xp->irq_active = false;
-	xp->irq_frame_used = false;
-	update_int(xp);
+	regs = {};
+	memset(eram.get(), 0, XP_ERAM_SIZE * sizeof(int32_t));
+	iram = {};
+	iram_ramping = {};
+	voices = {};
+	still = {};
+	dsp = {};
+	dsp.latch = -0x800000;
+	memset(port_word, 0, sizeof(port_word));
+	port_a_out = {};
+	program_dirty = true;
+	dsp_enabled = false;
+	parity = 0;
+	named_words = 0;
+	send_mask = 0;
+	sends_dirty = true;
+	live = {};
+	strobe_count = 0;
+	run_mask = 0;
+	run_pending = 0;
+	read_latch = 0;
+	write_latch = 0;
+	frame_counter = 0;
+	irq_event = 0;
+	irq_active = false;
+	irq_frame_used = false;
+	update_int(this);
 }
 
-static bool offer_irq(xp_t *xp, int voice, int reason)
+static bool offer_irq(Xp *xp, int voice, int reason)
 {
 	if (!bit(xp->regs[XP_IRQ_STATUS >> 1], reason))
 		return true;
 	if (xp->irq_active || xp->irq_frame_used)
 		return false;
 
-	xp->irq_event = (uint16_t)((voice << 8) | reason);
+	xp->irq_event = (voice << 8) | reason;
 	xp->irq_active = true;
 	xp->irq_frame_used = true;
 	update_int(xp);
@@ -186,49 +197,49 @@ static bool offer_irq(xp_t *xp, int voice, int reason)
 
 /* ---------------------------------------------------------------- host interface */
 
-static inline uint32_t page(const xp_t *xp, int voice, int index)
+static inline uint32_t page(const Xp *xp, int voice, int index)
 {
 	return xp->voices[voice & 63].page[index];
 }
 
-static inline void set_page(xp_t *xp, int voice, int index, uint32_t value)
+static inline void set_page(Xp *xp, int voice, int index, uint32_t value)
 {
 	xp->voices[voice & 63].page[index] = value;
 }
 
-static inline uint16_t page_half(const xp_t *xp, uint32_t address)
+static inline uint16_t page_half(const Xp *xp, uint32_t address)
 {
 	const uint32_t value = xp->voices[(address >> 2) & 63].page[address >> 8];
-	return (uint16_t)(bit(address, 1) ? value : value >> 16);
+	return bit(address, 1) ? value : value >> 16;
 }
 
-static inline uint16_t send(const xp_t *xp, int voice, int bank)
+static inline uint16_t send(const Xp *xp, int voice, int bank)
 {
 	return xp->regs[(XP_SEND_BASE >> 1) + (bank & 3) * 64 + (voice & 63)];
 }
 
-static inline bool running(const xp_t *xp, int voice) { return bit((uint32_t)(xp->run_mask >> (voice & 63)), 0); }
+static inline bool running(const Xp *xp, int voice) { return bit(xp->run_mask >> (voice & 63), 0); }
 
-static inline uint8_t wave_byte(const xp_t *xp, uint32_t address)
+static inline uint8_t wave_byte(const Xp *xp, uint32_t address)
 {
-	return bus_load8(xp->wave, address);
+	return xp->wave->load8(address);
 }
 
-static inline uint8_t rom_byte(const xp_t *xp, int region, uint32_t offset)
+static inline uint8_t rom_byte(const Xp *xp, int region, uint32_t offset)
 {
 	return wave_byte(xp, ((uint32_t)(region & 0x7f) << 20) | (offset & 0xfffff));
 }
 
-static inline int host_cell(uint32_t address) { return (int)((address - XP_IRAM_BASE) >> 2); }
+static inline int host_cell(uint32_t address) { return (address - XP_IRAM_BASE) >> 2; }
 
-static void write_iram(xp_t *xp, int c, uint32_t value)
+static void write_iram(Xp *xp, int c, uint32_t value)
 {
-	xp->iram[c] = c >= 0x80 ? (int32_t)(value << 6) >> 6 : wrap24((int32_t)value);
+	xp->iram[c] = c >= 0x80 ? (int32_t)(value << 6) >> 6 : wrap24(value);
 	if (c >= 0x80)
 		xp->iram_ramping[c & 0x3f] = 0;
 }
 
-static void write_iram_target(xp_t *xp, int word, uint16_t value)
+static void write_iram_target(Xp *xp, int word, uint16_t value)
 {
 	const int c = cell(xp, word);
 	if (word >= ramp_base(xp))
@@ -243,7 +254,7 @@ static void write_iram_target(xp_t *xp, int word, uint16_t value)
 	}
 }
 
-static void load_latch(xp_t *xp, uint32_t address, uint32_t lane)
+static void load_latch(Xp *xp, uint32_t address, uint32_t lane)
 {
 	if (address < XP_CRAM_BASE)
 	{
@@ -257,7 +268,10 @@ static void load_latch(xp_t *xp, uint32_t address, uint32_t lane)
 		if (bit(address, 1))
 		{
 			const int c = host_cell(address);
-			xp->read_latch = c >= 128 ? (uint32_t)xp->iram[c] & 0x3ffffff : (uint32_t)clamp24(xp->iram[c]) & 0xffffff;
+			if (c >= 128)
+				xp->read_latch = (uint32_t)xp->iram[c] & (0xc0 + (c & 0x3f) >= ramp_base(xp) ? 0x3ffffff : 0xffffff);
+			else
+				xp->read_latch = (uint32_t)clamp24(xp->iram[c]) & 0xffffff;
 		}
 	}
 	else if (address < XP_PRAM_BASE)
@@ -273,7 +287,7 @@ static void load_latch(xp_t *xp, uint32_t address, uint32_t lane)
 	{
 		const uint32_t base = ((uint32_t)(xp->regs[XP_ROM_BANK >> 1] & 0x7f) << 20) | ((uint32_t)(xp->regs[XP_ROM_PAGE >> 1] & 0x3ff) << 10);
 		const unsigned select = base >> 24;
-		const uint8_t descriptor = (uint8_t)(xp->regs[(XP_ROM_SELECT >> 1) + (select >> 1)] >> (bit(select, 0) ? 8 : 0));
+		const uint8_t descriptor = xp->regs[(XP_ROM_SELECT >> 1) + (select >> 1)] >> (bit(select, 0) ? 8 : 0);
 		const uint32_t byte = base | ((address - XP_ROM_WINDOW) + (bit(descriptor, 0) ? 0 : lane));
 		if (bit(descriptor, 0))
 			xp->read_latch = wave_byte(xp, byte) | ((uint32_t)wave_byte(xp, byte + 1) << 8);
@@ -282,7 +296,7 @@ static void load_latch(xp_t *xp, uint32_t address, uint32_t lane)
 	}
 }
 
-static uint32_t translate(const xp_t *xp, uint32_t address)
+static uint32_t translate(const Xp *xp, uint32_t address)
 {
 	if (address >= XP_VOICE_WINDOW && address < XP_VOICE_WINDOW_END)
 		return ((address - XP_VOICE_WINDOW) >> 2) * 0x100 + (xp->regs[XP_VOICE_SELECT >> 1] & 0x3f) * 4 + (address & 2);
@@ -291,22 +305,22 @@ static uint32_t translate(const xp_t *xp, uint32_t address)
 	return address;
 }
 
-static void write_run_mask(xp_t *xp, int word, uint16_t data);
-static void commit_run_mask(xp_t *xp);
-static void decode_cram(xp_slot_t *s, uint16_t c);
-static uint16_t decode_offset(const xp_t *xp, int i);
+static void write_run_mask(Xp *xp, int word, uint16_t data);
+static void commit_run_mask(Xp *xp);
+static void decode_cram(Xp::Slot *s, uint16_t c);
+static uint16_t decode_offset(const Xp *xp, int i);
 
-uint16_t xp_read(xp_t *xp, uint32_t offset, uint16_t mask)
+uint16_t Xp::read(uint32_t offset, uint16_t mask)
 {
-	const uint32_t address = translate(xp, (offset << 1) & 0x3ffe);
+	const uint32_t address = translate(this, (offset << 1) & 0x3ffe);
 	uint16_t data = 0;
 
 	if (address < XP_RUN_MASK || address >= XP_SEND_BASE)
-		load_latch(xp, address, mask == 0x00ff ? 1 : 0);
+		load_latch(this, address, mask == 0x00ff ? 1 : 0);
 	else
 	{
 		if (address < XP_ROM_SELECT)
-			commit_run_mask(xp);
+			commit_run_mask(this);
 		switch (address)
 		{
 		case XP_RUN_MASK: case XP_RUN_MASK + 2: case XP_RUN_MASK + 4: case XP_RUN_MASK + 6:
@@ -314,44 +328,44 @@ uint16_t xp_read(xp_t *xp, uint32_t offset, uint16_t mask)
 		case XP_VOICE_SELECT:
 			break;
 		case XP_READBACK_LOW:
-			data = xp->read_latch & 0xffff;
+			data = read_latch & 0xffff;
 			break;
 		case XP_READBACK_HIGH:
-			data = (uint16_t)(xp->read_latch >> 16);
+			data = read_latch >> 16;
 			break;
 		case XP_IRQ_STATUS:
-			data = xp->irq_event;
+			data = irq_event;
 			break;
 		case XP_IRQ_ACK:
-			xp->irq_active = false;
-			update_int(xp);
+			irq_active = false;
+			update_int(this);
 			break;
 		case XP_STATUS:
-			data = (xp->regs[XP_STATUS >> 1] & ~0x40) | (((xp->regs[XP_DIAG_SELECT >> 1] & 0x7ff) >= 0x5a0) ? 0x40 : 0);
+			data = (regs[XP_STATUS >> 1] & ~0x40) | (((regs[XP_DIAG_SELECT >> 1] & 0x7ff) >= 0x5a0) ? 0x40 : 0);
 			break;
 		default:
-			data = xp->regs[address >> 1];
+			data = regs[address >> 1];
 			break;
 		}
 	}
 	return data;
 }
 
-void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask)
+void Xp::write(uint32_t offset, uint16_t data, uint16_t mask)
 {
-	const uint32_t address = translate(xp, (offset << 1) & 0x3ffe);
-	const uint16_t old = address < XP_CRAM_BASE ? page_half(xp, address) : xp->regs[address >> 1];
-	data = (uint16_t)((old & ~mask) | (data & mask));
+	const uint32_t address = translate(this, (offset << 1) & 0x3ffe);
+	const uint16_t old = address < XP_CRAM_BASE ? page_half(this, address) : regs[address >> 1];
+	data = (old & ~mask) | (data & mask);
 
 	if (address < XP_CRAM_BASE)
 	{
 		if (!bit(address, 1))
-			xp->write_latch = data;
+			write_latch = data;
 		else
 		{
-			xp_voice_t *v = &xp->voices[(address >> 2) & 63];
-			const int index = (int)(address >> 8);
-			uint32_t value = ((uint32_t)xp->write_latch << 16) | data;
+			Xp::Voice *v = &voices[(address >> 2) & 63];
+			const int index = address >> 8;
+			uint32_t value = ((uint32_t)write_latch << 16) | data;
 			if (index == XP_PAGE_CONTROL && v->phase == XP_RUNNING && !bit(value, 10))
 				value |= v->page[XP_PAGE_CONTROL] & 0x20080;
 			else if (index == XP_PAGE_TVA1_CONTROL && ((value >> 14) & 3) == 2)
@@ -360,83 +374,83 @@ void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask)
 				v->fade_entry = 1;
 			}
 			v->page[index] = value;
-			xp->still[(address >> 2) & 63] = 0;
+			still[(address >> 2) & 63] = 0;
 		}
 	}
 	else if (address < XP_IRAM_BASE)
 	{
-		const int i = (int)((address - XP_CRAM_BASE) >> 1);
-		if (xp->regs[address >> 1] == data)
+		const int i = (address - XP_CRAM_BASE) >> 1;
+		if (regs[address >> 1] == data)
 			return;
-		xp->regs[address >> 1] = data;
-		if ((xp->live[i] & XP_LIVE_CRAM) && !xp->program_dirty && xp->slots[i].function != 0)
-			decode_cram(&xp->slots[i], data);
+		regs[address >> 1] = data;
+		if ((live[i] & XP_LIVE_CRAM) && !program_dirty && slots[i].function != 0)
+			decode_cram(&slots[i], data);
 		else
 		{
-			if (xp->frame[0])
-				xp->live[i] |= XP_LIVE_CRAM;
-			xp->program_dirty = true;
+			if (frame[0])
+				live[i] |= XP_LIVE_CRAM;
+			program_dirty = true;
 		}
 	}
 	else if (address < XP_IRAM3_TARGET_BASE)
 	{
 		if (!bit(address, 1))
-			xp->write_latch = data;
+			write_latch = data;
 		else
-			write_iram(xp, host_cell(address), ((uint32_t)xp->write_latch << 16) | data);
+			write_iram(this, host_cell(address), ((uint32_t)write_latch << 16) | data);
 	}
 	else if (address < XP_PRAM_BASE)
 	{
-		xp->regs[address >> 1] = data;
-		write_iram_target(xp, 0xe0 + ((address >> 1) & 0x1f), data);
+		regs[address >> 1] = data;
+		write_iram_target(this, 0xe0 + ((address >> 1) & 0x1f), data);
 	}
 	else if (address < XP_RUN_MASK)
 	{
 		if (!bit(address, 1))
-			xp->write_latch = data;
+			write_latch = data;
 		else
 		{
-			const int j = (int)((address - XP_PRAM_BASE) >> 2);
-			const uint32_t was = ((uint32_t)xp->regs[(address >> 1) & ~1] << 16) | xp->regs[address >> 1];
-			const uint32_t now = ((uint32_t)xp->write_latch << 16) | data;
+			const int j = (address - XP_PRAM_BASE) >> 2;
+			const uint32_t was = ((uint32_t)regs[(address >> 1) & ~1] << 16) | regs[address >> 1];
+			const uint32_t now = ((uint32_t)write_latch << 16) | data;
 			const uint32_t changed = was ^ now;
-			xp->regs[(address >> 1) & ~1] = xp->write_latch;
-			xp->regs[address >> 1] = data;
+			regs[(address >> 1) & ~1] = write_latch;
+			regs[address >> 1] = data;
 			if (!changed)
 				return;
-			const int first = xp->slots[j].eram_op && !(changed & ~(0x7fu << 16)) ? j
-				: xp->slots[j].eram_second && !(changed & ~(0x1ffu << 16)) ? j - 1 : -1;
-			if (first >= 0 && (xp->live[first] & XP_LIVE_OFFSET) && !xp->program_dirty)
-				xp->slots[first].eram_offset = decode_offset(xp, first);
+			const int first = slots[j].eram_op && !(changed & ~(0x7fu << 16)) ? j
+				: slots[j].eram_second && !(changed & ~(0x1ffu << 16)) ? j - 1 : -1;
+			if (first >= 0 && (live[first] & XP_LIVE_OFFSET) && !program_dirty)
+				slots[first].eram_offset = decode_offset(this, first);
 			else
 			{
-				if (first >= 0 && xp->frame[0])
-					xp->live[first] |= XP_LIVE_OFFSET;
-				xp->program_dirty = true;
+				if (first >= 0 && frame[0])
+					live[first] |= XP_LIVE_OFFSET;
+				program_dirty = true;
 			}
 		}
 	}
 	else if (address < XP_SEND_BASE)
 	{
-		xp->regs[address >> 1] = data;
+		regs[address >> 1] = data;
 		if (address < XP_ROM_SELECT)
-			write_run_mask(xp, (int)((address - XP_RUN_MASK) >> 1), data);
+			write_run_mask(this, (address - XP_RUN_MASK) >> 1, data);
 		else if (address == XP_HIGHEST_VOICE || address == XP_DSP_CONFIG)
 		{
 			if (address == XP_HIGHEST_VOICE)
-				xp->frame_rate = rate_of(xp);
-			xp->program_dirty = true;
-			xp->sends_dirty = true;
+				frame_rate = rate_of(this);
+			program_dirty = true;
+			sends_dirty = true;
 		}
 	}
 	else if (address < XP_ROM_WINDOW)
 	{
-		xp->regs[address >> 1] = data;
-		xp->sends_dirty = true;
+		regs[address >> 1] = data;
+		sends_dirty = true;
 	}
 }
 
-static void write_run_mask(xp_t *xp, int word, uint16_t data)
+static void write_run_mask(Xp *xp, int word, uint16_t data)
 {
 	const uint64_t written = (uint64_t)data << (word * 16);
 	const uint64_t field = (uint64_t)0xffff << (word * 16);
@@ -452,7 +466,7 @@ static void write_run_mask(xp_t *xp, int word, uint16_t data)
 		}
 }
 
-static void commit_run_mask(xp_t *xp)
+static void commit_run_mask(Xp *xp)
 {
 	const uint64_t launched = xp->run_pending;
 	if (!launched)
@@ -489,7 +503,7 @@ static bool s_curve_law(int index, uint32_t control)
 	return index == RAMP_TVA1 && ((control >> 14) & 3) >= 2;
 }
 
-static inline void offer_terminal(xp_t *xp, int n, uint32_t *p, const ramp_pages_t *rp, uint32_t control)
+static inline void offer_terminal(Xp *xp, int n, uint32_t *p, const ramp_pages_t *rp, uint32_t control)
 {
 	if (bit(control, 16) && bit(xp->regs[XP_IRQ_STATUS >> 1], rp->reason) && offer_irq(xp, n, rp->reason))
 		p[rp->control] = control | 0x20000;
@@ -502,7 +516,7 @@ typedef struct ramp_clock
 	int32_t parity;
 } ramp_clock_t;
 
-static inline ramp_clock_t ramp_clock_of(const xp_t *xp, int k, uint32_t control)
+static inline ramp_clock_t ramp_clock_of(const Xp *xp, int k, uint32_t control)
 {
 	const uint32_t clock = (k == RAMP_TVA1) ? (xp->frame_counter >> 1) : (xp->frame_counter >> 3);
 	const int divider = (control >> 12) & 3;
@@ -511,13 +525,13 @@ static inline ramp_clock_t ramp_clock_of(const xp_t *xp, int k, uint32_t control
 
 static inline int32_t ramp_target(const uint32_t *p, int k)
 {
-	const int32_t target = (int32_t)(p[RAMPS[k].target] & 0x3fffe);
+	const int32_t target = p[RAMPS[k].target] & 0x3fffe;
 	return k == RAMP_RESO ? target << 2 : target;
 }
 
 static inline int32_t ramp_current(const uint32_t *p, int k)
 {
-	return (int32_t)(p[RAMPS[k].current] & (k == RAMP_RESO ? 0xfffff : 0x3ffff));
+	return p[RAMPS[k].current] & (k == RAMP_RESO ? 0xfffff : 0x3ffff);
 }
 
 static inline __attribute__((always_inline)) int32_t step_ramp(uint32_t *p, int k, uint32_t control, int32_t current, int32_t target, int32_t step, int32_t parity)
@@ -541,18 +555,18 @@ static inline __attribute__((always_inline)) int32_t step_ramp(uint32_t *p, int 
 			s += reso ? 2 : parity;
 		current = max32(current + s, 0) & (reso ? 0xffffe : 0x3ffff);
 	}
-	p[RAMPS[k].current] = (uint32_t)current;
+	p[RAMPS[k].current] = current;
 	return current;
 }
 
-static void launch_ramp(xp_t *xp, int n, int k)
+static void launch_ramp(Xp *xp, int n, int k)
 {
-	uint32_t *p = xp->voices[n].page;
+	uint32_t *p = xp->voices[n].page.data();
 	const ramp_pages_t *rp = &RAMPS[k];
 	const uint32_t control = p[rp->control];
 	if (bit(control, 17))
 		return;
-	const ramp_clock_t clock = ramp_clock_of(xp, k, control);
+	ramp_clock_t clock = ramp_clock_of(xp, k, control);
 	if (!clock.service)
 		return;
 	const int32_t target = ramp_target(p, k);
@@ -562,7 +576,7 @@ static void launch_ramp(xp_t *xp, int n, int k)
 		offer_terminal(xp, n, p, rp, control);
 }
 
-static __attribute__((noinline)) void enter_fade(xp_t *xp, int n, uint32_t *p)
+static __attribute__((noinline)) void enter_fade(Xp *xp, int n, uint32_t *p)
 {
 	const ramp_pages_t *rp = &RAMPS[RAMP_TVA1];
 	const uint32_t control = p[rp->control];
@@ -572,7 +586,7 @@ static __attribute__((noinline)) void enter_fade(xp_t *xp, int n, uint32_t *p)
 		p[rp->step] = 0;
 }
 
-static void fade_ramp(xp_t *xp, int n, uint32_t *p, uint32_t control)
+static void fade_ramp(Xp *xp, int n, uint32_t *p, uint32_t control)
 {
 	const ramp_pages_t *rp = &RAMPS[RAMP_TVA1];
 	if (bit(control, 17))
@@ -581,14 +595,14 @@ static void fade_ramp(xp_t *xp, int n, uint32_t *p, uint32_t control)
 	const int32_t previous = ramp_current(p, RAMP_TVA1);
 	if (!(previous >> 1))
 		offer_terminal(xp, n, p, rp, control);
-	const ramp_clock_t clock = ramp_clock_of(xp, RAMP_TVA1, control);
+	ramp_clock_t clock = ramp_clock_of(xp, RAMP_TVA1, control);
 	if (!clock.service)
 		return;
 
 	const int rate = control & 0xfff;
-	const int32_t velocity = wrap20((int32_t)p[rp->step]);
+	const int32_t velocity = wrap20(p[rp->step]);
 	const int32_t next = previous + ((velocity + clock.parity) >> 1);
-	p[rp->current] = (uint32_t)((next < 0 || next > 0x3ffff) ? 0 : next);
+	p[rp->current] = (next < 0 || next > 0x3ffff) ? 0 : next;
 
 	int32_t steer;
 	if (!(previous >> 1))
@@ -598,7 +612,7 @@ static void fade_ramp(xp_t *xp, int n, uint32_t *p, uint32_t control)
 	p[rp->step] = (uint32_t)min32(steer, -1) & 0xfffff;
 }
 
-static inline __attribute__((always_inline)) void service_ramp(xp_t *xp, int n, uint32_t *p, int k)
+static inline __attribute__((always_inline)) void service_ramp(Xp *xp, int n, uint32_t *p, int k)
 {
 	const ramp_pages_t *rp = &RAMPS[k];
 	if (k == RAMP_TVA1 && __builtin_expect(xp->voices[n].fade_entry, 0))
@@ -634,20 +648,20 @@ static inline __attribute__((always_inline)) void service_ramp(xp_t *xp, int n, 
 		return;
 	}
 
-	const ramp_clock_t clock = ramp_clock_of(xp, k, control);
+	ramp_clock_t clock = ramp_clock_of(xp, k, control);
 	if (!clock.service)
 		return;
 
-	const int32_t step = linear ? wrap20((int32_t)p[rp->step]) : 0;
+	const int32_t step = linear ? wrap20(p[rp->step]) : 0;
 	if (step_ramp(p, k, control, current, target, step, clock.parity) == target && reports_on_service)
 		offer_terminal(xp, n, p, rp, control);
 }
 
-static void ramp_pitch(xp_t *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_PITCH); }
-static void ramp_tvf(xp_t *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_TVF); }
-static void ramp_reso(xp_t *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_RESO); }
-static void ramp_tva2(xp_t *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_TVA2); }
-static void ramp_tva1(xp_t *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_TVA1); }
+static void ramp_pitch(Xp *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_PITCH); }
+static void ramp_tvf(Xp *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_TVF); }
+static void ramp_reso(Xp *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_RESO); }
+static void ramp_tva2(Xp *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_TVA2); }
+static void ramp_tva1(Xp *xp, int n, uint32_t *p) { service_ramp(xp, n, p, RAMP_TVA1); }
 
 static inline void update_amplitude(uint32_t *p)
 {
@@ -661,16 +675,19 @@ static inline void update_amplitude(uint32_t *p)
 	}
 	else
 		amplitude = (int32_t)(((int64_t)(tva1 >> 3) * (tva2 >> 4)) >> 8) & ~1;
-	p[XP_PAGE_AMPLITUDE] = (uint32_t)amplitude;
+	p[XP_PAGE_AMPLITUDE] = amplitude;
 }
 
 /* ---------------------------------------------------------------- address generator and DPCM */
 
+namespace
+{
 typedef struct address_step
 {
 	uint32_t address;
 	bool backward;
 } address_step_t;
+}
 
 typedef struct reader_bounds
 {
@@ -678,15 +695,15 @@ typedef struct reader_bounds
 	bool looping, alternate, marks;
 } reader_bounds_t;
 
-static inline bool wide_bus(const xp_t *xp, uint32_t control)
+static inline bool wide_bus(const Xp *xp, uint32_t control)
 {
 	const unsigned select = (control >> 4) & 7;
 	return bit((uint32_t)xp->regs[(XP_ROM_SELECT >> 1) + (select >> 1)] >> (bit(select, 0) ? 8 : 0), 0);
 }
 
-static reader_bounds_t reader_bounds(const xp_t *xp, int n, uint32_t control)
+static reader_bounds_t reader_bounds(const Xp *xp, int n, uint32_t control)
 {
-	const uint32_t *p = xp->voices[n].page;
+	const uint32_t *p = xp->voices[n].page.data();
 	reader_bounds_t b;
 	b.loop = p[XP_PAGE_LOOP] & 0xfffff;
 	b.end = p[XP_PAGE_END] & 0xfffff;
@@ -697,26 +714,29 @@ static reader_bounds_t reader_bounds(const xp_t *xp, int n, uint32_t control)
 	return b;
 }
 
-static const uint8_t *region_base(const xp_t *xp, int region)
+static const uint8_t *region_base(const Xp *xp, int region)
 {
 	return xp->wave->page8[region & 0x7f];
 }
 
-static inline uint8_t region_byte(const xp_t *xp, int region, const uint8_t *base, uint32_t offset)
+static inline uint8_t region_byte(const Xp *xp, int region, const uint8_t *base, uint32_t offset)
 {
 	return base ? base[offset & 0xfffff] : rom_byte(xp, region, offset);
 }
 
 /* a decoded cell: the mantissa and the power of two its exponent scales it by (zero when the cell is silent) */
+namespace
+{
 typedef struct wave_cell
 {
 	int32_t mantissa;
 	int32_t scale;
 } wave_cell_t;
+}
 
 static const uint16_t gap_scale[16] = { 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 0, 0, 0, 0, 0 };
 
-static inline wave_cell_t cell_at(const xp_t *xp, int region, const uint8_t *base, int format, uint32_t address)
+static inline wave_cell_t cell_at(const Xp *xp, int region, const uint8_t *base, int format, uint32_t address)
 {
 	const uint8_t byte = region_byte(xp, region, base, address);
 	if (bit(format, 1))
@@ -732,17 +752,17 @@ static inline wave_cell_t cell_at(const xp_t *xp, int region, const uint8_t *bas
 	return (wave_cell_t){ (int8_t)byte, gap_scale[(shifts >> ((address >> 2) & 4)) & 15] };
 }
 
-static inline int32_t delta_of(wave_cell_t c) { return (int32_t)((uint32_t)c.mantissa * (uint32_t)c.scale); }
+static inline int32_t delta_of(wave_cell_t c) { return (uint32_t)c.mantissa * (uint32_t)c.scale; }
 
 static inline int32_t tap(int32_t weight, wave_cell_t c) { return (((weight * c.mantissa) & ~3) * c.scale) >> 10; }
 
-static void launch(xp_t *xp, int n)
+static void launch(Xp *xp, int n)
 {
-	uint32_t *p = xp->voices[n].page;
-	xp_voice_t *v = &xp->voices[n];
+	uint32_t *p = xp->voices[n].page.data();
+	Xp::Voice *v = &xp->voices[n];
 	const uint32_t control = p[XP_PAGE_CONTROL];
 
-	v->format = (uint8_t)((bit(control, 9) << 1) | bit(control, 7));
+	v->format = (bit(control, 9) << 1) | bit(control, 7);
 	v->advanced = 0;
 	v->preloaded = !(bit(control, 19) && !bit(control, 18));
 	if (!v->preloaded)
@@ -751,7 +771,7 @@ static void launch(xp_t *xp, int n)
 
 	const uint32_t address = p[XP_PAGE_ADDRESS] & 0xfffff;
 	const uint32_t span = (address >> 5) & ~1u;
-	p[XP_PAGE_EXPONENTS] = rom_byte(xp, (int)control, span) | ((uint32_t)rom_byte(xp, (int)control, span + 1) << 8);
+	p[XP_PAGE_EXPONENTS] = rom_byte(xp, control, span) | ((uint32_t)rom_byte(xp, control, span + 1) << 8);
 }
 
 static inline address_step_t advance(const reader_bounds_t *b, address_step_t s)
@@ -786,9 +806,9 @@ static inline bool at_marker(const reader_bounds_t *b, address_step_t s)
 	return b->marks && (s.backward ? ((s.address & ~b->pair) <= b->loop) : ((s.address | b->pair) >= b->loop));
 }
 
-static void marker_reached(xp_t *xp, int n)
+static void marker_reached(Xp *xp, int n)
 {
-	uint32_t *p = xp->voices[n].page;
+	uint32_t *p = xp->voices[n].page.data();
 	const uint32_t control = p[XP_PAGE_CONTROL];
 	if (bit(control, 16) || (bit(control, 12) && bit(control, 14)))
 		return;
@@ -797,9 +817,9 @@ static void marker_reached(xp_t *xp, int n)
 	p[XP_PAGE_CONTROL] = control | (bit(control, 17) ? 0x10000 : 0x20000);
 }
 
-static void update_mute(xp_t *xp, int n)
+static void update_mute(Xp *xp, int n)
 {
-	uint32_t *p = xp->voices[n].page;
+	uint32_t *p = xp->voices[n].page.data();
 	const uint32_t control = p[XP_PAGE_CONTROL];
 	if (bit(control, 19) == bit(control, 18))
 		return;
@@ -815,13 +835,13 @@ static void update_mute(xp_t *xp, int n)
 
 /* ---------------------------------------------------------------- the voice */
 
-static void build_sends(xp_t *xp)
+static void build_sends(Xp *xp)
 {
 	xp->named_words = 0;
 	xp->send_mask = 0;
 	for (int n = 0; n < voice_count(xp); n++)
 	{
-		xp_voice_t *v = &xp->voices[n];
+		Xp::Voice *v = &xp->voices[n];
 		v->send_count = 0;
 		for (int bank = 0; bank < 4; bank++)
 		{
@@ -840,15 +860,15 @@ static void build_sends(xp_t *xp)
 	xp->sends_dirty = false;
 }
 
-static void clear_named_words(xp_t *xp)
+static void clear_named_words(Xp *xp)
 {
 	if (xp->sends_dirty)
 		build_sends(xp);
 	for (uint64_t named = xp->named_words; named; named &= named - 1)
-		xp->iram[cell_of(0x40 + __builtin_ctzll(named), xp->parity ^ 1)] = 0;
+		xp->iram[cell_of(0x40 + std::countr_zero(named), xp->parity ^ 1)] = 0;
 }
 
-static inline __attribute__((always_inline)) void deposit_sends(int32_t *bus, const xp_voice_t *v, int64_t magnitude, bool negative)
+static inline __attribute__((always_inline)) void deposit_sends(int32_t *bus, const Xp::Voice *v, int64_t magnitude, bool negative)
 {
 	const int count = v->send_count;
 	for (int i = 0; i < count; i++)
@@ -857,17 +877,17 @@ static inline __attribute__((always_inline)) void deposit_sends(int32_t *bus, co
 		const int64_t step = (magnitude * v->send_level[i]) >> 9;
 		const int64_t sum = negative ? *cell - step : *cell + step;
 		const int64_t high = sum > 0x7fffff ? 0x7fffff : sum;
-		*cell = (int32_t)(high < -0x800000 ? -0x800000 : high);
+		*cell = high < -0x800000 ? -0x800000 : high;
 	}
 }
 
-static void deposit_all(xp_t *xp)
+static void deposit_all(Xp *xp)
 {
-	int32_t *bus = xp->iram + (xp->parity << 6);
+	int32_t *bus = xp->iram.data() + (xp->parity << 6);
 	for (uint64_t mask = xp->send_mask; mask; mask &= mask - 1)
 	{
-		const xp_voice_t *v = &xp->voices[__builtin_ctzll(mask)];
-		const int32_t output = wrap24((int32_t)v->page[XP_PAGE_OUTPUT]);
+		const Xp::Voice *v = &xp->voices[std::countr_zero(mask)];
+		const int32_t output = wrap24(v->page[XP_PAGE_OUTPUT]);
 		if (output > 0)
 			deposit_sends(bus, v, output, false);
 		else if (output < 0)
@@ -879,11 +899,11 @@ static inline __attribute__((always_inline)) int32_t filter(uint32_t *p, int mod
 {
 	const int32_t f = p[XP_PAGE_CUTOFF] & 0xffff0;
 	const int32_t q = p[XP_PAGE_RESO_SEED] & 0xffff0;
-	int32_t low = wrap24((int32_t)p[XP_PAGE_FILTER_LOW]);
-	int32_t band = wrap24((int32_t)p[XP_PAGE_FILTER_BAND]);
+	int32_t low = wrap24(p[XP_PAGE_FILTER_LOW]);
+	int32_t band = wrap24(p[XP_PAGE_FILTER_BAND]);
 	low = clamp24(low + ((int64_t)f * band) / (1 << 19));
 	const int64_t node = in - ((int32_t)(((int64_t)q * band) / (1 << 19)) + low);
-	const int32_t high = (int32_t)(node > 0x7fffff ? 0x7fffff : node < -0x7fffff ? -0x7fffff : node);
+	const int32_t high = node > 0x7fffff ? 0x7fffff : node < -0x7fffff ? -0x7fffff : node;
 	band = clamp24(band + ((int64_t)f * high) / (1 << 19));
 	p[XP_PAGE_FILTER_LOW] = (uint32_t)low & 0xffffff;
 	p[XP_PAGE_FILTER_BAND] = (uint32_t)band & 0xffffff;
@@ -901,7 +921,7 @@ static inline __attribute__((always_inline)) int32_t amplify(const uint32_t *p, 
 	return clamp24(((int64_t)value * ((p[XP_PAGE_SMOOTH] & 0xffff) << 4)) / (1 << 19));
 }
 
-static inline bool pairs(const xp_t *xp, int n)
+static inline bool pairs(const Xp *xp, int n)
 {
 	const uint32_t control = xp->voices[n].page[XP_PAGE_FILTER];
 	const int structure = (control >> 12) & 15;
@@ -910,18 +930,18 @@ static inline bool pairs(const xp_t *xp, int n)
 
 static inline bool sounds(uint32_t control) { return bit(control, 10) || bit(control, 18) || !bit(control, 19); }
 
-static inline bool reads(const xp_voice_t *v, uint32_t control) { return v->preloaded && !bit(control, 10) && !(control & 0xc0000); }
+static inline bool reads(const Xp::Voice *v, uint32_t control) { return v->preloaded && !bit(control, 10) && !(control & 0xc0000); }
 
-static bool sounding(const xp_t *xp, int n)
+static bool sounding(const Xp *xp, int n)
 {
-	const uint32_t *p = xp->voices[n].page;
+	const uint32_t *p = xp->voices[n].page.data();
 	return xp->voices[n].phase == XP_RUNNING && sounds(p[XP_PAGE_CONTROL]);
 }
 
 enum { READ_GAPPED, READ_PCM8, READ_NIBBLE, READ_ANY };
 
 /* one wave cell as the format decodes it; READ_ANY also covers a region the ROM backs only in part */
-static inline __attribute__((always_inline)) wave_cell_t fetch(const xp_t *xp, int kind, int format, int region, const uint8_t *base, uint32_t address)
+static inline __attribute__((always_inline)) wave_cell_t fetch(const Xp *xp, int kind, int format, int region, const uint8_t *base, uint32_t address)
 {
 	if (kind == READ_ANY)
 		return cell_at(xp, region, base, format, address);
@@ -939,16 +959,16 @@ static inline __attribute__((always_inline)) wave_cell_t fetch(const xp_t *xp, i
 }
 
 /* the phase, address and predictor pages advanced by one frame of the reader; returns the interpolated sample */
-static inline __attribute__((always_inline)) int32_t play(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int kind, int format, int region, const uint8_t *base)
+static inline __attribute__((always_inline)) int32_t play(Xp *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int kind, int format, int region, const uint8_t *base)
 {
 	const uint32_t packed = p[XP_PAGE_PHASE];
 	uint32_t phase = (packed >> 4) & 0x3fff;
 	const uint32_t address = p[XP_PAGE_ADDRESS] & 0xfffff;
-	int32_t predictor = wrap18((int32_t)p[XP_PAGE_PREDICTOR]);
+	int32_t predictor = wrap18(p[XP_PAGE_PREDICTOR]);
 	const bool backward = bit(control, 11) ^ bit(control, 13);
-	const reader_bounds_t bounds = reader_bounds(xp, n, control);
+	reader_bounds_t bounds = reader_bounds(xp, n, control);
 
-	const address_step_t s0 = { address, backward };
+	address_step_t s0 = { address, backward };
 	address_step_t s1, s2;
 	if (__builtin_expect(!backward && address + 2 < bounds.end, 1))
 	{
@@ -960,9 +980,9 @@ static inline __attribute__((always_inline)) int32_t play(xp_t *xp, int n, uint3
 		s1 = advance(&bounds, s0);
 		s2 = advance(&bounds, s1);
 	}
-	const wave_cell_t c0 = fetch(xp, kind, format, region, base, s0.address);
-	const wave_cell_t c1 = fetch(xp, kind, format, region, base, s1.address);
-	const wave_cell_t c2 = fetch(xp, kind, format, region, base, s2.address);
+	wave_cell_t c0 = fetch(xp, kind, format, region, base, s0.address);
+	wave_cell_t c1 = fetch(xp, kind, format, region, base, s1.address);
+	wave_cell_t c2 = fetch(xp, kind, format, region, base, s2.address);
 	const int32_t sum = 4 * predictor + tap(xp->interp_weights[0][phase >> 7], c0) + tap(xp->interp_weights[1][phase >> 7], c1) + tap(xp->interp_weights[2][phase >> 7], c2);
 	const int32_t sample = wrap20(sum) >> (3 - ((service >> 3) & 3));
 
@@ -976,7 +996,7 @@ static inline __attribute__((always_inline)) int32_t play(xp_t *xp, int n, uint3
 		predictor = wrap18(predictor + delta_of(fetch(xp, kind, format, region, base, current.address)));
 		if (at_marker(&bounds, current) && !bit(p[XP_PAGE_CONTROL], 16))
 			marker_reached(xp, n);
-		const address_step_t next = advance(&bounds, current);
+		address_step_t next = advance(&bounds, current);
 		if (next.backward != current.backward)
 		{
 			control ^= 0x2000;
@@ -987,7 +1007,7 @@ static inline __attribute__((always_inline)) int32_t play(xp_t *xp, int n, uint3
 	if ((current.address >> 6) != span)
 	{
 		const uint32_t exponents = (current.address >> 5) & ~1u;
-		p[XP_PAGE_EXPONENTS] = rom_byte(xp, (int)control, exponents) | ((uint32_t)rom_byte(xp, (int)control, exponents + 1) << 8);
+		p[XP_PAGE_EXPONENTS] = rom_byte(xp, control, exponents) | ((uint32_t)rom_byte(xp, control, exponents + 1) << 8);
 	}
 	p[XP_PAGE_PHASE] = (phase << 4) | ((packed + (accumulated >> 14)) & 15);
 	p[XP_PAGE_ADDRESS] = current.address;
@@ -995,35 +1015,35 @@ static inline __attribute__((always_inline)) int32_t play(xp_t *xp, int n, uint3
 	return sample;
 }
 
-static __attribute__((noinline)) int32_t play_any(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
+static __attribute__((noinline)) int32_t play_any(Xp *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
 {
 	return play(xp, n, p, control, service, READ_ANY, format, region, base);
 }
 
-static __attribute__((noinline)) int32_t play_nibble(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
+static __attribute__((noinline)) int32_t play_nibble(Xp *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
 {
 	return play(xp, n, p, control, service, READ_NIBBLE, format, region, base);
 }
 
-static __attribute__((noinline)) int32_t play_pcm8(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
+static __attribute__((noinline)) int32_t play_pcm8(Xp *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
 {
 	return play(xp, n, p, control, service, READ_PCM8, format, region, base);
 }
 
-static __attribute__((noinline)) int32_t play_gapped(xp_t *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
+static __attribute__((noinline)) int32_t play_gapped(Xp *xp, int n, uint32_t *p, uint32_t control, uint32_t service, int format, int region, const uint8_t *base)
 {
 	return play(xp, n, p, control, service, READ_GAPPED, format, region, base);
 }
 
 /* the sample at the reader's frozen position */
-static __attribute__((noinline)) int32_t held_sample(const xp_t *xp, int n, const uint32_t *p, uint32_t control, uint32_t service)
+static __attribute__((noinline)) int32_t held_sample(const Xp *xp, int n, const uint32_t *p, uint32_t control, uint32_t service)
 {
 	const uint32_t phase = (p[XP_PAGE_PHASE] >> 4) & 0x3fff;
-	const reader_bounds_t bounds = reader_bounds(xp, n, control);
-	const int region = (int)control;
+	reader_bounds_t bounds = reader_bounds(xp, n, control);
+	const int region = control;
 	const uint8_t *base = region_base(xp, region);
-	address_step_t s = { p[XP_PAGE_ADDRESS] & 0xfffff, bit(control, 11) ^ bit(control, 13) };
-	int32_t sum = 4 * wrap18((int32_t)p[XP_PAGE_PREDICTOR]);
+	address_step_t s = { p[XP_PAGE_ADDRESS] & 0xfffff, (bool)(bit(control, 11) ^ bit(control, 13)) };
+	int32_t sum = 4 * wrap18(p[XP_PAGE_PREDICTOR]);
 	for (int i = 0; i < 3; i++)
 	{
 		sum += tap(xp->interp_weights[i][phase >> 7], cell_at(xp, region, base, xp->voices[n].format, s.address));
@@ -1033,10 +1053,10 @@ static __attribute__((noinline)) int32_t held_sample(const xp_t *xp, int n, cons
 }
 
 /* the phases before RUNNING; false for a voice that is in none of them */
-static __attribute__((noinline)) bool start_up(xp_t *xp, int n)
+static __attribute__((noinline)) bool start_up(Xp *xp, int n)
 {
-	uint32_t *p = xp->voices[n].page;
-	xp_voice_t *v = &xp->voices[n];
+	uint32_t *p = xp->voices[n].page.data();
+	Xp::Voice *v = &xp->voices[n];
 	switch (v->phase)
 	{
 	case XP_PRELOAD:
@@ -1045,7 +1065,7 @@ static __attribute__((noinline)) bool start_up(xp_t *xp, int n)
 		return true;
 	case XP_INITIALIZE:
 		p[XP_PAGE_INCREMENT] = (uint32_t)exp_decode(xp, p[XP_PAGE_PITCH_SEED] & 0x3ffff) & 0x3ffff;
-		p[XP_PAGE_CUTOFF] = (uint32_t)cutoff_decode(xp, p[XP_PAGE_TVF_SEED] & 0x3ffff);
+		p[XP_PAGE_CUTOFF] = cutoff_decode(xp, p[XP_PAGE_TVF_SEED] & 0x3ffff);
 		launch_ramp(xp, n, RAMP_PITCH);
 		p[XP_PAGE_SERVICE] = (p[XP_PAGE_SERVICE] & 0x1f) | 0x10000;
 		v->phase = XP_STARTING;
@@ -1060,16 +1080,21 @@ static __attribute__((noinline)) bool start_up(xp_t *xp, int n)
 	}
 }
 
-static void run_voice(xp_t *xp, int n, bool paired)
+static inline void rest(uint32_t *p)
 {
-	xp_voice_t *v = &xp->voices[n];
-	uint32_t *p = v->page;
+	p[XP_PAGE_FILTER_BAND] = 0;
+	p[XP_PAGE_FILTER_LOW] = 0;
+	p[XP_PAGE_OUTPUT] = 0;
+}
+
+static void run_voice(Xp *xp, int n, bool paired)
+{
+	Xp::Voice *v = &xp->voices[n];
+	uint32_t *p = v->page.data();
 
 	if (__builtin_expect(!running(xp, n), 0))
 	{
-		p[XP_PAGE_FILTER_BAND] = 0;
-		p[XP_PAGE_FILTER_LOW] = 0;
-		p[XP_PAGE_OUTPUT] = 0;
+		rest(p);
 		return;
 	}
 
@@ -1079,7 +1104,7 @@ static void run_voice(xp_t *xp, int n, bool paired)
 		int32_t smooth = p[XP_PAGE_SMOOTH] & 0xffff;
 		smooth = (7 * smooth + (int32_t)((p[XP_PAGE_AMPLITUDE] & 0xfffff) >> 4) + 3) >> 3;
 		smooth = max32(min32(smooth, 0xffff), 0);
-		p[XP_PAGE_SMOOTH] = (uint32_t)smooth;
+		p[XP_PAGE_SMOOTH] = smooth;
 	}
 
 	if (__builtin_expect(bit(p[XP_PAGE_CONTROL], 19) != bit(p[XP_PAGE_CONTROL], 18), 0))
@@ -1097,7 +1122,7 @@ static void run_voice(xp_t *xp, int n, bool paired)
 	int32_t sample = 0;
 	if (__builtin_expect(reads(v, control), 1))
 	{
-		const int region = (int)control;
+		const int region = control;
 		const uint8_t *base = region_base(xp, region);
 		const int format = v->format;
 		if (!base)
@@ -1132,7 +1157,7 @@ static void run_voice(xp_t *xp, int n, bool paired)
 			ramp_reso(xp, n, p);
 			break;
 		case 4:
-			p[XP_PAGE_CUTOFF] = (uint32_t)cutoff_decode(xp, p[XP_PAGE_TVF_SEED] & 0x3ffff);
+			p[XP_PAGE_CUTOFF] = cutoff_decode(xp, p[XP_PAGE_TVF_SEED] & 0x3ffff);
 			ramp_tvf(xp, n, p);
 			break;
 		default:
@@ -1156,11 +1181,11 @@ static void run_voice(xp_t *xp, int n, bool paired)
 static int32_t boost(int booster, int32_t x) { return clamp16((int64_t)x << booster); }
 static int32_t ring(int32_t modulator, int32_t carrier) { return clamp24(((int64_t)clamp16(modulator) * carrier) / 32768); }
 
-static void run_pair(xp_t *xp, int n)
+static void run_pair(Xp *xp, int n)
 {
-	uint32_t *p = xp->voices[n].page;
+	uint32_t *p = xp->voices[n].page.data();
 	const int m = n + 1;
-	uint32_t *q = xp->voices[m].page;
+	uint32_t *q = xp->voices[m].page.data();
 	const bool sounding1 = running(xp, n) && sounding(xp, n);
 	const bool sounding2 = running(xp, m) && sounding(xp, m);
 	if (!sounding1 && !sounding2)
@@ -1201,9 +1226,9 @@ static void run_pair(xp_t *xp, int n)
 
 /* --- a voice whose frame is the identity but for its service counter is stepped by that counter alone */
 
-static bool ramp_settled(const xp_t *xp, int n, int k)
+static bool ramp_settled(const Xp *xp, int n, int k)
 {
-	const uint32_t *p = xp->voices[n].page;
+	const uint32_t *p = xp->voices[n].page.data();
 	const ramp_pages_t *rp = &RAMPS[k];
 	const uint32_t control = p[rp->control];
 	if (k == RAMP_TVA1 && xp->voices[n].fade_entry)
@@ -1222,9 +1247,9 @@ static bool ramp_settled(const xp_t *xp, int n, int k)
 	return (int32_t)cpage == ramp_target(p, k);
 }
 
-static bool voice_settled(const xp_t *xp, int n)
+static bool voice_settled(const Xp *xp, int n)
 {
-	const uint32_t *p = xp->voices[n].page;
+	const uint32_t *p = xp->voices[n].page.data();
 	if (xp->voices[n].phase != XP_RUNNING)
 		return false;
 	const uint32_t control = p[XP_PAGE_CONTROL];
@@ -1238,13 +1263,13 @@ static bool voice_settled(const xp_t *xp, int n)
 	return true;
 }
 
-#define XP_STILL_FRAMES 8
+constexpr int XP_STILL_FRAMES = 8;
 
 static const uint8_t moving_pages[4] = { XP_PAGE_SMOOTH, XP_PAGE_FILTER_BAND, XP_PAGE_FILTER_LOW, XP_PAGE_OUTPUT };
 
-static void run_voice_watched(xp_t *xp, int n)
+static void run_voice_watched(Xp *xp, int n)
 {
-	uint32_t *p = xp->voices[n].page;
+	uint32_t *p = xp->voices[n].page.data();
 	if (xp->still[n] == 0)
 	{
 		uint32_t moving[4];
@@ -1276,7 +1301,7 @@ static void run_voice_watched(xp_t *xp, int n)
 
 /* ---------------------------------------------------------------- the DSP */
 
-static void update_iram_ramps(xp_t *xp)
+static void update_iram_ramps(Xp *xp)
 {
 	if (!(xp->frame_counter & 1))
 		return;
@@ -1307,8 +1332,8 @@ static void update_iram_ramps(xp_t *xp)
 		if (current > exact && !diff)
 			diff = -2;
 		const int64_t product = (int64_t)(diff < 0 ? -diff : diff) * xp->regs[(XP_IRAM3_RATE >> 1) + (word & 3)];
-		int32_t step = (int32_t)(product >> 17);
-		int fraction = (int)(((product & 0x1ffff) + 0x1000) >> 13);
+		int32_t step = product >> 17;
+		int fraction = ((product & 0x1ffff) + 0x1000) >> 13;
 		if (fraction >= 16)
 		{
 			step++;
@@ -1332,20 +1357,20 @@ static void update_iram_ramps(xp_t *xp)
 	}
 }
 
-static bool special(const xp_slot_t *s, int which)
+static bool special(const Xp::Slot *s, int which)
 {
 	return s->function == 0 && s->input == which;
 }
 
-static uint16_t decode_offset(const xp_t *xp, int i)
+static uint16_t decode_offset(const Xp *xp, int i)
 {
 	const uint16_t *pram = &xp->regs[XP_PRAM_BASE >> 1];
 	const uint32_t w = ((uint32_t)pram[i * 2] << 16) | pram[i * 2 + 1];
 	const uint32_t next = ((uint32_t)pram[i * 2 + 2] << 16) | pram[i * 2 + 3];
-	return (uint16_t)((((w >> 16) & 0x7f) << 9) | ((next >> 16) & 0x1ff));
+	return (((w >> 16) & 0x7f) << 9) | ((next >> 16) & 0x1ff);
 }
 
-static void decode_cram(xp_slot_t *s, uint16_t c)
+static void decode_cram(Xp::Slot *s, uint16_t c)
 {
 	const int32_t mantissa = (int32_t)(int16_t)(c << 2) >> 2;
 	s->cram = c;
@@ -1354,16 +1379,16 @@ static void decode_cram(xp_slot_t *s, uint16_t c)
 	s->logic = bit(c, 15) ? (int32_t)((uint32_t)(c & 0x7fff) << 13) : (((int32_t)(int16_t)(c << 1) >> 1) & 0xffffff);
 }
 
-void xp_decode_program(xp_t *xp)
+void Xp::decode_program()
 {
-	const uint16_t *pram = &xp->regs[XP_PRAM_BASE >> 1];
-	const uint16_t *cram = &xp->regs[XP_CRAM_BASE >> 1];
-	xp->branching = false;
+	const uint16_t *pram = &regs[XP_PRAM_BASE >> 1];
+	const uint16_t *cram = &regs[XP_CRAM_BASE >> 1];
+	branching = false;
 	for (int i = 0; i < XP_DSP_SLOTS; i++)
 	{
 		const uint32_t w = ((uint32_t)pram[i * 2] << 16) | pram[i * 2 + 1];
 		const uint16_t c = cram[i];
-		xp_slot_t *s = &xp->slots[i];
+		Xp::Slot *s = &slots[i];
 		s->st = (w >> 14) & 3;
 		s->word = (w >> 6) & 0xff;
 		s->input = (w >> 4) & 3;
@@ -1373,8 +1398,8 @@ void xp_decode_program(xp_t *xp)
 		s->eram_second = 0;
 		s->eram_offset = 0;
 		decode_cram(s, c);
-		if (special(s, XP_SPECIAL_BRANCH) && i < slot_count(xp))
-			xp->branching = true;
+		if (special(s, XP_SPECIAL_BRANCH) && i < slot_count(this))
+			branching = true;
 	}
 	for (int i = 0; i < XP_DSP_SLOTS - 1; )
 	{
@@ -1382,9 +1407,9 @@ void xp_decode_program(xp_t *xp)
 		const int op = (w >> 23) & 3;
 		if (op)
 		{
-			xp->slots[i].eram_op = (uint8_t)op;
-			xp->slots[i].eram_offset = decode_offset(xp, i);
-			xp->slots[i + 1].eram_second = 1;
+			slots[i].eram_op = op;
+			slots[i].eram_offset = decode_offset(this, i);
+			slots[i + 1].eram_second = 1;
 			i += 2;
 		}
 		else
@@ -1392,21 +1417,21 @@ void xp_decode_program(xp_t *xp)
 	}
 }
 
-void xp_schedule(xp_t *xp)
+void Xp::schedule()
 {
-	const xp_slot_t *s = xp->slots;
-	xp_sched_t *o = xp->sched;
+	const Xp::Slot *s = slots.data();
+	Xp::Sched *o = sched;
 	uint8_t reads[XP_DSP_SLOTS];
 	int strobes_a = 0, strobes_bcd = 0, position = 0;
 
-	const int base = ramp_base(xp);
-	xp->strobe_count = 0;
+	const int base = ramp_base(this);
+	strobe_count = 0;
 	for (int i = 0; i < XP_DSP_SLOTS; i++)
 		reads[i] = s[i].eram_op == 1 || (special(&s[i], XP_SPECIAL_INDEXED_READ) && !s[i].eram_second);
 	for (int i = 0; i < XP_DSP_SLOTS; i++)
 	{
-		if ((s[i].ext == 1 || s[i].ext == 2) && i < slot_count(xp))
-			xp->strobe_slots[xp->strobe_count++] = (uint16_t)i;
+		if ((s[i].ext == 1 || s[i].ext == 2) && i < slot_count(this))
+			strobe_slots[strobe_count++] = i;
 		o[i].lands = i >= 2 && reads[i - 2];
 		o[i].now_valid = s[i].st == 1 && s[i].word < base;
 		o[i].gain_load = s[i].st == 1 && s[i].word >= base;
@@ -1415,7 +1440,7 @@ void xp_schedule(xp_t *xp)
 		o[i].position = 0xff;
 		if (s[i].ext == 1)
 		{
-			o[i].strobe_a = (uint8_t)(strobes_a++ & (XP_STROBES - 1));
+			o[i].strobe_a = strobes_a++ & (XP_STROBES - 1);
 			o[i].position = (uint8_t)position++;
 		}
 		else if (s[i].ext == 2)
@@ -1426,13 +1451,13 @@ void xp_schedule(xp_t *xp)
 	}
 }
 
-static int32_t wire_word(const xp_t *xp, int32_t word)
+static int32_t wire_word(const Xp *xp, int32_t word)
 {
 	return word & (bit(xp->regs[XP_SERIAL_FORMAT >> 1], 5) ? ~0x3ff : ~0x3f);
 }
 
 /* an `ext=2` strobe clocks the previous frame's word at its position out on its port */
-static void emit_port(xp_t *xp, int position, int k)
+static void emit_port(Xp *xp, int position, int k)
 {
 	const int port = k % 3;
 	const int32_t cell = xp->iram[cell_of(position, xp->parity ^ 1)];
@@ -1445,13 +1470,13 @@ static void emit_port(xp_t *xp, int position, int k)
 		xp->link.port_out(xp->link.user, port * 2 + half, out);
 }
 
-static int32_t take_port_a(xp_t *xp, int strobe)
+static int32_t take_port_a(Xp *xp, int strobe)
 {
 	const bool enabled = bit(xp->regs[XP_DSP_MODE >> 1], 1);
 	return (enabled && xp->link.port_a_in) ? wrap24(xp->link.port_a_in(xp->link.user, strobe)) : 0;
 }
 
-static int32_t take_port_b(xp_t *xp, int group)
+static int32_t take_port_b(Xp *xp, int group)
 {
 	const bool enabled = bit(xp->regs[XP_DSP_MODE >> 1], 1);
 	return (enabled && xp->link.port_b_in) ? wrap24(xp->link.port_b_in(xp->link.user, group)) : 0;
@@ -1459,12 +1484,12 @@ static int32_t take_port_b(xp_t *xp, int group)
 
 /* --- the straight-line frame: what the compiled pass cannot do at slot time, done at the frame start */
 
-static void frame_ports(xp_t *xp)
+static void frame_ports(Xp *xp)
 {
 	const int n = xp->strobe_count;
 	for (int k = 0; k < n; k++)
 	{
-		const xp_sched_t *o = &xp->sched[xp->strobe_slots[k]];
+		const Xp::Sched *o = &xp->sched[xp->strobe_slots[k]];
 		if (o->strobe_a != 0xff)
 		{
 			xp->port_a_out[o->strobe_a] = clamp24(xp->iram[cell_of(o->position, xp->parity ^ 1)]);
@@ -1473,13 +1498,13 @@ static void frame_ports(xp_t *xp)
 	}
 	for (int k = 0; k < n; k++)
 	{
-		const xp_sched_t *o = &xp->sched[xp->strobe_slots[k]];
+		const Xp::Sched *o = &xp->sched[xp->strobe_slots[k]];
 		if (o->strobe_bcd != 0xff && o->strobe_bcd % 3 == 0)
 			xp->dsp.port_b_pair[(o->strobe_bcd / 3) & 1] = take_port_b(xp, o->strobe_bcd / 3);
 	}
 	for (int k = 0; k < n; k++)
 	{
-		const xp_sched_t *o = &xp->sched[xp->strobe_slots[k]];
+		const Xp::Sched *o = &xp->sched[xp->strobe_slots[k]];
 		if (o->strobe_bcd != 0xff)
 			emit_port(xp, o->position, o->strobe_bcd);
 	}
@@ -1487,18 +1512,18 @@ static void frame_ports(xp_t *xp)
 
 /* --- a branching program: compiled by pc, its cycle, landings and strobes counted in the state as it runs */
 
-static void clock_strobe_a(xp_t *xp)
+static void clock_strobe_a(Xp *xp)
 {
-	xp_dsp_state_t *d = &xp->dsp;
+	Xp::DspState *d = &xp->dsp;
 	xp->port_a_out[d->strobe_a & (XP_STROBES - 1)] = clamp24(xp->iram[cell_of(d->position, xp->parity ^ 1)]);
 	d->port_a_in = take_port_a(xp, d->strobe_a);
 	d->strobe_a++;
 	d->position++;
 }
 
-static void clock_strobe_bcd(xp_t *xp)
+static void clock_strobe_bcd(Xp *xp)
 {
-	xp_dsp_state_t *d = &xp->dsp;
+	Xp::DspState *d = &xp->dsp;
 	emit_port(xp, d->position, d->strobe_bcd);
 	if (d->strobe_bcd % 3 == 0)
 		d->port_b_in = take_port_b(xp, d->strobe_bcd / 3);
@@ -1513,89 +1538,90 @@ static void clock_strobe_bcd(xp_t *xp)
 #define XP_REG_ABEF SLJIT_S3
 #define XP_REG_ERAM SLJIT_S5
 
-#define CELL(field) SLJIT_MEM1(SLJIT_S0), (sljit_sw)offsetof(xp_t, field)
-#define SLOT_CELL(i, field) SLJIT_MEM1(SLJIT_S0), (sljit_sw)(offsetof(xp_t, slots) + (size_t)(i) * sizeof(xp_slot_t) + offsetof(xp_slot_t, field))
-#define IRAM_CELL(c) SLJIT_MEM1(SLJIT_S0), (sljit_sw)(offsetof(xp_t, iram) + (size_t)(c) * 4)
+#define CELL(field) SLJIT_MEM1(SLJIT_S0), (sljit_sw)offsetof(Xp, field)
+#define CELL_AT(field, i) SLJIT_MEM1(SLJIT_S0), (sljit_sw)OFFSET_AT(Xp, field, i)
+#define SLOT_CELL(i, field) SLJIT_MEM1(SLJIT_S0), (sljit_sw)(offsetof(Xp, slots) + (size_t)(i) * sizeof(Xp::Slot) + offsetof(Xp::Slot, field))
+#define IRAM_CELL(c) SLJIT_MEM1(SLJIT_S0), (sljit_sw)(offsetof(Xp, iram) + (size_t)(c) * 4)
 
-static void e_mov(jit_builder_t *b, sljit_s32 dst, sljit_s32 src, sljit_sw srcw)
+static void e_mov(JitBuilder *b, sljit_s32 dst, sljit_s32 src, sljit_sw srcw)
 {
 	sljit_emit_op1(b->c, SLJIT_MOV, dst, 0, src, srcw);
 }
 
-static void e_load(jit_builder_t *b, sljit_s32 dst, sljit_s32 mem, sljit_sw memw)
+static void e_load(JitBuilder *b, sljit_s32 dst, sljit_s32 mem, sljit_sw memw)
 {
 	sljit_emit_op1(b->c, SLJIT_MOV_S32, dst, 0, mem, memw);
 }
 
-static void e_store(jit_builder_t *b, sljit_s32 mem, sljit_sw memw, sljit_s32 src)
+static void e_store(JitBuilder *b, sljit_s32 mem, sljit_sw memw, sljit_s32 src)
 {
 	sljit_emit_op1(b->c, SLJIT_MOV32, mem, memw, src, 0);
 }
 
 /* reg = wrap29(reg) */
-static void e_wrap29(jit_builder_t *b, sljit_s32 reg)
+static void e_wrap29(JitBuilder *b, sljit_s32 reg)
 {
 	sljit_emit_op2(b->c, SLJIT_SHL, reg, 0, reg, 0, SLJIT_IMM, 35);
 	sljit_emit_op2(b->c, SLJIT_ASHR, reg, 0, reg, 0, SLJIT_IMM, 35);
 }
 
-static void e_wrap24(jit_builder_t *b, sljit_s32 reg)
+static void e_wrap24(JitBuilder *b, sljit_s32 reg)
 {
 	sljit_emit_op2(b->c, SLJIT_SHL, reg, 0, reg, 0, SLJIT_IMM, 40);
 	sljit_emit_op2(b->c, SLJIT_ASHR, reg, 0, reg, 0, SLJIT_IMM, 40);
 }
 
 /* reg = clamp(reg, lo, hi) */
-static void e_clamp(jit_builder_t *b, sljit_s32 reg, sljit_sw lo, sljit_sw hi)
+static void e_clamp(JitBuilder *b, sljit_s32 reg, sljit_sw lo, sljit_sw hi)
 {
-	struct sljit_jump *below = sljit_emit_cmp(b->c, SLJIT_SIG_LESS_EQUAL, reg, 0, SLJIT_IMM, hi);
+	sljit_jump *below = sljit_emit_cmp(b->c, SLJIT_SIG_LESS_EQUAL, reg, 0, SLJIT_IMM, hi);
 	e_mov(b, reg, SLJIT_IMM, hi);
 	sljit_set_label(below, sljit_emit_label(b->c));
-	struct sljit_jump *above = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, reg, 0, SLJIT_IMM, lo);
+	sljit_jump *above = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, reg, 0, SLJIT_IMM, lo);
 	e_mov(b, reg, SLJIT_IMM, lo);
 	sljit_set_label(above, sljit_emit_label(b->c));
 }
 
-static void e_clamp24(jit_builder_t *b, sljit_s32 reg) { e_clamp(b, reg, -0x800000, 0x7fffff); }
-static void e_clamp29(jit_builder_t *b, sljit_s32 reg) { e_clamp(b, reg, -0x10000000, 0x0fffffff); }
+static void e_clamp24(JitBuilder *b, sljit_s32 reg) { e_clamp(b, reg, -0x800000, 0x7fffff); }
+static void e_clamp29(JitBuilder *b, sljit_s32 reg) { e_clamp(b, reg, -0x10000000, 0x0fffffff); }
 
 /* dst = dst / 2^bits towards zero */
-static void e_divide(jit_builder_t *b, sljit_s32 dst, int bits)
+static void e_divide(JitBuilder *b, sljit_s32 dst, int bits)
 {
-	struct sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, dst, 0, SLJIT_IMM, 0);
+	sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, dst, 0, SLJIT_IMM, 0);
 	sljit_emit_op2(b->c, SLJIT_ADD, dst, 0, dst, 0, SLJIT_IMM, (1 << bits) - 1);
 	sljit_set_label(positive, sljit_emit_label(b->c));
 	sljit_emit_op2(b->c, SLJIT_ASHR, dst, 0, dst, 0, SLJIT_IMM, bits);
 }
 
-static void e_add(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 bb, sljit_sw bw)
+static void e_add(JitBuilder *b, sljit_s32 dst, sljit_s32 a, sljit_s32 bb, sljit_sw bw)
 {
 	sljit_emit_op2(b->c, SLJIT_ADD, dst, 0, a, 0, bb, bw);
 	e_wrap29(b, dst);
 }
 
-static void e_sub(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_sw aw, sljit_s32 bb, sljit_sw bw)
+static void e_sub(JitBuilder *b, sljit_s32 dst, sljit_s32 a, sljit_sw aw, sljit_s32 bb, sljit_sw bw)
 {
 	sljit_emit_op2(b->c, SLJIT_SUB, dst, 0, a, aw, bb, bw);
 	e_wrap29(b, dst);
 }
 
 /* payback_next = whether the exact product in dst is negative and not a multiple of 2^bits; uses R3 */
-static void e_discarded(jit_builder_t *b, sljit_s32 dst, int bits)
+static void e_discarded(JitBuilder *b, sljit_s32 dst, int bits)
 {
 	e_mov(b, SLJIT_R3, SLJIT_IMM, 0);
-	struct sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, dst, 0, SLJIT_IMM, 0);
+	sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, dst, 0, SLJIT_IMM, 0);
 	sljit_emit_op2u(b->c, SLJIT_AND | SLJIT_SET_Z, dst, 0, SLJIT_IMM, (1 << bits) - 1);
-	struct sljit_jump *exact = sljit_emit_jump(b->c, SLJIT_ZERO);
+	sljit_jump *exact = sljit_emit_jump(b->c, SLJIT_ZERO);
 	e_mov(b, SLJIT_R3, SLJIT_IMM, 1);
-	struct sljit_label *done = sljit_emit_label(b->c);
+	sljit_label *done = sljit_emit_label(b->c);
 	sljit_set_label(positive, done);
 	sljit_set_label(exact, done);
 	e_store(b, CELL(dsp.payback_next), SLJIT_R3);
 }
 
 /* dst = clamp29(a * c / 8192), towards zero */
-static void e_mul13(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 c, sljit_sw cw, bool payback)
+static void e_mul13(JitBuilder *b, sljit_s32 dst, sljit_s32 a, sljit_s32 c, sljit_sw cw, bool payback)
 {
 	sljit_emit_op2(b->c, SLJIT_MUL, dst, 0, a, 0, c, cw);
 	if (payback)
@@ -1605,7 +1631,7 @@ static void e_mul13(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 c, s
 }
 
 /* dst = clamp29((a * f) << shift / 32768), towards zero */
-static void e_mulq15(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 f, int shift, bool payback)
+static void e_mulq15(JitBuilder *b, sljit_s32 dst, sljit_s32 a, sljit_s32 f, int shift, bool payback)
 {
 	sljit_emit_op2(b->c, SLJIT_MUL, dst, 0, a, 0, f, 0);
 	if (shift)
@@ -1617,7 +1643,7 @@ static void e_mulq15(jit_builder_t *b, sljit_s32 dst, sljit_s32 a, sljit_s32 f, 
 }
 
 /* R3 += the payback flag, or twice it; uses R4 */
-static void e_add_payback(jit_builder_t *b, bool twice)
+static void e_add_payback(JitBuilder *b, bool twice)
 {
 	e_load(b, SLJIT_R4, CELL(dsp.payback));
 	if (twice)
@@ -1626,7 +1652,7 @@ static void e_add_payback(jit_builder_t *b, bool twice)
 }
 
 /* R3 = ((offset + cursor) & 0xffff) * 4, an ERAM byte offset */
-static void e_eram_index(jit_builder_t *b, int i, const xp_slot_t *s, bool live)
+static void e_eram_index(JitBuilder *b, int i, const Xp::Slot *s, bool live)
 {
 	sljit_emit_op1(b->c, SLJIT_MOV_U16, SLJIT_R3, 0, CELL(dsp.cursor));
 	if (live)
@@ -1642,7 +1668,7 @@ static void e_eram_index(jit_builder_t *b, int i, const xp_slot_t *s, bool live)
 
 /* R0 = the multiply input named by mode: the previous multiply's input, the accumulator saturated,
    the IRAM read latch, or the ERAM read latch */
-static void e_operand(jit_builder_t *b, int mode)
+static void e_operand(JitBuilder *b, int mode)
 {
 	switch (mode)
 	{
@@ -1663,31 +1689,31 @@ static void e_operand(jit_builder_t *b, int mode)
 }
 
 /* dst = min or max of dst and (src, srcw) */
-static void e_minmax(jit_builder_t *b, sljit_s32 dst, sljit_s32 src, sljit_sw srcw, bool max)
+static void e_minmax(JitBuilder *b, sljit_s32 dst, sljit_s32 src, sljit_sw srcw, bool max)
 {
-	struct sljit_jump *keep = sljit_emit_cmp(b->c, max ? SLJIT_SIG_GREATER_EQUAL : SLJIT_SIG_LESS_EQUAL, dst, 0, src, srcw);
+	sljit_jump *keep = sljit_emit_cmp(b->c, max ? SLJIT_SIG_GREATER_EQUAL : SLJIT_SIG_LESS_EQUAL, dst, 0, src, srcw);
 	e_mov(b, dst, src, srcw);
 	sljit_set_label(keep, sljit_emit_label(b->c));
 }
 
 /* acc = |acc| */
-static void e_abs(jit_builder_t *b)
+static void e_abs(JitBuilder *b)
 {
 	sljit_emit_op2(b->c, SLJIT_SUB, SLJIT_R3, 0, SLJIT_IMM, 0, XP_REG_ACC, 0);
-	struct sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, XP_REG_ACC, 0, SLJIT_IMM, 0);
+	sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, XP_REG_ACC, 0, SLJIT_IMM, 0);
 	e_mov(b, XP_REG_ACC, SLJIT_R3, 0);
 	sljit_set_label(positive, sljit_emit_label(b->c));
 }
 
 /* acc = fold24(acc): reflect the halves beyond half scale */
-static void e_fold(jit_builder_t *b)
+static void e_fold(JitBuilder *b)
 {
 	sljit_emit_op2(b->c, SLJIT_AND, SLJIT_R3, 0, XP_REG_ACC, 0, SLJIT_IMM, 0xffffff);
 	sljit_emit_op2(b->c, SLJIT_LSHR, SLJIT_R4, 0, SLJIT_R3, 0, SLJIT_IMM, 22);
 	sljit_emit_op2(b->c, SLJIT_LSHR, SLJIT_R0, 0, SLJIT_R3, 0, SLJIT_IMM, 23);
 	sljit_emit_op2(b->c, SLJIT_XOR, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_R0, 0);
 	sljit_emit_op2(b->c, SLJIT_AND, SLJIT_R4, 0, SLJIT_R4, 0, SLJIT_IMM, 1);
-	struct sljit_jump *same = sljit_emit_cmp(b->c, SLJIT_EQUAL, SLJIT_R4, 0, SLJIT_IMM, 0);
+	sljit_jump *same = sljit_emit_cmp(b->c, SLJIT_EQUAL, SLJIT_R4, 0, SLJIT_IMM, 0);
 	sljit_emit_op2(b->c, SLJIT_XOR, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_IMM, 0x7fffff);
 	sljit_set_label(same, sljit_emit_label(b->c));
 	e_mov(b, XP_REG_ACC, SLJIT_R3, 0);
@@ -1695,7 +1721,7 @@ static void e_fold(jit_builder_t *b)
 }
 
 /* R4 = the parallel op's factor as Q15 */
-static void e_factor(jit_builder_t *b, int factor_select, bool complement)
+static void e_factor(JitBuilder *b, int factor_select, bool complement)
 {
 	if (factor_select == 3)
 	{
@@ -1729,7 +1755,7 @@ static void e_factor(jit_builder_t *b, int factor_select, bool complement)
 }
 
 /* the ALU functions both encodings share: p is XP_REG_PPREV, r the read latch */
-static void e_alu(jit_builder_t *b, int fn, int mode, sljit_s32 raw, sljit_sw raww)
+static void e_alu(JitBuilder *b, int fn, int mode, sljit_s32 raw, sljit_sw raww)
 {
 	switch (fn)
 	{
@@ -1787,9 +1813,9 @@ static void e_alu(jit_builder_t *b, int fn, int mode, sljit_s32 raw, sljit_sw ra
 		else
 		{
 			sljit_emit_op2(b->c, SLJIT_XOR, SLJIT_R3, 0, XP_REG_ACC, 0, raw, raww);
-			struct sljit_jump *differ = sljit_emit_cmp(b->c, SLJIT_SIG_LESS, SLJIT_R3, 0, SLJIT_IMM, 0);
+			sljit_jump *differ = sljit_emit_cmp(b->c, SLJIT_SIG_LESS, SLJIT_R3, 0, SLJIT_IMM, 0);
 			e_minmax(b, XP_REG_ACC, raw, raww, mode == 3);
-			struct sljit_jump *done = sljit_emit_jump(b->c, SLJIT_JUMP);
+			sljit_jump *done = sljit_emit_jump(b->c, SLJIT_JUMP);
 			sljit_set_label(differ, sljit_emit_label(b->c));
 			e_minmax(b, XP_REG_ACC, raw, raww, mode == 2);
 			sljit_set_label(done, sljit_emit_label(b->c));
@@ -1819,7 +1845,7 @@ static void e_alu(jit_builder_t *b, int fn, int mode, sljit_s32 raw, sljit_sw ra
 }
 
 /* col 0x30: the CRAM word is a second instruction; the product is left in R2, the input in R0 */
-static void e_parallel(jit_builder_t *b, const xp_slot_t *s, const xp_sched_t *o, bool payback)
+static void e_parallel(JitBuilder *b, const Xp::Slot *s, const Xp::Sched *o, bool payback)
 {
 	const uint16_t c = s->cram;
 	const int fn = c & 0xf;
@@ -1913,7 +1939,7 @@ static void e_parallel(jit_builder_t *b, const xp_slot_t *s, const xp_sched_t *o
 	case 5:
 		e_wrap24(b, XP_REG_ACC);
 		{
-			struct sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, XP_REG_ACC, 0, SLJIT_IMM, 0);
+			sljit_jump *positive = sljit_emit_cmp(b->c, SLJIT_SIG_GREATER_EQUAL, XP_REG_ACC, 0, SLJIT_IMM, 0);
 			sljit_emit_op2(b->c, SLJIT_XOR, XP_REG_ACC, 0, XP_REG_ACC, 0, SLJIT_IMM, -1);
 			sljit_set_label(positive, sljit_emit_label(b->c));
 		}
@@ -1928,7 +1954,7 @@ static void e_parallel(jit_builder_t *b, const xp_slot_t *s, const xp_sched_t *o
 /* the grid: the multiply input by col[5:4] and the function by col[3:0]; a slot's product is left in R2
    and its input in R0.  Returns 0 when the slot issued no multiply and the latches stand, 1 when both
    commit, 2 when the parallel op has already committed its input. */
-static int e_execute(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t *o, bool live, bool payback)
+static int e_execute(JitBuilder *b, int i, const Xp::Slot *s, const Xp::Sched *o, bool live, bool payback)
 {
 	if (special(s, XP_SPECIAL_PARALLEL))
 	{
@@ -1969,7 +1995,7 @@ static int e_execute(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched
 	return issued ? 1 : 0;
 }
 
-static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t *o, int parity, bool by_pc, int live, bool payback)
+static void e_slot(JitBuilder *b, int i, const Xp::Slot *s, const Xp::Sched *o, int parity, bool by_pc, int live, bool payback)
 {
 	e_mov(b, XP_REG_ABEF, XP_REG_ACC, 0);
 
@@ -1978,7 +2004,7 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 	{
 		e_load(b, SLJIT_R3, CELL(dsp.land_valid));
 		sljit_emit_op2u(b->c, SLJIT_AND | SLJIT_SET_Z, SLJIT_R3, 0, SLJIT_IMM, 1);
-		struct sljit_jump *nothing_lands = sljit_emit_jump(b->c, SLJIT_ZERO);
+		sljit_jump *nothing_lands = sljit_emit_jump(b->c, SLJIT_ZERO);
 		e_load(b, SLJIT_R4, CELL(dsp.pend[0]));
 		e_store(b, CELL(dsp.latch), SLJIT_R4);
 		sljit_set_label(nothing_lands, sljit_emit_label(b->c));
@@ -1989,7 +2015,7 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 	}
 	else if (o->lands)
 	{
-		e_load(b, SLJIT_R3, CELL(dsp.pend[pend]));
+		e_load(b, SLJIT_R3, CELL_AT(dsp.pend, pend));
 		e_store(b, CELL(dsp.latch), SLJIT_R3);
 	}
 	bool reads = false;
@@ -1998,7 +2024,7 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 	{
 		e_eram_index(b, i, s, live_offset);
 		e_load(b, SLJIT_R3, SLJIT_MEM2(XP_REG_ERAM, SLJIT_R3), 0);
-		e_store(b, CELL(dsp.pend[pend]), SLJIT_R3);
+		e_store(b, CELL_AT(dsp.pend, pend), SLJIT_R3);
 		reads = true;
 	}
 	else if (special(s, XP_SPECIAL_INDEXED_READ) && !s->eram_second)
@@ -2009,7 +2035,7 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 		sljit_emit_op2(b->c, SLJIT_AND, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_IMM, 0xffff);
 		sljit_emit_op2(b->c, SLJIT_SHL, SLJIT_R3, 0, SLJIT_R3, 0, SLJIT_IMM, 2);
 		e_load(b, SLJIT_R3, SLJIT_MEM2(XP_REG_ERAM, SLJIT_R3), 0);
-		e_store(b, CELL(dsp.pend[pend]), SLJIT_R3);
+		e_store(b, CELL_AT(dsp.pend, pend), SLJIT_R3);
 		reads = true;
 	}
 	if (by_pc && reads)
@@ -2019,7 +2045,11 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 		e_store(b, CELL(dsp.land_valid), SLJIT_R3);
 	}
 	if (s->st == 1)
+	{
 		e_load(b, SLJIT_R1, IRAM_CELL(cell_of(s->word, parity)));
+		if (o->now_valid && s->word >= 0xc0)
+			e_wrap24(b, SLJIT_R1);
+	}
 
 	const int issued = e_execute(b, i, s, o, (live & XP_LIVE_CRAM) && s->function != 0, payback);
 
@@ -2057,12 +2087,12 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 		e_store(b, CELL(dsp.r), SLJIT_R1);
 	if (!by_pc && o->strobe_a != 0xff)
 	{
-		e_load(b, SLJIT_R3, CELL(dsp.port_a_return[o->strobe_a]));
+		e_load(b, SLJIT_R3, CELL_AT(dsp.port_a_return, o->strobe_a));
 		e_store(b, CELL(dsp.port_a_in), SLJIT_R3);
 	}
 	if (!by_pc && o->strobe_bcd != 0xff && o->strobe_bcd % 3 == 0)
 	{
-		e_load(b, SLJIT_R3, CELL(dsp.port_b_pair[(o->strobe_bcd / 3) & 1]));
+		e_load(b, SLJIT_R3, CELL_AT(dsp.port_b_pair, (o->strobe_bcd / 3) & 1));
 		e_store(b, CELL(dsp.port_b_in), SLJIT_R3);
 	}
 	if (issued == 1)
@@ -2075,12 +2105,12 @@ static void e_slot(jit_builder_t *b, int i, const xp_slot_t *s, const xp_sched_t
 		e_store(b, CELL(dsp.payback), SLJIT_R3);
 	}
 	if (by_pc && s->ext == 1)
-		jit_call1(b, (void (*)(void *))clock_strobe_a, SLJIT_S0);
+		b->call1((void (*)(void *))clock_strobe_a, SLJIT_S0);
 	else if (by_pc && s->ext == 2)
-		jit_call1(b, (void (*)(void *))clock_strobe_bcd, SLJIT_S0);
+		b->call1((void (*)(void *))clock_strobe_bcd, SLJIT_S0);
 }
 
-static void e_prologue(jit_builder_t *b)
+static void e_prologue(JitBuilder *b)
 {
 	e_load(b, XP_REG_ACC, CELL(dsp.acc));
 	e_load(b, XP_REG_PPREV, CELL(dsp.product));
@@ -2112,30 +2142,27 @@ static sljit_s32 branch_condition(uint16_t cram)
 
 typedef struct block_jump
 {
-	struct sljit_jump *jump;
+	sljit_jump *jump;
 	int target;
 } block_jump_t;
 
 /* only parallel functions d-f read the payback flag, and a program without them need not keep it */
-static bool pays_back(const xp_t *xp)
+static bool pays_back(const Xp *xp)
 {
-	for (int i = 0; i < XP_DSP_SLOTS; i++)
-		if (special(&xp->slots[i], XP_SPECIAL_PARALLEL) && (xp->slots[i].cram & 0xf) >= 0xd)
-			return true;
-	return false;
+	return std::ranges::any_of(xp->slots, [](const Xp::Slot &s) { return special(&s, XP_SPECIAL_PARALLEL) && (s.cram & 0xf) >= 0xd; });
 }
 
-static bool compile_by_pc(xp_t *xp, int parity)
+static bool compile_by_pc(Xp *xp, int parity)
 {
-	jit_builder_t b;
-	jit_code_t *code = &xp->code[parity];
-	struct sljit_label *labels[XP_DSP_SLOTS];
+	JitBuilder b;
+	JitCode *code = &xp->code[parity];
+	sljit_label *labels[XP_DSP_SLOTS];
 	block_jump_t jumps[XP_DSP_SLOTS * 3];
 	int jump_count = 0;
 	const bool payback = pays_back(xp);
-	jit_code_free(xp->jit, code);
-	xp->frame[parity] = NULL;
-	if (!jit_begin(&b, xp->jit, 5, 6))
+	xp->jit->free(code);
+	xp->frame[parity] = nullptr;
+	if (!b.begin(5, 6))
 		return false;
 
 	e_prologue(&b);
@@ -2147,7 +2174,7 @@ static bool compile_by_pc(xp_t *xp, int parity)
 
 	for (int pc = 0; pc < XP_DSP_SLOTS; pc++)
 	{
-		const xp_slot_t *s = &xp->slots[pc];
+		const Xp::Slot *s = &xp->slots[pc];
 		labels[pc] = sljit_emit_label(b.c);
 		e_slot(&b, pc, s, &xp->sched[pc], parity, true, xp->live[pc], payback);
 
@@ -2167,25 +2194,25 @@ static bool compile_by_pc(xp_t *xp, int parity)
 		if (pc == XP_DSP_SLOTS - 1)
 			jumps[jump_count++] = (block_jump_t){ sljit_emit_jump(b.c, SLJIT_JUMP), -1 };
 	}
-	struct sljit_label *done = sljit_emit_label(b.c);
+	sljit_label *done = sljit_emit_label(b.c);
 	e_store(&b, CELL(dsp.acc), XP_REG_ACC);
 	e_store(&b, CELL(dsp.product), XP_REG_PPREV);
 	for (int j = 0; j < jump_count; j++)
 		sljit_set_label(jumps[j].jump, jumps[j].target < 0 ? done : labels[jumps[j].target]);
 
-	if (!jit_end(&b, xp->jit, code))
+	if (!b.end(xp->jit, code))
 		return false;
-	xp->frame[parity] = (xp_frame_fn)code->entry;
+	xp->frame[parity] = (Xp::FrameFn)code->entry;
 	return true;
 }
 
-static bool compile_parity(xp_t *xp, int parity)
+static bool compile_parity(Xp *xp, int parity)
 {
-	jit_builder_t b;
-	jit_code_t *code = &xp->code[parity];
-	jit_code_free(xp->jit, code);
-	xp->frame[parity] = NULL;
-	if (!jit_begin(&b, xp->jit, 5, 6))
+	JitBuilder b;
+	JitCode *code = &xp->code[parity];
+	xp->jit->free(code);
+	xp->frame[parity] = nullptr;
+	if (!b.begin(5, 6))
 		return false;
 
 	e_prologue(&b);
@@ -2195,15 +2222,15 @@ static bool compile_parity(xp_t *xp, int parity)
 	e_store(&b, CELL(dsp.acc), XP_REG_ACC);
 	e_store(&b, CELL(dsp.product), XP_REG_PPREV);
 
-	if (!jit_end(&b, xp->jit, code))
+	if (!b.end(xp->jit, code))
 		return false;
-	xp->frame[parity] = (xp_frame_fn)code->entry;
+	xp->frame[parity] = (Xp::FrameFn)code->entry;
 	return true;
 }
 
-static bool compile_program(xp_t *xp)
+static bool compile_program(Xp *xp)
 {
-	xp_schedule(xp);
+	xp->schedule();
 	xp->compiles++;
 	if (xp->branching)
 		return compile_by_pc(xp, 0) && compile_by_pc(xp, 1);
@@ -2212,17 +2239,17 @@ static bool compile_program(xp_t *xp)
 
 #else
 
-static bool compile_program(xp_t *xp)
+static bool compile_program(Xp *xp)
 {
-	xp_schedule(xp);
+	xp->schedule();
 	xp->compiles++;
-	xp->frame[0] = xp->frame[1] = NULL;
+	xp->frame[0] = xp->frame[1] = nullptr;
 	return false;
 }
 
 #endif
 
-static void run_dsp(xp_t *xp)
+static void run_dsp(Xp *xp)
 {
 	xp->dsp_enabled = bit(xp->regs[XP_DSP_MODE >> 1], 2);
 	if (!xp->dsp_enabled)
@@ -2232,13 +2259,13 @@ static void run_dsp(xp_t *xp)
 	}
 	if (xp->program_dirty)
 	{
-		xp_decode_program(xp);
+		xp->decode_program();
 		xp->program_dirty = false;
 		compile_program(xp);
 	}
 	update_iram_ramps(xp);
 
-	const xp_frame_fn frame = xp->frame[xp->parity];
+	const Xp::FrameFn frame = xp->frame[xp->parity];
 	if (!frame)
 	{
 		memset(xp->port_word, 0, sizeof(xp->port_word));
@@ -2250,108 +2277,93 @@ static void run_dsp(xp_t *xp)
 	xp->dsp.cursor--;
 }
 
-uint32_t xp_frame_rate(const xp_t *xp)
+void Xp::run_frame()
 {
-	return xp->frame_rate;
-}
-
-void xp_run_frame(xp_t *xp)
-{
-	xp->irq_frame_used = false;
-	clear_named_words(xp);
-	deposit_all(xp);
-	const int count = voice_count(xp);
+	irq_frame_used = false;
+	clear_named_words(this);
+	deposit_all(this);
+	const int count = voice_count(this);
 	for (int n = 0; n < count; n++)
 	{
-		const bool paired = pairs(xp, n & ~1);
-		if (!running(xp, n))
-			run_voice(xp, n, false);
+		const bool paired = pairs(this, n & ~1);
+		if (!running(this, n))
+			rest(voices[n].page.data());
 		else if (paired)
 		{
-			xp->still[n] = 0;
-			run_voice(xp, n, true);
+			still[n] = 0;
+			run_voice(this, n, true);
 		}
-		else if (xp->still[n] > XP_STILL_FRAMES)
+		else if (still[n] > XP_STILL_FRAMES)
 		{
-			uint32_t *p = xp->voices[n].page;
+			uint32_t *p = voices[n].page.data();
 			const uint32_t service = p[XP_PAGE_SERVICE];
 			p[XP_PAGE_SERVICE] = (service & ~7u) | ((service + 1) & 7);
 		}
 		else
-			run_voice_watched(xp, n);
+			run_voice_watched(this, n);
 		if (paired && bit(n, 0))
-			run_pair(xp, n - 1);
+			run_pair(this, n - 1);
 	}
 
-	run_dsp(xp);
-	xp->parity ^= 1;
-	xp->frame_counter++;
+	run_dsp(this);
+	parity ^= 1;
+	frame_counter++;
 }
 
-int32_t xp_output(const xp_t *xp, int channel)
+void Xp::regs_image(uint16_t *out) const
 {
-	return xp->port_word[(channel >> 1) % XP_OUTPUT_PORTS][channel & 1];
-}
-
-int32_t xp_port_a_out(const xp_t *xp, int strobe)
-{
-	return xp->port_a_out[strobe & (XP_STROBES - 1)];
-}
-
-void xp_regs_image(const xp_t *xp, uint16_t *out)
-{
-	memcpy(out, xp->regs, sizeof xp->regs);
+	memcpy(out, regs.data(), sizeof regs);
 	for (int n = 0; n < XP_VOICES; n++)
 		for (int i = 0; i < XP_PAGES; i++)
 		{
-			const uint32_t value = xp->voices[n].page[i];
-			out[(i << 7) + (n << 1)] = (uint16_t)(value >> 16);
-			out[(i << 7) + (n << 1) + 1] = (uint16_t)value;
+			const uint32_t value = voices[n].page[i];
+			out[(i << 7) + (n << 1)] = value >> 16;
+			out[(i << 7) + (n << 1) + 1] = value;
 		}
 }
 
-int32_t xp_iram(const xp_t *xp, int word)
+int32_t Xp::iram_word(int word) const
 {
-	return xp->iram[cell_of(word & 0xff, xp->parity ^ 1)];
+	return iram[cell_of(word & 0xff, parity ^ 1)];
 }
 
-int32_t xp_bus_word(const xp_t *xp, int n)
+int32_t Xp::bus_word(int n) const
 {
-	return xp->iram[cell_of(0x40 + (n & 63), xp->parity)];
+	return iram[cell_of(0x40 + (n & 63), parity)];
 }
 
-void xp_set_bus_word(xp_t *xp, int n, int32_t value)
+void Xp::set_bus_word(int n, int32_t value)
 {
-	xp->iram[cell_of(0x40 + (n & 63), xp->parity)] = value;
+	iram[cell_of(0x40 + (n & 63), parity)] = value;
 }
 
 /* ---------------------------------------------------------------- the state */
 
 static bool state_restored(void *user)
 {
-	xp_t *xp = user;
+	Xp *xp = static_cast<Xp *>(user);
 	xp->named_words = 0;
 	xp->send_mask = 0;
 	xp->sends_dirty = true;
 	xp->program_dirty = true;
-	memset(xp->live, 0, sizeof(xp->live));
+	xp->live = {};
 	return true;
 }
 
-static void put_regs(state_writer_t *w, void *user)
+static void put_regs(StateWriter *w, void *user)
 {
 	uint16_t image[XP_REGS];
-	xp_regs_image(user, image);
+	(static_cast<const Xp *>(user))->regs_image(image);
 	for (int i = 0; i < XP_REGS; i++)
-		put16(w, image[i]);
+		w->put16(image[i]);
 }
 
-static void get_regs(state_reader_t *r, void *user)
+static void get_regs(StateReader *r, void *user)
 {
-	xp_t *xp = user;
+	Xp *xp = static_cast<Xp *>(user);
 	uint16_t image[XP_REGS];
 	for (int i = 0; i < XP_REGS; i++)
-		image[i] = get16(r);
+		image[i] = r->get16();
 	memcpy(&xp->regs[XP_CRAM_BASE >> 1], &image[XP_CRAM_BASE >> 1], sizeof xp->regs - XP_CRAM_BASE);
 	for (int n = 0; n < XP_VOICES; n++)
 		for (int i = 0; i < XP_PAGES; i++)
@@ -2359,52 +2371,53 @@ static void get_regs(state_reader_t *r, void *user)
 	xp->frame_rate = xp->regs[XP_HIGHEST_VOICE >> 1] ? rate_of(xp) : XP_CLOCK / 768;
 }
 
-void xp_state(xp_t *xp, state_registry_t *reg)
+void Xp::state(StateRegistry *reg)
 {
-	state_custom(reg, 1, put_regs, get_regs, xp);
-	state_field(reg, 2, xp->voices, XP_VOICES, phase);
-	state_field(reg, 3, xp->voices, XP_VOICES, format);
-	state_field(reg, 4, xp->voices, XP_VOICES, fade_entry);
-	state_field(reg, 5, xp->voices, XP_VOICES, preloaded);
-	state_field(reg, 6, xp->voices, XP_VOICES, advanced);
-	state_field(reg, 7, xp->voices, XP_VOICES, sample);
-	state_array(reg, 8, xp->still);
-	state_var(reg, 9, xp->run_mask);
-	state_var(reg, 10, xp->run_pending);
-	state_var(reg, 11, xp->read_latch);
-	state_var(reg, 12, xp->write_latch);
-	state_var(reg, 13, xp->frame_counter);
-	state_var(reg, 14, xp->irq_event);
-	state_bool(reg, 15, xp->irq_active);
-	state_bool(reg, 16, xp->irq_frame_used);
-	state_bool(reg, 17, xp->int_state);
+	reg->custom(1, put_regs, get_regs, this);
+	reg->field(2, voices.data(), XP_VOICES, &voices[0].phase);
+	reg->field(3, voices.data(), XP_VOICES, &voices[0].format);
+	reg->field(4, voices.data(), XP_VOICES, &voices[0].fade_entry);
+	reg->field(5, voices.data(), XP_VOICES, &voices[0].preloaded);
+	reg->field(6, voices.data(), XP_VOICES, &voices[0].advanced);
+	reg->field(7, voices.data(), XP_VOICES, &voices[0].sample);
+	reg->array(8, still);
+	reg->var(9, run_mask);
+	reg->var(10, run_pending);
+	reg->var(11, read_latch);
+	reg->var(12, write_latch);
+	reg->var(13, frame_counter);
+	reg->var(14, irq_event);
+	reg->flag(15, irq_active);
+	reg->flag(16, irq_frame_used);
+	reg->flag(17, int_state);
 
-	xp_dsp_state_t *d = &xp->dsp;
-	state_var(reg, 18, d->acc);
-	state_var(reg, 19, d->product);
-	state_var(reg, 20, d->r);
-	state_var(reg, 21, d->input);
-	state_var(reg, 22, d->now);
-	state_var(reg, 23, d->latch);
-	state_var(reg, 24, d->gain);
-	state_array(reg, 25, d->pend);
-	state_var(reg, 26, d->now_valid);
-	state_var(reg, 27, d->cursor);
-	state_var(reg, 28, d->port_a_in);
-	state_var(reg, 29, d->port_b_in);
-	state_block(reg, 30, d->port_a_return, xp->state_strobes);
-	state_array(reg, 31, d->port_b_pair);
-	state_var(reg, 32, d->cycle);
-	state_var(reg, 33, d->land_valid);
-	state_var(reg, 34, d->strobe_a);
-	state_var(reg, 35, d->strobe_bcd);
-	state_var(reg, 36, d->position);
+	Xp::DspState *d = &dsp;
+	reg->var(18, d->acc);
+	reg->var(19, d->product);
+	reg->var(20, d->r);
+	reg->var(21, d->input);
+	reg->var(22, d->now);
+	reg->var(23, d->latch);
+	reg->var(24, d->gain);
+	reg->array(25, d->pend);
+	reg->var(26, d->now_valid);
+	reg->var(27, d->cursor);
+	reg->var(28, d->port_a_in);
+	reg->var(29, d->port_b_in);
+	reg->block(30, d->port_a_return, state_strobes);
+	reg->array(31, d->port_b_pair);
+	reg->var(32, d->cycle);
+	reg->var(33, d->land_valid);
+	reg->var(34, d->strobe_a);
+	reg->var(35, d->strobe_bcd);
+	reg->var(36, d->position);
 
-	state_array(reg, 37, xp->iram);
-	state_array(reg, 38, xp->iram_ramping);
-	state_var(reg, 39, xp->parity);
-	state_block(reg, 40, &xp->port_word[0][0], XP_OUTPUT_PORTS * 2);
-	state_block(reg, 41, xp->port_a_out, xp->state_strobes);
-	state_block(reg, 42, xp->eram, XP_ERAM_SIZE);
-	state_after_load(reg, state_restored, xp);
+	reg->array(37, iram);
+	reg->array(38, iram_ramping);
+	reg->var(39, parity);
+	reg->block(40, &port_word[0][0], XP_OUTPUT_PORTS * 2);
+	reg->block(41, port_a_out.data(), state_strobes);
+	reg->block(42, eram.get(), XP_ERAM_SIZE);
+	reg->after_load(state_restored, this);
+}
 }

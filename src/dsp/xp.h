@@ -1,26 +1,35 @@
 #ifndef SCEMU_XP_H
 #define SCEMU_XP_H
 
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
+#include <memory>
+#include <array>
+#include <cstdint>
+#include <cstddef>
 #include "core/jit.h"
 #include "core/bus.h"
 
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::dsp
+{
+
 /* Roland XP (MBCS30109): 64-voice PCM engine with a 288-slot effect DSP, one frame per sample. */
 
-#define XP_VOICES 64
-#define XP_BUS_COUNT 64
-#define XP_OUTPUT_PORTS 3
-#define XP_OUTPUTS (XP_OUTPUT_PORTS * 2)
-#define XP_REGS 0x2000
-#define XP_DSP_SLOTS 288
-#define XP_DSP_BUDGET 256
-#define XP_IRAM_CELLS 192
-#define XP_ERAM_SIZE 0x10000
-#define XP_STROBES 512
-#define XP_STROBES_STATE 16
-#define XP_CLOCK 24576000u
+constexpr int XP_VOICES = 64;
+constexpr int XP_BUS_COUNT = 64;
+constexpr int XP_OUTPUT_PORTS = 3;
+constexpr int XP_OUTPUTS = XP_OUTPUT_PORTS * 2;
+constexpr int XP_REGS = 0x2000;
+constexpr int XP_DSP_SLOTS = 288;
+constexpr int XP_DSP_BUDGET = 256;
+constexpr int XP_IRAM_CELLS = 192;
+constexpr int XP_ERAM_SIZE = 0x10000;
+constexpr int XP_STROBES = 512;
+constexpr int XP_STROBES_STATE = 16;
+constexpr uint32_t XP_CLOCK = 24576000u;
 
 enum
 {
@@ -59,105 +68,130 @@ enum { XP_IDLE, XP_PRELOAD, XP_INITIALIZE, XP_STARTING, XP_RUNNING };
 /* the serial ports the `ext=2` strobes clock out on; port A, the six-line bus of the `ext=1` strobes, is below */
 enum { XP_PORT_B, XP_PORT_C, XP_PORT_D };
 
-typedef struct xp_link
-{
-	void (*irq)(void *user, bool state);
-	/* a word clocked out on port B, C or D: port * 2 + half, the word with the bits the wire does not carry cleared */
-	void (*port_out)(void *user, int port, int32_t word);
-	/* port A's input: the word taken at the frame's k-th `ext=1` strobe */
-	int32_t (*port_a_in)(void *user, int strobe);
-	/* port B's input: the word taken at the k-th three-strobe group */
-	int32_t (*port_b_in)(void *user, int group);
-	void *user;
-} xp_link_t;
-
-#define XP_PAGES 0x2c
-
-/* a voice: its pages (the host window's 32-bit values, the even half high) and what it keeps outside them */
-typedef struct xp_voice
-{
-	uint32_t page[XP_PAGES];
-	uint8_t phase;
-	uint8_t format;
-	uint8_t fade_entry;
-	uint8_t preloaded;
-	uint8_t advanced;
-	int32_t sample;
-	uint8_t send_count;
-	uint8_t send_word[4];
-	uint16_t send_level[4];
-} xp_voice_t;
+constexpr int XP_PAGES = 0x2c;
 
 /* the multiply input a slot's col[5:4] selects, and what it selects instead when the function is 0 */
 enum { XP_INPUT_PREVIOUS, XP_INPUT_ACC, XP_INPUT_R, XP_INPUT_LATCH };
 enum { XP_SPECIAL_NOP, XP_SPECIAL_BRANCH, XP_SPECIAL_INDEXED_READ, XP_SPECIAL_PARALLEL };
 enum { XP_LIVE_CRAM = 1, XP_LIVE_OFFSET = 2 };
 
-/* One decoded program slot, the input of the schedule pass. */
-typedef struct xp_slot
+/* what a clock-driven quantity amounts to in one frame at this rate, given its amount in a frame of 32 kHz, and how many frames a span of 32 kHz frames lasts */
+static inline uint32_t xp_per_frame(uint32_t at_32k, uint32_t rate) { return (uint32_t)(((uint64_t)at_32k * 32000u + rate / 2) / rate); }
+static inline uint32_t xp_frames_for(uint32_t at_32k, uint32_t rate) { const uint32_t n = (uint32_t)(((uint64_t)at_32k * rate + 16000u) / 32000u); return n ? n : 1; }
+
+class Xp
 {
-	uint8_t st;
-	uint8_t word;
-	uint8_t input;
-	uint8_t function;
-	uint8_t ext;
-	uint8_t eram_op;
-	uint8_t eram_second;
-	uint16_t eram_offset;
-	uint16_t cram;
-	int32_t coefficient;
-	int32_t raw;
-	int32_t logic;
-} xp_slot_t;
+public:
+	using FrameFn = void (*)(Xp *xp);
 
-/* The datapath registers that live across slots and frames. */
-typedef struct xp_dsp_state
-{
-	int32_t acc;
-	int32_t product;
-	int32_t r;
-	int32_t input;
-	int32_t now;
-	int32_t latch;
-	int32_t gain;
-	int32_t payback;
-	int32_t payback_next;
-	int32_t pend[2];
-	uint8_t now_valid;
-	uint16_t cursor;
-	int32_t port_a_in;
-	int32_t port_b_in;
-	int32_t port_a_return[XP_STROBES];
-	int32_t port_b_pair[2];
-	int32_t cycle;
-	int32_t land_valid;
-	int32_t strobe_a;
-	int32_t strobe_bcd;
-	int32_t position;
-} xp_dsp_state_t;
+	struct Link
+	{
+		void (*irq)(void *user, bool state);
+		/* a word clocked out on port B, C or D: port * 2 + half, the word with the bits the wire does not carry cleared */
+		void (*port_out)(void *user, int port, int32_t word);
+		/* port A's input: the word taken at the frame's k-th `ext=1` strobe */
+		int32_t (*port_a_in)(void *user, int strobe);
+		/* port B's input: the word taken at the k-th three-strobe group */
+		int32_t (*port_b_in)(void *user, int group);
+		void *user;
+	};
 
-/* The schedule pass: what a straight-line frame holds at each slot, resolved from the program alone. */
-typedef struct xp_sched
-{
-	uint8_t lands;
-	uint8_t now_valid;
-	uint8_t gain_load;
-	uint8_t strobe_a;     /* the ordinal of an `ext=1` strobe, else 0xff */
-	uint8_t strobe_bcd;   /* the ordinal of an `ext=2` strobe, else 0xff */
-	uint8_t position;     /* the word position a strobe clocks out */
-} xp_sched_t;
+	/* a voice: its pages (the host window's 32-bit values, the even half high) and what it keeps outside them */
+	struct Voice
+	{
+		std::array<uint32_t, XP_PAGES> page;
+		uint8_t phase;
+		uint8_t format;
+		uint8_t fade_entry;
+		uint8_t preloaded;
+		uint8_t advanced;
+		int32_t sample;
+		uint8_t send_count;
+		uint8_t send_word[4];
+		uint16_t send_level[4];
+	};
 
-struct xp;
-typedef void (*xp_frame_fn)(struct xp *xp);
+	/* One decoded program slot, the input of the schedule pass. */
+	struct Slot
+	{
+		uint8_t st;
+		uint8_t word;
+		uint8_t input;
+		uint8_t function;
+		uint8_t ext;
+		uint8_t eram_op;
+		uint8_t eram_second;
+		uint16_t eram_offset;
+		uint16_t cram;
+		int32_t coefficient;
+		int32_t raw;
+		int32_t logic;
+	};
 
-typedef struct xp
-{
-	xp_link_t link;
-	const bus_t *wave;              /* the wave ROMs' bus: the region byte above twenty address lines */
+	/* The datapath registers that live across slots and frames. */
+	struct DspState
+	{
+		int32_t acc;
+		int32_t product;
+		int32_t r;
+		int32_t input;
+		int32_t now;
+		int32_t latch;
+		int32_t gain;
+		int32_t payback;
+		int32_t payback_next;
+		int32_t pend[2];
+		uint8_t now_valid;
+		uint16_t cursor;
+		int32_t port_a_in;
+		int32_t port_b_in;
+		int32_t port_a_return[XP_STROBES];
+		int32_t port_b_pair[2];
+		int32_t cycle;
+		int32_t land_valid;
+		int32_t strobe_a;
+		int32_t strobe_bcd;
+		int32_t position;
+	};
 
-	uint16_t regs[XP_REGS];
-	xp_voice_t voices[XP_VOICES];
-	uint8_t still[XP_VOICES];
+	/* The schedule pass: what a straight-line frame holds at each slot, resolved from the program alone. */
+	struct Sched
+	{
+		uint8_t lands;
+		uint8_t now_valid;
+		uint8_t gain_load;
+		uint8_t strobe_a;     /* the ordinal of an `ext=1` strobe, else 0xff */
+		uint8_t strobe_bcd;   /* the ordinal of an `ext=2` strobe, else 0xff */
+		uint8_t position;     /* the word position a strobe clocks out */
+	};
+
+	bool init(const Link *wiring, core::JitAlloc *alloc, const core::Bus *wave_bus);
+	void reset();
+	/* The host window: offset is the word index in the 16 KB window. */
+	uint16_t read(uint32_t offset, uint16_t mask);
+	void write(uint32_t offset, uint16_t data, uint16_t mask);
+	void run_frame();
+	/* the host-visible register file in scemu's layout, XP_REGS words */
+	void regs_image(uint16_t *out) const;
+	/* the DSP words as the frame just run addressed them, and the mixer bank the next frame reads, for the tests */
+	int32_t iram_word(int word) const;
+	int32_t bus_word(int n) const;
+	void set_bus_word(int n, int32_t value);
+	/* the program as the schedule pass sees it, for the tests */
+	void decode_program();
+	void schedule();
+	void state(core::StateRegistry *reg);
+	/* what port A clocked out at the last frame's k-th strobe */
+	int32_t port_a_word(int strobe) const { return port_a_out[strobe & (XP_STROBES - 1)]; }
+	/* a port's word for the stream: port * 2 + half */
+	int32_t output(int channel) const { return port_word[(channel >> 1) % XP_OUTPUT_PORTS][channel & 1]; }
+
+	Link link;
+	const core::Bus *wave;              /* the wave ROMs' bus: the region byte above twenty address lines */
+
+	std::array<uint16_t, XP_REGS> regs;
+	std::array<Voice, XP_VOICES> voices;
+	std::array<uint8_t, XP_VOICES> still;
 	uint64_t named_words;
 	uint64_t send_mask;
 	bool sends_dirty;
@@ -172,64 +206,30 @@ typedef struct xp
 	bool int_state;
 	int32_t exp_table[257];
 
-	xp_slot_t slots[XP_DSP_SLOTS];
-	xp_sched_t sched[XP_DSP_SLOTS];
-	xp_dsp_state_t dsp;
-	int32_t iram[XP_IRAM_CELLS];
-	int32_t *eram;
-	uint8_t iram_ramping[64];
+	std::array<Slot, XP_DSP_SLOTS> slots;
+	Sched sched[XP_DSP_SLOTS];
+	DspState dsp;
+	std::array<int32_t, XP_IRAM_CELLS> iram;
+	std::unique_ptr<int32_t[]> eram;
+	std::array<uint8_t, 64> iram_ramping;
 	bool dsp_enabled;
 	bool program_dirty;
 	bool branching;
-	uint8_t live[XP_DSP_SLOTS];   /* XP_LIVE_CRAM, XP_LIVE_OFFSET: what the code reads from the slot */
+	std::array<uint8_t, XP_DSP_SLOTS> live;   /* XP_LIVE_CRAM, XP_LIVE_OFFSET: what the code reads from the slot */
 	uint16_t strobe_slots[XP_DSP_SLOTS];
 	int strobe_count;
 	uint32_t compiles;
 	uint8_t parity;
 	int32_t port_word[XP_OUTPUT_PORTS][2];
-	int32_t port_a_out[XP_STROBES];
+	std::array<int32_t, XP_STROBES> port_a_out;
 	uint32_t state_strobes;
 	uint32_t frame_rate;
 
-	jit_alloc_t *jit;
-	jit_code_t code[2];
-	xp_frame_fn frame[2];
+	core::JitAlloc *jit;
+	core::JitCode code[2];
+	FrameFn frame[2];
 	int16_t interp_weights[3][128];
-} xp_t;
-
-bool xp_init(xp_t *xp, const xp_link_t *link, jit_alloc_t *jit, const bus_t *wave);
-void xp_release(xp_t *xp);
-void xp_reset(xp_t *xp);
-
-/* The host window: offset is the word index in the 16 KB window. */
-uint16_t xp_read(xp_t *xp, uint32_t offset, uint16_t mask);
-void xp_write(xp_t *xp, uint32_t offset, uint16_t data, uint16_t mask);
-
-void xp_run_frame(xp_t *xp);
-/* frames a second: 32 kHz until HIGHEST_VOICE is written, then the clock over three times the DSP's slots */
-uint32_t xp_frame_rate(const xp_t *xp);
-/* what a clock-driven quantity amounts to in one frame at this rate, given its amount in a frame of 32 kHz, and how many frames a span of 32 kHz frames lasts */
-static inline uint32_t xp_per_frame(uint32_t at_32k, uint32_t rate) { return (uint32_t)(((uint64_t)at_32k * 32000u + rate / 2) / rate); }
-static inline uint32_t xp_frames_for(uint32_t at_32k, uint32_t rate) { const uint32_t n = (uint32_t)(((uint64_t)at_32k * rate + 16000u) / 32000u); return n ? n : 1; }
-/* a port's word for the stream: port * 2 + half */
-int32_t xp_output(const xp_t *xp, int channel);
-/* what port A clocked out at the last frame's k-th strobe */
-int32_t xp_port_a_out(const xp_t *xp, int strobe);
-
-/* the host-visible register file in scemu's layout, XP_REGS words */
-void xp_regs_image(const xp_t *xp, uint16_t *out);
-
-/* the DSP words as the frame just run addressed them, and the mixer bank the next frame reads, for the tests */
-int32_t xp_iram(const xp_t *xp, int word);
-int32_t xp_bus_word(const xp_t *xp, int n);
-void xp_set_bus_word(xp_t *xp, int n, int32_t value);
-#define xp_run_dsp xp_run_frame
-
-/* the program as the schedule pass sees it, for the tests */
-void xp_decode_program(xp_t *xp);
-void xp_schedule(xp_t *xp);
-
-struct state_registry;
-void xp_state(xp_t *xp, struct state_registry *reg);
+};
+}
 
 #endif

@@ -1,43 +1,68 @@
 #ifndef SCEMU_GP_H
 #define SCEMU_GP_H
 
-#include <stdint.h>
-#include <stdbool.h>
+#include <array>
+#include <cstdint>
 #include "core/bus.h"
-#include <stddef.h>
+#include <cstddef>
+
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::dsp
+{
 
 /* Roland GP PCM gate array: GP-2 (TC24SC201AF) and GP-4 (TC6116AF), 28 DPCM voices and a
    reverb and chorus network over an external 16K x 16 effect RAM, one frame per sample pair. */
 
-#define GP_SLOTS 32
-#define GP_ERAM_SIZE 0x4000
+constexpr int GP_SLOTS = 32;
+constexpr int GP_ERAM_SIZE = 0x4000;
 
-typedef struct gp_link
+class Gp
 {
-	void (*irq)(void *user, bool state);
-	void *user;
-} gp_link_t;
+public:
+	struct Link
+	{
+		void (*irq)(void *user, bool state);
+		void *user;
+	};
 
-/* one slot: the register file the host reads and writes, and the working state its registers
-   only mirror */
-typedef struct gp_slot
-{
-	uint32_t wide[6];
-	uint16_t narrow[12];
-	int32_t filter_low;
-	int32_t filter_band;
-	uint8_t prefetch;
-	bool crossed;
-} gp_slot_t;
+	/* one slot: the register file the host reads and writes, and the working state its registers
+	   only mirror */
+	struct Slot
+	{
+		uint32_t wide[6];
+		uint16_t narrow[12];
+		int32_t filter_low;
+		int32_t filter_band;
+		uint8_t prefetch;
+		bool crossed;
+	};
 
-typedef struct gp
-{
-	gp_link_t link;
-	const bus_t *wave;              /* the wave ROMs' bus, 24 address lines */
+	void init(const Link *wiring, bool is_gp4, const core::Bus *wave_bus);
+	void reset();
+	/* the board must run the frames the elapsed clocks are worth before a bus access */
+	uint8_t read(uint8_t offset);
+	void write(uint8_t offset, uint8_t data);
+	/* a frame is frame_clocks() long and leaves pairs() sample pairs, two in double rate */
+	void run_frame();
+	uint32_t frame_clocks() const;
+	int pairs() const;
+	int32_t output(int pair, int channel) const;
+	uint32_t output_rate(uint32_t clock) const;
+	/* the register file by position, for the tests */
+	uint32_t wide_at(int slot, int index) const;
+	uint16_t narrow_at(int slot, int index) const;
+	void state(core::StateRegistry *reg);
+
+	Link link;
+	const core::Bus *wave;              /* the wave ROMs' bus, 24 address lines */
 	bool gp4;
 
-	gp_slot_t slots[GP_SLOTS];
-	uint16_t eram[GP_ERAM_SIZE];
+	std::array<Slot, GP_SLOTS> slots;
+	std::array<uint16_t, GP_ERAM_SIZE> eram;
 
 	uint32_t key_mask;
 	uint32_t key_mask_pending;
@@ -62,27 +87,8 @@ typedef struct gp
 	int32_t returns[6];
 	int32_t sample[2][2];
 	int16_t interp_weights[3][128];
-} gp_t;
+};
 
-void gp_init(gp_t *gp, const gp_link_t *link, bool gp4, const bus_t *wave);
-void gp_reset(gp_t *gp);
-
-/* the board must run the frames the elapsed clocks are worth before a bus access */
-uint8_t gp_read(gp_t *gp, uint8_t offset);
-void gp_write(gp_t *gp, uint8_t offset, uint8_t data);
-
-/* a frame is gp_frame_clocks() long and leaves gp_pairs() sample pairs, two in double rate */
-void gp_run_frame(gp_t *gp);
-uint32_t gp_frame_clocks(const gp_t *gp);
-int gp_pairs(const gp_t *gp);
-int32_t gp_output(const gp_t *gp, int pair, int channel);
-uint32_t gp_output_rate(const gp_t *gp, uint32_t clock);
-
-/* the register file by position, for the tests */
-uint32_t gp_wide(const gp_t *gp, int slot, int index);
-uint16_t gp_narrow(const gp_t *gp, int slot, int index);
-
-struct state_registry;
-void gp_state(gp_t *gp, struct state_registry *reg);
+}
 
 #endif

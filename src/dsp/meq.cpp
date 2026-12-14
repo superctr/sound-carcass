@@ -1,8 +1,17 @@
-#include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
+#include <algorithm>
+#include <type_traits>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include "dsp/meq.h"
 #include "core/state.h"
+
+namespace scemu::dsp
+{
+
+static_assert(std::is_standard_layout_v<Meq> && std::is_trivially_copyable_v<Meq>, "the chip is plain data");
+using namespace scemu::core;
+
 
 enum
 {
@@ -30,7 +39,7 @@ static int32_t clamp24(int32_t v)
 	return v < -0x800000 ? -0x800000 : v > 0x7fffff ? 0x7fffff : v;
 }
 
-static int length_of(const meq_t *meq)
+static int length_of(const Meq *meq)
 {
 	const int length = (meq->config[0] & 0x1ff) + 3;
 	return length < MEQ_STEPS ? length : MEQ_STEPS;
@@ -41,143 +50,136 @@ static int shift_of(uint16_t coef)
 	return SHIFTS[(coef >> 12) & 3];
 }
 
-static void set_multiplier(meq_t *meq, int step)
+static void set_multiplier(Meq *meq, int step)
 {
 	meq->multiplier[step] = (int64_t)sext(meq->coef[step], 12) * ((int64_t)1 << shift_of(meq->coef[step]));
 }
 
-static uint16_t lo_of(const meq_t *meq, int step)
+static uint16_t lo_of(const Meq *meq, int step)
 {
 	const int length = length_of(meq);
 	return (uint16_t)meq->program[step ? step - 1 : length - 1];
 }
 
-static bool shift_compiled(const meq_t *meq, int step)
+static bool shift_compiled(const Meq *meq, int step)
 {
 	return mode_of(lo_of(meq, step)) != 0;
 }
 
-bool meq_init(meq_t *meq, jit_alloc_t *jit)
+bool Meq::init(JitAlloc *alloc)
 {
-	memset(meq, 0, sizeof(*meq));
-	meq->jit = jit;
-	meq->first_voice = 20;
-	meq_reset(meq);
+	*this = Meq{};
+	jit = alloc;
+	first_voice = 20;
+	reset();
 	return true;
 }
 
-void meq_release(meq_t *meq)
-{
-	if (meq->jit)
-		jit_code_free(meq->jit, &meq->code);
-	meq->sample = NULL;
-}
-
-void meq_reset(meq_t *meq)
+void Meq::reset()
 {
 	for (int m = 0; m < MEQ_STEPS; m++)
 	{
-		meq->program[m] = 0x80800000;
-		meq->coef[m] = 0;
-		meq->multiplier[m] = 0;
+		program[m] = 0x80800000;
+		coef[m] = 0;
+		multiplier[m] = 0;
 	}
-	memset(meq->data, 0, sizeof(meq->data));
-	meq->latch = 0;
-	meq->config[0] = meq->config[1] = 0;
-	memset(meq->byte_hi, 0, sizeof(meq->byte_hi));
-	meq->result = 0;
-	meq->read_l = meq->read_q = meq->voice_latch = meq->voice_word = 0;
-	meq->stored = meq->r2 = meq->r2_before = 0;
-	memset(meq->port, 0, sizeof(meq->port));
-	meq->dirty = true;
+	data = {};
+	latch = 0;
+	config[0] = config[1] = 0;
+	std::ranges::fill(byte_hi, 0);
+	result = 0;
+	read_l = read_q = voice_latch = voice_word = 0;
+	stored = r2 = r2_before = 0;
+	memset(port, 0, sizeof(port));
+	dirty = true;
 }
 
-void meq_set_first_voice(meq_t *meq, int voice)
+void Meq::set_first_voice(int first)
 {
-	meq->first_voice = voice;
-	meq->dirty = true;
+	first_voice = first;
+	dirty = true;
 }
 
-void meq_set_latch_steps(meq_t *meq, int port, const uint16_t steps[MEQ_LATCHES])
+void Meq::set_latch_steps(int which, const uint16_t steps[MEQ_LATCHES])
 {
-	meq->latch_steps_set[port] = steps != NULL;
+	latch_steps_set[which] = steps != nullptr;
 	if (steps)
-		memcpy(meq->latch_steps[port], steps, sizeof(meq->latch_steps[port]));
-	meq->dirty = true;
+		memcpy(latch_steps[which], steps, sizeof(latch_steps[which]));
+	dirty = true;
 }
 
-void meq_set_serial_right_first(meq_t *meq, int port, bool right_first)
+void Meq::set_serial_right_first(int which, bool right_first)
 {
-	meq->serial_right_first[port] = right_first;
+	serial_right_first[which] = right_first;
 }
 
-void meq_set_port3_callback(meq_t *meq, meq_port3_fn fn, void *user)
+void Meq::set_port3_callback(Port3Fn fn, void *user)
 {
-	meq->port3 = fn;
-	meq->port3_user = user;
+	port3 = fn;
+	port3_user = user;
 }
 
 /* ---------------------------------------------------------------- the host */
 
-uint16_t meq_read(meq_t *meq, uint32_t offset)
+uint16_t Meq::read(uint32_t offset)
 {
-	return (offset & 1) ? (uint16_t)(meq->latch >> 16) : (uint16_t)meq->latch;
+	return (offset & 1) ? (uint16_t)(latch >> 16) : (uint16_t)latch;
 }
 
-void meq_write(meq_t *meq, uint32_t offset, uint16_t data)
+void Meq::write(uint32_t offset, uint16_t value)
 {
 	switch (offset & 7)
 	{
 	case 0:
-		meq->latch = (meq->latch & 0xffff0000) | data;
+		latch = (latch & 0xffff0000) | value;
 		break;
 	case 1:
-		meq->latch = (meq->latch & 0x0000ffff) | ((uint32_t)data << 16);
+		latch = (latch & 0x0000ffff) | ((uint32_t)value << 16);
 		break;
 	case 2:
-		data &= 0x7ff;
-		if (data < 0x200)
-			meq->latch = data < MEQ_STEPS ? meq->program[data] : 0xffffffff;
-		else if (data < 0x400)
-			meq->latch = data - 0x200 < MEQ_STEPS ? meq->coef[data - 0x200] : 0xffffffff;
-		else if (data < 0x600)
-			meq->latch = (uint32_t)meq->data[data & (MEQ_DATA_WORDS - 1)] & 0xffffff;
+		value &= 0x7ff;
+		if (value < 0x200)
+			latch = value < MEQ_STEPS ? program[value] : 0xffffffff;
+		else if (value < 0x400)
+			latch = value - 0x200 < MEQ_STEPS ? coef[value - 0x200] : 0xffffffff;
+		else if (value < 0x600)
+			latch = (uint32_t)data[value & (MEQ_DATA_WORDS - 1)] & 0xffffff;
 		else
-			meq->latch = ((uint32_t)data << 16) | data;
+			latch = ((uint32_t)value << 16) | value;
 		break;
 	case 3:
-		if (data < 0x200)
+		if (value < 0x200)
 		{
-			if (data < MEQ_STEPS && meq->program[data] != meq->latch)
+			if (value < MEQ_STEPS && program[value] != latch)
 			{
-				meq->program[data] = meq->latch;
-				meq->dirty = true;
+				program[value] = latch;
+				dirty = true;
 			}
 		}
-		else if (data < 0x400)
+		else if (value < 0x400)
 		{
-			const int step = data - 0x200;
+			const int step = value - 0x200;
 			if (step < MEQ_STEPS)
 			{
-				const uint16_t coef = (uint16_t)meq->latch;
-				const uint16_t changed = coef ^ meq->coef[step];
-				if ((changed & 0xc000) || ((changed & 0x3000) && shift_compiled(meq, step)))
-					meq->dirty = true;
-				meq->coef[step] = coef;
-				set_multiplier(meq, step);
+				const uint16_t k = latch;
+				const uint16_t changed = k ^ coef[step];
+				if ((changed & 0xc000) || ((changed & 0x3000) && shift_compiled(this, step)))
+					dirty = true;
+				coef[step] = k;
+				set_multiplier(this, step);
 			}
 		}
-		else if (data < 0x600)
-			meq->data[data & (MEQ_DATA_WORDS - 1)] = sext(meq->latch, 24);
+		else if (value < 0x600)
+			data[value & (MEQ_DATA_WORDS - 1)] = sext(latch, 24);
 		break;
 	case 4:
 	case 5:
-		if (meq->config[offset & 1] != data)
+		if (config[offset & 1] != value)
 		{
-			const int length = length_of(meq);
-			meq->config[offset & 1] = data;
-			if (length_of(meq) != length)
-				meq->dirty = true;
+			const int length = length_of(this);
+			config[offset & 1] = value;
+			if (length_of(this) != length)
+				dirty = true;
 		}
 		break;
 	default:
@@ -191,30 +193,30 @@ static uint32_t byte_register(uint32_t offset)
 	return (word & 2) ? word : word ^ 1;
 }
 
-uint8_t meq_read8(meq_t *meq, uint32_t offset)
+uint8_t Meq::read8(uint32_t offset)
 {
-	const uint16_t word = meq_read(meq, byte_register(offset));
+	const uint16_t word = read(byte_register(offset));
 	return (offset & 1) ? (uint8_t)word : (uint8_t)(word >> 8);
 }
 
-void meq_write8(meq_t *meq, uint32_t offset, uint8_t data)
+void Meq::write8(uint32_t offset, uint8_t value)
 {
 	if (!(offset & 1))
-		meq->byte_hi[(offset >> 1) & 7] = data;
+		byte_hi[(offset >> 1) & 7] = value;
 	else
-		meq_write(meq, byte_register(offset), (uint16_t)((meq->byte_hi[(offset >> 1) & 7] << 8) | data));
+		write(byte_register(offset), (byte_hi[(offset >> 1) & 7] << 8) | value);
 }
 
-void meq_set_voice(meq_t *meq, int voice, int32_t word)
+void Meq::set_voice(int index, int32_t word)
 {
-	meq->voice[voice] = clamp24(word) & ~0x1f;
+	voice[index] = clamp24(word) & ~0x1f;
 }
 
-void meq_set_serial(meq_t *meq, int port, int32_t left, int32_t right)
+void Meq::set_serial(int which, int32_t left, int32_t right)
 {
-	const bool swap = meq->serial_right_first[port];
-	meq->serial[port][0] = clamp24(swap ? right : left);
-	meq->serial[port][1] = clamp24(swap ? left : right);
+	const bool swap = serial_right_first[which];
+	serial[which][0] = clamp24(swap ? right : left);
+	serial[which][1] = clamp24(swap ? left : right);
 }
 
 /* ------------------------------------------------------------------ the translator */
@@ -222,10 +224,10 @@ void meq_set_serial(meq_t *meq, int port, int32_t left, int32_t right)
 #if (defined SLJIT_64BIT_ARCHITECTURE && SLJIT_64BIT_ARCHITECTURE)
 
 #define DEV SLJIT_S0
-#define AT(field) SLJIT_MEM1(DEV), (sljit_sw)offsetof(meq_t, field)
-#define AT_INDEX(field, n) SLJIT_MEM1(DEV), (sljit_sw)(offsetof(meq_t, field) + (size_t)(n) * sizeof(((meq_t *)0)->field[0]))
-#define AT_PORT(p, n) SLJIT_MEM1(DEV), (sljit_sw)(offsetof(meq_t, port) + ((size_t)(p) * MEQ_LATCHES + (size_t)(n)) * sizeof(int32_t))
-#define AT_SERIAL(p, n) SLJIT_MEM1(DEV), (sljit_sw)(offsetof(meq_t, serial) + ((size_t)(p) * 2 + (size_t)(n)) * sizeof(int32_t))
+#define AT(field) SLJIT_MEM1(DEV), (sljit_sw)offsetof(Meq, field)
+#define AT_INDEX(field, n) SLJIT_MEM1(DEV), (sljit_sw)(offsetof(Meq, field) + (size_t)(n) * sizeof(((Meq *)0)->field[0]))
+#define AT_PORT(p, n) SLJIT_MEM1(DEV), (sljit_sw)(offsetof(Meq, port) + ((size_t)(p) * MEQ_LATCHES + (size_t)(n)) * sizeof(int32_t))
+#define AT_SERIAL(p, n) SLJIT_MEM1(DEV), (sljit_sw)(offsetof(Meq, serial) + ((size_t)(p) * 2 + (size_t)(n)) * sizeof(int32_t))
 
 /* the state the program carries from step to step, each in a register of its own */
 #define RESULT SLJIT_S1
@@ -245,68 +247,68 @@ void meq_set_serial(meq_t *meq, int port, int32_t left, int32_t right)
 typedef struct { sljit_s32 reg; size_t field; bool wide; } var_t;
 
 static const var_t VARS[] = {
-	{ RESULT, offsetof(meq_t, result), true },
-	{ READ_L, offsetof(meq_t, read_l), false },
-	{ READ_Q, offsetof(meq_t, read_q), false },
-	{ VOICE, offsetof(meq_t, voice_latch), false },
-	{ BUS, offsetof(meq_t, voice_word), false },
-	{ STORED, offsetof(meq_t, stored), false },
-	{ R2, offsetof(meq_t, r2), false },
-	{ R2_BEFORE, offsetof(meq_t, r2_before), false },
+	{ RESULT, offsetof(Meq, result), true },
+	{ READ_L, offsetof(Meq, read_l), false },
+	{ READ_Q, offsetof(Meq, read_q), false },
+	{ VOICE, offsetof(Meq, voice_latch), false },
+	{ BUS, offsetof(Meq, voice_word), false },
+	{ STORED, offsetof(Meq, stored), false },
+	{ R2, offsetof(Meq, r2), false },
+	{ R2_BEFORE, offsetof(Meq, r2_before), false },
 };
 
-static void op1(struct sljit_compiler *c, sljit_s32 op, sljit_s32 dst, sljit_sw dstw, sljit_s32 src, sljit_sw srcw)
+static void op1(sljit_compiler *c, sljit_s32 op, sljit_s32 dst, sljit_sw dstw, sljit_s32 src, sljit_sw srcw)
 {
 	sljit_emit_op1(c, op, dst, dstw, src, srcw);
 }
 
-static void op2(struct sljit_compiler *c, sljit_s32 op, sljit_s32 dst, sljit_sw dstw, sljit_s32 a, sljit_sw aw, sljit_s32 b, sljit_sw bw)
+static void op2(sljit_compiler *c, sljit_s32 op, sljit_s32 dst, sljit_sw dstw, sljit_s32 a, sljit_sw aw, sljit_s32 b, sljit_sw bw)
 {
 	sljit_emit_op2(c, op, dst, dstw, a, aw, b, bw);
 }
 
-static void wrap24(struct sljit_compiler *c, sljit_s32 r)
+static void wrap24(sljit_compiler *c, sljit_s32 r)
 {
 	op2(c, SLJIT_SHL, r, 0, r, 0, SLJIT_IMM, 40);
 	op2(c, SLJIT_ASHR, r, 0, r, 0, SLJIT_IMM, 40);
 }
 
-static void clamp24_reg(struct sljit_compiler *c, sljit_s32 r)
+static void clamp24_reg(sljit_compiler *c, sljit_s32 r)
 {
 	sljit_emit_select(c, SLJIT_COMPARE_SELECT | SLJIT_SIG_GREATER, r, SLJIT_IMM, -0x800000, r);
 	sljit_emit_select(c, SLJIT_COMPARE_SELECT | SLJIT_SIG_LESS, r, SLJIT_IMM, 0x7fffff, r);
 }
 
 /* F = the ramp's next value from F and its target, the Q register (T0-T2 free) */
-static void emit_ramp(struct sljit_compiler *c, bool coarse)
+static void emit_ramp(sljit_compiler *c, bool coarse)
 {
 	op2(c, SLJIT_SHL, T0, 0, F, 0, SLJIT_IMM, 4);
 	op2(c, SLJIT_AND, T0, 0, T0, 0, SLJIT_IMM, 0xffffff);
 	op2(c, SLJIT_AND, T1, 0, READ_Q, 0, SLJIT_IMM, 0x7ff000);
-	struct sljit_jump *past_full = sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, T0, 0, SLJIT_IMM, 0x800000);
-	struct sljit_jump *passed, *rising = NULL;
+	sljit_jump *past_full = sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, T0, 0, SLJIT_IMM, 0x800000);
+	sljit_jump *passed, *rising = nullptr;
 	if (!coarse)
 	{
 		op2(c, SLJIT_AND | SLJIT_SET_Z, T2, 0, READ_Q, 0, SLJIT_IMM, 0x800);
 		rising = sljit_emit_jump(c, SLJIT_ZERO);
 	}
 	passed = sljit_emit_cmp(c, SLJIT_LESS_EQUAL, T0, 0, T1, 0);
-	struct sljit_jump *take_falling = sljit_emit_jump(c, SLJIT_JUMP);
-	struct sljit_jump *passed_rising = NULL, *take_rising = NULL;
+	sljit_jump *take_falling = sljit_emit_jump(c, SLJIT_JUMP);
+	sljit_jump *passed_rising = nullptr, *take_rising = nullptr;
 	if (!coarse)
 	{
 		sljit_set_label(rising, sljit_emit_label(c));
 		passed_rising = sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, T0, 0, T1, 0);
 		take_rising = sljit_emit_jump(c, SLJIT_JUMP);
 	}
-	struct sljit_label *limit = sljit_emit_label(c);
+	sljit_label *limit = sljit_emit_label(c);
 	sljit_set_label(past_full, limit);
 	sljit_set_label(passed, limit);
 	if (passed_rising)
 		sljit_set_label(passed_rising, limit);
 	op2(c, SLJIT_AND, F, 0, READ_Q, 0, SLJIT_IMM, 0xfff000);
-	struct sljit_jump *done = sljit_emit_jump(c, SLJIT_JUMP);
-	struct sljit_label *take = sljit_emit_label(c);
+	sljit_jump *done = sljit_emit_jump(c, SLJIT_JUMP);
+	sljit_label *take = sljit_emit_label(c);
 	sljit_set_label(take_falling, take);
 	if (take_rising)
 		sljit_set_label(take_rising, take);
@@ -318,7 +320,7 @@ static void emit_ramp(struct sljit_compiler *c, bool coarse)
 }
 
 /* T0 = the product of `x` (a register or an immediate) and step m's mantissa, rounded as its coefficient says */
-static void emit_product(struct sljit_compiler *c, const meq_t *meq, int m, int mode, sljit_s32 x, sljit_sw xw)
+static void emit_product(sljit_compiler *c, const Meq *meq, int m, int mode, sljit_s32 x, sljit_sw xw)
 {
 	const uint16_t coef = meq->coef[m];
 	const int shift = shift_of(coef);
@@ -370,7 +372,7 @@ static void emit_product(struct sljit_compiler *c, const meq_t *meq, int m, int 
 	}
 }
 
-static bool compile_program(meq_t *meq)
+static bool compile_program(Meq *meq)
 {
 	const int length = length_of(meq);
 
@@ -382,14 +384,14 @@ static bool compile_program(meq_t *meq)
 		if (meq->latch_steps_set[p])
 			for (int n = 0; n < MEQ_LATCHES; n++)
 				if (meq->latch_steps[p][n] < MEQ_STEPS)
-					latch_of_step[p][meq->latch_steps[p][n]] = (int8_t)n;
+					latch_of_step[p][meq->latch_steps[p][n]] = n;
 
-	struct sljit_compiler *c = sljit_create_compiler(NULL);
+	sljit_compiler *c = sljit_create_compiler(nullptr);
 	if (!c)
 		return false;
 	sljit_emit_enter(c, 0, SLJIT_ARGS1V(P), 7, 6, 0);
 	for (size_t v = 0; v < sizeof(VARS) / sizeof(VARS[0]); v++)
-		op1(c, VARS[v].wide ? SLJIT_MOV : SLJIT_MOV_S32, VARS[v].reg, 0, SLJIT_MEM1(DEV), (sljit_sw)VARS[v].field);
+		op1(c, VARS[v].wide ? SLJIT_MOV : SLJIT_MOV_S32, VARS[v].reg, 0, SLJIT_MEM1(DEV), VARS[v].field);
 
 	int latched[MEQ_PORTS] = { 0, 0, 0 };
 	int serial_reads[MEQ_SERIAL_INPUTS] = { 0, 0 };
@@ -398,8 +400,8 @@ static bool compile_program(meq_t *meq)
 
 	for (int m = 0; m < length; m++)
 	{
-		const uint16_t hi = (uint16_t)(meq->program[m] >> 16);
-		const uint16_t lo = (uint16_t)meq->program[m];
+		const uint16_t hi = meq->program[m] >> 16;
+		const uint16_t lo = meq->program[m];
 		const uint16_t prev = (uint16_t)meq->program[m ? m - 1 : length - 1];
 		const uint16_t prev2 = (uint16_t)meq->program[m > 1 ? m - 2 : m + length - 2];
 		const bool writes = !(hi & 0x8000);
@@ -472,7 +474,7 @@ static bool compile_program(meq_t *meq)
 			const int port = ((lo & LO_SERIAL_LATCH) >> 9) - 1;
 			if (port == 2 && port3 < MEQ_STEPS)
 			{
-				meq->port3_latch[port3] = (uint8_t)(latched[port] < 255 ? latched[port] : 255);
+				meq->port3_latch[port3] = latched[port] < 255 ? latched[port] : 255;
 				op1(c, SLJIT_MOV32, AT_INDEX(port3_word, port3), STORED, 0);
 				port3++;
 			}
@@ -501,83 +503,84 @@ static bool compile_program(meq_t *meq)
 				if (!written[p][n])
 					op1(c, SLJIT_MOV32, AT_PORT(p, n), SLJIT_IMM, 0);
 	for (size_t v = 0; v < sizeof(VARS) / sizeof(VARS[0]); v++)
-		op1(c, VARS[v].wide ? SLJIT_MOV : SLJIT_MOV32, SLJIT_MEM1(DEV), (sljit_sw)VARS[v].field, VARS[v].reg, 0);
+		op1(c, VARS[v].wide ? SLJIT_MOV : SLJIT_MOV32, SLJIT_MEM1(DEV), VARS[v].field, VARS[v].reg, 0);
 	sljit_emit_return_void(c);
 
-	void *entry = sljit_generate_code(c, 0, (void *)meq->jit->config);
+	void *entry = meq->jit->generate(c);
 	const size_t size = entry ? sljit_get_generated_code_size(c) : 0;
 	sljit_free_compiler(c);
 
-	jit_code_free(meq->jit, &meq->code);
+	meq->jit->free(&meq->code);
 	meq->code.entry = entry;
 	meq->code.size = size;
-	meq->sample = (void (*)(meq_t *))entry;
+	meq->sample = (void (*)(Meq *))entry;
 	meq->port3_count = entry ? port3 : 0;
 	if (entry)
 		meq->compiles++;
-	return entry != NULL;
+	return entry != nullptr;
 }
 
 #else
 
-static bool compile_program(meq_t *meq)
+static bool compile_program(Meq *meq)
 {
-	meq->sample = NULL;
+	meq->sample = nullptr;
 	meq->port3_count = 0;
 	return false;
 }
 
 #endif
 
-bool meq_translated(const meq_t *meq)
+bool Meq::translated() const
 {
-	return meq->sample != NULL;
+	return sample != nullptr;
 }
 
-void meq_run_sample(meq_t *meq)
+void Meq::run_sample()
 {
-	if (meq->dirty)
+	if (dirty)
 	{
-		meq->dirty = false;
-		compile_program(meq);
+		dirty = false;
+		compile_program(this);
 	}
-	if (!meq->sample)
+	if (!sample)
 		return;
-	meq->sample(meq);
-	if (meq->port3)
-		for (int k = 0; k < meq->port3_count; k++)
-			meq->port3(meq->port3_user, meq->port3_latch[k], meq->port3_word[k] & 0xffffff);
+	sample(this);
+	if (port3)
+		for (int k = 0; k < port3_count; k++)
+			port3(port3_user, port3_latch[k], port3_word[k] & 0xffffff);
 }
 
 /* ---------------------------------------------------------------- the state */
 
 static bool state_restored(void *user)
 {
-	meq_t *meq = user;
+	Meq *meq = static_cast<Meq *>(user);
 	for (int m = 0; m < MEQ_STEPS; m++)
 		set_multiplier(meq, m);
 	for (int n = 0; n < MEQ_DATA_WORDS; n++)
-		meq->data[n] = sext((uint32_t)meq->data[n], 24);
+		meq->data[n] = sext(meq->data[n], 24);
 	meq->dirty = true;
 	return true;
 }
 
-void meq_state(meq_t *meq, state_registry_t *reg)
+void Meq::state(StateRegistry *reg)
 {
-	state_array(reg, 1, meq->program);
-	state_array(reg, 2, meq->coef);
-	state_array(reg, 3, meq->data);
-	state_var(reg, 4, meq->latch);
-	state_array(reg, 5, meq->config);
-	state_array(reg, 6, meq->byte_hi);
-	state_var(reg, 7, meq->result);
-	state_var(reg, 8, meq->read_l);
-	state_var(reg, 9, meq->read_q);
-	state_var(reg, 10, meq->voice_latch);
-	state_var(reg, 11, meq->voice_word);
-	state_var(reg, 12, meq->stored);
-	state_var(reg, 13, meq->r2);
-	state_var(reg, 14, meq->r2_before);
-	state_block(reg, 15, &meq->port[0][0], MEQ_PORTS * MEQ_LATCHES);
-	state_after_load(reg, state_restored, meq);
+	reg->array(1, program);
+	reg->array(2, coef);
+	reg->array(3, data);
+	reg->var(4, latch);
+	reg->array(5, config);
+	reg->array(6, byte_hi);
+	reg->var(7, result);
+	reg->var(8, read_l);
+	reg->var(9, read_q);
+	reg->var(10, voice_latch);
+	reg->var(11, voice_word);
+	reg->var(12, stored);
+	reg->var(13, r2);
+	reg->var(14, r2_before);
+	reg->block(15, &port[0][0], MEQ_PORTS * MEQ_LATCHES);
+	reg->after_load(state_restored, this);
+}
 }

@@ -1,17 +1,28 @@
-#include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
+#include <memory>
+#include <algorithm>
+#include <type_traits>
+#include <cassert>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include "dsp/mr.h"
 #include "core/state.h"
 
-#define BIT(x, n) (((x) >> (n)) & 1)
+constexpr auto bit(auto x, int n) { return (x >> n) & 1; }
+
+namespace scemu::dsp
+{
+
+static_assert(std::is_standard_layout_v<Mr> && std::is_trivially_copyable_v<Mr>, "the chip is plain data");
+using namespace scemu::core;
+
 
 enum { Q = 23 };
 static const int64_t ONE = (int64_t)1 << Q;
 static const int64_t WIDE_ONE = (int64_t)1 << (2 * Q);
 static const int SHIFTS[4] = { 0, 1, 2, 6 };
 
-_Static_assert(offsetof(mr_t, ring) == 0, "the code addresses the cells from the chip's own address");
+static_assert(offsetof(Mr, ring) == 0, "the code addresses the cells from the chip's own address");
 
 static int32_t sext(uint32_t value, int bits)
 {
@@ -20,12 +31,12 @@ static int32_t sext(uint32_t value, int bits)
 
 static int32_t coefficient(uint32_t word)
 {
-	return (int32_t)((uint32_t)sext(word & 0xfff, 12) << 12 << SHIFTS[(word >> 12) & 3]);
+	return (uint32_t)sext(word & 0xfff, 12) << 12 << SHIFTS[(word >> 12) & 3];
 }
 
 static int32_t special_coefficient(uint32_t word)
 {
-	return (int32_t)((uint32_t)sext((word >> 8) & 15, 4) << 20 << SHIFTS[(word >> 12) & 3]);
+	return (uint32_t)sext((word >> 8) & 15, 4) << 20 << SHIFTS[(word >> 12) & 3];
 }
 
 static int64_t clamp64(int64_t v, int64_t lo, int64_t hi)
@@ -36,7 +47,7 @@ static int64_t clamp64(int64_t v, int64_t lo, int64_t hi)
 /* ------------------------------------------------------------------ decoding */
 
 /* the parts of a row its code is made from: everything but the operands the code reads from memory */
-static bool same_code(const mr_row_t *a, const mr_row_t *b)
+static bool same_code(const Mr::Row *a, const Mr::Row *b)
 {
 	return a->kind == b->kind && a->path == b->path && a->arg == b->arg && a->start == b->start
 		&& a->stores == b->stores && a->gates == b->gates && a->flag == b->flag
@@ -44,53 +55,53 @@ static bool same_code(const mr_row_t *a, const mr_row_t *b)
 		&& (a->kind != MR_OP_JUMP || a->target == b->target);
 }
 
-static void decode(mr_t *mr, int pc)
+static void decode(Mr *mr, int pc)
 {
 	const uint32_t word = mr->program[pc];
 	const int ctl = (word >> 22) & 31;
 	const int cell = (word >> 14) & 255;
 	const uint32_t op = word & 0x3fff;
-	const mr_row_t before = mr->rows[pc];
-	mr_row_t r = { MR_OP_INVALID, (uint8_t)(ctl >> 4), (uint8_t)cell, 0, false, false, false, false, coefficient(word), 0 };
+	const Mr::Row before = mr->rows[pc];
+	Mr::Row r = { MR_OP_INVALID, (uint8_t)(ctl >> 4), (uint8_t)cell, 0, false, false, false, false, coefficient(word), 0 };
 
 	if (ctl == 0x0f)
 	{
 		const int arg = cell & 0x7f;
-		r.path = (uint8_t)(cell >> 7);
-		r.arg = (uint8_t)arg;
+		r.path = cell >> 7;
+		r.arg = arg;
 		if (arg == 0x40)
 		{
 			r.kind = MR_OP_CONTINUE;
-			r.coefficient = (int32_t)((word & 0x7ff) << 1 << SHIFTS[(word >> 12) & 3]);
+			r.coefficient = (word & 0x7ff) << 1 << SHIFTS[(word >> 12) & 3];
 		}
 		else if (op && arg < 8)
 		{
 			r.kind = MR_OP_JUMP;
-			r.target = (uint16_t)(op & (MR_ROWS - 1));
+			r.target = op & (MR_ROWS - 1);
 		}
 		else if (arg >= 0x30 && arg <= 0x37)
 		{
 			r.kind = MR_OP_INPUT;
-			r.arg = (uint8_t)(arg & 7);
+			r.arg = arg & 7;
 		}
 		else if (op)
 			r.kind = MR_OP_INVALID;
 		else if (arg == 0x10 || arg == 0x11)
 		{
 			r.kind = MR_OP_SEND;
-			r.arg = (uint8_t)(arg & 1);
+			r.arg = arg & 1;
 		}
 		else if (arg >= 0x28 && arg <= 0x2b)
 		{
 			r.kind = MR_OP_K_LOAD;
-			r.arg = (uint8_t)(arg - 0x28);
+			r.arg = arg - 0x28;
 		}
 		else if (arg == 0x0a)
 			r.kind = MR_OP_ADDRESS;
 		else if (arg >= 0x20 && arg <= 0x23)
 		{
 			r.kind = MR_OP_HOST;
-			r.arg = (uint8_t)(arg - 0x20);
+			r.arg = arg - 0x20;
 		}
 		else
 			r.kind = MR_OP_TRANSFER;
@@ -99,19 +110,19 @@ static void decode(mr_t *mr, int pc)
 	{
 		const int k = (op >> 4) & 3;
 		const int nibble = op & 15;
-		r.path = (uint8_t)BIT(op, 7);
-		r.arg = (uint8_t)k;
-		if (!BIT(op, 6))
+		r.path = bit(op, 7);
+		r.arg = k;
+		if (!bit(op, 6))
 		{
 			if (nibble == 0xc || nibble == 0xe)
 				r.kind = MR_OP_NOP;
 			else if (nibble <= 0xb && !(op & 0xf00))
 			{
 				r.kind = MR_OP_K_FORM;
-				r.start = BIT(nibble, 0);
-				r.stores = BIT(nibble, 1);
-				r.flag = BIT(nibble, 3);
-				r.coefficient = (BIT(nibble, 2) ? -1 : 1) * (1 << SHIFTS[(op >> 12) & 3]);
+				r.start = bit(nibble, 0);
+				r.stores = bit(nibble, 1);
+				r.flag = bit(nibble, 3);
+				r.coefficient = (bit(nibble, 2) ? -1 : 1) * (1 << SHIFTS[(op >> 12) & 3]);
 			}
 		}
 		else
@@ -120,17 +131,17 @@ static void decode(mr_t *mr, int pc)
 			if (k == 3 && nibble <= 1 && !cell)
 			{
 				r.kind = MR_OP_INTERPOLATED;
-				r.start = BIT(nibble, 0);
+				r.start = bit(nibble, 0);
 			}
 			else if (k == 0 && (nibble == 6 || nibble == 7))
 			{
 				r.kind = MR_OP_WRAP;
-				r.start = BIT(nibble, 0);
+				r.start = bit(nibble, 0);
 			}
 			else if (k == 0 && (nibble == 8 || nibble == 9))
 			{
 				r.kind = MR_OP_POSITIVE;
-				r.start = BIT(nibble, 0);
+				r.start = bit(nibble, 0);
 			}
 			else if (k == 0 && (nibble == 0xb || nibble == 0xd || nibble == 0xf))
 			{
@@ -145,7 +156,7 @@ static void decode(mr_t *mr, int pc)
 			else if (k == 1 && (nibble == 1 || nibble == 3))
 			{
 				r.kind = MR_OP_RETURN;
-				r.arg = (uint8_t)(nibble >> 1);
+				r.arg = nibble >> 1;
 			}
 			else if (k == 2 && (nibble == 0 || nibble == 2) && !cell)
 				r.kind = MR_OP_NOP;
@@ -154,18 +165,18 @@ static void decode(mr_t *mr, int pc)
 	else
 	{
 		const int kind = ctl & 15;
-		r.start = BIT(kind, 0);
+		r.start = bit(kind, 0);
 		if (kind <= 3)
 		{
 			r.kind = MR_OP_ACC;
-			r.stores = BIT(kind, 1);
+			r.stores = bit(kind, 1);
 		}
 		else if (kind <= 7)
 		{
 			const uint32_t previous = mr->program[(pc - 1) & (MR_ROWS - 1)];
 			r.kind = MR_OP_EXT;
-			r.stores = BIT(kind, 1);
-			r.target = (uint16_t)(((previous >> 27) & 3) << 13 | ((word >> 27) & 31) << 8 | cell);
+			r.stores = bit(kind, 1);
+			r.target = ((previous >> 27) & 3) << 13 | ((word >> 27) & 31) << 8 | cell;
 		}
 		else if (kind <= 9)
 		{
@@ -182,18 +193,18 @@ static void decode(mr_t *mr, int pc)
 	}
 
 	mr->rows[pc] = r;
-	mr_operand_t *o = &mr->operand_of[pc];
+	Mr::Operand *o = &mr->operand_of[pc];
 	o->coefficient = r.coefficient;
 	o->cell = r.cell;
 	if (r.target < MR_ERAM_WORDS)
-		o->target = (int64_t)(offsetof(mr_t, eram) / 4) + r.target;
+		o->target = (int64_t)(offsetof(Mr, eram) / 4) + r.target;
 	else
-		o->target = (int64_t)(offsetof(mr_t, eram) / 4) + r.target - MR_ERAM_WORDS;
+		o->target = (int64_t)(offsetof(Mr, eram) / 4) + r.target - MR_ERAM_WORDS;
 	if (!same_code(&before, &r))
 		mr->dirty = true;
 }
 
-static void decode_all(mr_t *mr)
+static void decode_all(Mr *mr)
 {
 	for (int pc = 0; pc < MR_ROWS; pc++)
 		decode(mr, pc);
@@ -202,134 +213,133 @@ static void decode_all(mr_t *mr)
 
 /* ------------------------------------------------------------------ host */
 
-bool mr_init(mr_t *mr, jit_alloc_t *jit)
+bool Mr::init(JitAlloc *alloc)
 {
-	memset(mr, 0, sizeof(*mr));
-	mr->jit = jit;
-	mr->blank_row = MR_BLANK_NONE;
-	decode_all(mr);
-	mr_reset(mr);
+	memset(this, 0, sizeof(*this));
+	jit = alloc;
+	blank_row = MR_BLANK_NONE;
+	decode_all(this);
+	reset();
 	return true;
 }
 
-void mr_release(mr_t *mr)
+void Mr::drop_code()
 {
-	if (mr->jit)
-		jit_code_free(mr->jit, &mr->code);
-	mr->sample = NULL;
+	if (jit)
+		jit->free(&code);
+	sample = nullptr;
 }
 
-void mr_reset(mr_t *mr)
+void Mr::reset()
 {
-	mr->data = 0;
-	mr->last_command = 0;
-	memset(mr->control, 0, sizeof(mr->control));
-	memset(mr->ring, 0, sizeof(mr->ring));
-	memset(mr->eram, 0, sizeof(mr->eram));
-	memset(mr->k, 0, sizeof(mr->k));
-	mr->address = 0;
-	mr->acc[0] = mr->acc[1] = 0;
-	memset(mr->history, 0, sizeof(mr->history));
-	mr->history_pos = 0;
-	mr->operand = 0;
-	mr->ring_pos = 0;
-	mr->eram_pos = 0;
-	mr->second_pos = 0;
-	memset(mr->second, 0, sizeof(mr->second));
-	memset(mr->result, 0, sizeof(mr->result));
-	memset(mr->input, 0, sizeof(mr->input));
-	memset(mr->output, 0, sizeof(mr->output));
-	mr->blank_row = MR_BLANK_NONE;
-	mr->blank_path = 0;
-	mr->blank_negative = 0;
-	memset(mr->blank, 0, sizeof(mr->blank));
+	data = 0;
+	last_command = 0;
+	control = {};
+	ring = {};
+	eram = {};
+	k = {};
+	address = 0;
+	acc[0] = acc[1] = 0;
+	memset(history, 0, sizeof(history));
+	history_pos = 0;
+	operand = 0;
+	ring_pos = 0;
+	eram_pos = 0;
+	second_pos = 0;
+	memset(second, 0, sizeof(second));
+	result = {};
+	input = {};
+	output = {};
+	blank_row = MR_BLANK_NONE;
+	blank_path = 0;
+	blank_negative = 0;
+	memset(blank, 0, sizeof(blank));
 }
 
-uint32_t mr_data_read(const mr_t *mr)
+uint32_t Mr::data_read() const
 {
-	return mr->data;
+	return data;
 }
 
-void mr_data_write(mr_t *mr, uint32_t data, uint32_t mask)
+void Mr::data_write(uint32_t value, uint32_t mask)
 {
-	mr->data = (mr->data & ~mask) | (data & mask);
+	data = (data & ~mask) | (value & mask);
 }
 
-void mr_command_write(mr_t *mr, uint16_t data)
+void Mr::command_write(uint16_t value)
 {
-	const uint16_t cmd = data & 0xfe00;
-	const int addr = data & (MR_ROWS - 1);
+	const uint16_t cmd = value & 0xfe00;
+	const int addr = value & (MR_ROWS - 1);
 	const int next = (addr + 1) & (MR_ROWS - 1);
-	mr->last_command = data;
+	last_command = value;
 
 	switch (cmd)
 	{
 	case MR_CMD_WRITE:
-		mr->program[addr] = mr->data;
+		program[addr] = data;
 		break;
 
 	case MR_CMD_READ:
-		mr->data = mr->program[addr];
+		data = program[addr];
 		return;
 
 	case MR_CMD_COEFFICIENT:
-		mr->program[addr] = (mr->program[addr] & ~0x3fffu) | (mr->data & 0x3fff);
+		program[addr] = (program[addr] & ~0x3fffu) | (data & 0x3fff);
 		break;
 
 	case MR_CMD_EXTENDED:
-		mr->program[addr] = (mr->program[addr] & ~0x3fffu) | ((mr->data >> 11) & 0x3fff);
-		mr->program[next] = (mr->program[next] & ~0x7ffu) | (mr->data & 0x7ff);
-		decode(mr, (addr + 2) & (MR_ROWS - 1));
+		program[addr] = (program[addr] & ~0x3fffu) | ((data >> 11) & 0x3fff);
+		program[next] = (program[next] & ~0x7ffu) | (data & 0x7ff);
+		decode(this, (addr + 2) & (MR_ROWS - 1));
 		break;
 
 	default:
 		return;
 	}
 
-	decode(mr, addr);
-	decode(mr, next);
+	decode(this, addr);
+	decode(this, next);
 }
 
-uint16_t mr_result_read(const mr_t *mr, int offset)
+uint16_t Mr::result_read(int offset) const
 {
-	return (uint16_t)(clamp64(mr->result[offset & (MR_RESULTS - 1)], -WIDE_ONE, WIDE_ONE - ONE) >> Q >> 8);
+	return clamp64(result[offset & (MR_RESULTS - 1)], -WIDE_ONE, WIDE_ONE - ONE) >> Q >> 8;
 }
 
-uint8_t mr_status_read(const mr_t *mr)
+uint8_t Mr::status_read() const
 {
-	(void)mr;
 	return 0;
 }
 
-void mr_control_write(mr_t *mr, int offset, uint8_t data)
+void Mr::control_write(int offset, uint8_t value)
 {
-	mr->control[offset & (MR_CONTROLS - 1)] = data;
+	control[offset & (MR_CONTROLS - 1)] = value;
 }
 
 /* one byte lane of the window */
-static uint8_t read_byte(mr_t *mr, uint32_t offset)
+static uint8_t read_byte(Mr *mr, uint32_t offset)
 {
 	if (offset < 4)
-		return (uint8_t)(mr->data >> (24 - 8 * offset));
+		return mr->data >> (24 - 8 * offset);
 	if (offset >= 8 && offset < 0x10)
-		return (uint8_t)(mr_result_read(mr, (int)(offset - 8) >> 1) >> ((offset & 1) ? 0 : 8));
+		return mr->result_read((int)(offset - 8) >> 1) >> ((offset & 1) ? 0 : 8);
 	if (offset == 0x1e)
-		return mr_status_read(mr);
+		return mr->status_read();
 	return 0;
 }
 
-uint32_t mr_read(mr_t *mr, uint32_t offset, int size)
+uint32_t Mr::read(uint32_t offset, int size)
 {
 	uint32_t v = 0;
 	offset &= 0x3f;
 	for (int i = 0; i < size; i++)
-		v = (v << 8) | read_byte(mr, (offset + (uint32_t)i) & 0x3f);
+		v = (v << 8) | read_byte(this, (offset + (uint32_t)i) & 0x3f);
 	return v;
 }
 
 /* A write reaches each handler it covers once, with the lanes it covers, as the map's 32-bit data handler
  * (+0-3), 16-bit command handler (+4-5) and byte handlers (+6, +7, +1a) take it. */
-void mr_write(mr_t *mr, uint32_t offset, uint32_t data, int size)
+void Mr::write(uint32_t offset, uint32_t value, int size)
 {
 	offset &= 0x3f;
 	uint32_t data_lanes = 0, data_value = 0;
@@ -338,7 +348,7 @@ void mr_write(mr_t *mr, uint32_t offset, uint32_t data, int size)
 	for (int i = 0; i < size; i++)
 	{
 		const uint32_t at = (offset + (uint32_t)i) & 0x3f;
-		const uint8_t byte = (uint8_t)(data >> (8 * (size - 1 - i)));
+		const uint8_t byte = value >> (8 * (size - 1 - i));
 		if (at < 4)
 		{
 			data_lanes |= 0xffu << (24 - 8 * at);
@@ -346,30 +356,30 @@ void mr_write(mr_t *mr, uint32_t offset, uint32_t data, int size)
 		}
 		else if (at < 6)
 		{
-			command |= (uint16_t)(byte << (at == 4 ? 8 : 0));
+			command |= byte << (at == 4 ? 8 : 0);
 			commands = true;
 		}
 	}
 	if (data_lanes)
-		mr_data_write(mr, data_value, data_lanes);
+		data_write(data_value, data_lanes);
 	if (commands)
-		mr_command_write(mr, command);
+		command_write(command);
 	for (int i = 0; i < size; i++)
 	{
 		const uint32_t at = (offset + (uint32_t)i) & 0x3f;
 		if (at == 6 || at == 7 || at == 0x1a)
-			mr_control_write(mr, (int)at, (uint8_t)(data >> (8 * (size - 1 - i))));
+			control_write(at, value >> (8 * (size - 1 - i)));
 	}
 }
 
-void mr_set_input(mr_t *mr, int lane, int32_t word)
+void Mr::set_input(int lane, int32_t word)
 {
-	mr->input[lane & (MR_LANES - 1)] = clamp64(word, -ONE, ONE - 1);
+	input[lane & (MR_LANES - 1)] = clamp64(word, -ONE, ONE - 1);
 }
 
-int32_t mr_output(const mr_t *mr, int lane)
+int32_t Mr::output_word(int lane) const
 {
-	return (int32_t)(clamp64(mr->output[lane & (MR_LANES - 1)], -WIDE_ONE, WIDE_ONE - ONE) >> Q);
+	return clamp64(output[lane & (MR_LANES - 1)], -WIDE_ONE, WIDE_ONE - ONE) >> Q;
 }
 
 /* ------------------------------------------------------------------ the translator */
@@ -386,36 +396,42 @@ int32_t mr_output(const mr_t *mr, int lane)
 
 static const sljit_s32 HREG[2][3] = { { SLJIT_S1, SLJIT_S2, SLJIT_S3 }, { SLJIT_S4, SLJIT_S5, SLJIT_R3 } };
 
-#define AT(field) SLJIT_MEM1(DEV), (sljit_sw)offsetof(mr_t, field)
-#define AT_OFFSET(field, bytes) SLJIT_MEM1(DEV), (sljit_sw)(offsetof(mr_t, field) + (size_t)(bytes))
-#define OPERAND(t, field) AT_OFFSET(operand_of, (size_t)(t) * sizeof(mr_operand_t) + offsetof(mr_operand_t, field))
+#define AT(field) SLJIT_MEM1(DEV), (sljit_sw)offsetof(Mr, field)
+#define AT_OFFSET(field, bytes) SLJIT_MEM1(DEV), (sljit_sw)(offsetof(Mr, field) + (size_t)(bytes))
+#define OPERAND(t, field) AT_OFFSET(operand_of, (size_t)(t) * sizeof(Mr::Operand) + offsetof(Mr::Operand, field))
 
 enum { P_ZERO, P_ONE, P_DYN };
 
+namespace
+{
 typedef struct edge
 {
-	struct sljit_jump *jump;
+	sljit_jump *jump;
 	int row;
 } edge_t;
+}
 
+namespace
+{
 typedef struct compile
 {
-	struct sljit_compiler *c;
-	mr_t *mr;
+	sljit_compiler *c;
+	Mr *mr;
 	bool arming[MR_ROWS];
 	bool holds[MR_ROWS];
 	bool blankable[MR_ROWS];
 	bool join[MR_ROWS];
 	bool dyn_join[MR_ROWS];
-	struct sljit_label *label[MR_ROWS];
+	sljit_label *label[MR_ROWS];
 	edge_t edges[2 * MR_ROWS];
 	int edge_count;
-	struct sljit_jump *exits[3][2 * MR_ROWS];
+	sljit_jump *exits[3][2 * MR_ROWS];
 	int exit_count[3];
-	struct sljit_jump *slots[MR_ROWS];
+	sljit_jump *slots[MR_ROWS];
 	int slot_row[MR_ROWS];
 	int slot_count;
 } compile_t;
+}
 
 static bool sets_operand(int kind)
 {
@@ -499,7 +515,7 @@ static void write_cell(compile_t *x, int t, sljit_s32 src)
  * address less the memory's size when it lies past the memory, so one correction serves both */
 static void eram_index(compile_t *x, int t, sljit_s32 dst, sljit_s32 tmp)
 {
-	const sljit_sw base = (sljit_sw)(offsetof(mr_t, eram) / 4);
+	const sljit_sw base = offsetof(Mr, eram) / 4;
 	op2(x, SLJIT_SUB, dst, 0, OPERAND(t, target), EP, 0);
 	op2(x, SLJIT_ADD, tmp, 0, dst, 0, SLJIT_IMM, MR_ERAM_WORDS);
 	sljit_emit_op2u(x->c, SLJIT_SUB | SLJIT_SET_SIG_LESS, dst, 0, SLJIT_IMM, base);
@@ -547,7 +563,7 @@ static void accumulate(compile_t *x, bool start, int path, int rot, sljit_s32 re
 /* the row's operation; `keep` whether the operand register must be written for a later row */
 static void emit_op(compile_t *x, int t, int rot, bool blank, bool keep)
 {
-	const mr_row_t *r = &x->mr->rows[t];
+	const Mr::Row *r = &x->mr->rows[t];
 	const int p = r->path;
 	const sljit_s32 aged = HREG[p][rot];
 	const sljit_s32 acc = HREG[p][(rot + 2) % 3];
@@ -678,7 +694,7 @@ static void emit_op(compile_t *x, int t, int rot, bool blank, bool keep)
 	case MR_OP_SEND:
 		narrow(x, T0, aged);
 		op1(x, SLJIT_MOV_U8, T1, 0, AT(second_pos));
-		op2(x, SLJIT_ADD, T1, 0, T1, 0, SLJIT_IMM, (sljit_sw)(offsetof(mr_t, second) / 8) + 2 * r->arg);
+		op2(x, SLJIT_ADD, T1, 0, T1, 0, SLJIT_IMM, (sljit_sw)(offsetof(Mr, second) / 8) + 2 * r->arg);
 		op1(x, SLJIT_MOV, SLJIT_MEM2(DEV, T1), 3, T0, 0);
 		finish(x, p, rot, -1);
 		return;
@@ -686,7 +702,7 @@ static void emit_op(compile_t *x, int t, int rot, bool blank, bool keep)
 	case MR_OP_RETURN:
 		op1(x, SLJIT_MOV_U8, T1, 0, AT(second_pos));
 		op2(x, SLJIT_XOR, T1, 0, T1, 0, SLJIT_IMM, 1);
-		op2(x, SLJIT_ADD, T1, 0, T1, 0, SLJIT_IMM, (sljit_sw)(offsetof(mr_t, second) / 8) + 2 * r->arg);
+		op2(x, SLJIT_ADD, T1, 0, T1, 0, SLJIT_IMM, (sljit_sw)(offsetof(Mr, second) / 8) + 2 * r->arg);
 		op1(x, SLJIT_MOV, T0, 0, SLJIT_MEM2(DEV, T1), 3);
 		store_operand(x, keep, T0, 0);
 		if (blank)
@@ -741,7 +757,7 @@ static void emit_op(compile_t *x, int t, int rot, bool blank, bool keep)
 			finish(x, p, rot, r->start ? T0 : -1);
 			return;
 		}
-		const sljit_sw base = (sljit_sw)(offsetof(mr_t, eram) / 4);
+		const sljit_sw base = offsetof(Mr, eram) / 4;
 		const int fraction_bits = 2 * Q - 11;
 		op1(x, SLJIT_MOV, T0, 0, AT(address));
 		op2(x, SLJIT_ASHR, T0, 0, T0, 0, SLJIT_IMM, fraction_bits);
@@ -836,15 +852,15 @@ static void emit_gate(compile_t *x, int a, sljit_s32 reg)
 	op2(x, SLJIT_ADD, T0, 0, T0, 0, DEV, 0);
 	for (int p = 0; p < 2; p++)
 		for (int k = 4; k <= 8; k++)
-			op1(x, SLJIT_MOV_U8, SLJIT_MEM1(T0), (sljit_sw)(offsetof(mr_t, blank) + (size_t)p * MR_BLANK_SPAN + 8 + (size_t)k),
+			op1(x, SLJIT_MOV_U8, SLJIT_MEM1(T0), offsetof(Mr, blank) + (size_t)p * MR_BLANK_SPAN + 8 + (size_t)k,
 				SLJIT_IMM, 0);
 	op1(x, SLJIT_MOV32, AT(blank_row), SLJIT_IMM, a);
 	op1(x, SLJIT_MOV_U8, AT(blank_path), SLJIT_IMM, path);
-	struct sljit_jump *negative = sljit_emit_cmp(x->c, SLJIT_SIG_LESS, reg, 0, SLJIT_IMM, 0);
+	sljit_jump *negative = sljit_emit_cmp(x->c, SLJIT_SIG_LESS, reg, 0, SLJIT_IMM, 0);
 	op1(x, SLJIT_MOV_U8, AT(blank_negative), SLJIT_IMM, 0);
 	for (int k = 4; k <= 5; k++)
 		op1(x, SLJIT_MOV_U8, AT_OFFSET(blank, (size_t)path * MR_BLANK_SPAN + 8 + (size_t)(a + k)), SLJIT_IMM, 1);
-	struct sljit_jump *done = sljit_emit_jump(x->c, SLJIT_JUMP);
+	sljit_jump *done = sljit_emit_jump(x->c, SLJIT_JUMP);
 	sljit_set_label(negative, sljit_emit_label(x->c));
 	op1(x, SLJIT_MOV_U8, AT(blank_negative), SLJIT_IMM, 1);
 	for (int k = 6; k <= 8; k++)
@@ -855,15 +871,15 @@ static void emit_gate(compile_t *x, int a, sljit_s32 reg)
 /* one step of the program; returns the arming the next row sees */
 static int emit_row(compile_t *x, int t, int rot, int armed_in, bool slot)
 {
-	const mr_row_t *r = &x->mr->rows[t];
+	const Mr::Row *r = &x->mr->rows[t];
 	const bool keep = slot || t == MR_ROWS - 1 || !sets_operand(x->mr->rows[t + 1].kind);
 
 	if (x->blankable[t] && blank_matters(r->kind))
 	{
 		op1(x, SLJIT_MOV_U8, T0, 0, AT_OFFSET(blank, (size_t)r->path * MR_BLANK_SPAN + 8 + (size_t)t));
-		struct sljit_jump *blanked = sljit_emit_cmp(x->c, SLJIT_NOT_EQUAL, T0, 0, SLJIT_IMM, 0);
+		sljit_jump *blanked = sljit_emit_cmp(x->c, SLJIT_NOT_EQUAL, T0, 0, SLJIT_IMM, 0);
 		emit_op(x, t, rot, false, keep);
-		struct sljit_jump *done = sljit_emit_jump(x->c, SLJIT_JUMP);
+		sljit_jump *done = sljit_emit_jump(x->c, SLJIT_JUMP);
 		sljit_set_label(blanked, sljit_emit_label(x->c));
 		emit_op(x, t, rot, true, keep);
 		sljit_set_label(done, sljit_emit_label(x->c));
@@ -874,7 +890,7 @@ static int emit_row(compile_t *x, int t, int rot, int armed_in, bool slot)
 	if (armed_in != P_ZERO)
 	{
 		const int a = t - 1;
-		struct sljit_jump *skip = NULL;
+		sljit_jump *skip = nullptr;
 		if (armed_in == P_DYN)
 		{
 			op1(x, SLJIT_MOV_U8, T0, 0, AT(armed));
@@ -954,15 +970,15 @@ static void emit_slot(compile_t *x, int j)
 
 static void plan(compile_t *x)
 {
-	const mr_row_t *rows = x->mr->rows;
-	memset(x->arming, 0, sizeof(x->arming));
+	const Mr::Row *rows = x->mr->rows.data();
+	std::ranges::fill(x->arming, 0);
 	memset(x->holds, 0, sizeof(x->holds));
 	memset(x->blankable, 0, sizeof(x->blankable));
 	memset(x->join, 0, sizeof(x->join));
 	memset(x->dyn_join, 0, sizeof(x->dyn_join));
 	for (int t = 0; t < MR_ROWS; t++)
 	{
-		const mr_row_t *r = &rows[t];
+		const Mr::Row *r = &rows[t];
 		x->arming[t] = r->gates && (r->kind == MR_OP_ABS || r->kind == MR_OP_STORE_ABS || r->kind == MR_OP_COMPARE);
 		x->holds[t] = x->arming[t] && (r->kind != MR_OP_COMPARE || r->flag);
 	}
@@ -982,20 +998,18 @@ static void plan(compile_t *x)
 		}
 }
 
-static bool compile_program(mr_t *mr)
+static bool compile_program(Mr *mr)
 {
-	compile_t *x = calloc(1, sizeof(*x));
+	std::unique_ptr<compile_t> owned(new (std::nothrow) compile_t());
+	compile_t *x = owned.get();
 	if (!x)
 		return false;
 	x->mr = mr;
 	plan(x);
 
-	x->c = sljit_create_compiler(NULL);
+	x->c = sljit_create_compiler(nullptr);
 	if (!x->c)
-	{
-		free(x);
 		return false;
-	}
 	sljit_emit_enter(x->c, 0, SLJIT_ARGS1V(P), 7, 6, 0);
 	for (int p = 0; p < 2; p++)
 		for (int i = 0; i < 3; i++)
@@ -1022,8 +1036,8 @@ static bool compile_program(mr_t *mr)
 		if (mr->rows[t].kind == MR_OP_JUMP && t + 1 < MR_ROWS)
 		{
 			const int arg = mr->rows[t].arg;
-			const bool ge = BIT(arg, 0), lt = BIT(arg, 1), nz = BIT(arg, 2);
-			struct sljit_jump *taken = NULL;
+			const bool ge = bit(arg, 0), lt = bit(arg, 1), nz = bit(arg, 2);
+			sljit_jump *taken = nullptr;
 			if (ge && lt)
 				;
 			else if (ge && nz)
@@ -1056,7 +1070,7 @@ static bool compile_program(mr_t *mr)
 
 	for (int rot = 0; rot < 3; rot++)
 	{
-		struct sljit_label *here = sljit_emit_label(x->c);
+		sljit_label *here = sljit_emit_label(x->c);
 		for (int n = 0; n < x->exit_count[rot]; n++)
 			sljit_set_label(x->exits[rot][n], here);
 		for (int p = 0; p < 2; p++)
@@ -1066,37 +1080,36 @@ static bool compile_program(mr_t *mr)
 		sljit_emit_return_void(x->c);
 	}
 
-	void *entry = sljit_generate_code(x->c, 0, (void *)mr->jit->config);
+	void *entry = mr->jit->generate(x->c);
 	size_t size = entry ? sljit_get_generated_code_size(x->c) : 0;
 	sljit_free_compiler(x->c);
-	free(x);
 
-	jit_code_free(mr->jit, &mr->code);
+	mr->jit->free(&mr->code);
 	mr->code.entry = entry;
 	mr->code.size = size;
-	mr->sample = (void (*)(mr_t *))entry;
+	mr->sample = (void (*)(Mr *))entry;
 	if (entry)
 		mr->compiles++;
-	return entry != NULL;
+	return entry != nullptr;
 }
 
 #else
 
-static bool compile_program(mr_t *mr)
+static bool compile_program(Mr *mr)
 {
-	mr->sample = NULL;
+	mr->sample = nullptr;
 	return false;
 }
 
 #endif
 
-bool mr_translated(const mr_t *mr)
+bool Mr::translated() const
 {
-	return mr->sample != NULL;
+	return sample != nullptr;
 }
 
 /* the window of the gate carried past the program's end, its rows counted from the next sample's first */
-static void carry_blank(mr_t *mr)
+static void carry_blank(Mr *mr)
 {
 	const int row = mr->blank_row;
 	for (int p = 0; p < 2; p++)
@@ -1112,39 +1125,39 @@ static void carry_blank(mr_t *mr)
 		mr->blank[mr->blank_path][8 + carried + k] = 1;
 }
 
-void mr_run_sample(mr_t *mr)
+void Mr::run_sample()
 {
-	if (mr->dirty)
+	if (dirty)
 	{
-		mr->dirty = false;
-		compile_program(mr);
+		dirty = false;
+		compile_program(this);
 	}
-	if (mr->sample)
+	if (sample)
 	{
-		const int pos = mr->history_pos;
+		const int pos = history_pos;
 		for (int i = 0; i < 3; i++)
 			for (int p = 0; p < 2; p++)
-				mr->history_in[i][p] = mr->history[(pos + i) % 3][p];
-		mr->sample(mr);
-		const int end = (int)((pos + mr->steps + mr->skew) % 3);
+				history_in[i][p] = history[(pos + i) % 3][p];
+		sample(this);
+		const int end = (pos + steps + skew) % 3;
 		for (int i = 0; i < 3; i++)
 			for (int p = 0; p < 2; p++)
-				mr->history[(end + i) % 3][p] = mr->history_in[i][p];
-		mr->history_pos = (uint8_t)end;
-		mr->acc[0] = mr->history_in[2][0];
-		mr->acc[1] = mr->history_in[2][1];
-		carry_blank(mr);
+				history[(end + i) % 3][p] = history_in[i][p];
+		history_pos = end;
+		acc[0] = history_in[2][0];
+		acc[1] = history_in[2][1];
+		carry_blank(this);
 	}
-	mr->ring_pos++;
-	mr->eram_pos = mr->eram_pos == MR_ERAM_WORDS - 1 ? 0 : mr->eram_pos + 1;
-	mr->second_pos ^= 1;
+	ring_pos++;
+	eram_pos = eram_pos == MR_ERAM_WORDS - 1 ? 0 : eram_pos + 1;
+	second_pos ^= 1;
 }
 
 /* ---------------------------------------------------------------- the state */
 
 static bool state_restored(void *user)
 {
-	mr_t *mr = user;
+	Mr *mr = static_cast<Mr *>(user);
 	for (int i = 0; i < MR_CELLS; i++)
 		mr->ring[i + MR_CELLS] = mr->ring[i];
 	if (mr->blank_row < MR_BLANK_NONE || mr->blank_row >= MR_ROWS || mr->blank_path > 1)
@@ -1159,29 +1172,30 @@ static bool state_restored(void *user)
 	return true;
 }
 
-void mr_state(mr_t *mr, state_registry_t *reg)
+void Mr::state(StateRegistry *reg)
 {
-	state_array(reg, 1, mr->program);
-	state_var(reg, 2, mr->data);
-	state_var(reg, 3, mr->last_command);
-	state_array(reg, 4, mr->control);
-	state_block(reg, 5, mr->ring, MR_CELLS);
-	state_array(reg, 6, mr->eram);
-	state_array(reg, 7, mr->k);
-	state_var(reg, 8, mr->address);
-	state_array(reg, 9, mr->acc);
-	state_block(reg, 10, &mr->history[0][0], 3 * 2);
-	state_var(reg, 11, mr->history_pos);
-	state_var(reg, 12, mr->operand);
-	state_var(reg, 13, mr->ring_pos);
-	state_var(reg, 14, mr->eram_pos);
-	state_var(reg, 15, mr->second_pos);
-	state_block(reg, 16, &mr->second[0][0], 2 * 2);
-	state_array(reg, 17, mr->result);
-	state_array(reg, 18, mr->input);
-	state_array(reg, 19, mr->output);
-	state_var(reg, 20, mr->blank_row);
-	state_var(reg, 21, mr->blank_path);
-	state_var(reg, 22, mr->blank_negative);
-	state_after_load(reg, state_restored, mr);
+	reg->array(1, program);
+	reg->var(2, data);
+	reg->var(3, last_command);
+	reg->array(4, control);
+	reg->block(5, ring.data(), MR_CELLS);
+	reg->array(6, eram);
+	reg->array(7, k);
+	reg->var(8, address);
+	reg->array(9, acc);
+	reg->block(10, &history[0][0], 3 * 2);
+	reg->var(11, history_pos);
+	reg->var(12, operand);
+	reg->var(13, ring_pos);
+	reg->var(14, eram_pos);
+	reg->var(15, second_pos);
+	reg->block(16, &second[0][0], 2 * 2);
+	reg->array(17, result);
+	reg->array(18, input);
+	reg->array(19, output);
+	reg->var(20, blank_row);
+	reg->var(21, blank_path);
+	reg->var(22, blank_negative);
+	reg->after_load(state_restored, this);
+}
 }

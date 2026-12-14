@@ -1,17 +1,26 @@
 #ifndef SCEMU_LSP_H
 #define SCEMU_LSP_H
 
-#include <stdint.h>
-#include <stdbool.h>
+#include <memory>
+#include <array>
+#include <cstdint>
 #include "core/jit.h"
+
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::dsp
+{
 
 /* Roland/Boss LSP (MB87837): the insertion-effect DSP, one 384-word program pass per sample. */
 
-#define LSP_PROGRAM_SIZE 384
-#define LSP_PROGRAM_BASE 0x080
-#define LSP_ADDRESS_MASK 0x1ff
-#define LSP_IRAM_SIZE 0x80
-#define LSP_ERAM_SIZE 0x10000
+constexpr int LSP_PROGRAM_SIZE = 384;
+constexpr int LSP_PROGRAM_BASE = 0x080;
+constexpr int LSP_ADDRESS_MASK = 0x1ff;
+constexpr int LSP_IRAM_SIZE = 0x80;
+constexpr int LSP_ERAM_SIZE = 0x10000;
 
 enum
 {
@@ -33,39 +42,50 @@ enum
 	LSP_OP_MUL = 4, LSP_OP_ABS = 5, LSP_OP_SPECIAL_A = 6, LSP_OP_SPECIAL_B = 7
 };
 
-struct lsp;
-typedef void (*lsp_sample_fn)(struct lsp *lsp);
-
-/* hist[n][k] is accumulator n as it stood k slots before the last one of the sample.  handed is the
- * value the last special handled; hand what the slot that ran last fed the multiplier (from << 8 |
- * offset: internal memory, a bit-set constant or handed), after_low whether it was a low half, run the
- * offset field of the first low half of the current run; jump the condition latch. */
-typedef struct lsp_state
-{
-	int32_t acc[2];
-	int32_t hist[2][3];
-	int32_t handed;
-	int32_t eram_read;
-	int32_t multiplier[2];
-	int32_t eram_latch;
-	int32_t audio_in;
-	uint16_t eram_address;
-	uint16_t tap;
-	uint16_t eram_pos;
-	uint16_t slot;
-	uint16_t hand;
-	uint8_t after_low;
-	uint8_t run;
-	uint8_t jump;
-	uint8_t buffer_pos;
-} lsp_state_t;
-
 /* The internal RAM is kept twice in a row, with a guard block either side, so that the compiled
  * code addresses it from the buffer position without wrapping: iram[n] and iram_mirror[n] are
  * always equal. */
-typedef struct lsp
+class Lsp
 {
-	uint32_t program[LSP_PROGRAM_SIZE];
+public:
+	using SampleFn = void (*)(Lsp *lsp);
+
+	/* hist[n][k] is accumulator n as it stood k slots before the last one of the sample.  handed is the
+	 * value the last special handled; hand what the slot that ran last fed the multiplier (from << 8 |
+	 * offset: internal memory, a bit-set constant or handed), after_low whether it was a low half, run the
+	 * offset field of the first low half of the current run; jump the condition latch. */
+	struct State
+	{
+		int32_t acc[2];
+		int32_t hist[2][3];
+		int32_t handed;
+		int32_t eram_read;
+		int32_t multiplier[2];
+		int32_t eram_latch;
+		int32_t audio_in;
+		uint16_t eram_address;
+		uint16_t tap;
+		uint16_t eram_pos;
+		uint16_t slot;
+		uint16_t hand;
+		uint8_t after_low;
+		uint8_t run;
+		uint8_t jump;
+		uint8_t buffer_pos;
+	};
+
+	bool init(core::JitAlloc *alloc);
+	void reset();
+	/* the external RAM's word: block float (the default), or the 20-bit linear word */
+	void set_eram_block_float(bool on);
+	uint8_t read(uint32_t offset);
+	void write(uint32_t offset, uint8_t data);
+	void serial_write(int channel, int32_t value);
+	int32_t serial_read(int channel) const;
+	void run_sample();
+	void state_register(core::StateRegistry *reg);
+
+	std::array<uint32_t, LSP_PROGRAM_SIZE> program;
 	union
 	{
 		int32_t iram_window[4 * LSP_IRAM_SIZE];
@@ -77,10 +97,10 @@ typedef struct lsp
 			int32_t iram_above[LSP_IRAM_SIZE];
 		};
 	};
-	int32_t *eram;
+	std::unique_ptr<int32_t[]> eram;
 	/* the command of each of the last sixteen slots, by slot & 15, with what it opened in bits 4:3 */
 	uint8_t eram_cmd[16];
-	lsp_state_t state;
+	State state;
 	uint16_t configuration;
 	bool running;
 	bool dirty;
@@ -89,8 +109,8 @@ typedef struct lsp
 	/* A program word whose coefficient the host has patched while the program ran is
 	 * compiled to read that byte from `program` instead of carrying it as an immediate;
 	 * `cell` records which words the live code reads that way. */
-	uint8_t patched[LSP_PROGRAM_SIZE];
-	uint8_t cell[LSP_PROGRAM_SIZE];
+	std::array<uint8_t, LSP_PROGRAM_SIZE> patched;
+	std::array<uint8_t, LSP_PROGRAM_SIZE> cell;
 
 	int32_t serial_in[2];
 	int32_t serial_out[2];
@@ -104,27 +124,12 @@ typedef struct lsp
 	uint32_t blocks;
 	uint32_t dynamic_blocks;
 
-	jit_alloc_t *jit;
-	jit_code_t code[2];
+	core::JitAlloc *jit;
+	core::JitCode code[2];
 	int live;
-	lsp_sample_fn sample;
-} lsp_t;
+	SampleFn sample;
+};
 
-bool lsp_init(lsp_t *lsp, jit_alloc_t *jit);
-void lsp_release(lsp_t *lsp);
-void lsp_reset(lsp_t *lsp);
-
-/* the external RAM's word: block float (the default), or the 20-bit linear word */
-void lsp_set_eram_block_float(lsp_t *lsp, bool on);
-
-uint8_t lsp_host_read(lsp_t *lsp, uint32_t offset);
-void lsp_host_write(lsp_t *lsp, uint32_t offset, uint8_t data);
-
-void lsp_serial_write(lsp_t *lsp, int channel, int32_t sample);
-int32_t lsp_serial_read(const lsp_t *lsp, int channel);
-void lsp_run_sample(lsp_t *lsp);
-
-struct state_registry;
-void lsp_state(lsp_t *lsp, struct state_registry *reg);
+}
 
 #endif

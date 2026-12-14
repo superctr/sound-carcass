@@ -1,48 +1,56 @@
+#include <type_traits>
 #include "dsp/tvf.h"
 #include "core/state.h"
 
-#include <string.h>
+#include <cstring>
 
-void tvf_init(tvf_t *tvf, uint32_t rate)
+namespace scemu::dsp
 {
-	memset(tvf, 0, sizeof(*tvf));
-	tvf->rate = rate;
+
+static_assert(std::is_standard_layout_v<Tvf> && std::is_trivially_copyable_v<Tvf>, "the chip is plain data");
+using namespace scemu::core;
+
+
+void Tvf::init(uint32_t hz)
+{
+	*this = Tvf{};
+	rate = hz;
 }
 
-void tvf_set_rate(tvf_t *tvf, uint32_t rate)
+void Tvf::set_rate(uint32_t hz)
 {
-	tvf->rate = rate;
+	rate = hz;
 }
 
-void tvf_reset(tvf_t *tvf)
+void Tvf::reset()
 {
-	memset(tvf->regs, 0, sizeof(tvf->regs));
-	memset(tvf->voices, 0, sizeof(tvf->voices));
-	tvf->result = 0;
-	tvf->bus = 0;
+	regs = {};
+	voices = {};
+	result = 0;
+	bus = 0;
 }
 
 /* ---------------------------------------------------------------- the window */
 
-uint16_t tvf_read(const tvf_t *tvf, unsigned offset)
+uint16_t Tvf::read(unsigned offset) const
 {
 	const unsigned word = offset & (TVF_WORDS - 1);
-	const tvf_voice_t *v = &tvf->voices[tvf->regs[TVF_READBACK_SELECT] & (TVF_VOICES - 1)];
+	const Tvf::Voice *v = &voices[regs[TVF_READBACK_SELECT] & (TVF_VOICES - 1)];
 	switch (word)
 	{
-	case TVF_READBACK_LOW: return (uint16_t)(((v->regs[TVF_DAMPING] & 0xff) << 8) | ((v->regs[TVF_FLAGS] >> 8) & 0x06));
+	case TVF_READBACK_LOW: return ((v->regs[TVF_DAMPING] & 0xff) << 8) | ((v->regs[TVF_FLAGS] >> 8) & 0x06);
 	case TVF_READBACK_HIGH: return (v->regs[TVF_DAMPING] >> 8) & 0x1f;
 	default: return 0;
 	}
 }
 
-static void ramp_jump(tvf_ramp_t *r, uint16_t data)
+static void ramp_jump(Tvf::Ramp *r, uint16_t data)
 {
 	r->target = r->value = (int32_t)data << (TVF_COEFFICIENT_FRACTION_BITS - 14);
 	r->rate = 0;
 }
 
-static void ramp_set(tvf_ramp_t *r, uint16_t data, uint16_t command)
+static void ramp_set(Tvf::Ramp *r, uint16_t data, uint16_t command)
 {
 	static const int32_t MANTISSA[4] = { 16, 13, 11, 9 };
 	r->target = (int32_t)data << (TVF_COEFFICIENT_FRACTION_BITS - 14);
@@ -58,7 +66,7 @@ static void ramp_set(tvf_ramp_t *r, uint16_t data, uint16_t command)
 		r->rate = 0;
 }
 
-static inline void ramp_advance(tvf_ramp_t *r)
+static inline void ramp_advance(Tvf::Ramp *r)
 {
 	if (r->rate)
 	{
@@ -69,13 +77,13 @@ static inline void ramp_advance(tvf_ramp_t *r)
 			r->rate = 0;
 		}
 		else
-			r->value = (int32_t)(r->start + (int64_t)(r->target - r->start) * progress / ((int64_t)1 << r->shift));
+			r->value = r->start + (int64_t)(r->target - r->start) * progress / ((int64_t)1 << r->shift);
 	}
 }
 
-static void voice_w(tvf_t *tvf, int n, unsigned word, uint16_t data)
+static void voice_w(Tvf *tvf, int n, unsigned word, uint16_t data)
 {
-	tvf_voice_t *v = &tvf->voices[n];
+	Tvf::Voice *v = &tvf->voices[n];
 	v->regs[word] = data;
 	switch (word)
 	{
@@ -116,7 +124,7 @@ static void voice_w(tvf_t *tvf, int n, unsigned word, uint16_t data)
 	}
 }
 
-void tvf_write(tvf_t *tvf, unsigned offset, uint16_t data)
+void Tvf::write(unsigned offset, uint16_t data)
 {
 	const unsigned word = offset & (TVF_WORDS - 1);
 	switch (word)
@@ -128,11 +136,11 @@ void tvf_write(tvf_t *tvf, unsigned offset, uint16_t data)
 	case TVF_COMMAND:
 	case TVF_SELECT:
 	case TVF_READBACK_SELECT:
-		tvf->regs[word] = data;
+		regs[word] = data;
 		return;
 
 	default:
-		voice_w(tvf, tvf->regs[TVF_SELECT] & (TVF_VOICES - 1), word, data);
+		voice_w(this, regs[TVF_SELECT] & (TVF_VOICES - 1), word, data);
 		return;
 	}
 }
@@ -147,15 +155,19 @@ static inline int64_t rounded_shift(int64_t value, int bits)
 
 static inline int32_t saturate(int64_t value)
 {
-	return (int32_t)(value < -(int64_t)TVF_FULL_SCALE ? -(int64_t)TVF_FULL_SCALE : value > TVF_FULL_SCALE ? TVF_FULL_SCALE : value);
+	if (value < -(int64_t)TVF_FULL_SCALE)
+		return -(int32_t)TVF_FULL_SCALE;
+	if (value > TVF_FULL_SCALE)
+		return TVF_FULL_SCALE;
+	return value;
 }
 
-static inline int32_t amplify(const tvf_voice_t *v, int64_t sample)
+static inline int32_t amplify(const Tvf::Voice *v, int64_t sample)
 {
 	return saturate(rounded_shift(sample * v->amplitude.value, TVF_COEFFICIENT_FRACTION_BITS));
 }
 
-static inline int32_t filter(tvf_voice_t *v, int64_t sample)
+static inline int32_t filter(Tvf::Voice *v, int64_t sample)
 {
 	const int32_t f = v->cutoff.value;
 	const int32_t low = saturate(v->low + rounded_shift((int64_t)f * v->band, TVF_COEFFICIENT_FRACTION_BITS));
@@ -170,7 +182,7 @@ static inline int32_t filter(tvf_voice_t *v, int64_t sample)
 	}
 }
 
-static bool keeps_sum(const tvf_t *tvf, int n)
+static bool keeps_sum(const Tvf *tvf, int n)
 {
 	switch (tvf->regs[TVF_SUMMING] & 7)
 	{
@@ -183,7 +195,7 @@ static bool keeps_sum(const tvf_t *tvf, int n)
 	}
 }
 
-static bool emits(const tvf_t *tvf, int n)
+static bool emits(const Tvf *tvf, int n)
 {
 	switch (tvf->regs[TVF_SUMMING] & 7)
 	{
@@ -196,10 +208,10 @@ static bool emits(const tvf_t *tvf, int n)
 	}
 }
 
-static void pair(tvf_t *tvf, int n, int32_t first, int32_t second)
+static void pair(Tvf *tvf, int n, int32_t first, int32_t second)
 {
-	tvf_voice_t *a = &tvf->voices[n];
-	tvf_voice_t *b = &tvf->voices[n + 1];
+	Tvf::Voice *a = &tvf->voices[n];
+	Tvf::Voice *b = &tvf->voices[n + 1];
 	ramp_advance(&a->cutoff);
 	ramp_advance(&a->amplitude);
 	ramp_advance(&b->cutoff);
@@ -257,59 +269,63 @@ static void pair(tvf_t *tvf, int n, int32_t first, int32_t second)
 
 static inline int32_t input(int32_t in)
 {
-	const int32_t c = in < -TVF_INPUT_ONE ? -TVF_INPUT_ONE : in > TVF_INPUT_ONE ? TVF_INPUT_ONE : in;
-	return c * (TVF_SAMPLE_ONE / TVF_INPUT_ONE);
+	if (in < -TVF_INPUT_ONE)
+		return -TVF_INPUT_ONE * (TVF_SAMPLE_ONE / TVF_INPUT_ONE);
+	if (in > TVF_INPUT_ONE)
+		return TVF_INPUT_ONE * (TVF_SAMPLE_ONE / TVF_INPUT_ONE);
+	return in * (TVF_SAMPLE_ONE / TVF_INPUT_ONE);
 }
 
-void tvf_run(tvf_t *tvf, const int32_t *in)
+void Tvf::run(const int32_t *in)
 {
-	const int last = tvf->regs[TVF_VOICES_IN_USE] & (TVF_VOICES - 1);
+	const int last = regs[TVF_VOICES_IN_USE] & (TVF_VOICES - 1);
 	for (int n = 0; n < TVF_VOICES; n += 2)
 	{
 		if (n <= last)
-			pair(tvf, n, input(in[n]), input(in[n + 1]));
+			pair(this, n, input(in[n]), input(in[n + 1]));
 		else
-			tvf->out[n] = tvf->out[n + 1] = 0;
+			out[n] = out[n + 1] = 0;
 	}
 }
 
 /* ---------------------------------------------------------------- the state */
 
-static void voice_regs_put(state_writer_t *w, void *user)
+static void voice_regs_put(StateWriter *w, void *user)
 {
-	const tvf_t *tvf = user;
+	const Tvf *tvf = static_cast<const Tvf *>(user);
 	for (int n = 0; n != TVF_VOICES; n++)
 		for (int i = 0; i != TVF_WORDS; i++)
-			put16(w, tvf->voices[n].regs[i]);
+			w->put16(tvf->voices[n].regs[i]);
 }
 
-static void voice_regs_get(state_reader_t *r, void *user)
+static void voice_regs_get(StateReader *r, void *user)
 {
-	tvf_t *tvf = user;
+	Tvf *tvf = static_cast<Tvf *>(user);
 	for (int n = 0; n != TVF_VOICES; n++)
 		for (int i = 0; i != TVF_WORDS; i++)
-			tvf->voices[n].regs[i] = get16(r);
+			tvf->voices[n].regs[i] = r->get16();
 }
 
-void tvf_state(tvf_t *tvf, state_registry_t *reg)
+void Tvf::state(StateRegistry *reg)
 {
-	state_array(reg, 1, tvf->regs);
-	state_custom(reg, 2, voice_regs_put, voice_regs_get, tvf);
-	state_field(reg, 3, tvf->voices, TVF_VOICES, cutoff.value);
-	state_field(reg, 4, tvf->voices, TVF_VOICES, cutoff.start);
-	state_field(reg, 5, tvf->voices, TVF_VOICES, cutoff.target);
-	state_field(reg, 8, tvf->voices, TVF_VOICES, amplitude.value);
-	state_field(reg, 9, tvf->voices, TVF_VOICES, amplitude.start);
-	state_field(reg, 10, tvf->voices, TVF_VOICES, amplitude.target);
-	state_field(reg, 13, tvf->voices, TVF_VOICES, low);
-	state_field(reg, 14, tvf->voices, TVF_VOICES, band);
-	state_var(reg, 15, tvf->rate);
-	state_field(reg, 16, tvf->voices, TVF_VOICES, cutoff.elapsed);
-	state_field(reg, 17, tvf->voices, TVF_VOICES, cutoff.rate);
-	state_field(reg, 18, tvf->voices, TVF_VOICES, cutoff.shift);
-	state_field(reg, 19, tvf->voices, TVF_VOICES, amplitude.elapsed);
-	state_field(reg, 20, tvf->voices, TVF_VOICES, amplitude.rate);
-	state_field(reg, 21, tvf->voices, TVF_VOICES, amplitude.shift);
-	state_var(reg, 22, tvf->result);
-	state_var(reg, 23, tvf->bus);
+	reg->array(1, regs);
+	reg->custom(2, voice_regs_put, voice_regs_get, this);
+	reg->field(3, voices.data(), TVF_VOICES, &voices[0].cutoff.value);
+	reg->field(4, voices.data(), TVF_VOICES, &voices[0].cutoff.start);
+	reg->field(5, voices.data(), TVF_VOICES, &voices[0].cutoff.target);
+	reg->field(8, voices.data(), TVF_VOICES, &voices[0].amplitude.value);
+	reg->field(9, voices.data(), TVF_VOICES, &voices[0].amplitude.start);
+	reg->field(10, voices.data(), TVF_VOICES, &voices[0].amplitude.target);
+	reg->field(13, voices.data(), TVF_VOICES, &voices[0].low);
+	reg->field(14, voices.data(), TVF_VOICES, &voices[0].band);
+	reg->var(15, rate);
+	reg->field(16, voices.data(), TVF_VOICES, &voices[0].cutoff.elapsed);
+	reg->field(17, voices.data(), TVF_VOICES, &voices[0].cutoff.rate);
+	reg->field(18, voices.data(), TVF_VOICES, &voices[0].cutoff.shift);
+	reg->field(19, voices.data(), TVF_VOICES, &voices[0].amplitude.elapsed);
+	reg->field(20, voices.data(), TVF_VOICES, &voices[0].amplitude.rate);
+	reg->field(21, voices.data(), TVF_VOICES, &voices[0].amplitude.shift);
+	reg->var(22, result);
+	reg->var(23, bus);
+}
 }

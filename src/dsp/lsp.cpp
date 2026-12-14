@@ -1,8 +1,20 @@
-#include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
+#include <memory>
+#include <algorithm>
+#include <type_traits>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include "dsp/lsp.h"
 #include "core/state.h"
+
+namespace scemu::dsp
+{
+
+static_assert(std::is_standard_layout_v<Lsp>, "the JIT and the state address the fields in one class");
+static_assert(sizeof(std::unique_ptr<int32_t[]>) == sizeof(int32_t *) && std::is_standard_layout_v<std::unique_ptr<int32_t[]>>,
+              "the compiled code loads eram as a plain pointer");
+using namespace scemu::core;
+
 
 static const int32_t IMMEDIATE[5] = { 0, 1 << 7, 1 << 12, 1 << 17, 1 << 22 };
 
@@ -63,59 +75,50 @@ static bool coefficient_is_free(const lsp_insn_t *s)
 
 /* ------------------------------------------------------------------ host */
 
-bool lsp_init(lsp_t *lsp, jit_alloc_t *jit)
+bool Lsp::init(JitAlloc *alloc)
 {
-	memset(lsp, 0, sizeof(*lsp));
-	lsp->jit = jit;
-	lsp->eram_block_float = true;
-	lsp->eram = calloc(LSP_ERAM_SIZE, sizeof(int32_t));
-	return lsp->eram != NULL;
+	*this = Lsp{};
+	jit = alloc;
+	eram_block_float = true;
+	eram.reset(new (std::nothrow) int32_t[LSP_ERAM_SIZE]());
+	return eram != nullptr;
 }
 
-void lsp_set_eram_block_float(lsp_t *lsp, bool on)
+void Lsp::set_eram_block_float(bool on)
 {
-	lsp->eram_block_float = on;
-	lsp->dirty = true;
+	eram_block_float = on;
+	dirty = true;
 }
 
-void lsp_release(lsp_t *lsp)
+void Lsp::reset()
 {
-	jit_code_free(lsp->jit, &lsp->code[0]);
-	jit_code_free(lsp->jit, &lsp->code[1]);
-	lsp->sample = NULL;
-	free(lsp->eram);
-	lsp->eram = NULL;
+	program = {};
+	std::ranges::fill(iram_window, 0);
+	memset(eram.get(), 0, LSP_ERAM_SIZE * sizeof(int32_t));
+	std::ranges::fill(eram_cmd, 0);
+	memset(&state, 0, sizeof(state));
+	patched = {};
+	configuration = 0;
+	running = false;
+	dirty = true;
+	serial_in[0] = serial_in[1] = 0;
+	serial_out[0] = serial_out[1] = 0;
+	audio_out = 0;
+	host_data = 0;
+	host_read = 0;
+	host_address = 0;
 }
 
-void lsp_reset(lsp_t *lsp)
-{
-	memset(lsp->program, 0, sizeof(lsp->program));
-	memset(lsp->iram_window, 0, sizeof(lsp->iram_window));
-	memset(lsp->eram, 0, LSP_ERAM_SIZE * sizeof(int32_t));
-	memset(lsp->eram_cmd, 0, sizeof(lsp->eram_cmd));
-	memset(&lsp->state, 0, sizeof(lsp->state));
-	memset(lsp->patched, 0, sizeof(lsp->patched));
-	lsp->configuration = 0;
-	lsp->running = false;
-	lsp->dirty = true;
-	lsp->serial_in[0] = lsp->serial_in[1] = 0;
-	lsp->serial_out[0] = lsp->serial_out[1] = 0;
-	lsp->audio_out = 0;
-	lsp->host_data = 0;
-	lsp->host_read = 0;
-	lsp->host_address = 0;
-}
-
-static uint32_t internal_read(const lsp_t *lsp, uint32_t address)
+static uint32_t internal_read(const Lsp *lsp, uint32_t address)
 {
 	return (address < LSP_PROGRAM_BASE) ? (uint32_t)(lsp->iram[address] & 0xffffff) : lsp->program[address - LSP_PROGRAM_BASE];
 }
 
-static void internal_write(lsp_t *lsp, uint32_t address, uint32_t data)
+static void internal_write(Lsp *lsp, uint32_t address, uint32_t data)
 {
 	if (address < LSP_PROGRAM_BASE)
 	{
-		lsp->iram[address] = lsp->iram_mirror[address] = narrow((int32_t)data);
+		lsp->iram[address] = lsp->iram_mirror[address] = narrow(data);
 		return;
 	}
 
@@ -126,7 +129,7 @@ static void internal_write(lsp_t *lsp, uint32_t address, uint32_t data)
 		return;
 	lsp->program[n] = word;
 
-	const lsp_insn_t s = decode(old);
+	lsp_insn_t s = decode(old);
 	if (lsp->running && ((old ^ word) & 0xffff00) == 0 && coefficient_is_free(&s))
 	{
 		lsp->patched[n] = 1;
@@ -140,79 +143,79 @@ static void internal_write(lsp_t *lsp, uint32_t address, uint32_t data)
 	}
 }
 
-static void configure(lsp_t *lsp, uint16_t word)
+static void configure(Lsp *lsp, uint16_t word)
 {
 	lsp->configuration = word;
 	lsp->running = !((word >> 12) & 1);
 }
 
-uint8_t lsp_host_read(lsp_t *lsp, uint32_t offset)
+uint8_t Lsp::read(uint32_t offset)
 {
 	switch (offset & 0xf)
 	{
-	case LSP_HOST_ADDRESS_LOW:  return lsp->host_read & 0xff;
-	case LSP_HOST_ADDRESS_HIGH: return (lsp->host_read >> 8) & 0xff;
-	case LSP_HOST_DATA_LOW:     return (lsp->host_read >> 16) & 0xff;
+	case LSP_HOST_ADDRESS_LOW:  return host_read & 0xff;
+	case LSP_HOST_ADDRESS_HIGH: return (host_read >> 8) & 0xff;
+	case LSP_HOST_DATA_LOW:     return (host_read >> 16) & 0xff;
 	default:                    return 0;
 	}
 }
 
-void lsp_host_write(lsp_t *lsp, uint32_t offset, uint8_t data)
+void Lsp::write(uint32_t offset, uint8_t data)
 {
 	switch (offset & 0xf)
 	{
 	case LSP_HOST_ADDRESS_LOW:
-		lsp->host_address = (uint16_t)((lsp->host_address & 0xff00) | data);
-		internal_write(lsp, lsp->host_address & LSP_ADDRESS_MASK, lsp->host_data);
+		host_address = (host_address & 0xff00) | data;
+		internal_write(this, host_address & LSP_ADDRESS_MASK, host_data);
 		break;
 	case LSP_HOST_ADDRESS_HIGH:
-		lsp->host_address = (uint16_t)((lsp->host_address & 0x00ff) | (data << 8));
+		host_address = (host_address & 0x00ff) | (data << 8);
 		break;
 	case LSP_HOST_DATA_LOW:
-		lsp->host_data = (lsp->host_data & 0xffff00) | data;
+		host_data = (host_data & 0xffff00) | data;
 		break;
 	case LSP_HOST_DATA_MID:
-		lsp->host_data = (lsp->host_data & 0xff00ff) | ((uint32_t)data << 8);
+		host_data = (host_data & 0xff00ff) | ((uint32_t)data << 8);
 		break;
 	case LSP_HOST_DATA_HIGH:
-		lsp->host_data = (lsp->host_data & 0x00ffff) | ((uint32_t)data << 16);
+		host_data = (host_data & 0x00ffff) | ((uint32_t)data << 16);
 		break;
 	case LSP_HOST_CONFIGURE:
-		configure(lsp, lsp->host_data & 0xffff);
+		configure(this, host_data & 0xffff);
 		break;
 	case LSP_HOST_READ_LOW:
-		lsp->host_address = (uint16_t)((lsp->host_address & 0xff00) | data);
-		lsp->host_read = internal_read(lsp, lsp->host_address & LSP_ADDRESS_MASK);
+		host_address = (host_address & 0xff00) | data;
+		host_read = internal_read(this, host_address & LSP_ADDRESS_MASK);
 		break;
 	case LSP_HOST_READ_HIGH:
-		lsp->host_address = (uint16_t)((lsp->host_address & 0x00ff) | (data << 8));
+		host_address = (host_address & 0x00ff) | (data << 8);
 		break;
 	}
 }
 
-void lsp_serial_write(lsp_t *lsp, int channel, int32_t sample)
+void Lsp::serial_write(int channel, int32_t value)
 {
-	lsp->serial_in[channel & 1] = sample;
+	serial_in[channel & 1] = value;
 }
 
-int32_t lsp_serial_read(const lsp_t *lsp, int channel)
+int32_t Lsp::serial_read(int channel) const
 {
-	return lsp->serial_out[channel & 1];
+	return serial_out[channel & 1];
 }
 
 #if (defined SLJIT_64BIT_ARCHITECTURE && SLJIT_64BIT_ARCHITECTURE)
 
 /* ------------------------------------------------------------------ plan */
 
-#define LSP_ADDRESSES (LSP_ADDRESS_MASK + 1)
-#define RING 16
-#define UNKNOWN (-1)
-#define NONE (-1)
-#define FOLLOWER (-2)
-#define RUNTIME 2
-#define BLOCK_BUDGET 2048
-#define HASH_SIZE 8192
-#define MAX_RESTARTS 32
+constexpr int LSP_ADDRESSES = LSP_ADDRESS_MASK + 1;
+constexpr int RING = 16;
+constexpr int UNKNOWN = -1;
+constexpr int NONE = -1;
+constexpr int FOLLOWER = -2;
+constexpr int RUNTIME = 2;
+constexpr int BLOCK_BUDGET = 2048;
+constexpr int HASH_SIZE = 8192;
+constexpr int MAX_RESTARTS = 32;
 
 enum { LATCH_FALSE = 0, LATCH_TRUE = 1 };
 enum { TEST_NONE, TEST_JUMP };
@@ -245,7 +248,7 @@ typedef struct lsp_block
 	int16_t follow;
 	int16_t next[2];
 	lsp_ctx_t in;
-	struct sljit_label *label;
+	sljit_label *label;
 } lsp_block_t;
 
 /* where a slot sends execution: target[0], or target[1] when the jump condition in R0 holds; the follow
@@ -261,14 +264,14 @@ typedef struct lsp_route
 
 typedef struct lsp_patch
 {
-	struct sljit_jump *jump;
+	sljit_jump *jump;
 	int target;
 } lsp_patch_t;
 
 typedef struct lsp_stub
 {
-	struct sljit_jump *enter;
-	struct sljit_label *back;
+	sljit_jump *enter;
+	sljit_label *back;
 	sljit_s32 reg;
 	sljit_s32 tmp;
 } lsp_stub_t;
@@ -354,26 +357,26 @@ static void route(const lsp_compile_t *c, int pc, int follow, lsp_route_t *rt)
 	const int target = s->coefficient << 1;
 	const int condition = jump ? jump_condition(s) : follow >= 0 ? LATCH_TRUE : LATCH_FALSE;
 
-	rt->target[0] = (int16_t)((pc + 1) & LSP_ADDRESS_MASK);
+	rt->target[0] = (pc + 1) & LSP_ADDRESS_MASK;
 	rt->target[1] = NONE;
 	rt->follow[0] = rt->follow[1] = NONE;
-	rt->skip = (int16_t)(follow == NONE ? skip_target(c, pc) : NONE);
+	rt->skip = follow == NONE ? skip_target(c, pc) : NONE;
 	rt->test = TEST_NONE;
 
 	if (follow != NONE)
 	{
 		rt->store = (!jump && condition == LATCH_FALSE) ? KEEP_LATCH : CLEAR_LATCH;
 		if (condition == LATCH_TRUE)
-			rt->target[0] = (int16_t)follow;
+			rt->target[0] = follow;
 		else if (condition == RUNTIME)
 		{
-			rt->target[1] = (int16_t)follow;
+			rt->target[1] = follow;
 			rt->test = TEST_JUMP;
 		}
 		if (jump)
 			for (int k = 0; k < 2; k++)
 				if (rt->target[k] != NONE)
-					rt->follow[k] = (int16_t)follow_code(c, rt->target[k], target, LATCH_FALSE);
+					rt->follow[k] = follow_code(c, rt->target[k], target, LATCH_FALSE);
 		return;
 	}
 
@@ -386,14 +389,14 @@ static void route(const lsp_compile_t *c, int pc, int follow, lsp_route_t *rt)
 	}
 	rt->store = condition == RUNTIME ? LATCH_CONDITION : condition == LATCH_TRUE ? SET_LATCH : CLEAR_LATCH;
 	if (condition != RUNTIME)
-		rt->follow[0] = (int16_t)follow_code(c, rt->target[0], target, condition);
+		rt->follow[0] = follow_code(c, rt->target[0], target, condition);
 	else if (is_jump(&c->insn[rt->target[0]]))
-		rt->follow[0] = (int16_t)target;
+		rt->follow[0] = target;
 	else
 	{
 		rt->target[1] = rt->target[0];
-		rt->follow[1] = (int16_t)target;
-		rt->follow[0] = (int16_t)follow_code(c, rt->target[0], target, LATCH_FALSE);
+		rt->follow[1] = target;
+		rt->follow[0] = follow_code(c, rt->target[0], target, LATCH_FALSE);
 		rt->test = TEST_JUMP;
 	}
 }
@@ -422,13 +425,13 @@ static int find_block(lsp_compile_t *c, int pc, int slot, int follow, bool *adde
 	if (c->count > BLOCK_BUDGET)
 		return -1;
 	c->hash_key[h] = key;
-	c->hash_value[h] = (int16_t)c->count;
+	c->hash_value[h] = c->count;
 	lsp_block_t *b = &c->blocks[c->count++];
-	b->pc = (uint16_t)pc;
-	b->slot = (int16_t)slot;
-	b->follow = (int16_t)follow;
+	b->pc = pc;
+	b->slot = slot;
+	b->follow = follow;
 	b->next[0] = b->next[1] = NONE;
-	b->label = NULL;
+	b->label = nullptr;
 	*added = true;
 	return c->count - 1;
 }
@@ -440,7 +443,7 @@ static bool explore(lsp_compile_t *c)
 
 	memset(c->hash_key, 0, sizeof(c->hash_key));
 	c->count = 0;
-	c->stack[depth++] = (int16_t)find_block(c, LSP_PROGRAM_BASE, 0, NONE, &added);
+	c->stack[depth++] = find_block(c, LSP_PROGRAM_BASE, 0, NONE, &added);
 
 	while (depth)
 	{
@@ -462,9 +465,9 @@ static bool explore(lsp_compile_t *c)
 			next = find_block(c, target, nslot, rt.follow[k], &added);
 			if (next < 0)
 				return false;
-			c->blocks[index].next[k] = (int16_t)next;
+			c->blocks[index].next[k] = next;
 			if (added)
-				c->stack[depth++] = (int16_t)next;
+				c->stack[depth++] = next;
 		}
 	}
 	return true;
@@ -472,7 +475,7 @@ static bool explore(lsp_compile_t *c)
 
 static void plan_blocks(lsp_compile_t *c)
 {
-	memset(c->unknown, 0, sizeof(c->unknown));
+	std::ranges::fill(c->unknown, 0);
 	for (int restarts = 0; !explore(c); restarts++)
 	{
 		if (restarts >= MAX_RESTARTS)
@@ -483,7 +486,7 @@ static void plan_blocks(lsp_compile_t *c)
 		memset(c->slots_seen, 0, sizeof(c->slots_seen));
 		for (int n = 0; n < c->count; n++)
 			if (c->blocks[n].slot >= 0)
-				c->slots_seen[c->blocks[n].pc][c->blocks[n].slot >> 3] |= (uint8_t)(1 << (c->blocks[n].slot & 7));
+				c->slots_seen[c->blocks[n].pc][c->blocks[n].slot >> 3] |= 1 << (c->blocks[n].slot & 7);
 		int worst = 0, worst_count = -1;
 		for (int pc = 0; pc < LSP_ADDRESSES; pc++)
 		{
@@ -556,7 +559,7 @@ static void ctx_after(const lsp_compile_t *c, const lsp_block_t *blk, bool skip,
 	const lsp_insn_t *s = &c->insn[blk->pc];
 	const int writing = in->ring[7];
 
-	out->ring[0] = (int8_t)new_entry(in, s->command);
+	out->ring[0] = new_entry(in, s->command);
 	for (int k = 1; k < RING; k++)
 		out->ring[k] = in->ring[k - 1];
 
@@ -581,7 +584,7 @@ static void ctx_after(const lsp_compile_t *c, const lsp_block_t *blk, bool skip,
 	{
 		out->low = 1;
 		if (in->low == 0)
-			out->field = (int8_t)s->offset;
+			out->field = s->offset;
 		else if (in->low == UNKNOWN && in->field != s->offset)
 			out->field = UNKNOWN;
 	}
@@ -591,7 +594,7 @@ static void ctx_after(const lsp_compile_t *c, const lsp_block_t *blk, bool skip,
 			out->hand = HAND_SPECIAL;
 	}
 	else
-		out->hand = (int16_t)mac_operand(in, s);
+		out->hand = mac_operand(in, s);
 	out->valid = true;
 }
 
@@ -671,14 +674,14 @@ static void plan_order(lsp_compile_t *c)
 {
 	int placed = 0;
 	for (int n = 0; n < c->count; n++)
-		c->blocks[n].label = NULL;
+		c->blocks[n].label = nullptr;
 	for (int n = 0; n < c->count; n++)
 	{
 		int b = n;
 		while (b >= 0 && !c->blocks[b].label)
 		{
-			c->blocks[b].label = (struct sljit_label *)1;
-			c->order[placed++] = (int16_t)b;
+			c->blocks[b].label = (sljit_label *)1;
+			c->order[placed++] = b;
 			b = c->blocks[b].next[0] >= 0 ? c->blocks[b].next[0] : c->blocks[b].next[1];
 		}
 	}
@@ -686,16 +689,18 @@ static void plan_order(lsp_compile_t *c)
 
 /* ------------------------------------------------------------------ emit */
 
-#define CELLW(field) ((sljit_sw)offsetof(lsp_t, field))
+#define CELLW(field) (offsetof(Lsp, field))
 #define CELL(field) SLJIT_MEM1(SLJIT_S0), CELLW(field)
+#define CELLW_AT2(field, i, j) (OFFSET_AT2(Lsp, field, i, j))
+#define CELL_AT(field, i) SLJIT_MEM1(SLJIT_S0), (OFFSET_AT(Lsp, field, i))
 
 #define R_ERAM SLJIT_S1
 #define R_IRAM SLJIT_S2
 
 static const sljit_s32 ACC[2][3] = { { SLJIT_S3, SLJIT_S4, SLJIT_S5 }, { SLJIT_R4, SLJIT_R5, SLJIT_R6 } };
 
-#define IRAM_STRIDE ((sljit_sw)(LSP_IRAM_SIZE * sizeof(int32_t)))
-#define CMD_BASE ((sljit_sw)offsetof(lsp_t, eram_cmd))
+constexpr int64_t IRAM_STRIDE = (sljit_sw)(LSP_IRAM_SIZE * sizeof(int32_t));
+constexpr uint64_t CMD_BASE = offsetof(Lsp, eram_cmd);
 #if (defined SLJIT_BIG_ENDIAN && SLJIT_BIG_ENDIAN)
 #define COEFFICIENT_BYTE 3
 #else
@@ -705,7 +710,7 @@ static const sljit_s32 ACC[2][3] = { { SLJIT_S3, SLJIT_S4, SLJIT_S5 }, { SLJIT_R
 typedef struct lsp_regs
 {
 	sljit_s32 old[2];
-	sljit_s32 new[2];
+	sljit_s32 next[2];
 	sljit_s32 stored[2];
 } lsp_regs_t;
 
@@ -717,8 +722,8 @@ typedef struct lsp_operand
 
 typedef struct lsp_emitter
 {
-	jit_builder_t b;
-	lsp_t *lsp;
+	JitBuilder b;
+	Lsp *lsp;
 	lsp_compile_t *c;
 } lsp_emitter_t;
 
@@ -729,12 +734,12 @@ static lsp_regs_t block_regs(const lsp_block_t *blk)
 	{
 		if (blk->slot >= 0)
 		{
-			r.new[n] = r.stored[n] = ACC[n][blk->slot % 3];
+			r.next[n] = r.stored[n] = ACC[n][blk->slot % 3];
 			r.old[n] = ACC[n][(blk->slot + 2) % 3];
 		}
 		else
 		{
-			r.old[n] = r.new[n] = ACC[n][2];
+			r.old[n] = r.next[n] = ACC[n][2];
 			r.stored[n] = ACC[n][0];
 		}
 	}
@@ -786,17 +791,17 @@ static void e_op2(lsp_emitter_t *e, sljit_s32 op, sljit_s32 dst, sljit_s32 a, sl
 	sljit_emit_op2(e->b.c, op, dst, 0, a, 0, src, srcw);
 }
 
-static struct sljit_jump *e_cmp(lsp_emitter_t *e, sljit_s32 type, sljit_s32 a, sljit_s32 src, sljit_sw srcw)
+static sljit_jump *e_cmp(lsp_emitter_t *e, sljit_s32 type, sljit_s32 a, sljit_s32 src, sljit_sw srcw)
 {
 	return sljit_emit_cmp(e->b.c, type, a, 0, src, srcw);
 }
 
-static struct sljit_jump *e_jump(lsp_emitter_t *e)
+static sljit_jump *e_jump(lsp_emitter_t *e)
 {
 	return sljit_emit_jump(e->b.c, SLJIT_JUMP);
 }
 
-static void e_label(lsp_emitter_t *e, struct sljit_jump *jump)
+static void e_label(lsp_emitter_t *e, sljit_jump *jump)
 {
 	sljit_set_label(jump, sljit_emit_label(e->b.c));
 }
@@ -904,7 +909,7 @@ static void e_commit(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_regs_t 
 		if (blk->slot >= 0)
 		{
 			if (!m[n])
-				e_mov(e, r->new[n], r->old[n], 0);
+				e_mov(e, r->next[n], r->old[n], 0);
 		}
 		else
 		{
@@ -919,8 +924,8 @@ static void e_fill(lsp_emitter_t *e, const lsp_regs_t *r)
 {
 	for (int n = 0; n < 2; n++)
 		for (int k = 0; k < 3; k++)
-			if (ACC[n][k] != r->new[n])
-				e_mov(e, ACC[n][k], r->new[n], 0);
+			if (ACC[n][k] != r->next[n])
+				e_mov(e, ACC[n][k], r->next[n], 0);
 }
 
 /* ---- the operand handed on */
@@ -948,7 +953,7 @@ static void e_bit_set(lsp_emitter_t *e, sljit_s32 dst, sljit_s32 idx, sljit_s32 
 /* dst = what the slot that ran last handed a low half or the second-operand form */
 static void e_handed(lsp_emitter_t *e, int hand, sljit_s32 dst)
 {
-	struct sljit_jump *special, *constant, *done[2];
+	sljit_jump *special, *constant, *done[2];
 	if (hand != UNKNOWN)
 	{
 		e_operand_code(e, hand, dst);
@@ -976,7 +981,7 @@ static void e_mac_operand(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_in
 {
 	const lsp_ctx_t *in = &blk->in;
 	const int own = is_immediate(s->offset) ? HAND_CONSTANT | s->offset : s->offset;
-	struct sljit_jump *plain = NULL, *done[2] = { NULL, NULL };
+	sljit_jump *plain = nullptr, *done[2] = { nullptr, nullptr };
 
 	if (in->low != 1)
 	{
@@ -991,7 +996,7 @@ static void e_mac_operand(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_in
 	}
 	else
 	{
-		struct sljit_jump *memory;
+		sljit_jump *memory;
 		e_load_u8(e, SLJIT_R1, CELL(state.run));
 		e_op2(e, SLJIT_SUB, SLJIT_R3, SLJIT_R1, SLJIT_IMM, 1);
 		memory = e_cmp(e, SLJIT_GREATER_EQUAL, SLJIT_R3, SLJIT_IMM, 4);
@@ -1030,10 +1035,7 @@ static void e_hand_cells(lsp_emitter_t *e, const lsp_ctx_t *in, const lsp_ctx_t 
 
 static bool ring_known(const lsp_ctx_t *ctx)
 {
-	for (int k = 0; k < RING; k++)
-		if (ctx->ring[k] == UNKNOWN)
-			return false;
-	return true;
+	return std::ranges::find(ctx->ring, UNKNOWN) == std::end(ctx->ring);
 }
 
 /* dst = the history entry of the slot `back` slots before this one (back >= 1); R0 is clobbered when
@@ -1134,7 +1136,7 @@ static bool e_clock(lsp_emitter_t *e, const lsp_block_t *blk, int command)
 
 	if (entry == UNKNOWN)
 	{
-		struct sljit_jump *locked;
+		sljit_jump *locked;
 		e_mov(e, SLJIT_R2, SLJIT_IMM, 0);
 		for (int k = 0; k < 5; k++)
 			if (in->ring[k] == UNKNOWN)
@@ -1170,7 +1172,7 @@ static bool e_clock(lsp_emitter_t *e, const lsp_block_t *blk, int command)
 	}
 	else
 	{
-		struct sljit_jump *none;
+		sljit_jump *none;
 		e_ring_entry(e, blk, SLJIT_R1, 8);
 		e_op2(e, SLJIT_LSHR, SLJIT_R1, SLJIT_R1, SLJIT_IMM, 3);
 		none = e_cmp(e, SLJIT_NOT_EQUAL, SLJIT_R1, SLJIT_IMM, 3);
@@ -1187,7 +1189,7 @@ static bool e_clock(lsp_emitter_t *e, const lsp_block_t *blk, int command)
 	}
 	else
 	{
-		struct sljit_jump *tap, *none, *done;
+		sljit_jump *tap, *none, *done;
 		e_ring_entry(e, blk, SLJIT_R1, 12);
 		e_op2(e, SLJIT_LSHR, SLJIT_R1, SLJIT_R1, SLJIT_IMM, 3);
 		tap = e_cmp(e, SLJIT_EQUAL, SLJIT_R1, SLJIT_IMM, 2);
@@ -1227,11 +1229,11 @@ static void e_block_float(lsp_emitter_t *e, sljit_s32 reg, sljit_s32 t, sljit_s3
 {
 	e_op2(e, SLJIT_ASHR, t, reg, SLJIT_IMM, 63);
 	e_op2(e, SLJIT_XOR, t, t, reg, 0);
-	struct sljit_jump *exact = e_cmp(e, SLJIT_LESS, t, SLJIT_IMM, 0x2000);
+	sljit_jump *exact = e_cmp(e, SLJIT_LESS, t, SLJIT_IMM, 0x2000);
 	e_mov(e, mask, SLJIT_IMM, -4);
-	struct sljit_jump *first = e_cmp(e, SLJIT_LESS, t, SLJIT_IMM, 0x8000);
+	sljit_jump *first = e_cmp(e, SLJIT_LESS, t, SLJIT_IMM, 0x8000);
 	e_mov(e, mask, SLJIT_IMM, -16);
-	struct sljit_jump *second = e_cmp(e, SLJIT_LESS, t, SLJIT_IMM, 0x20000);
+	sljit_jump *second = e_cmp(e, SLJIT_LESS, t, SLJIT_IMM, 0x20000);
 	e_mov(e, mask, SLJIT_IMM, -64);
 	e_label(e, first);
 	e_label(e, second);
@@ -1294,22 +1296,22 @@ static void e_mac(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_insn_t *s,
 	{
 		if (!set)
 		{
-			if (r->new[n] != r->old[n])
-				e_mov(e, r->new[n], r->old[n], 0);
+			if (r->next[n] != r->old[n])
+				e_mov(e, r->next[n], r->old[n], 0);
 		}
 		else
-			e_mov(e, r->new[n], SLJIT_IMM, 0);
+			e_mov(e, r->next[n], SLJIT_IMM, 0);
 		return;
 	}
 	if (constant && coefficient.r == SLJIT_IMM)
 	{
-		int32_t w = (int32_t)(((int64_t)IMMEDIATE[code & 0xff] * coefficient.w) >> s->shift);
+		int32_t w = ((int64_t)IMMEDIATE[code & 0xff] * coefficient.w) >> s->shift;
 		if (abs && (w & (1 << 24)))
-			w = (int32_t)(0u - (uint32_t)w);
+			w = 0u - (uint32_t)w;
 		if (set)
-			e_mov(e, r->new[n], SLJIT_IMM, w);
+			e_mov(e, r->next[n], SLJIT_IMM, w);
 		else
-			e_add(e, r->new[n], r->old[n], SLJIT_IMM, w);
+			e_add(e, r->next[n], r->old[n], SLJIT_IMM, w);
 		return;
 	}
 	if (constant)
@@ -1318,7 +1320,7 @@ static void e_mac(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_insn_t *s,
 	e_product(e, SLJIT_R1, SLJIT_R0, coefficient, s->shift);
 	if (abs)
 	{
-		struct sljit_jump *positive;
+		sljit_jump *positive;
 		e_op2(e, SLJIT_AND, SLJIT_R2, SLJIT_R1, SLJIT_IMM, 1 << 24);
 		positive = e_cmp(e, SLJIT_EQUAL, SLJIT_R2, SLJIT_IMM, 0);
 		e_op2(e, SLJIT_SUB, SLJIT_R1, SLJIT_IMM, SLJIT_R1, 0);
@@ -1326,9 +1328,9 @@ static void e_mac(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_insn_t *s,
 		e_label(e, positive);
 	}
 	if (set)
-		e_mov(e, r->new[n], SLJIT_R1, 0);
+		e_mov(e, r->next[n], SLJIT_R1, 0);
 	else
-		e_add(e, r->new[n], r->old[n], SLJIT_R1, 0);
+		e_add(e, r->next[n], r->old[n], SLJIT_R1, 0);
 }
 
 static void e_mul(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_insn_t *s, const lsp_regs_t *r, const bool m[2])
@@ -1345,7 +1347,7 @@ static void e_mul(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_insn_t *s,
 		e_handed(e, operand, SLJIT_R0);
 		if (in->low == UNKNOWN)
 		{
-			struct sljit_jump *running, *done;
+			sljit_jump *running, *done;
 			e_load_u8(e, SLJIT_R1, CELL(state.after_low));
 			running = e_cmp(e, SLJIT_NOT_EQUAL, SLJIT_R1, SLJIT_IMM, 0);
 			e_store_u8(e, CELLW(state.run), SLJIT_IMM, s->offset);
@@ -1398,9 +1400,9 @@ static void e_mul(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_insn_t *s,
 	}
 
 	if (code & 8)
-		e_mov(e, r->new[n], SLJIT_R2, 0);
+		e_mov(e, r->next[n], SLJIT_R2, 0);
 	else
-		e_add(e, r->new[n], r->old[n], SLJIT_R2, 0);
+		e_add(e, r->next[n], r->old[n], SLJIT_R2, 0);
 }
 
 /* R2 = the second-operand form's product: the operand handed on times the unsigned coefficient */
@@ -1411,7 +1413,7 @@ static void e_second_operand(lsp_emitter_t *e, const lsp_block_t *blk, const lsp
 
 	if (hand != UNKNOWN && (hand & HAND_CONSTANT) && !e->lsp->patched[blk->pc - LSP_PROGRAM_BASE])
 	{
-		e_mov(e, SLJIT_R2, SLJIT_IMM, (int32_t)(((int64_t)IMMEDIATE[hand & 0xff] * s->coefficient) >> (8 + s->shift)));
+		e_mov(e, SLJIT_R2, SLJIT_IMM, ((int64_t)IMMEDIATE[hand & 0xff] * s->coefficient) >> (8 + s->shift));
 		return;
 	}
 	e_handed(e, hand, SLJIT_R2);
@@ -1433,7 +1435,7 @@ static void e_tap_slot(lsp_emitter_t *e, const lsp_regs_t *r)
 /* the audio slots' half of the sample, by the slot counter: true when the block knows the slot */
 static void e_audio_in(lsp_emitter_t *e, const lsp_block_t *blk)
 {
-	struct sljit_jump *first, *done;
+	sljit_jump *first, *done;
 	if (blk->slot >= LSP_PROGRAM_SIZE / 2)
 	{
 		e_load(e, SLJIT_R0, CELL(serial_in[0]));
@@ -1461,16 +1463,16 @@ static void e_special(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_insn_t
 {
 	const int slot = insn_slot(s);
 	const int n = s->opcode & 1;
-	struct sljit_jump *skip;
+	sljit_jump *skip;
 
 	if (is_second_operand(s))
 	{
 		e_second_operand(e, blk, s);
 		e_commit(e, blk, r, m);
 		if (insn_replace(s))
-			e_mov(e, r->new[n], SLJIT_R2, 0);
+			e_mov(e, r->next[n], SLJIT_R2, 0);
 		else
-			e_add(e, r->new[n], r->old[n], SLJIT_R2, 0);
+			e_add(e, r->next[n], r->old[n], SLJIT_R2, 0);
 		return;
 	}
 
@@ -1538,16 +1540,16 @@ static void e_special(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_insn_t
 		if (coefficient.r == SLJIT_IMM && coefficient.w == 0)
 		{
 			e_commit(e, blk, r, m);
-			e_mov(e, r->new[n], SLJIT_IMM, 0);
+			e_mov(e, r->next[n], SLJIT_IMM, 0);
 		}
 		else
 		{
 			e_product(e, SLJIT_R1, SLJIT_R0, coefficient, s->shift);
 			e_commit(e, blk, r, m);
 			if (insn_replace(s))
-				e_mov(e, r->new[n], SLJIT_R1, 0);
+				e_mov(e, r->next[n], SLJIT_R1, 0);
 			else
-				e_add(e, r->new[n], r->old[n], SLJIT_R1, 0);
+				e_add(e, r->next[n], r->old[n], SLJIT_R1, 0);
 		}
 	}
 	else
@@ -1586,7 +1588,7 @@ static void e_canonical(lsp_emitter_t *e, const lsp_block_t *blk, const lsp_ctx_
 	}
 }
 
-static void add_patch(lsp_compile_t *c, struct sljit_jump *jump, int target)
+static void add_patch(lsp_compile_t *c, sljit_jump *jump, int target)
 {
 	c->patches[c->patch_count].jump = jump;
 	c->patches[c->patch_count++].target = target;
@@ -1627,7 +1629,7 @@ static void e_block(lsp_emitter_t *e, int index, int following)
 	const lsp_insn_t *s = &c->insn[blk->pc];
 	const lsp_regs_t r = block_regs(blk);
 	const bool known = blk->slot >= 0;
-	const bool m[2] = { c->mods[blk->pc] & 1, (c->mods[blk->pc] >> 1) & 1 };
+	const bool m[2] = { (bool)(c->mods[blk->pc] & 1), (bool)((c->mods[blk->pc] >> 1) & 1) };
 	sljit_s32 condition = 0;
 	lsp_route_t rt;
 	lsp_ctx_t out;
@@ -1677,7 +1679,7 @@ static void e_block(lsp_emitter_t *e, int index, int following)
 		{
 			if (ring_known(&out))
 				e_materialize_ring(e, blk, &out);
-			e_hand_cells(e, NULL, &out);
+			e_hand_cells(e, nullptr, &out);
 		}
 	}
 
@@ -1701,7 +1703,7 @@ static void e_block(lsp_emitter_t *e, int index, int following)
 			add_patch(c, e_cmp(e, condition, SLJIT_R0, SLJIT_IMM, 0), blk->next[1]);
 		else
 		{
-			struct sljit_jump *taken = e_cmp(e, condition, SLJIT_R0, SLJIT_IMM, 0);
+			sljit_jump *taken = e_cmp(e, condition, SLJIT_R0, SLJIT_IMM, 0);
 			e_edge(e, blk, &out, blk->next[0], -1);
 			e_label(e, taken);
 			e_edge(e, blk, &out, blk->next[1], following);
@@ -1720,28 +1722,29 @@ static void e_prologue(lsp_emitter_t *e)
 	e_op2(e, SLJIT_ADD, R_IRAM, R_IRAM, SLJIT_IMM, CELLW(iram));
 	for (int n = 0; n < 2; n++)
 		for (int k = 0; k < 3; k++)
-			e_load(e, ACC[n][2 - k], SLJIT_MEM1(SLJIT_S0), CELLW(state.hist[n][k]));
+			e_load(e, ACC[n][2 - k], SLJIT_MEM1(SLJIT_S0), CELLW_AT2(state.hist, n, k));
 }
 
 static void e_epilogue(lsp_emitter_t *e)
 {
-	struct sljit_label *done = sljit_emit_label(e->b.c);
+	sljit_label *done = sljit_emit_label(e->b.c);
 	for (int n = 0; n < e->c->patch_count; n++)
 		if (e->c->patches[n].target < 0)
 			sljit_set_label(e->c->patches[n].jump, done);
 	for (int n = 0; n < 2; n++)
 	{
-		e_store(e, CELL(state.acc[n]), ACC[n][2]);
+		e_store(e, CELL_AT(state.acc, n), ACC[n][2]);
 		for (int k = 0; k < 3; k++)
-			e_store(e, SLJIT_MEM1(SLJIT_S0), CELLW(state.hist[n][k]), ACC[n][2 - k]);
+			e_store(e, SLJIT_MEM1(SLJIT_S0), CELLW_AT2(state.hist, n, k), ACC[n][2 - k]);
 	}
 }
 
-static bool compile_program(lsp_t *lsp)
+static bool compile_program(Lsp *lsp)
 {
 	lsp_emitter_t e;
-	jit_code_t *code = &lsp->code[lsp->live ^ 1];
-	lsp_compile_t *c = malloc(sizeof(*c));
+	JitCode *code = &lsp->code[lsp->live ^ 1];
+	std::unique_ptr<lsp_compile_t> owned(new (std::nothrow) lsp_compile_t);
+	lsp_compile_t *c = owned.get();
 
 	if (!c)
 		return false;
@@ -1759,12 +1762,9 @@ static bool compile_program(lsp_t *lsp)
 	plan_contexts(c);
 	plan_order(c);
 
-	jit_code_free(lsp->jit, code);
-	if (!jit_begin(&e.b, lsp->jit, 7, 6))
-	{
-		free(c);
+	lsp->jit->free(code);
+	if (!e.b.begin(7, 6))
 		return false;
-	}
 
 	e_prologue(&e);
 	for (int n = 0; n < c->count; n++)
@@ -1775,93 +1775,93 @@ static bool compile_program(lsp_t *lsp)
 		if (c->patches[n].target >= 0)
 			sljit_set_label(c->patches[n].jump, c->blocks[c->patches[n].target].label);
 
-	lsp->blocks = (uint32_t)c->count;
+	lsp->blocks = c->count;
 	lsp->dynamic_blocks = 0;
 	for (int n = 0; n < c->count; n++)
 		lsp->dynamic_blocks += c->blocks[n].slot < 0;
-	free(c);
 
-	if (!jit_end(&e.b, lsp->jit, code))
+	if (!e.b.end(lsp->jit, code))
 		return false;
-	memcpy(lsp->cell, lsp->patched, sizeof(lsp->cell));
+	memcpy(lsp->cell.data(), lsp->patched.data(), sizeof(lsp->cell));
 	lsp->compiles++;
 	lsp->live ^= 1;
-	lsp->sample = (lsp_sample_fn)code->entry;
+	lsp->sample = (Lsp::SampleFn)code->entry;
 	return true;
 }
 
 #else
 
-static bool compile_program(lsp_t *lsp)
+static bool compile_program(Lsp *lsp)
 {
-	lsp->sample = NULL;
+	lsp->sample = nullptr;
 	return false;
 }
 
 #endif
 
-void lsp_run_sample(lsp_t *lsp)
+void Lsp::run_sample()
 {
-	if (!lsp->running)
+	if (!running)
 		return;
-	if (lsp->dirty)
+	if (dirty)
 	{
-		lsp->dirty = false;
-		compile_program(lsp);
+		dirty = false;
+		compile_program(this);
 	}
-	lsp->state.audio_in = lsp->serial_in[1];
-	if (lsp->sample)
-		lsp->sample(lsp);
-	lsp->serial_out[0] = lsp->audio_out;
-	lsp->state.buffer_pos = (lsp->state.buffer_pos - 1) & 0x7f;
-	lsp->state.eram_pos--;
+	state.audio_in = serial_in[1];
+	if (sample)
+		sample(this);
+	serial_out[0] = audio_out;
+	state.buffer_pos = (state.buffer_pos - 1) & 0x7f;
+	state.eram_pos--;
 }
 
 /* ---------------------------------------------------------------- the state */
 
 static bool state_restored(void *user)
 {
-	lsp_t *lsp = user;
-	memset(lsp->iram_below, 0, sizeof(lsp->iram_below));
-	memset(lsp->iram_above, 0, sizeof(lsp->iram_above));
+	Lsp *lsp = static_cast<Lsp *>(user);
+	std::ranges::fill(lsp->iram_below, 0);
+	std::ranges::fill(lsp->iram_above, 0);
 	memcpy(lsp->iram_mirror, lsp->iram, sizeof(lsp->iram_mirror));
 	lsp->dirty = true;
 	return true;
 }
 
-void lsp_state(lsp_t *lsp, state_registry_t *reg)
+void Lsp::state_register(StateRegistry *reg)
 {
-	state_array(reg, 1, lsp->program);
-	state_array(reg, 2, lsp->iram);
+	reg->array(1, program);
+	reg->array(2, iram);
 
-	lsp_state_t *s = &lsp->state;
-	state_array(reg, 4, s->acc);
-	state_block(reg, 5, &s->hist[0][0], 2 * 3);
-	state_var(reg, 6, s->eram_read);
-	state_array(reg, 7, s->multiplier);
-	state_var(reg, 8, s->eram_latch);
-	state_var(reg, 10, s->tap);
-	state_var(reg, 11, s->eram_pos);
-	state_var(reg, 12, s->slot);
-	state_var(reg, 15, s->buffer_pos);
+	Lsp::State *s = &state;
+	reg->array(4, s->acc);
+	reg->block(5, &s->hist[0][0], 2 * 3);
+	reg->var(6, s->eram_read);
+	reg->array(7, s->multiplier);
+	reg->var(8, s->eram_latch);
+	reg->var(10, s->tap);
+	reg->var(11, s->eram_pos);
+	reg->var(12, s->slot);
+	reg->var(15, s->buffer_pos);
 
-	state_var(reg, 16, lsp->configuration);
-	state_bool(reg, 17, lsp->running);
-	state_array(reg, 18, lsp->patched);
-	state_array(reg, 19, lsp->serial_in);
-	state_array(reg, 20, lsp->serial_out);
-	state_var(reg, 21, lsp->audio_out);
-	state_var(reg, 22, lsp->host_data);
-	state_var(reg, 23, lsp->host_read);
-	state_var(reg, 24, lsp->host_address);
-	state_block(reg, 25, lsp->eram, LSP_ERAM_SIZE);
-	state_var(reg, 26, s->handed);
-	state_var(reg, 27, s->audio_in);
-	state_var(reg, 28, s->eram_address);
-	state_var(reg, 29, s->jump);
-	state_array(reg, 30, lsp->eram_cmd);
-	state_var(reg, 31, s->hand);
-	state_var(reg, 32, s->after_low);
-	state_var(reg, 33, s->run);
-	state_after_load(reg, state_restored, lsp);
+	reg->var(16, configuration);
+	reg->flag(17, running);
+	reg->array(18, patched);
+	reg->array(19, serial_in);
+	reg->array(20, serial_out);
+	reg->var(21, audio_out);
+	reg->var(22, host_data);
+	reg->var(23, host_read);
+	reg->var(24, host_address);
+	reg->block(25, eram.get(), LSP_ERAM_SIZE);
+	reg->var(26, s->handed);
+	reg->var(27, s->audio_in);
+	reg->var(28, s->eram_address);
+	reg->var(29, s->jump);
+	reg->array(30, eram_cmd);
+	reg->var(31, s->hand);
+	reg->var(32, s->after_low);
+	reg->var(33, s->run);
+	reg->after_load(state_restored, this);
+}
 }

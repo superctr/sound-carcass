@@ -1,8 +1,8 @@
 #ifndef SCEMU_PCM_INTERP_H
 #define SCEMU_PCM_INTERP_H
 
-#include <math.h>
-#include <stdint.h>
+#include <cmath>
+#include <cstdint>
 
 /* The interpolation tables of Roland's sample players: one windowed sinc at 128 phases,
      h(x) = sinc(x / 2) * (0.4668 + 0.4832 * cos(pi * x / 2) + 0.05 * cos(pi * x)), |x| < 2,
@@ -17,6 +17,9 @@
      weight[j][p] = floor(8191 * a[j + 1] / (a0 + a1 + a2 + a3)). */
 
 #define PCM_INTERP_PI 3.14159265358979323846
+
+namespace scemu::dsp
+{
 
 static inline double pcm_interp_h(double x)
 {
@@ -63,6 +66,8 @@ static inline void pcm_interp_sp_weights(int16_t weight[3][128])
 		for (int j = 0; j < 3; j++)
 			weight[j][p] = (int16_t)floor(8191.0 * a[j + 1] / total);
 	}
+}
+
 }
 
 #endif

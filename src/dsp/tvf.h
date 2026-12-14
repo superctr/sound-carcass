@@ -1,9 +1,17 @@
 #ifndef SCEMU_TVF_H
 #define SCEMU_TVF_H
 
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
+#include <array>
+#include <cstdint>
+#include <cstddef>
+
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::dsp
+{
 
 /* Roland TVF (Fujitsu MB87424A), the JD-800's, JD-990's and S-7xx's filter and amplifier: 32
    channels in pairs, one frame per sample. */
@@ -17,7 +25,7 @@ enum
 	TVF_INPUT_ONE = 1 << 17
 };
 
-#define TVF_SAMPLE_ONE ((int32_t)1 << TVF_SAMPLE_FRACTION_BITS)
+constexpr int TVF_SAMPLE_ONE = (int32_t)1 << TVF_SAMPLE_FRACTION_BITS;
 #define TVF_FULL_SCALE TVF_SAMPLE_ONE
 
 enum
@@ -32,47 +40,8 @@ enum
 enum { TVF_MODE_LPF = 0, TVF_MODE_HPF = 1, TVF_MODE_BPF = 2 };
 enum { TVF_PAIR_INDEPENDENT = 0, TVF_PAIR_SUM_THEN_FILTERS = 1, TVF_PAIR_RING_THEN_FILTERS = 2, TVF_PAIR_FILTERS_THEN_RING = 3 };
 
-typedef struct tvf_ramp
-{
-	int32_t value;
-	int32_t start;
-	int32_t target;
-	int32_t elapsed;
-	int32_t rate;
-	int32_t shift;
-} tvf_ramp_t;
-
-typedef struct tvf_voice
-{
-	uint16_t regs[TVF_WORDS];
-	tvf_ramp_t cutoff;
-	tvf_ramp_t amplitude;
-	int32_t low;
-	int32_t band;
-} tvf_voice_t;
-
-typedef struct tvf
-{
-	uint32_t rate;
-	uint16_t regs[TVF_WORDS];
-	tvf_voice_t voices[TVF_VOICES];
-	int32_t result;
-	int32_t bus;
-	int32_t out[TVF_VOICES];
-} tvf_t;
-
-/* `rate` is the frame rate, the chip's clock */
-void tvf_init(tvf_t *tvf, uint32_t rate);
-void tvf_reset(tvf_t *tvf);
-void tvf_set_rate(tvf_t *tvf, uint32_t rate);
-
-/* the window of 64 words by word offset; the board must run the frames due before an access */
-uint16_t tvf_read(const tvf_t *tvf, unsigned offset);
-void tvf_write(tvf_t *tvf, unsigned offset, uint16_t data);
-
 /* one frame: in[n] is channel n's 18-bit input word, TVF_INPUT_ONE = 1.0 = the bus's full scale;
    tvf->out[n] is channel n at TVF_SAMPLE_ONE full scale, within TVF_FULL_SCALE */
-void tvf_run(tvf_t *tvf, const int32_t *in);
 
 /* an output as MAME's stream carries it to the mixer, rounded to a float */
 static inline float tvf_output_float(int32_t out)
@@ -80,7 +49,46 @@ static inline float tvf_output_float(int32_t out)
 	return (float)((double)out / TVF_SAMPLE_ONE);
 }
 
-struct state_registry;
-void tvf_state(tvf_t *tvf, struct state_registry *reg);
+class Tvf
+{
+public:
+	struct Ramp
+	{
+		int32_t value;
+		int32_t start;
+		int32_t target;
+		int32_t elapsed;
+		int32_t rate;
+		int32_t shift;
+	};
+
+	struct Voice
+	{
+		std::array<uint16_t, TVF_WORDS> regs;
+		Ramp cutoff;
+		Ramp amplitude;
+		int32_t low;
+		int32_t band;
+	};
+
+	/* `rate` is the frame rate, the chip's clock */
+	void init(uint32_t hz);
+	void reset();
+	void set_rate(uint32_t hz);
+	/* the window of 64 words by word offset; the board must run the frames due before an access */
+	uint16_t read(unsigned offset) const;
+	void write(unsigned offset, uint16_t data);
+	void run(const int32_t *in);
+	void state(core::StateRegistry *reg);
+
+	uint32_t rate;
+	std::array<uint16_t, TVF_WORDS> regs;
+	std::array<Voice, TVF_VOICES> voices;
+	int32_t result;
+	int32_t bus;
+	std::array<int32_t, TVF_VOICES> out;
+};
+
+}
 
 #endif

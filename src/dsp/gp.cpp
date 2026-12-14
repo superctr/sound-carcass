@@ -1,7 +1,16 @@
-#include <string.h>
+#include <algorithm>
+#include <type_traits>
+#include <cstring>
 #include "dsp/gp.h"
 #include "dsp/pcm_interp.h"
 #include "core/state.h"
+
+namespace scemu::dsp
+{
+
+static_assert(std::is_standard_layout_v<Gp> && std::is_trivially_copyable_v<Gp>, "the chip is plain data");
+using namespace scemu::core;
+
 
 enum { GP_REGS = 0x38, MASK20 = 0xfffff };
 
@@ -71,62 +80,66 @@ static inline int wide_index(int address) { return (address >> 2) - (bit(address
 static inline int narrow_index(int address) { return ((address >> 1) & 7) + (bit(address, 5) ? 8 : 0); }
 static inline int nth_narrow(int index) { return index < 8 ? 0x10 + index * 2 : 0x30 + (index - 8) * 2; }
 
-static inline int32_t wide(const gp_t *gp, int n, int reg)
+static inline int32_t wide(const Gp *gp, int n, int reg)
 {
 	return (int32_t)(gp->slots[n].wide[wide_index(reg)] << 12) >> 12;
 }
 
-static inline uint32_t wide_u(const gp_t *gp, int n, int reg) { return gp->slots[n].wide[wide_index(reg)]; }
-static inline void set_wide(gp_t *gp, int n, int reg, int32_t value) { gp->slots[n].wide[wide_index(reg)] = (uint32_t)value & MASK20; }
-static inline uint16_t narrow(const gp_t *gp, int n, int reg) { return gp->slots[n].narrow[narrow_index(reg)]; }
-static inline void set_narrow(gp_t *gp, int n, int reg, uint16_t value) { gp->slots[n].narrow[narrow_index(reg)] = value; }
+static inline uint32_t wide_u(const Gp *gp, int n, int reg) { return gp->slots[n].wide[wide_index(reg)]; }
+static inline void set_wide(Gp *gp, int n, int reg, int32_t value) { gp->slots[n].wide[wide_index(reg)] = (uint32_t)value & MASK20; }
+static inline uint16_t narrow(const Gp *gp, int n, int reg) { return gp->slots[n].narrow[narrow_index(reg)]; }
+static inline void set_narrow(Gp *gp, int n, int reg, uint16_t value) { gp->slots[n].narrow[narrow_index(reg)] = value; }
 
-static inline int slot_count(const gp_t *gp) { return (gp->slot_config & 31) + 1; }
-static inline bool double_rate(const gp_t *gp) { return bit(gp->output_config, 6); }
+static inline int slot_count(const Gp *gp) { return (gp->slot_config & 31) + 1; }
+static inline bool double_rate(const Gp *gp) { return bit(gp->output_config, 6); }
 
 
 /* ---------------------------------------------------------------- arithmetic */
 
 static inline int32_t sat20(int64_t value)
 {
-	return (int32_t)(value > 0x7ffff ? 0x7ffff : value < -0x80000 ? -0x80000 : value);
+	if (value > 0x7ffff)
+		return 0x7ffff;
+	if (value < -0x80000)
+		return -0x80000;
+	return value;
 }
 
 static int32_t mul20x8(int32_t value, int8_t coef)
 {
-	const int32_t product = (int32_t)((uint32_t)value * (uint32_t)(int32_t)coef);
+	const int32_t product = (uint32_t)value * (uint32_t)(int32_t)coef;
 	return bit(product, 27) ? (product | ~0x1ffffff) : (product & 0x1ffffff);
 }
 
 static int32_t mul24x8(int32_t value, int8_t coef)
 {
-	const int32_t product = (int32_t)((uint32_t)value * (uint32_t)(int32_t)coef);
+	const int32_t product = (uint32_t)value * (uint32_t)(int32_t)coef;
 	return bit(product, 31) ? (product | ~0x1fffffff) : (product & 0x1fffffff);
 }
 
 static inline int32_t scaled(int32_t value, int8_t coef) { return mul20x8(value, coef) >> 5; }
 static inline int32_t half(int32_t value) { return (value >> 1) + (value & 1); }
 static inline int32_t blend(int32_t a, int32_t b) { return sat20((int64_t)(a >> 1) + (b >> 1) + ((a | b) & 1)); }
-static inline int8_t coef_hi(uint16_t value) { return (int8_t)(value >> 8); }
-static inline int8_t coef_lo(uint16_t value) { return (int8_t)value; }
+static inline int8_t coef_hi(uint16_t value) { return value >> 8; }
+static inline int8_t coef_lo(uint16_t value) { return value; }
 
 static int32_t amplify(int32_t sample, uint16_t level)
 {
-	const int32_t coarse = mul20x8(sample, (int8_t)((level >> 8) & 0x7f));
-	const int32_t fine = mul20x8(sample, (int8_t)((level >> 1) & 0x7f));
+	const int32_t coarse = mul20x8(sample, (level >> 8) & 0x7f);
+	const int32_t fine = mul20x8(sample, (level >> 1) & 0x7f);
 	return sat20((int64_t)(coarse >> 6) + (fine >> 13) + (((fine >> 12) | (coarse >> 5)) & 1));
 }
 
-static int32_t eram_shifted(const gp_t *gp, uint32_t base, int extra_shift)
+static int32_t eram_shifted(const Gp *gp, uint32_t base, int extra_shift)
 {
 	const uint16_t word = gp->eram[(base + gp->frame_counter) & (GP_ERAM_SIZE - 1)];
 	const int32_t mantissa = (int32_t)((uint32_t)word << 18) >> 18;
 	return (int32_t)((uint32_t)mantissa << (2 * (word >> 14))) >> extra_shift;
 }
 
-static inline int32_t eram_read(const gp_t *gp, uint32_t base) { return eram_shifted(gp, base, 0); }
+static inline int32_t eram_read(const Gp *gp, uint32_t base) { return eram_shifted(gp, base, 0); }
 
-static void eram_write(gp_t *gp, uint32_t base, int32_t value)
+static void eram_write(Gp *gp, uint32_t base, int32_t value)
 {
 	const int32_t clamped = sat20(value);
 	int exponent = 0;
@@ -139,18 +152,18 @@ static void eram_write(gp_t *gp, uint32_t base, int32_t value)
 
 /* ---------------------------------------------------------------- wave ROM and the address generator */
 
-static uint8_t read_byte(const gp_t *gp, uint32_t address)
+static uint8_t read_byte(const Gp *gp, uint32_t address)
 {
-	return bus_load8(gp->wave, address & 0xffffff);
+	return gp->wave->load8(address & 0xffffff);
 }
 
-static int8_t byte_at(const gp_t *gp, int slot, uint32_t address)
+static int8_t byte_at(const Gp *gp, int slot, uint32_t address)
 {
 	const uint32_t bank = (uint32_t)(narrow(gp, slot, N_CONTROL) >> 8) & 0x0f;
 	return (int8_t)read_byte(gp, (bank << 20) | (address & MASK20));
 }
 
-static gp_step_t advance(const gp_t *gp, int slot, gp_step_t step, bool update_direction)
+static gp_step_t advance(const Gp *gp, int slot, gp_step_t step, bool update_direction)
 {
 	const uint16_t control = narrow(gp, slot, N_CONTROL);
 	const bool alternate = bit(control, 6);
@@ -175,7 +188,7 @@ static gp_step_t advance(const gp_t *gp, int slot, gp_step_t step, bool update_d
 	return next;
 }
 
-static uint8_t fetch_block_shift(const gp_t *gp, int slot, gp_step_t step, bool active, bool keyed)
+static uint8_t fetch_block_shift(const Gp *gp, int slot, gp_step_t step, bool active, bool keyed)
 {
 	const uint16_t control = narrow(gp, slot, N_CONTROL);
 	const bool alternate = bit(control, 6);
@@ -200,13 +213,13 @@ static uint8_t fetch_block_shift(const gp_t *gp, int slot, gp_step_t step, bool 
 
 /* ---------------------------------------------------------------- envelopes and filter */
 
-static uint16_t envelope_step(gp_t *gp, int slot, int setting_position, int level_position, int kind, bool active)
+static uint16_t envelope_step(Gp *gp, int slot, int setting_position, int level_position, int kind, bool active)
 {
 	static const uint16_t period[4] = { 3, 15, 63, 127 };
 
 	const uint16_t setting = narrow(gp, slot, setting_position);
 	const uint16_t level = narrow(gp, slot, level_position);
-	const uint8_t rate = (uint8_t)setting;
+	const uint8_t rate = setting;
 	const uint32_t target = setting >> 8;
 
 	const bool fine_rate = (rate & 0xf0) == 0;
@@ -225,18 +238,18 @@ static uint16_t envelope_step(gp_t *gp, int slot, int setting_position, int leve
 	const bool use_level = kind != ENV_TVF || active;
 	const int32_t target_scaled = (int32_t)target << 11;
 	const int32_t base = use_level ? ((int32_t)level << 4) : 0;
-	const bool negative = bit((uint32_t)(target_scaled - base), 19);
+	const bool negative = bit(target_scaled - base, 19);
 
 	uint16_t stepped, result;
 	if (!linear)
 	{
 		const int32_t sum = base + dither + ((target_scaled - base) >> ((10 - (rate & 15)) & 15));
-		stepped = (uint16_t)((sum >> 4) & 0x7fff);
-		result = (uint16_t)((sum >> 4) & 0x7ffe);
+		stepped = (sum >> 4) & 0x7fff;
+		result = (sum >> 4) & 0x7ffe;
 	}
 	else
 	{
-		int32_t step = (int32_t)(((uint32_t)(rate & 15) << 9) | (fine_rate ? 0u : 0x2000u));
+		int32_t step = ((uint32_t)(rate & 15) << 9) | (fine_rate ? 0u : 0x2000u);
 		if (negative)
 			step = -(step + 0x40);
 		step >>= (10 - (((rate >> 4) & 14) | (half_rate ? 1 : 0))) & 15;
@@ -255,21 +268,25 @@ static uint16_t envelope_step(gp_t *gp, int slot, int setting_position, int leve
 static inline int32_t filter_rail(int64_t value, int rail)
 {
 	const int64_t limit = (int64_t)1 << (rail - 1);
-	return (int32_t)(value > limit - 1 ? limit - 1 : value < -limit ? -limit : value);
+	if (value > limit - 1)
+		return limit - 1;
+	if (value < -limit)
+		return (int32_t)-limit;
+	return value;
 }
 
-static inline int32_t filter_product(const gp_t *gp, int32_t value, int8_t coef)
+static inline int32_t filter_product(const Gp *gp, int32_t value, int8_t coef)
 {
 	return (gp->gp4 ? mul24x8(value, coef) : mul20x8(value, coef)) >> 5;
 }
 
-static int32_t run_filter(gp_t *gp, int slot, int32_t input)
+static int32_t run_filter(Gp *gp, int slot, int32_t input)
 {
 	const uint16_t flags = narrow(gp, slot, N_FLAGS);
 	const uint16_t cutoff = narrow(gp, slot, N_TVF_LEVEL);
-	const int8_t coarse = (int8_t)((cutoff >> 8) & 0x7f);
-	const int8_t fine = (int8_t)((cutoff >> 1) & 0x7f);
-	const int8_t resonance = (int8_t)((flags >> 8) & 0x7f);
+	const int8_t coarse = (cutoff >> 8) & 0x7f;
+	const int8_t fine = (cutoff >> 1) & 0x7f;
+	const int8_t resonance = (flags >> 8) & 0x7f;
 	const int rail = gp->gp4 ? 24 : 20;
 
 	int32_t low = gp->slots[slot].filter_low;
@@ -292,7 +309,7 @@ static int32_t run_filter(gp_t *gp, int slot, int32_t input)
 
 /* ---------------------------------------------------------------- voices and the mixer */
 
-static void run_voice(gp_t *gp, int n)
+static void run_voice(Gp *gp, int n)
 {
 	const uint16_t control = narrow(gp, n, N_CONTROL);
 	const uint16_t flags = narrow(gp, n, N_FLAGS);
@@ -359,7 +376,7 @@ static void run_voice(gp_t *gp, int n)
 	}
 
 	const gp_step_t next = steps[carry];
-	uint16_t new_phase = (uint16_t)((sum & 0x3fff) | (phase & 0x4000) | (next.backward ? 0x8000 : 0));
+	uint16_t new_phase = (sum & 0x3fff) | (phase & 0x4000) | (next.backward ? 0x8000 : 0);
 
 	if (key && bit(flags, 0) && !bit(phase, 14) && !gp->irq_pending)
 	{
@@ -367,7 +384,7 @@ static void run_voice(gp_t *gp, int n)
 		if (bit(control, 7) ? (address <= loop) : (address >= loop))
 		{
 			new_phase |= 0x4000;
-			gp->irq_slot = (uint8_t)n;
+			gp->irq_slot = n;
 			gp->irq_pending = true;
 			if (gp->link.irq)
 				gp->link.irq(gp->link.user, true);
@@ -378,7 +395,7 @@ static void run_voice(gp_t *gp, int n)
 		set_wide(gp, n, W_ADDRESS, next.address);
 	set_narrow(gp, n, N_PHASE, new_phase);
 
-	set_narrow(gp, n, N_CONTROL, (uint16_t)((control & 0x0fdf) | (nibble << 12) | (key ? 0x20 : 0)));
+	set_narrow(gp, n, N_CONTROL, (control & 0x0fdf) | (nibble << 12) | (key ? 0x20 : 0));
 	gp->slots[n].crossed = (next.address >> 4) != block;
 
 	if (!active)
@@ -397,7 +414,7 @@ static void run_voice(gp_t *gp, int n)
 	}
 }
 
-static void inject(gp_t *gp, int index)
+static void inject(Gp *gp, int index)
 {
 	static const struct { uint8_t slot; uint8_t position; uint8_t channel; uint8_t send; } route[6] =
 	{
@@ -418,7 +435,7 @@ static void inject(gp_t *gp, int index)
 	gp->send[send] = sat20((int64_t)gp->send[send] + half(scaled(value, coef_lo(coef))));
 }
 
-static void run_voices(gp_t *gp)
+static void run_voices(Gp *gp)
 {
 	gp->mix[0] = 0;
 	gp->mix[1] = 0;
@@ -450,7 +467,7 @@ static void run_voices(gp_t *gp)
 
 /* ---------------------------------------------------------------- effect processor */
 
-static int32_t allpass(gp_t *gp, uint32_t read_base, uint32_t write_base, int32_t input, uint16_t coef)
+static int32_t allpass(Gp *gp, uint32_t read_base, uint32_t write_base, int32_t input, uint16_t coef)
 {
 	const int32_t tap = eram_read(gp, read_base);
 	const int32_t inner = (coef & 0x0030) ? sat20((int64_t)input - eram_shifted(gp, read_base, 1)) : input;
@@ -458,7 +475,7 @@ static int32_t allpass(gp_t *gp, uint32_t read_base, uint32_t write_base, int32_
 	return sat20((int64_t)tap + half(scaled(inner, coef_lo(coef))));
 }
 
-static void run_effects(gp_t *gp)
+static void run_effects(Gp *gp)
 {
 	uint32_t a[12], b[10];
 	for (int i = 0; i < 12; i++)
@@ -473,7 +490,7 @@ static void run_effects(gp_t *gp)
 		fade_a = phase & 0x7fff;
 	else
 		fade_b = phase & 0x7fff;
-	if (bit((uint32_t)complement, 15))
+	if (bit(complement, 15))
 		fade_b = (uint16_t)complement & 0x7fff;
 	else
 		fade_a = (uint16_t)complement & 0x7fff;
@@ -574,7 +591,7 @@ static void run_effects(gp_t *gp)
 	gp->returns[5] = chorus_b;
 }
 
-static void run_modulator(gp_t *gp)
+static void run_modulator(Gp *gp)
 {
 	const uint16_t control = narrow(gp, CHORUS, N_CONTROL);
 	const uint16_t phase = narrow(gp, CHORUS, N_PHASE);
@@ -587,18 +604,18 @@ static void run_modulator(gp_t *gp)
 
 	if (bit(control, 5))
 		set_wide(gp, CHORUS, W_ADDRESS, chosen.address);
-	set_narrow(gp, CHORUS, N_PHASE, (uint16_t)((sum & 0x3fff) | (phase & 0x4000) | (chosen.backward ? 0x8000 : 0)));
+	set_narrow(gp, CHORUS, N_PHASE, (sum & 0x3fff) | (phase & 0x4000) | (chosen.backward ? 0x8000 : 0));
 
 	const uint32_t address = wide_u(gp, CHORUS, W_ADDRESS);
 	set_narrow(gp, LINE_B, B_CHORUS_TAP_A,
 			(uint16_t)(wide_u(gp, CHORUS, W_END) - (address - wide_u(gp, CHORUS, W_LOOP))));
-	set_narrow(gp, LINE_B, B_CHORUS_TAP_B, (uint16_t)address);
+	set_narrow(gp, LINE_B, B_CHORUS_TAP_B, address);
 }
 
 
 /* ---------------------------------------------------------------- output stage */
 
-static void run_output(gp_t *gp)
+static void run_output(Gp *gp)
 {
 	static const int noise_masks[2][4] = { { 0, 0, 1, 3 }, { 0, 3, 7, 15 } };
 	static const int32_t offsets[2][4] = { { 0, 1 << 6, 1 << 8, 0 }, { 0, 1 << 8, 1 << 10, 0 } };
@@ -616,7 +633,7 @@ static void run_output(gp_t *gp)
 	for (int i = 0; i < 2; i++)
 	{
 		const bool keep = (i == 0) || double_rate(gp);
-		noise = (uint16_t)((noise >> 1) | ((uint16_t)(bit(noise, 0) ^ bit(noise, 1) ^ bit(noise, 7) ^ bit(noise, 12)) << 15));
+		noise = (noise >> 1) | ((uint16_t)(bit(noise, 0) ^ bit(noise, 1) ^ bit(noise, 7) ^ bit(noise, 12)) << 15);
 		if (keep)
 			set_narrow(gp, REVERB, R_NOISE, noise);
 
@@ -636,25 +653,25 @@ static void run_output(gp_t *gp)
 	}
 }
 
-void gp_run_frame(gp_t *gp)
+void Gp::run_frame()
 {
-	run_output(gp);
+	run_output(this);
 
-	if (gp->first_frame)
-		gp->frame_counter = narrow(gp, CHORUS, N_PHASE);
-	gp->frame_counter = (gp->frame_counter - 1) & 0x3fff;
+	if (first_frame)
+		frame_counter = narrow(this, CHORUS, N_PHASE);
+	frame_counter = (frame_counter - 1) & 0x3fff;
 
-	run_effects(gp);
-	run_modulator(gp);
-	run_voices(gp);
+	run_effects(this);
+	run_modulator(this);
+	run_voices(this);
 
-	gp->first_frame = false;
+	first_frame = false;
 }
 
 
 /* ---------------------------------------------------------------- bus interface */
 
-static void write_register(gp_t *gp, uint8_t address, uint8_t data)
+static void write_register(Gp *gp, uint8_t address, uint8_t data)
 {
 	const uint8_t reg = group(address);
 
@@ -662,7 +679,7 @@ static void write_register(gp_t *gp, uint8_t address, uint8_t data)
 	{
 		gp->write_latch = with_byte(gp->write_latch, 1 - (address & 1), data);
 		if (bit(address, 0))
-			set_narrow(gp, gp->selected_slot, reg, (uint16_t)gp->write_latch);
+			set_narrow(gp, gp->selected_slot, reg, gp->write_latch);
 		return;
 	}
 
@@ -673,14 +690,14 @@ static void write_register(gp_t *gp, uint8_t address, uint8_t data)
 	if (byte < 3)
 		return;
 
-	set_wide(gp, gp->selected_slot, reg, (int32_t)gp->write_latch);
+	set_wide(gp, gp->selected_slot, reg, gp->write_latch);
 	if (reg == W_FILTER_LP)
 		gp->slots[gp->selected_slot].filter_low = wide(gp, gp->selected_slot, W_FILTER_LP);
 	else if (reg == W_FILTER_BP)
 		gp->slots[gp->selected_slot].filter_band = wide(gp, gp->selected_slot, W_FILTER_BP);
 }
 
-static void load_latch(gp_t *gp, uint8_t address)
+static void load_latch(Gp *gp, uint8_t address)
 {
 	if (is_wide(address))
 	{
@@ -693,40 +710,40 @@ static void load_latch(gp_t *gp, uint8_t address)
 	}
 }
 
-void gp_write(gp_t *gp, uint8_t offset, uint8_t data)
+void Gp::write(uint8_t offset, uint8_t data)
 {
 	const uint8_t address = offset & 0x3f;
 
 	if (address < 0x04)
 	{
-		gp->key_mask_pending = with_byte(gp->key_mask_pending, 3 - address, data) & 0x0fffffff;
-		gp->key_mask_dirty = true;
+		key_mask_pending = with_byte(key_mask_pending, 3 - address, data) & 0x0fffffff;
+		key_mask_dirty = true;
 	}
 	else if (is_register(address))
 	{
-		write_register(gp, address, data);
+		write_register(this, address, data);
 	}
 	else if (address < 0x24)
 	{
 		if (address != 0x20)
-			gp->rom_address = with_byte(gp->rom_address, 0x23 - address, data);
+			rom_address = with_byte(rom_address, 0x23 - address, data);
 		if (address == 0x23)
-			gp->rom_byte = read_byte(gp, gp->rom_address & 0xffffff);
+			rom_byte = read_byte(this, rom_address & 0xffffff);
 	}
 	else
 	{
 		switch (address)
 		{
 		case 0x3c:
-			gp->output_config = data;
+			output_config = data;
 			break;
 
 		case 0x3d:
-			gp->slot_config = data;
+			slot_config = data;
 			break;
 
 		case 0x3e:
-			gp->selected_slot = data & 0x1f;
+			selected_slot = data & 0x1f;
 			break;
 
 		default:
@@ -735,39 +752,39 @@ void gp_write(gp_t *gp, uint8_t offset, uint8_t data)
 	}
 }
 
-uint8_t gp_read(gp_t *gp, uint8_t offset)
+uint8_t Gp::read(uint8_t offset)
 {
 	const uint8_t address = offset & 0x3f;
 
 	if (address < 0x04)
 	{
-		if (gp->key_mask_dirty)
+		if (key_mask_dirty)
 		{
-			gp->key_mask = gp->key_mask_pending;
-			gp->key_mask_dirty = false;
+			key_mask = key_mask_pending;
+			key_mask_dirty = false;
 		}
 	}
 	else if (is_register(address))
 	{
-		load_latch(gp, address);
+		load_latch(this, address);
 	}
 	else if (address >= 0x39 && address <= 0x3b)
 	{
-		return (uint8_t)(gp->read_latch >> ((0x3b - address) * 8)) & (address == 0x39 ? 0x0f : 0xff);
+		return (uint8_t)(read_latch >> ((0x3b - address) * 8)) & (address == 0x39 ? 0x0f : 0xff);
 	}
 	else if (address == 0x3c || address == 0x3e)
 	{
-		if (address == 0x3e && gp->irq_pending)
+		if (address == 0x3e && irq_pending)
 		{
-			gp->irq_pending = false;
-			if (gp->link.irq)
-				gp->link.irq(gp->link.user, false);
+			irq_pending = false;
+			if (link.irq)
+				link.irq(link.user, false);
 		}
-		return gp->irq_slot | (gp->key_mask_dirty ? 0x20 : 0);
+		return irq_slot | (key_mask_dirty ? 0x20 : 0);
 	}
 	else if (address == 0x3f)
 	{
-		return gp->rom_byte;
+		return rom_byte;
 	}
 
 	return 0;
@@ -776,97 +793,98 @@ uint8_t gp_read(gp_t *gp, uint8_t offset)
 
 /* ---------------------------------------------------------------- device */
 
-void gp_init(gp_t *gp, const gp_link_t *link, bool gp4, const bus_t *wave)
+void Gp::init(const Gp::Link *wiring, bool is_gp4, const Bus *wave_bus)
 {
-	memset(gp, 0, sizeof(*gp));
-	gp->link = *link;
-	gp->gp4 = gp4;
-	gp->wave = wave;
-	pcm_interp_gp_weights(gp->interp_weights);
-	gp_reset(gp);
+	memset(this, 0, sizeof(*this));
+	link = *wiring;
+	gp4 = is_gp4;
+	wave = wave_bus;
+	pcm_interp_gp_weights(interp_weights);
+	reset();
 }
 
-void gp_reset(gp_t *gp)
+void Gp::reset()
 {
-	memset(gp->slots, 0, sizeof(gp->slots));
-	memset(gp->eram, 0, sizeof(gp->eram));
-	gp->mix[0] = 0;
-	gp->mix[1] = 0;
+	slots = {};
+	eram = {};
+	mix[0] = 0;
+	mix[1] = 0;
 
-	gp->key_mask = 0;
-	gp->key_mask_pending = 0;
-	gp->key_mask_dirty = false;
+	key_mask = 0;
+	key_mask_pending = 0;
+	key_mask_dirty = false;
 
-	gp->write_latch = 0;
-	gp->read_latch = 0;
-	gp->rom_address = 0;
-	gp->rom_byte = 0;
+	write_latch = 0;
+	read_latch = 0;
+	rom_address = 0;
+	rom_byte = 0;
 
-	gp->output_config = 0;
-	gp->slot_config = 0;
-	gp->selected_slot = 0;
+	output_config = 0;
+	slot_config = 0;
+	selected_slot = 0;
 
-	gp->irq_slot = 0;
-	gp->irq_pending = false;
-	if (gp->link.irq)
-		gp->link.irq(gp->link.user, false);
+	irq_slot = 0;
+	irq_pending = false;
+	if (link.irq)
+		link.irq(link.user, false);
 
-	gp->frame_counter = 0;
-	gp->first_frame = true;
-	gp->send[0] = gp->send[1] = 0;
-	memset(gp->returns, 0, sizeof(gp->returns));
-	memset(gp->sample, 0, sizeof(gp->sample));
+	frame_counter = 0;
+	first_frame = true;
+	send[0] = send[1] = 0;
+	std::ranges::fill(returns, 0);
+	memset(sample, 0, sizeof(sample));
 }
 
-uint32_t gp_frame_clocks(const gp_t *gp) { return (uint32_t)(slot_count(gp) + 1) * 25; }
-int gp_pairs(const gp_t *gp) { return double_rate(gp) ? 2 : 1; }
-int32_t gp_output(const gp_t *gp, int pair, int channel) { return gp->sample[pair][channel]; }
+uint32_t Gp::frame_clocks() const { return (uint32_t)(slot_count(this) + 1) * 25; }
+int Gp::pairs() const { return double_rate(this) ? 2 : 1; }
+int32_t Gp::output(int pair, int channel) const { return sample[pair][channel]; }
 
-uint32_t gp_output_rate(const gp_t *gp, uint32_t clock)
+uint32_t Gp::output_rate(uint32_t clock) const
 {
-	return (clock / gp_frame_clocks(gp)) * (uint32_t)gp_pairs(gp);
+	return (clock / frame_clocks()) * (uint32_t)pairs();
 }
 
-uint32_t gp_wide(const gp_t *gp, int slot, int index)
+uint32_t Gp::wide_at(int slot, int index) const
 {
-	return gp->slots[slot].wide[index];
+	return slots[slot].wide[index];
 }
 
-uint16_t gp_narrow(const gp_t *gp, int slot, int index)
+uint16_t Gp::narrow_at(int slot, int index) const
 {
-	return gp->slots[slot].narrow[index];
+	return slots[slot].narrow[index];
 }
 
 /* ---------------------------------------------------------------- the state */
 
-void gp_state(gp_t *gp, state_registry_t *reg)
+void Gp::state(StateRegistry *reg)
 {
 	for (int n = 0; n < 6; n++)
-		state_field(reg, 1000 + n, gp->slots, GP_SLOTS, wide[n]);
+		reg->field(1000 + n, slots.data(), GP_SLOTS, &slots[0].wide[n]);
 	for (int n = 0; n < 12; n++)
-		state_field(reg, 1020 + n, gp->slots, GP_SLOTS, narrow[n]);
-	state_field(reg, 3, gp->slots, GP_SLOTS, filter_low);
-	state_field(reg, 4, gp->slots, GP_SLOTS, filter_band);
-	state_field(reg, 5, gp->slots, GP_SLOTS, prefetch);
-	state_bool_field(reg, 6, gp->slots, GP_SLOTS, crossed);
+		reg->field(1020 + n, slots.data(), GP_SLOTS, &slots[0].narrow[n]);
+	reg->field(3, slots.data(), GP_SLOTS, &slots[0].filter_low);
+	reg->field(4, slots.data(), GP_SLOTS, &slots[0].filter_band);
+	reg->field(5, slots.data(), GP_SLOTS, &slots[0].prefetch);
+	reg->flag_field(6, slots.data(), GP_SLOTS, &slots[0].crossed);
 
-	state_var(reg, 7, gp->key_mask);
-	state_var(reg, 8, gp->key_mask_pending);
-	state_bool(reg, 9, gp->key_mask_dirty);
-	state_var(reg, 10, gp->write_latch);
-	state_var(reg, 11, gp->read_latch);
-	state_var(reg, 12, gp->rom_address);
-	state_var(reg, 13, gp->rom_byte);
-	state_var(reg, 14, gp->output_config);
-	state_var(reg, 15, gp->slot_config);
-	state_var(reg, 16, gp->selected_slot);
-	state_var(reg, 17, gp->irq_slot);
-	state_bool(reg, 18, gp->irq_pending);
-	state_var(reg, 19, gp->frame_counter);
-	state_bool(reg, 20, gp->first_frame);
-	state_array(reg, 21, gp->mix);
-	state_array(reg, 22, gp->send);
-	state_array(reg, 23, gp->returns);
-	state_block(reg, 24, &gp->sample[0][0], 4);
-	state_array(reg, 25, gp->eram);
+	reg->var(7, key_mask);
+	reg->var(8, key_mask_pending);
+	reg->flag(9, key_mask_dirty);
+	reg->var(10, write_latch);
+	reg->var(11, read_latch);
+	reg->var(12, rom_address);
+	reg->var(13, rom_byte);
+	reg->var(14, output_config);
+	reg->var(15, slot_config);
+	reg->var(16, selected_slot);
+	reg->var(17, irq_slot);
+	reg->flag(18, irq_pending);
+	reg->var(19, frame_counter);
+	reg->flag(20, first_frame);
+	reg->array(21, mix);
+	reg->array(22, send);
+	reg->array(23, returns);
+	reg->block(24, &sample[0][0], 4);
+	reg->array(25, eram);
+}
 }
