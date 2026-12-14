@@ -44,6 +44,17 @@ export class Channels {
 
 	// a channel's activity now
 	level(at) { return this.levels.get(at.base) || 0; }
+	// a watch (ui.js picture's) told only when this channel's activity changes, not another's
+	watchLevel(at) {
+		let was = this.level(at);
+		return (cb) => this.levelChanged.on(() => {
+			const v = this.level(at);
+			if (v !== was) {
+				was = v;
+				cb();
+			}
+		});
+	}
 
 	// a note started on a channel (port 0 A to 3 D), heard or played: the level up to it, and falling from there
 	played(port, ch, velocity) {

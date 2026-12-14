@@ -4,13 +4,14 @@
 // routing presets says how, and where the AFX sits: inserted on one source, on the whole mix, or fed by each source's
 // send.  Choosing a preset sets the sources' levels, sends and mutes and the AFX switch to its own; the AFX's type
 // keeps.  The AFX's parameters are named by its type (maps/sd90_afx.json, from the owner's manual's AFX parameter
-// list); choosing a type sets them to the type's own, which the page reads back.  None of it is kept by the unit
-// over a power cycle.
+// list); choosing a type sets them to the type's own, which the page reads back (fx_afx.js).  None of it is kept by
+// the unit over a power cycle.
 
-import { h, band, cell, line, grow, fader, knob, toggle, select, auto, picture, live, watchStore, fxParam, fxControl } from './ui.js';
-import { followType, perfAt, partName, range } from './pages_xv.js';
+import { h, band, cell, line, grow, fader, knob, toggle, select, picture, watchStore } from './ui.js';
+import { perfAt, partName, range } from './pages_xv.js';
 import { exportAreas, importFile } from './library.js';
 import { platform } from './platform.js';
+import { afxEffectsPage, afxEffectsViews } from './fx_afx.js';
 
 const SOURCES = [['Analog', 'MIC/GT · LINE'], ['Digital', 'DIGITAL IN'], ['Wave', 'WAVE (USB)'], ['Synth', 'INST']];
 
@@ -28,9 +29,6 @@ export function routeOf(p) {
 	const s = (p - 7) % 4, k = Math.floor((p - 7) / 4);
 	return { afx: s, rec: k === 0 ? 'mix' : { src: s, wet: k === 1 } };
 }
-// the routings an AFX type is made for, as the AFX Type's list says ("for Ins/Send/Mix"), and the one a preset is
-const fitsOf = (label) => (/\(for ([^)]*)\)/.exec(label) || [, ''])[1].split('/');
-const kindOf = (r) => (r.afx == null ? null : r.afx === 'send' ? 'Send' : r.afx === 'mix' ? 'Mix' : 'Ins');
 
 export function audioAt(ctx) {
 	const at = ctx.map.top('Audio');
@@ -135,31 +133,15 @@ function mixerPage(ctx) {
 		h('div', { class: 'mixerwrap' }, h('div', { class: 'mixer', style: { gridTemplateColumns: 'repeat(6, minmax(90px, 1fr))' } }, strips, outs)))];
 }
 
-function afxPage(ctx) {
-	const S = ctx.store, A = audioAt(ctx);
-	const r = routeOf(S.get(A.preset, 'Mixer Preset')), kind = kindOf(r);
-	const types = (ctx.sdAfx && ctx.sdAfx.types) || [];
-	const typeP = S.param(A.afx, 'AFX Type');
-	// the types listed by name, each marked where the routing is not one it is made for
-	const typeSel = select(S, A.afx, 'AFX Type', { label: 'Type', w: 260,
-		labels: (t) => { const fits = fitsOf(t); const name = t.replace(/\s*\(for .*\)$/, ''); return kind && !fits.includes(kind) ? `${name} (not for this routing)` : `${name} — ${fits.join(', ')}`; } });
-	const head = band('AFX', cell('Type', typeSel), cell('Switch', toggle(S, A.mixer, 'AFX SW', { label: 'On' })));
-	const body = () => {
-		const ty = types.find((t) => t.value === S.get(A.afx, 'AFX Type'));
-		if (!ty)
-			return [band(null, cell(`Type ${typeP.fmt.text(S.get(A.afx, 'AFX Type'))}: no parameters known.`))];
-		return [band(null, ty.sections.map((sec) => cell(sec.title, sec.params.map((d) => fxControl(S, A.afx, fxParam(S, A.afx, `AFX Parameter ${d.n}`, d), d.short)))))];
-	};
-	return [head, followType(S, A.afx, 'AFX Type', body)];
-}
-
-const AUDIO_PAGES = { Mixer: mixerPage, AFX: afxPage };
+const AUDIO_PAGES = { Mixer: mixerPage, AFX: afxEffectsPage };
 
 export const audioPage = {
 	nav: [['AUDIO', Object.keys(AUDIO_PAGES)]],
 	// in the frame: the mixer and the AFX its two tabs
 	frame: () => ({ crumbs: [{ pos: '', name: 'Audio', sub: 'Mixer' }], strip: null, tabs: Object.keys(AUDIO_PAGES).map((n) => [n, n.toUpperCase()]), tree: null }),
 	build(ctx) { return (AUDIO_PAGES[ctx.state.sub.AUDIO] || mixerPage)(ctx); },
+	// AFX with each of its blocks chosen, for the page tours
+	views: (ctx) => (ctx.state.sub.AUDIO === 'AFX' ? afxEffectsViews(ctx) : []),
 	reads(ctx) {
 		const A = audioAt(ctx);
 		return [A.common, A.preset, A.mixer, A.afx];

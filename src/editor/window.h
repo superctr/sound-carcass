@@ -11,6 +11,9 @@
 #include <stdint.h>
 #include "editor/host.h"
 
+namespace scemu::editor
+{
+
 typedef struct editor_window editor_window_t;
 
 /* options and files as editor_host_create's; the size in the page's pixels; `parent` a native window to sit in, or 0
@@ -39,7 +42,7 @@ void editor_window_receive(editor_window_t *w, int port, const uint8_t *bytes, s
 void editor_window_heard(editor_window_t *w, int port, const uint8_t *bytes, size_t count);
 void editor_window_advance(editor_window_t *w, double ms);
 void editor_window_pump(editor_window_t *w, double timeout);
-/* the user closed it */
+/* the user closed it, or a script asked it to (the window operation "quit") */
 bool editor_window_closed(const editor_window_t *w);
 
 /* the editor laid out at width x height and drawn into an image instead of the screen (an RGBA buffer width x height
@@ -47,5 +50,7 @@ bool editor_window_closed(const editor_window_t *w);
 bool editor_window_snapshot(editor_window_t *w, uint8_t *rgba, int width, int height);
 /* the next file dialog answered with path ("" cancelled) and not opened, for tests */
 void editor_window_browse_as(editor_window_t *w, const char *path);
+
+}
 
 #endif

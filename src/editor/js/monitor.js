@@ -27,11 +27,12 @@ function keyEntry(ctx, code) {
 	ctx.midi.send([0xf0, 0x41, ctx.midi.device, 0x34, 0x12, ...body, sum, 0xf7]);
 }
 
+const cols = (n) => ({ display: 'grid', gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, gap: '6px' });
+
 function remote(ctx) {
 	if (ctx.model !== 's760')
 		return null;
 	const key = ([label, k]) => h('button', { onpointerdown: () => keyEntry(ctx, k) }, label);
-	const cols = (n) => ({ display: 'grid', gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, gap: '6px' });
 	return section('REMOTE (MIDI)', null,
 		h('div', { style: { display: 'grid', gap: '12px' } },
 			S760_KEYS.map(([n, ks]) => h('div', { class: 'monitor-keys', style: cols(n) }, ks.map(key)))));
@@ -78,15 +79,15 @@ function side(ctx) {
 
 export const monitorPage = {
 	title: () => 'Monitor',
-	where: () => 'The CRT, a remote where the unit has one, and the emulation’s speed',
+	where: () => 'The screen, a remote where the unit has one, and the emulation’s speed',
 	build(ctx) {
 		const crt = ctx.panel && ctx.panel.crt;
 		const signals = [ctx.panelChanged, ...(crt ? crt.signals : [])].filter(Boolean).map(watchSignal);
 		return live(signals, () => {
-			const inPanel = ['compact', 'crt'].includes(ctx.panelShown());
+			const inPanel = !!(ctx.panel && ctx.panel.crt) && ['compact', 'crt'].includes(ctx.panelShown());
 			const W = Math.max(200, window.innerWidth - PANE - 3 * GAP);
 			const ca = crt ? crt.aspect() : 4 / 3;
-			const room = window.innerHeight - 190 - (crt ? crt.fullHeight() : 0);
+			const room = window.innerHeight - 190 - (crt && ['full', 'sb55'].includes(ctx.panelShown()) ? crt.fullHeight() : 0);
 			const H = Math.floor(Math.max(150, Math.min(W / ca, room))), cw = Math.round(H * ca);
 			const note = (text) => h('div', { class: 'hint', style: { width: `${cw}px`, height: `${H}px`, flex: 'none', display: 'flex',
 				alignItems: 'center', justifyContent: 'center', border: '1px dashed var(--line)', boxSizing: 'border-box' } }, text);

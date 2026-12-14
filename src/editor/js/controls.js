@@ -21,8 +21,10 @@ const PAIRS = { inc: 'dec', dec: 'inc', left: 'right', right: 'left', up: 'down'
 
 // `P` the host's panel (platform.panel), `map` the panel's (panel/<model>.json), `changed` the panel's signals (pressed
 // and lamps emitted here), `dial` the VALUE dial turned, `menu(name, at)` the combinations of a key asked for at a
-// point of the window
-export function makeControls({ model, map, P, changed, dial, menu }) {
+// point of the window, `switchingOn()` called as the power switch goes on (the MACHINE page's edits written), the
+// tab the editor starts on again should the machine be made anew, `switchedOn()` once the same machine has booted
+// again (the unit found and read anew)
+export function makeControls({ model, map, P, changed, dial, menu, switchingOn = () => '', switchedOn = () => {} }) {
 	const keys = map ? Object.fromEntries(map.keys.map((k) => [k.name, k])) : {};
 
 	// ---------------------------------------------------------------- who holds each key
@@ -175,6 +177,9 @@ export function makeControls({ model, map, P, changed, dial, menu }) {
 	}
 
 	// ---------------------------------------------------------------- the power switch
+	// A soft power key is the firmware's standby key, pressed like any other; a hard one switches the emulated unit,
+	// and on again makes it anew where its profile has changed.  A mains switch for a unit with a soft key would be a
+	// hard one of its own beside it.
 	let lamps = 0, power = 'on', afterBoot = null;
 	const hardPower = !!(map && map.power && !map.power.soft);
 	// the machine's lamps and power as the panel polled them
@@ -186,9 +191,11 @@ export function makeControls({ model, map, P, changed, dial, menu }) {
 			afterBoot();
 			afterBoot = null;
 		}
+		if (power === 'on' && was !== 'on' && hardPower)
+			switchedOn();
 	}
 	// off, and on again with the keys latched held through the boot, which come up as it ends
-	function switchPower() {
+	async function switchPower() {
 		if (!hardPower || power === 'booting')
 			return;
 		if (power !== 'off') {
@@ -199,7 +206,7 @@ export function makeControls({ model, map, P, changed, dial, menu }) {
 			for (const n of latched())
 				holders.delete(n);
 			queued.clear();
-			P.power(true, hold, hold.map((n) => [0, n, 0]));
+			P.power(true, hold, hold.map((n) => [0, n, 0]), switchingOn());
 			power = 'booting';
 		}
 		changed.lamps.emit();
@@ -276,7 +283,7 @@ export function makeControls({ model, map, P, changed, dial, menu }) {
 		if (c.power_on && hardPower) {
 			if (power !== 'off')
 				P.power(false);
-			P.power(true, hold, ev);
+			P.power(true, hold, ev, switchingOn());
 			power = 'booting';
 			afterBoot = done;
 			changed.lamps.emit();

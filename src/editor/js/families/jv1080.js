@@ -58,7 +58,7 @@ export const jv1080 = {
 			for (const sock of Object.keys((ctx.run && ctx.run.cards) || {}).filter((x) => 'abcd'.includes(x))) {
 				const s = 'abcd'.indexOf(sock);
 				out.push({ id: `EXP-${sock.toUpperCase()}`, label: `EXP-${sock.toUpperCase()} ${ctx.groupLabel(2, cardNumber(ctx.run.cards[sock]))}`, count: 256,
-					sel: (k) => [84, 2 * s + (k >> 7), k & 127] });
+					card: cardNumber(ctx.run.cards[sock]), sel: (k) => [84, 2 * s + (k >> 7), k & 127] });
 			}
 		}
 		if (kind === 'RHYTHM SETS')
@@ -68,6 +68,19 @@ export const jv1080 = {
 			for (let b = 0; b < 2; b++)
 				out.push({ id: `PR-${'AB'[b]}`, label: `PR-${'AB'[b]}`, count: 32, sel: (k) => [81, b, k] });
 		return out;
+	},
+	// a patch that is not USER's, by the group, ID and number the unit reports: a preset group is group 0 with the IDs
+	// from 3, a board group 2 with its number as the ID
+	currentSound(ctx, kind, part, list) {
+		if (kind !== 'PATCHES')
+			return null;
+		const S = ctx.store;
+		const at = part == null ? ctx.sys : ctx.map.child(ctx.map.tempPerformance(), `Performance Part (Part ${part + 1})`);
+		const g = part == null ? 'Patch mode patch group' : 'Patch group', n = part == null ? 'Patch mode patch number' : 'Patch number';
+		const group = S.get(at, g), id = S.get(at, `${g} ID`), k = S.get(at, n);
+		const presets = list.filter((b) => /^PR-/.test(b.id));
+		const bank = group === 0 && id >= 3 ? presets[id - 3] : group === 2 ? list.find((b) => b.card === id) : null;
+		return bank && k < bank.count ? { bank, k } : null;
 	},
 	// USER is the patch group 0, its ID 1
 	currentSlot(ctx, kind, part) {

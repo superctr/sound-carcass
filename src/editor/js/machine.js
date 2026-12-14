@@ -5,9 +5,10 @@
 // other edit; the machine's saved states), and the player's settings, every profile's (the ROM sets, with the profiles
 // of each model; the MIDI devices; the sound card).  The mode bar's name is the profile's and chooses another (a browser of
 // them); UNDO, REDO and WRITE work on the profile and the ROM sets as edited, NEW makes a profile.  Changes take
-// effect when they are applied: the machine started again with them.  Without a machine (no profile yet, or one
-// whose machine cannot be made) the ROM sets and the sound card are the editor's only pages.  Elsewhere (the
-// browser, on MAME) the page shows what the machine is, and the system settings.
+// effect when they are applied: the machine started again with them, by APPLY or by the panel's POWER switched off
+// and on.  Without a machine (no profile yet, or one whose machine cannot be made) the ROM sets and the sound card
+// are the editor's only pages.  Elsewhere (the browser, on MAME) the page shows what the machine is, and the system
+// settings.
 
 import { h, section, listSection, signal, live, watchSignal } from './ui.js';
 import { systemPage, systemReads } from './system.js';
@@ -31,9 +32,10 @@ const kindOf = (model, s) => (hardware(model).sockets.find((x) => x.socket === s
 // the letter the unit prints by a socket, which the settings' letter need not be (the Fantom's SRX are B and C)
 const labelOf = (model, s) => (hardware(model).sockets.find((x) => x.socket === s) || {}).label || s;
 const index = (s) => s.charCodeAt(0) - 65;
-const PAGES = ['Hardware', 'System', 'States', 'ROM sets', 'Samples', 'MIDI', 'Audio', 'Keys', 'About'];
+const LIBRARY_PATHS = 'Library Paths';
+const PAGES = ['Hardware', 'System', 'States', 'ROM sets', LIBRARY_PATHS, 'MIDI', 'Audio', 'Keys', 'About'];
 // the sidebar's groups: the profile's and the machine's, the player's settings, the application's own
-const GROUPS = [['PROFILE', ['Hardware', 'System', 'States']], ['SETTINGS', ['ROM sets', 'Samples', 'MIDI', 'Audio', 'Keys']],
+const GROUPS = [['PROFILE', ['Hardware', 'System', 'States']], ['SETTINGS', ['ROM sets', LIBRARY_PATHS, 'MIDI', 'Audio', 'Keys']],
 	['ABOUT', ['About']]];
 // the system settings of system.js: an XV's or a JV's, by its address map (a Sound Canvas's are on its PATCH)
 const hasSystem = (ctx) => !!ctx.map && ctx.machine.system !== false;
@@ -49,14 +51,14 @@ const quietInGm = (ctx) => {
 // without a machine, and the hardware too where the profile's machine did not load (a file it names missing)
 const failedLoad = () => !!(M.info && M.info.machine && !M.info.running && M.info.profile);
 const pagesOf = (ctx) => PAGES.filter((p) => (p !== 'System' || hasSystem(ctx)) && (p !== 'MIDI' || !!(platform.midi && platform.midi.routing))
-	&& (p !== 'Keys' || !!platform.panel)	&& (p !== 'Audio' || !plugin()) && (p !== 'States' || !!platform.browse) && (p !== 'Samples' || (!plugin() && !!platform.browse)) && (!ctx.noMachine || p === 'About' || p === 'ROM sets' || p === 'Samples' || p === 'Audio' || (p === 'Hardware' && failedLoad())));
+	&& (p !== 'Keys' || !!platform.panel)	&& (p !== 'Audio' || !plugin()) && (p !== 'States' || !!platform.browse) && (p !== LIBRARY_PATHS || (!plugin() && !!platform.browse)) && (!ctx.noMachine || p === 'About' || p === 'ROM sets' || p === LIBRARY_PATHS || p === 'Audio' || (p === 'Hardware' && failedLoad())));
 // a path that may break after its slashes
 const brk = (path) => String(path || '').replace(/\//g, '/\u200b');
 
 // the page's own state, kept while the editor runs: what the host said, the profile and the ROM sets as edited,
 // their history, a note
 const M = {
-	info: null, draft: null, roms: null, note: '', other: {},
+	info: null, draft: null, roms: null, note: '', other: {}, wanted: {},
 	undo: [], redo: [], seen: new WeakSet(), replaying: false, last: null, lastAt: 0, checks: new Map(),
 };
 const changed = signal();
@@ -70,6 +72,15 @@ const ask = (request) => {
 	try { return got ? JSON.parse(got) : null; } catch { return null; }
 };
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
+// a small button opening a folder in the file browser, where the host can; disabled without a path
+let showing = null;
+const canShowFolder = () => (showing != null ? showing : (showing = !!(platform.machine && (ask('folder-show') || {}).can)));
+const showButton = (path, status, label = 'OPEN') => (canShowFolder() ? h('button', { class: 'showdir', disabled: !path,
+	title: path ? `Open ${path} in the file browser` : 'No folder', onclick: () => {
+		const r = ask(`folder-show ${path}`), why = !r ? 'no answer' : r.error || null;
+		if (why && status)
+			status(`The folder is not opened: ${why}.`);
+	} }, label) : null);
 // the profile's keys as edited, and the settings' ROM set keys
 const KEYS = ['model', 'rom', 'roms', 'boards_dir', 'boards', 'pcm_card', 'data_card', 'data_card_protect', 'simm', 'scsi', 'cd_speed', 'floppy', 'nvram', 'nvram_format', 'fix_timer_relink', 'fix_xfer_masked', 'files', 'program_version',
 	'system_disk', 'option_board', 'ext_port', 'drive_sounds'];
@@ -80,9 +91,27 @@ const romsOf = (r) => ({ roms: r.roms, boards: r.boards, rom: Object.fromEntries
 // What the host says, the edits dropped (fetch) or kept (refresh).  Which ROM sets are found is asked for from the
 // first time MACHINE or the profiles' dialog is opened ('get sets': the host looks through the ROM folders for it);
 // until then a machine that stands has each set's found null, no versions and no board images found, and its ROM
-// sets' looked false.
-let looked = false;
-const getInfo = () => ask(looked ? 'get sets' : 'get');
+// sets' looked false.  The host's first look is made on a thread of its own (the answer's looking): the page shows
+// what it has and is drawn again once the look is done (redraw, the page's last), and so is a dialog open over it
+// that shows which sets are found (lookDone); until then no set is said to be missing.
+let looked = false, lookWait = null, redraw = null;
+const lookDone = signal();
+function getInfo() {
+	const a = ask(looked ? 'get sets' : 'get');
+	if (a && a.looking && !lookWait)
+		lookWait = platform.timer(function wait() {
+			if ((ask('looking') || {}).looking)
+				return void (lookWait = platform.timer(wait, 100));
+			lookWait = null;
+			refresh();
+			changed.emit();
+			bar();
+			if (redraw)
+				redraw();
+			lookDone.emit();
+		}, 100);
+	return a;
+}
 function look() {
 	if (looked)
 		return;
@@ -90,17 +119,23 @@ function look() {
 	if (M.info)
 		refresh();
 }
+// the settings in the unit's memory wanted for its next start, by key (the host's 'wanted')
+const wantedNow = () => (M.info && M.info.machine && (ask('wanted') || {}).wanted) || {};
 function fetchInfo() {
 	M.info = getInfo();
+	M.wanted = wantedNow();
 	if (!M.info)
 		return;
 	M.draft = clone(M.info.file || M.info.profile);
 	M.roms = romsOf(M.info.romsets);
 	M.other = {};
 }
-function refresh() {
+function refresh(ctx) {
+	if (ctx)
+		redraw = () => ctx.render();
 	const d = M.draft, r = M.roms;
 	M.info = getInfo();
+	M.wanted = wantedNow();
 	if (M.info) {
 		M.draft = d;
 		M.roms = r;
@@ -112,7 +147,14 @@ const profileEdited = () => !!M.draft && keysOf(M.draft) !== keysOf(saved());
 const romsEdited = () => !!M.roms && JSON.stringify(M.roms) !== JSON.stringify(romsOf(M.info.romsets));
 const edited = () => !!M.info && (profileEdited() || romsEdited());
 // changes the machine does not run yet: unwritten, or written since it started
-const unapplied = () => !!M.info && M.info.machine && (edited() || keysOf(M.info.file) !== keysOf(M.info.profile)
+const wanting = () => Object.keys(M.wanted).length > 0;
+// the profile the machine started from: a start with a medium of its own (LIBRARY's Software: M.info.run, a card or
+// a floppy for that start alone) has the file's in its place
+const started = () => {
+	const p = M.info.profile, r = M.info.run, f = saved();
+	return !r || !p || !f ? p : r.key === 'card' ? { ...p, data_card: f.data_card } : { ...p, floppy: f.floppy, system_disk: f.system_disk };
+};
+const unapplied = () => !!M.info && M.info.machine && (edited() || wanting() || keysOf(M.info.file) !== keysOf(started())
 	|| (!!M.info.romdir_now && M.info.romdir_now !== M.info.romdir));
 
 // a profile as its file holds it (src/host/conf.h), and the settings' ROM set keys
@@ -132,7 +174,9 @@ function profileText(p) {
 	if (p.pcm_card)
 		out.push(`pcm_card = ${q(p.pcm_card)}`);
 	if (p.data_card)
-		out.push(`data_card = ${q(p.data_card)}`, `data_card_protect = ${p.data_card_protect ? 'yes' : 'no'}`);
+		out.push(`data_card = ${q(p.data_card)}`);
+	if (p.data_card || p.data_card_protect)
+		out.push(`data_card_protect = ${p.data_card_protect ? 'yes' : 'no'}`);
 	(p.simm || []).forEach((mb, i) => {
 		if (mb)
 			out.push(`simm_${'abc'[i]} = ${mb}`);
@@ -273,11 +317,18 @@ const browseButton = (b, value, set) => (platform.browse ? h('button', {
 			b.render();
 		}
 	} }, '…') : null);
-const pathRow = (input, b, value, set) => (b && platform.browse ? h('div', { class: 'path' }, input, browseButton(b, value, set)) : input);
+// (with b.open, the folder the path names or stands for, opened in the file browser)
+const pathRow = (input, b, value, set) => (b && platform.browse ? h('div', { class: 'path' }, input, browseButton(b, value, set),
+	b.open !== undefined ? showButton(b.open, b.status) : null) : input);
 
 const field = (label, value, set, o = {}) => h('div', { class: 'ctl' }, h('label', {}, label),
 	pathRow(h('input', { type: 'text', value: value || '', placeholder: o.placeholder || '', title: o.title || '',
 		oninput: (e) => edit(label, () => set(e.value)) }), o.browse && { title: label, ...o.browse }, value, set));
+
+// whether the panel's POWER switches the unit off and on, which starts the machine again as APPLY does where the
+// profile has changed (a firmware's standby key does not)
+const powerKey = (ctx) => !!(ctx.panel && ctx.panel.powerSwitch);
+const orPower = (ctx) => (powerKey(ctx) ? '; so does switching the unit off and on with the panel’s POWER' : '');
 
 // WRITE: the profile and the ROM sets as edited into their files; APPLY: that, and the machine started again
 function write(ctx) {
@@ -285,7 +336,7 @@ function write(ctx) {
 		&& (!romsEdited() || act(ctx.render, `romsets\n${romsText(M.roms)}`));
 	if (ok) {
 		fetchInfo();
-		ctx.status(M.info.machine ? 'Written: the changes take effect when applied.' : 'Written.');
+		ctx.status(M.info.machine ? `Written: the changes take effect when applied${powerKey(ctx) ? ' (APPLY, or the panel’s POWER off and on)' : ''}.` : 'Written.');
 		ctx.render();
 	}
 	bar();
@@ -300,6 +351,35 @@ function apply(ctx) {
 // passes it on as the start's mode); else none, the machine's mode's
 const again = (ctx) => (ctx.state.mode === 'MACHINE' || ctx.state.mode === 'LIBRARY' ? ` ${ctx.state.mode}` : '');
 
+// A setting the unit's memory keeps that its firmware reads as it starts ('controller N'): only
+// wanted, held by the host until the machine starts again (APPLY, or the panel's POWER), the banner up till then; the
+// host's answer, or null
+export function want(ctx, request) {
+	const r = ask(request);
+	if (!r || r.error)
+		ctx.status(`Not taken: ${r ? r.error : 'no answer'}.`);
+	M.wanted = wantedNow();
+	changed.emit();
+	bar();
+	ctx.render();
+	return r && !r.error ? r : null;
+}
+
+// the panel's POWER switched on: the edits written first, as APPLY writes them, for the host to make the machine
+// anew of the profile where it has changed; the tab to start on again then
+export function switchingOn(ctx) {
+	if (M.info && M.info.machine && edited() && !write(ctx))
+		ctx.status(`The changes could not be written: ${M.note || 'no answer'}`);
+	return again(ctx).trim();
+}
+// the same machine booted again: the settings wanted are in its memory now
+export function switchedOn() {
+	if (M.info)
+		refresh();
+	changed.emit();
+	bar();
+}
+
 // another profile played: the machine started again with it
 async function play(ctx, name) {
 	if (edited() && !(await platform.confirm('Drop the changes not written, and play the other profile?')))
@@ -308,15 +388,24 @@ async function play(ctx, name) {
 }
 
 // The profiles, every model's or one family's or one model's: each played, or deleted with its memory file.  The
-// machines are filtered by family, the Sound Canvases one and every other series its own, each a split button: the
-// family itself, and a list of its machines under the arrow.
-const familyOf = (set) => (/^SC/.test(set.series || '') ? 'SC' : set.series || set.title);
+// machines are filtered by family, the Sound Canvases one, the JVs and XVs one, and every other series its own, each
+// a split button: the family itself, and a list of its machines under the arrow.  The instruments come first, then
+// each category of machine that is not one (the samplers), which is one family here whatever its
+// makers' series: one button and one head for all of them.
+const categoryOf = (set) => (set && set.category) || '';
+const familyOf = (set) => categoryOf(set) || (/^SC/.test(set.series || '') ? 'SC' : /^(JV|XV)$/.test(set.series || '') ? 'JV/XV'
+	: set.series || set.title);
+// the sets in the picker's order: the instruments, then each category in the order the library lists it first
+const pickerOrder = (all) => {
+	const cats = [...new Set(all.map(categoryOf))].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : 0));
+	return cats.flatMap((c) => all.filter((s) => categoryOf(s) === c));
+};
 function browser(ctx, model = null) {
 	let only = model ? { model } : null, open = null;
 	const redraw = () => d.update();
 	const choose = (o) => { only = o; open = null; redraw(); };
 	const build = () => {
-		const info = M.info, all = sets().sets;
+		const info = M.info, all = pickerOrder(sets().sets);
 		const found = Object.fromEntries(all.map((s) => [s.name, s.found]));
 		const fam = Object.fromEntries(all.map((s) => [s.name, familyOf(s)]));
 		const order = Object.fromEntries(all.map((s, i) => [s.name, i]));
@@ -326,7 +415,7 @@ function browser(ctx, model = null) {
 		const list = info.profiles.filter(has).sort((a, b) => (order[a.model] ?? 99) - (order[b.model] ?? 99) || a.name.localeCompare(b.name));
 		const row = (p) => h('div', { class: `prow${p.current ? ' cur' : ''}`, ondblclick: () => !p.current && found[p.model] && play(ctx, p.name) },
 			h('div', {}, h('b', {}, p.name), p.current ? h('span', { class: 'tag' }, ' · playing') : null),
-			h('div', {}, titleOf(p.model), found[p.model] ? null : h('span', { class: 'warn' }, ' · no ROM set')),
+			h('div', {}, titleOf(p.model), found[p.model] === false ? h('span', { class: 'warn' }, ' · no ROM set') : null),
 			h('div', { class: 'n' }, p.boards ? `${p.boards} board${p.boards === 1 ? '' : 's'}` : 'no boards'),
 			h('div', { class: 'hint' }, p.memory ? 'memory saved' : 'factory settings'),
 			h('div', { class: 'act' }, p.current ? null : [
@@ -353,9 +442,9 @@ function browser(ctx, model = null) {
 				h('button', { class: `caret${mine ? ' on' : ''}`, title: `The profiles of one ${f} machine`,
 					onclick: () => { open = open === f ? null : f; redraw(); } }, '▾'),
 				open === f ? h('div', { class: 'menu' }, models.map((s) => h('button', {
-					class: only && only.model === s.name ? 'on' : '', title: s.found ? '' : 'Its ROM set is not found',
+					class: only && only.model === s.name ? 'on' : '', title: s.found === false ? 'Its ROM set is not found' : '',
 					onclick: () => choose({ model: s.name }) },
-				h('span', { class: s.found ? null : 'dim' }, s.title), h('span', { class: 'n' }, String(count((p) => p.model === s.name)))))) : null);
+				h('span', { class: s.found === false ? 'dim' : null }, s.title), h('span', { class: 'n' }, String(count((p) => p.model === s.name)))))) : null);
 		};
 		const head = h('div', { class: 'prow head' }, ['Profile', 'Machine', 'Boards', 'Memory', ''].map((t, i) => h('div', { class: i === 2 ? 'n' : null }, t)));
 		const what = !only ? '' : only.model ? titleOf(only.model) : only.family;
@@ -371,12 +460,13 @@ function browser(ctx, model = null) {
 				h('span', { style: { flex: 1 } }), h('button', { class: 'on', onclick: () => d.close() }, 'Close'))].filter(Boolean);
 	};
 	M.note = '';
-	const d = view.dialog(build, { cls: 'wide' });
+	const d = view.dialog(build, { cls: 'wide', onClose: () => off() });
+	const off = lookDone.on(redraw);
 }
 
 // NEW: a profile's name and model; made, and played where the model's ROM set is there
 function newProfile(ctx, model = null) {
-	const all = sets().sets;
+	let all = pickerOrder(sets().sets);
 	const first = all.find((s) => s.found) || all[0];
 	let mdl = model || (M.info.profile && M.info.profile.model) || (first && first.name) || 'xv5080', note = '', from = '';
 	// the name: the model's own, or with _1, _2 ... after it where a profile has it already; it follows the machine
@@ -419,8 +509,12 @@ function newProfile(ctx, model = null) {
 				h('input', { type: 'text', value: name, autofocus: true, spellcheck: 'false',
 					oninput: (e) => { name = e.value; typed = true; note = ''; } })),
 			h('div', { class: 'ctl' }, h('label', {}, 'Machine'),
-				h('select', { onchange: (e) => { mdl = e.value; from = ''; if (!typed) name = free(mdl); d.update(); } }, all.map((s) => h('option', { value: s.name, selected: s.name === mdl },
-					s.found ? s.title : `${s.title} (no ROM set found)`)))),
+				h('select', { onchange: (e) => { mdl = e.value; from = ''; if (!typed) name = free(mdl); d.update(); } },
+					[...new Set(all.map(categoryOf))].map((c) => {
+						const options = all.filter((s) => categoryOf(s) === c).map((s) => h('option', { value: s.name, selected: s.name === mdl },
+							s.found === false ? `${s.title} (no ROM set found)` : s.title));
+						return c ? h('optgroup', { label: c }, options) : options;
+					}))),
 			h('div', { class: 'ctl' }, h('label', {}, 'Battery memory'),
 				h('select', { onchange: (e) => { from = e.value; } },
 					h('option', { value: '', selected: !from }, 'New: the factory settings'),
@@ -429,7 +523,9 @@ function newProfile(ctx, model = null) {
 		note ? h('p', { class: 'hint', style: { color: 'var(--warm)' } }, note) : null,
 		h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }),
 			h('button', { onclick: () => d.close() }, 'Cancel'),
-			h('button', { class: 'cool', onclick: create }, 'CREATE'))].filter(Boolean));
+			h('button', { class: 'cool', onclick: create }, 'CREATE'))].filter(Boolean), { onClose: () => off() });
+	// (the sets found, once the host's first look is done)
+	const off = lookDone.on(() => { all = pickerOrder(sets().sets); d.update(); });
 }
 
 // the banner over both pages while the machine does not run what is edited
@@ -438,9 +534,9 @@ function banner(ctx) {
 		if (!unapplied())
 			return h('div');
 		return h('div', { class: 'banner' },
-			h('span', {}, edited() ? `${plugin() ? 'The instrument’s settings have' : 'The profile has'} changes that take effect when they are applied: APPLY ${plugin() ? 'keeps' : 'writes'} them and starts the machine again.`
-				: 'Changes are written that take effect when they are applied: APPLY starts the machine again with them.'),
-			edited() ? h('button', { title: 'Back to the profile as its file has it', onclick: () => { before(null); fetchInfo(); ctx.render(); bar(); } }, 'REVERT') : null,
+			h('span', {}, edited() ? `${plugin() ? 'The instrument’s settings have' : 'The profile has'} changes that take effect when they are applied: APPLY ${plugin() ? 'keeps' : 'writes'} them and starts the machine again${orPower(ctx)}.`
+				: `Changes are written that take effect when they are applied: APPLY starts the machine again with them${orPower(ctx)}.`),
+			edited() || wanting() ? h('button', { title: 'Back to the profile as its file has it', onclick: () => { before(null); if (wanting()) ask('wanted drop'); fetchInfo(); changed.emit(); ctx.render(); bar(); } }, 'REVERT') : null,
 			h('button', { class: 'warm', title: 'Write the changes and start the machine again with them', onclick: () => apply(ctx) }, 'APPLY'));
 	});
 }
@@ -487,7 +583,7 @@ function overview(ctx) {
 		const own = !!(d.files && d.files.program), kits = ROM_KITS[d.model];
 		return h('div', { class: 'ctl' }, h('label', {}, 'Program ROM version'),
 			h('select', { disabled: own, title: own ? 'The profile’s own program ROM file stands in for the set’s (ROM sets page)'
-				: 'Which of the program ROMs found the machine runs; a change takes effect when the machine starts',
+				: 'Which of the program ROMs found the machine runs; a change takes effect when the machine starts again',
 			onchange: (e) => edit(null, () => { d.program_version = e.value; }) },
 			h('option', { value: '', selected: !d.program_version }, `${kits ? 'The stock ROM' : 'The newest found'} (${found[0]})`),
 			found.map((v) => h('option', { value: v, selected: d.program_version === v }, kits && kits[v] ? `${v} (${kits[v]})` : v))));
@@ -574,7 +670,7 @@ function memory(ctx) {
 					: `Start the machine again from a factory reset? Its ${memoryOf(d.model)} are lost.`,
 					() => act(ctx.render, `reset${again(ctx)}`))),
 			hardware(d.model).data_card ? [
-				h('div', { class: 'ctl' }, h('label', {}, hardware(d.model).data_card === 'SmartMedia' ? 'MEMORY CARD (SmartMedia)' : `DATA card (${hardware(d.model).data_card})`),
+				h('div', { class: 'ctl' }, h('label', {}, cardLabel(d.model)),
 					h('span', { class: 'hint' }, 'In the slot, kept in the project')),
 				h('div', { class: 'grid' }, h('button', { class: info.profile.data_card_protect ? 'on' : '',
 					title: 'The card’s write protect switch', onclick: () => act(ctx.render, `protect ${info.profile.data_card_protect ? 0 : 1}`, () => { refresh(); ctx.render(); }) }, 'PROTECT')),
@@ -596,7 +692,7 @@ function memory(ctx) {
 				: `Start the machine again from a factory reset? Its ${memoryOf(d.model)} are lost.`,
 				() => act(ctx.render, `reset${again(ctx)}`))),
 		hardware(d.model).data_card ? [
-			field(hardware(d.model).data_card === 'SmartMedia' ? 'MEMORY CARD (SmartMedia)' : `DATA card (${hardware(d.model).data_card})`, d.data_card, (v) => { d.data_card = v; },
+			field(cardLabel(d.model), d.data_card, (v) => { d.data_card = v; },
 				{ placeholder: 'none', browse: { kind: 'open', base: dirOf(info.profile.path), start: dirOf(info.profile.path), render: ctx.render } }),
 			d.data_card ? h('div', { class: 'grid' }, h('button', { class: info.profile.data_card_protect ? 'on' : '',
 				title: 'The card’s write protect switch', onclick: () => act(ctx.render, `protect ${info.profile.data_card_protect ? 0 : 1}`, () => { refresh(); ctx.render(); }) }, 'PROTECT')) : null,
@@ -772,11 +868,11 @@ function samplerPage(ctx) {
 		h('select', { disabled: !!hw.option_board && !d.option_board, title: hw.option_board && !d.option_board ? `On the ${hw.option_board}, which is not fitted` : 'What is plugged into the port',
 			onchange: (e) => edit(null, () => { d.ext_port = e.value; }) },
 		EXT_PORTS.map(([v, t]) => h('option', { value: v, selected: (d.ext_port || '') === v }, t)))) : null;
-	const now = M.info.machine ? ask('controller') : null, c = now && now.controller != null ? now.controller : null;
+	const now = M.info.machine ? ask('controller') : null, c = now && now.controller != null ? now.wanted ?? now.controller : null;
 	const names = CONTROLLERS[d.model] || CONTROLLERS.s770;
 	const control = c == null ? null : [h('div', { class: 'ctl' }, h('label', {}, 'Controller'),
-		h('select', { title: 'The system’s Controller, kept in its memory; choosing one starts the system again',
-			onchange: (e) => act(ctx.render, `controller ${e.value}`, () => ctx.render()) },
+		h('select', { title: 'The system’s Controller, kept in its memory; a change takes effect when the machine starts again',
+			onchange: (e) => want(ctx, `controller ${e.value}`) },
 		names.map((t, i) => h('option', { value: i, selected: c === i }, t)))),
 		c && hw.option_board && !M.info.profile.option_board ? h('div', { class: 'hint' }, `Without the ${hw.option_board} the system stays on the LCD.`) : null,
 		c === 2 && !/rc100/.test(M.info.profile.ext_port || '') ? h('div', { class: 'hint' }, 'The RC-100 is not on the EXT CTRL port.') : null,
@@ -784,7 +880,7 @@ function samplerPage(ctx) {
 	const what = [hw.floppy_drives ? (d.system_disk ? fileOf(d.system_disk) : 'drive boot') : null,
 		hw.option_board ? (d.option_board ? hw.option_board : null) : null].filter(Boolean).join(' · ');
 	return section('SYSTEM AND OPTIONS', what, disk, board, port, control,
-		hw.ext_port ? h('div', { class: 'hint' }, 'Changing the Controller restarts the system; the port changes when the machine starts.') : null);
+		hw.ext_port ? h('div', { class: 'hint' }, 'The Controller and the port change when the machine starts again.') : null);
 }
 
 // The floppy drive's disk: an image of 720 KB or 1.44 MB, written in place
@@ -819,9 +915,15 @@ function floppy(ctx) {
 				onchange: (e) => edit(null, () => { d.drive_sounds = e.value === 'yes'; }) },
 			h('option', { value: 'no', selected: !d.drive_sounds || !M.info.mame_samples }, 'Off'),
 			h('option', { value: 'yes', selected: !!d.drive_sounds && !!M.info.mame_samples }, 'On'))),
-		!M.info.mame_samples ? h('div', { class: 'hint' }, 'Drive sounds need MAME’s samples folder (Settings › Samples).') : null,
+		!M.info.mame_samples ? h('div', { class: 'hint' }, 'Drive sounds need MAME’s samples folder (Settings › Library Paths).') : null,
 		h('div', { class: 'hint' }, 'INSERT and EJECT don’t change the startup disk. .out images are read only.'));
 }
+
+// the card slot as the panel names it
+const cardLabel = (model) => {
+	const kind = hardware(model).data_card;
+	return kind === 'SmartMedia' ? 'MEMORY CARD (SmartMedia)' : `DATA card (${kind})`;
+};
 
 // What NEW… makes for a medium ('disk', 'floppy', 'card') on a model: each type a label, the host's word for it (sclib_make),
 // what it is, its sizes (MB for a disk, KB for a floppy; none for a card) and, where its volume can be named as it is
@@ -978,7 +1080,7 @@ function firmware(ctx) {
 			h('option', { value: 'on', selected: !!d[f.key] }, 'On'),
 			h('option', { value: 'off', selected: !d[f.key] }, 'Off'))),
 		h('div', { class: 'hint' }, fits
-			? `${f.says} Takes effect when the machine starts.`
+			? `${f.says} Takes effect when the machine starts again.`
 			: f.other));
 }
 
@@ -1060,8 +1162,8 @@ function romSets(ctx) {
 			h('div', {}, pathRow(h('input', { type: 'text', size: 34, value: r.rom[m.name] || '', placeholder: m.dir, spellcheck: 'false',
 				title: `The ${m.title}’s own set; else the sets directory’s ${m.name}`,
 				oninput: (e) => edit(`rom ${m.name}`, () => { r.rom[m.name] = e.value; }) }),
-			{ kind: 'folder', title: `The ${m.title}’s own set`, start: m.dir, render: ctx.render }, r.rom[m.name], (v) => { r.rom[m.name] = v; })),
-			h('div', { class: m.found ? 'found' : 'missing', title: m.status }, m.found ? 'Found' : m.status || 'Not found'),
+			{ kind: 'folder', title: `The ${m.title}’s own set`, start: m.dir, render: ctx.render, open: whole(r.rom[m.name], '') || m.dir || '', status: ctx.status }, r.rom[m.name], (v) => { r.rom[m.name] = v; })),
+			h('div', { class: m.found ? 'found' : 'missing', title: m.status }, m.found ? 'Found' : m.found == null && info.looking ? 'Looking…' : m.status || 'Not found'),
 			h('div', {}, h('button', { disabled: !count(m.name), title: `The ${m.title}’s profiles`, onclick: () => browser(ctx, m.name) },
 				`PROFILES (${count(m.name)})`)),
 			h('div', {}, h('button', { class: 'cool', title: `A new ${m.title} profile`, onclick: () => newProfile(ctx, m.name) }, 'NEW'))),
@@ -1069,13 +1171,13 @@ function romSets(ctx) {
 			fileRows(ctx, m.files || [], own, '', m.dir, `file ${m.name}`, (role, v) => { own[role] = v; })) : null];
 	});
 	return [
-		section('ROM SETS', `${s.sets.filter((m) => m.found).length} of ${s.sets.length} found`,
+		section('ROM SETS', info.looking ? 'looking for them…' : `${s.sets.filter((m) => m.found).length} of ${s.sets.length} found`,
 			field('Sets directory', r.roms, (v) => { r.roms = v; }, { placeholder: s.roms_dir, title: 'The directory holding the ROM sets by MAME’s names: xv5080, xv3080, jv1080',
-				browse: { kind: 'folder', start: s.roms_dir, render: ctx.render } }),
+				browse: { kind: 'folder', start: s.roms_dir, render: ctx.render, open: whole(r.roms, '') || s.roms_dir || '', status: ctx.status } }),
 			h('div', { class: 'hint' }, 'MAME’s files by MAME’s names, in a folder named after the set.'),
 			h('div', { class: 'rs-list' }, h('div', { class: 'rs-line rs-head' }, ['Machine', 'Its own set', 'ROMs', '', ''].map((t) => h('div', {}, t))), rows),
 			field('Board images', r.boards, (v) => { r.boards = v; }, { placeholder: s.board_dir, title: 'Where SR-JV80 and SRX images are looked for, by their contents; else the sets directory',
-				browse: { kind: 'folder', start: s.board_dir, render: ctx.render } }),
+				browse: { kind: 'folder', start: s.board_dir, render: ctx.render, open: whole(r.boards, '') || s.board_dir || '', status: ctx.status } }),
 			note()),
 	];
 }
@@ -1103,7 +1205,7 @@ function profileRoms(ctx) {
 }
 
 // The sample libraries: folders of floppy, CD and disk images and WAV files, every profile's (scgui's settings), each
-// change written at once; the LIBRARY tab's Samples page is to find them there
+// change written at once (the Library Paths page); the LIBRARY tab's Samples page is to find them there
 function samplesPage(ctx) {
 	const dirs = M.info.samples || [];
 	const put = (list) => act(ctx.render, `samples\n${list.join('\n')}`, () => { fetchInfo(); ctx.render(); });
@@ -1113,11 +1215,28 @@ function samplesPage(ctx) {
 			put([...dirs, path]);
 	};
 	return [section('SAMPLE LIBRARIES', dirs.length ? `${dirs.length} folder${dirs.length > 1 ? 's' : ''}` : 'none',
-		dirs.map((d, i) => h('div', { class: 'grid' }, h('span', { style: { flex: 1, overflowWrap: 'anywhere' } }, d),
+		dirs.map((d, i) => h('div', { class: 'grid' }, h('span', { style: { flex: 1, overflowWrap: 'anywhere' } }, d), showButton(d, ctx.status),
 			h('button', { title: 'Take the folder off the list (nothing in it is touched)', onclick: () => put(dirs.filter((_, j) => j !== i)) }, 'REMOVE'))),
 		h('div', { class: 'grid' }, h('button', { class: 'cool', disabled: dirs.length >= 16, onclick: add }, 'ADD FOLDER…')),
 		h('div', { class: 'hint' }, 'Folders of disk images and WAV files, for every profile.')),
-	mameSamples(ctx)];
+	sysexFolders(ctx), mameSamples(ctx)];
+}
+
+// The sound library's folders of system exclusive files, every profile's (scgui's settings), the first where LIBRARY
+// makes new files; none set, the player's own (scemu/sysex)
+function sysexFolders(ctx) {
+	const dirs = M.info.sysex || [], own = !!M.info.sysex_own;
+	const put = (list) => act(ctx.render, `sysex\n${list.join('\n')}`, () => { fetchInfo(); ctx.render(); });
+	const add = async () => {
+		const path = tidy(await platform.browse({ kind: 'folder', title: 'A folder of system exclusive files', start: dirs[dirs.length - 1] || '~' }));
+		if (path && !dirs.includes(path))
+			put([...dirs, path]);
+	};
+	return section('SYSTEM EXCLUSIVE FILES', own ? `${dirs.length} folder${dirs.length > 1 ? 's' : ''}` : 'the player’s own',
+		dirs.map((d, i) => h('div', { class: 'grid' }, h('span', { style: { flex: 1, overflowWrap: 'anywhere' } }, d), showButton(d, ctx.status),
+			own ? h('button', { title: 'Take the folder off the list (nothing in it is touched)', onclick: () => put(dirs.filter((_, j) => j !== i)) }, 'REMOVE') : null)),
+		h('div', { class: 'grid' }, h('button', { class: 'cool', disabled: !platform.browse || dirs.length >= 16, onclick: add }, 'ADD FOLDER…')),
+		h('div', { class: 'hint' }, 'LIBRARY’s files, for every profile; new ones go in the first.'));
 }
 
 // MAME's samples folder, whose floppy/ sounds the drives (a profile's Drive sounds), changed at once
@@ -1131,6 +1250,7 @@ function mameSamples(ctx) {
 	};
 	return section('MAME SAMPLES', dir ? fileOf(dir) : 'none',
 		h('div', { class: 'grid' }, h('span', { style: { flex: 1, overflowWrap: 'anywhere' } }, dir || '—'),
+			dir ? showButton(dir, ctx.status) : null,
 			platform.browse ? h('button', { onclick: pick }, 'CHOOSE…') : null,
 			h('button', { disabled: !dir, onclick: () => put('') }, 'CLEAR')),
 		h('div', { class: 'hint' }, 'Its floppy folder’s sounds play for a profile with Drive sounds on. Read when the machine starts.'));
@@ -1550,15 +1670,33 @@ function shown(ctx) {
 	];
 }
 
+// a page's name of before, kept by the editor's storage or given by a script, as it is now
+const OLD_NAMES = { Samples: LIBRARY_PATHS };
+const pageAlias = (sub) => OLD_NAMES[sub] || sub;
+
 // the page shown: without a machine, not the profile's
 const sub = (ctx) => {
-	let want = ctx.state.sub.MACHINE || PAGES[0];
+	let want = pageAlias(ctx.state.sub.MACHINE || PAGES[0]);
 	if (!PAGES.includes(want))
 		want = ctx.state.sub.MACHINE = PAGES[0];
 	return pagesOf(ctx).includes(want) ? want : ctx.noMachine ? 'ROM sets' : PAGES[0];
 };
 
 export const machinePage = {
+	// a page's name of before as it is now (a script's, the page tours')
+	alias: pageAlias,
+	// the Library Paths page's name where the editor has it (LIBRARY's sidebar goes there), else null
+	libraryPaths(ctx) {
+		if (!M.info)
+			fetchInfo();
+		return M.info && pagesOf(ctx).includes(LIBRARY_PATHS) ? LIBRARY_PATHS : null;
+	},
+	// a key of the profile as last written (the running one's where none is written yet), asked afresh
+	setting(key) {
+		const info = ask('get');
+		const p = info && (info.file || info.profile);
+		return p ? p[key] : undefined;
+	},
 	// the profile playing, and the profiles' dialog, for the status line wherever the editor is (or with it put away)
 	profileName() {
 		if (!M.info)
@@ -1583,6 +1721,7 @@ export const machinePage = {
 	},
 	build(ctx) {
 		bar = () => ctx.barChanged && ctx.barChanged();
+		redraw = () => ctx.render();
 		const first = !looked;
 		look();
 		if (!M.info)
@@ -1606,7 +1745,7 @@ export const machinePage = {
 			return [problem(ctx), banner(ctx), midiPage(ctx)];
 		if (sub(ctx) === 'States')
 			return [problem(ctx), banner(ctx), statesPage(ctx)];
-		if (sub(ctx) === 'Samples')
+		if (sub(ctx) === LIBRARY_PATHS)
 			return [problem(ctx), banner(ctx), samplesPage(ctx)];
 		if (sub(ctx) === 'ROM sets' || !M.info.profile)
 			return [problem(ctx), banner(ctx), romSets(ctx)];
@@ -1674,8 +1813,13 @@ export const machineMedia = {
 			fetchInfo();
 		return M;
 	},
-	ask, hardware, labelOf, edit, banner, apply, refresh, unitOf, specOf, whole, dirOf, fileOf, newMedium,
-	insertMedium, ejectMedium, used, recent,
+	ask, hardware, labelOf, edit, banner, refresh, unitOf, specOf, whole, dirOf, fileOf, newMedium,
+	insertMedium, ejectMedium, used, recent, edited, look,
+	// the profile as edited written and the machine started again with it (APPLY), the editor back on this tab
+	apply,
+	// the machine started again with a medium of its own for that start alone: a card in the slot ('card', '' none) or a
+	// disk in the floppy drive with no instant boot ('floppy'); true where the host took it
+	runWith: (ctx, key, path) => act(ctx.render, `run ${key}${again(ctx)}\n${path || ''}`),
 };
 useMachine(machineMedia);
 
@@ -1683,7 +1827,7 @@ useMachine(machineMedia);
 // null where the host changes none while the machine runs), one put in or taken out (no path) as LIBRARY's pages do
 // it, the images of its kind used last (those the library lists for the model; without a library, by their names), where a file dialog starts, and
 // the card's PROTECT switch set
-const SLOT_FILES = { fd: /\.(img|ima|out|dsk)$/i, card: /\.card$/i, pcm: /sopcm/i };
+const SLOT_FILES = { fd: /\.(img|ima|out|dsk)$/i, card: /\.(card|img|vhd)$/i, pcm: /sopcm/i };
 const SLOT_ASKS = { fd: 'floppy-in', card: 'card-in', pcm: 'pcm-in' }, SLOT_PAGES = { fd: 'floppies', card: 'cards', pcm: 'expansions' };
 export const panelMedia = (ctx) => ({
 	held: (slot) => {

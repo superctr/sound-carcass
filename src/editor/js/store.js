@@ -127,9 +127,11 @@ export class Store {
 		return this.param(at, name).fmt.text(this.get(at, name));
 	}
 
-	// a name made of the block's first n ASCII parameters
-	name(at, n = 12) {
+	// a name made of the block's first n ASCII parameters; or the one shown for it until the unit's comes (showName)
+	name(at, n = this.nameLen || 12) {
 		const l = this.leaf(at);
+		if (l.shown != null)
+			return l.shown;
 		// a NUL ends it (the XV-5080's deleted USER entries are named with them)
 		return String.fromCharCode(...l.bytes.slice(0, n)).replace(/\0[^]*$/, '').replace(/\s+$/, '');
 	}
@@ -152,6 +154,8 @@ export class Store {
 				continue;
 			}
 			this.encode(l.bytes, p, v);
+			if (p.offset < (this.nameLen || 12))
+				l.shown = null;
 			// what the edit brings with it that the unit does not do itself, in the same step and sent with it
 			const more = (history && a === at && this.follows && this.follows(a, p, v)) || [];
 			const was = more.map(([q]) => this.decode(l.bytes, q));
@@ -212,13 +216,8 @@ export class Store {
 	end() {
 		const step = (this.grouping || []).filter((x) => x.old !== x.v);
 		this.grouping = null;
-		if (step.length) {
-			this.undoStack.push({ step, time: 0 });
-			if (this.undoStack.length > 500)
-				this.undoStack.shift();
-			this.redoStack = [];
-			this.onHistory();
-		}
+		if (step.length)
+			this.push(step);
 	}
 
 	// what is edited is replaced (another sound chosen into it): the steps before no longer apply
@@ -239,9 +238,14 @@ export class Store {
 			}
 			return;
 		}
+		this.push(step);
+	}
+
+	// a step to undo, run on into the one before where it sets the same parameters soon after it (a drag)
+	push(step) {
 		const now = platform.now();
 		const top = this.undoStack[this.undoStack.length - 1];
-		const same = top && now - top.time < 700 && top.step.length === step.length
+		const same = top && top.step && now - top.time < 700 && top.step.length === step.length
 			&& top.step.every((s, i) => s.at.base === step[i].at.base && s.p === step[i].p);
 		if (same) {
 			top.step.forEach((s, i) => { s.v = step[i].v; });
@@ -254,7 +258,29 @@ export class Store {
 		this.onHistory();
 	}
 
+	// a step that is no values (a wave edited on the host): { kind, undo(), redo(), busy() } its own, undo and redo
+	// each a promise of whether it was done (the step moves from one stack to the other only then); only the last of a
+	// kind stays undoable where `one` (what it undoes is kept one deep)
+	pushAction(action, one = false) {
+		if (one)
+			this.dropActions(action.kind);
+		this.undoStack.push({ action, time: platform.now() });
+		this.redoStack = [];
+		this.onHistory();
+	}
+	dropActions(kind) {
+		const keep = (e) => !e.action || e.action.kind !== kind;
+		this.undoStack = this.undoStack.filter(keep);
+		this.redoStack = this.redoStack.filter(keep);
+		this.onHistory();
+	}
+
 	undo() {
+		const top = this.undoStack[this.undoStack.length - 1];
+		if (top && top.action && top.action.busy && top.action.busy())
+			return;
+		if (top && top.action)
+			return this.runAction(top, 'undoStack', 'redoStack', 'undo');
 		const e = this.undoStack.pop();
 		if (!e)
 			return;
@@ -267,6 +293,11 @@ export class Store {
 	}
 
 	redo() {
+		const top = this.redoStack[this.redoStack.length - 1];
+		if (top && top.action && top.action.busy && top.action.busy())
+			return;
+		if (top && top.action)
+			return this.runAction(top, 'redoStack', 'undoStack', 'redo');
 		const e = this.redoStack.pop();
 		if (!e)
 			return;
@@ -278,8 +309,39 @@ export class Store {
 		this.onHistory();
 	}
 
+	// an action's undo or redo (`how`) run, one at a time; its step moved from the stack named `from` to `to` once it
+	// says it was done
+	// (a step since pushed on top clears the other stack, so it then just leaves `from`)
+	runAction(e, from, to, how) {
+		if (this.acting)
+			return Promise.resolve(false);
+		this.acting = true;
+		return Promise.resolve(e.action[how]()).then((ok) => {
+			const stack = this[from], at = stack.indexOf(e);
+			if (ok !== false && at >= 0) {
+				const last = at === stack.length - 1;
+				stack.splice(at, 1);
+				if (last)
+					this[to].push(e);
+			}
+			return ok !== false;
+		}, () => false).finally(() => {
+			this.acting = false;
+			this.onHistory();
+		});
+	}
+
+	// a name shown for a block before it is read (a sound chosen, its name known from a list): nothing sent, the block
+	// not taken as read, and the name the unit's own once its bytes come or one is set
+	showName(at, text) {
+		const l = this.leaf(at);
+		l.shown = text.replace(/\s+$/, '');
+		this.notify(l.base, null);
+	}
+
 	setName(at, text, n = 12, history = true) {
 		const l = this.leaf(at);
+		l.shown = null;
 		const old = this.name(at, n);
 		const s = text.padEnd(n).slice(0, n);
 		for (let i = 0; i < n; i++)
@@ -390,8 +452,10 @@ export class Store {
 				l.when = ++this.tick;
 			}
 			// a name's twelve bytes at the head of a common
-			if (lo === l.base && hi - lo >= Math.min(12, l.bytes.length))
+			if (lo === l.base && hi - lo >= Math.min(12, l.bytes.length)) {
 				l.named = true;
+				l.shown = null;
+			}
 			if (!quiet)
 				this.notify(l.base, null);
 		}
@@ -425,22 +489,25 @@ export class Store {
 	}
 
 	// bytes from the unit at an address, a run however many leaves it spans (a drum setup's row of a parameter for
-	// every note): each leaf it falls in takes its own
-	async readRange(addr, n) {
-		const got = await this.midi.rq1(addr, n);
+	// every note): each leaf it falls in takes its own.  alive(), where given, false once the asker no longer wants
+	// it: what is not sent by then is not (midi.rq1)
+	async readRange(addr, n, alive = null) {
+		const got = await this.midi.rq1(addr, n, null, alive);
 		if (got)
 			this.apply(addr, [...got], false, got.asOf);
 		return !!got;
 	}
 
 	// a leaf read from the unit: whole (or its first n bytes), or as the unit answers (runs); `only` some of its
-	// parameters
-	async read(at, n, only = null) {
+	// parameters; alive() as readRange's
+	async read(at, n, only = null, alive = null) {
 		const l = this.leaf(at);
 		if (this.runs && !n || only) {
 			let ok = true;
 			for (const [a, b] of this.runsOf(at.id, only)) {
-				const got = await this.midi.rq1(l.base + a, b - a);
+				if (alive && !alive())
+					return false;
+				const got = await this.midi.rq1(l.base + a, b - a, null, alive);
 				if (got)
 					this.apply(l.base + a, [...got], false, got.asOf);
 				ok = ok && !!got;
@@ -451,7 +518,7 @@ export class Store {
 			}
 			return ok;
 		}
-		const got = await this.midi.rq1(l.base, n || l.bytes.length);
+		const got = await this.midi.rq1(l.base, n || l.bytes.length, null, alive);
 		if (got) {
 			this.apply(l.base, [...got], false, got.asOf);
 			if (!n)

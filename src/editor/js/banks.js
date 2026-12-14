@@ -75,3 +75,10 @@ export function schemeSound(ctx, scheme, list, s) {
 
 // the sound of a selection where no scheme names it: its own, else its program's capital tone
 export const capitalSound = capital;
+
+// General MIDI's instrument groups, eight programs each, as the sound browser numbers categories (0 none): a
+// program's is (program >> 3) + 1
+const GM_GROUPS = [['PNO', 'Piano'], ['CHR', 'Chromatic perc.'], ['ORG', 'Organ'], ['GTR', 'Guitar'], ['BAS', 'Bass'], ['STR', 'Strings & orch.'],
+	['ENS', 'Ensemble'], ['BRS', 'Brass'], ['RED', 'Reed'], ['PIP', 'Pipe'], ['LEAD', 'Synth lead'], ['PAD', 'Synth pad'], ['SFX', 'Synth SFX'],
+	['ETH', 'Ethnic'], ['PRC', 'Percussive'], ['FX', 'SFX']];
+export const gmGroups = { abbr: ['', ...GM_GROUPS.map(([a]) => a)], full: ['', ...GM_GROUPS.map(([, f]) => f)] };

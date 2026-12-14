@@ -1,36 +1,24 @@
 // The pages.  A page is { nav, build(ctx) -> widgets (ui.js), reads(ctx) -> leaves to fetch from the unit }.  Most rows
 // are the map's own parameters picked by name, so whatever the manual lists is editable; envelopes, the mixer,
-// the key ranges, the rhythm keys, the structures and the routing graph are drawn.
+// the key ranges, the rhythm keys and the structures are drawn.
 //
 // What a page edits is the patch mode's temporary patch or rhythm set, or, under a performance's PART pages,
 // that part's (ctx.part).
 
-import { h, section, num, select, toggle, knob, fader, hslider, auto, nameField, envelope, waveSource, waveField, fxParam, fxControl, tri, cell, band, line, stack, lfoPlot, filterGraph, biasPlot, rangeBar, grow, live, picture, watchStore, watchSignal, signal, heldNote, holdHandlers, PREVIEW_MS, activity } from './ui.js';
+import { h, section, num, select, toggle, knob, fader, hslider, auto, nameField, envelope, waveSource, waveField, tri, cell, band, line, stack, lfoPlot, filterGraph, biasPlot, rangeBar, grow, live, picture, watchStore, watchSignal, signal, heldNote, holdHandlers, PREVIEW_MS, activity } from './ui.js';
 import { noteName, toAddr } from './map.js';
-import { soundBrowser, slotLabel } from './library.js';
-import { diagramFor } from './fx_diagrams.js';
+import { slotLabel } from './library.js';
+import { soundPicker } from './soundbrowser.js';
+import { xvEffects, xvEffectsPage } from './fx_xv.js';
 import { systemControls } from './system.js';
-import { platform } from './platform.js';
 import { view } from './view.js';
 import { channel, editing } from './unit.js';
 import { readPartials } from './fw/partials.js';
 import { strips, copyStrip, bare, across, curvePick, mixerBox } from './strips.js';
-import { soundHead } from './head.js';
-import { PART, KEY, tabOf, openPart, partsFrame, partList, midiTable, splitsTable, keysFrame, muteSolo, toneTable } from './parts.js';
-
-// The bands an effect's type decides (its parameters, its controls' destinations), drawn again in place where the
-// type changes, and its block read back once the unit has set the type's defaults: the type's list kept, and the
-// keys with it, so the arrow keys step through the types (a reload would build the page anew and take them)
-let typeRead = null;
-export function followType(S, at, typeName, build) {
-	S.bind(at, (q) => {
-		if (q && q.name === typeName) {
-			platform.cancel(typeRead);
-			typeRead = platform.timer(() => S.read(at), 300);
-		}
-	});
-	return live(watchStore(S, at, (q) => !q || q.name === typeName), () => h('div', { class: 'bands', key: `${typeName}:${S.get(at, typeName)}` }, build()));
-}
+import { soundHead, soundTools } from './head.js';
+import { partsBank as partsIn, structSteps, kit } from './tonekit.js';
+import { xvTone, xvPatch, toneChips, toneOf, toneSub, TONE_BLOCKS, xvRhythmWave, xvKey, xvRhythmSet, xvController, setChips, keyChips, keyStripTakers, waveSub, waveOf, KEY_BLOCKS } from './tone_xv.js';
+import { PART, KEY, tabOf, openPart, partsFrame, partList, midiTable, splitsTable, keysFrame, muteSolo, toneTable, setTab, partBoxes, partsViews } from './parts.js';
 
 // controls for every parameter whose name matches, the prefix taken off the label
 export function group(ctx, at, match, o = {}) {
@@ -64,21 +52,12 @@ export function gridCtl(S, at, p, w = 52) {
 	return num(S, at, p.name, { label: '', w: 44 });
 }
 
-// a titled cell of every parameter whose name matches, as group() picks its controls (knobs for wide ranges)
-export function cellOf(ctx, at, title, match, o = {}) {
-	return cell(title, group(ctx, at, match, { knobs: true, ...o }).kids);
-}
-
 export const allParts = (ctx) => range(ctx.map.parts);
-// the sixteen parts a page of the routing graph shows, and the buttons that choose them
-const bankParts = (ctx) => range(16).map((i) => (ctx.state.partBank || 0) * 16 + i).filter((p) => p < ctx.map.parts);
-function partBanks(ctx, hint) {
-	const st = ctx.state;
-	const n = Math.ceil(ctx.map.parts / 16);
-	return h('div', { class: 'grid' },
-		n > 1 ? range(n).map((k) => h('button', { class: (st.partBank || 0) === k ? 'on' : '', onclick: () => { st.partBank = k; ctx.render(true); } },
-			`PARTS ${k * 16 + 1}\u2013${k * 16 + 16}`)) : null,
-		h('span', { class: 'hint' }, hint));
+// MIXER on a tab of parts, part p chosen and its strip scrolled into view (none: the one chosen stays)
+function openMixer(ctx, tab, p) {
+	if (p != null)
+		ctx.state.part = ctx.state.revealPart = p;
+	ctx.goto(tab, 'Mixer');
 }
 
 // ------------------------------------------------------------------ the tones of a patch
@@ -88,16 +67,16 @@ function partBanks(ctx, hint) {
 // onto another copies its parameters there, this tab's or all.
 // sw: get(t) a tone's switch, node(t) its control; rows: [[heading, tools, (tone's leaf, its number) => [[control,
 // columns, left]...]]]
-export function toneStrips(ctx, tones, sw, rows) {
+export function toneStrips(ctx, tones, sw, rows, label = (t) => `TONE ${t + 1}`) {
 	const st = ctx.state;
 	const items = tones.map((_, t) => {
 		const linked = st.linked.includes(t);
-		return { label: `TONE ${t + 1}`, sw: sw.node ? sw.node(t) : null, on: !!sw.get(t), linked,
+		return { label: label(t), sw: sw.node ? sw.node(t) : null, on: !!sw.get(t), linked,
 			pick: () => { st.linked = linked ? st.linked.filter((x) => x !== t) : [...st.linked, t].sort(); ctx.render(); } };
 	});
 	const all = (a, b) => ctx.map.block(tones[a].id).params.map((p) => [[tones[a], p.name], [tones[b], p.name]]);
 	return strips(items, rows.filter(Boolean).map(([head, tools, f]) => [head, tools, (i) => f(tones[i], i)]),
-		{ store: ctx.store, word: 'tone', copy: (a, b, shown) => copyStrip(ctx.store, a, b, shown, all, (i) => `TONE ${i + 1}`) });
+		{ store: ctx.store, word: 'tone', copy: (a, b, shown) => copyStrip(ctx.store, a, b, shown, all, label) });
 }
 // a row of one picture across each strip, its view switch (where it has one) in the row's heading
 export function picRow(head, ats, graph) {
@@ -116,28 +95,14 @@ export function linkTones(ctx, tones) {
 	};
 }
 
-// The structure of a pair of tones as the manual draws its ten types: what follows each wave generator, where
-// the two join (a mix, the booster or the ring modulator) and what follows the join, on which line; a bypass is
-// the second line also going on past the join.
-const STRUCT = {
-	1: { pre: [['TVF', 'TVA'], ['TVF', 'TVA']] },
-	2: { pre: [['TVA'], []], join: 'mix', post: [['TVF', 1], ['TVF', 2], ['TVA', 2]] },
-	3: { pre: [['TVA'], []], join: 'mix', post: [['TVF', 1], ['B', 0], ['TVF', 2], ['TVA', 2]] },
-	4: { pre: [['TVA'], []], join: 'B', post: [['TVF', 1], ['TVF', 2], ['TVA', 2]] },
-	5: { pre: [['TVA'], []], join: 'R', post: [['TVF', 1], ['TVF', 2], ['TVA', 2]] },
-	6: { pre: [['TVA'], []], join: 'R', post: [['TVF', 1], ['TVF', 2], ['TVA', 2]], bypass: true },
-	7: { pre: [['TVF', 'TVA'], []], join: 'R', post: [['TVF', 2], ['TVA', 2]] },
-	8: { pre: [['TVF', 'TVA'], []], join: 'R', post: [['TVF', 2], ['TVA', 2]], bypass: true },
-	9: { pre: [['TVF', 'TVA'], ['TVF']], join: 'R', post: [['TVA', 2]] },
-	10: { pre: [['TVF', 'TVA'], ['TVF']], join: 'R', post: [['TVA', 2]], bypass: true },
-};
-
+// a pair's structure drawn small beside its type (structSteps, tonekit.js): a column a block, the first tone's line,
+// the join's and the second's
 function drawStructure(g, type, a) {
-	const T = STRUCT[type] || STRUCT[1];
+	const T = structSteps(type);
 	const bw = 34, bh = 18, Y = { 1: 8, 2: 54, 0: 31 };
 	const X = (c) => 16 + c * 44;
 	const C = { WG: 'wg', TVF: 'tvf', TVA: 'tva', B: 'booster', R: 'ring' };
-	const node = (c, line, t) => {
+	const node = ({ c, line, t }) => {
 		const n = { x: X(c), y: Y[line], t };
 		if (t === 'mix') {
 			g.circle(n.x + bw / 2, n.y + bh / 2, 3.5, { fill: 'green' });
@@ -152,25 +117,12 @@ function drawStructure(g, type, a) {
 	const wire = (p, q) => g.line(p.r, p.y + bh / 2, q.l, q.y + bh / 2, { stroke: 'green', width: 1.6 });
 	g.text(0, Y[1] + 13, String(a), { fill: 'dim', size: 11 });
 	g.text(0, Y[2] + 13, String(a + 1), { fill: 'dim', size: 11 });
-	const ends = [1, 2].map((line) => {
-		let prev = node(0, line, 'WG');
-		T.pre[line - 1].forEach((t, i) => { const n = node(i + 1, line, t); wire(prev, n); prev = n; });
-		return prev;
-	});
-	if (T.join) {
-		const jc = Math.max(T.pre[0].length, T.pre[1].length) + 1;
-		const j = node(jc, 0, T.join);
-		wire(ends[0], j);
-		wire(ends[1], j);
-		let prev = j;
-		T.post.forEach(([t, line], i) => {
-			const n = node(jc + 1 + i, line, t);
-			wire(prev, n);
-			if (T.bypass && i === T.post.findIndex((x) => x[1] === 2))
-				wire(ends[1], n);
-			prev = n;
-		});
-	}
+	const drawn = [];
+	for (const [k, i, j] of T.steps)
+		if (k === 'n')
+			drawn[i] = node(T.nodes[i]);
+		else
+			wire(drawn[i], drawn[j]);
 }
 
 // the two pairs' structures, drawn again whenever a type changes
@@ -186,8 +138,9 @@ export function structure(ctx, at, names) {
 
 // ------------------------------------------------------------------ the patch
 
-export function patchAt(ctx, part = ctx.part) {
-	const at = ctx.tempPatch(part);
+export const patchAt = (ctx, part = ctx.part) => patchIn(ctx, ctx.tempPatch(part));
+// a patch's leaves in an area that holds one: an edit buffer, a USER slot
+export function patchIn(ctx, at) {
 	const c = (n) => ctx.map.child(at, n);
 	return {
 		at, common: c('Patch Common'), mfx: c('Patch Common MFX'), chorus: c('Patch Common Chorus'),
@@ -225,7 +178,7 @@ const xvStructure = (ctx, P) => structure(ctx, P.tmt, {
 	extra: () => auto(ctx.store, P.tmt, 'TMT Velocity Control', { label: 'Control' }),
 });
 
-const curve = (ctx, at, name, label = 'Curve') => curvePick(ctx.store, at, name, ctx.curves.velocity, { label });
+const curve = (ctx, at, name, label = 'Curve', o = {}) => curvePick(ctx.store, at, name, ctx.curves.velocity, { label, ...o });
 const filterNames = { type: 'TVF Filter Type', cutoff: 'TVF Cutoff Frequency', resonance: 'TVF Resonance', keyfollow: 'TVF Cutoff Keyfollow' };
 const filterOf = (ctx, at, o = {}) => filterGraph(ctx.store, at, filterNames, { rate: ctx.map.model === 'XV-3080' ? 32000 : 44100, feedback: ctx.curves.resonance, ...o });
 
@@ -248,6 +201,10 @@ const PATCH_PAGES = {
 				cell('Portamento', toggle(S, C, 'Portamento Switch', { label: 'On' }), auto(S, C, 'Portamento Mode', { label: 'Mode' }),
 					auto(S, C, 'Portamento Type', { label: 'Type' }), auto(S, C, 'Portamento Start', { label: 'Start' }), k('Portamento Time', 'TIME')),
 				cell('Tempo', auto(S, C, 'Patch Clock Source', { label: 'Clock' }), k('Patch Tempo', 'TEMPO'), toggle(S, C, 'One Shot Mode', { label: 'One shot' }))),
+			// (a Studio Canvas's patch vibrato)
+			ctx.map.has(C.id, 'Vibrato Rate') ? band('VIBRATO',
+				cell('Vibrato', select(S, C, 'Vibrato Form', { label: 'Form' }), k('Vibrato Rate', 'RATE'), k('Vibrato Delay Time', 'DELAY'), k('Vibrato Fade Time', 'FADE')),
+				cell('Depth', k('Vibrato Pitch Depth', 'PITCH'), k('Vibrato TVF Depth', 'TVF'), k('Vibrato TVA Depth', 'TVA'))) : null,
 			band('OFFSETS',
 				cell('All tones', ['Cutoff', 'Resonance', 'Attack Time', 'Release Time', 'Velocity Sens'].map((n) =>
 					k(`${n} Offset`, n.replace(' Time', '').toUpperCase())))),
@@ -556,8 +513,75 @@ function splits(ctx, P) {
 					: 'Shift-press another key, or drag across the keys, to edit several at once.')))];
 }
 
-function buildPatch(ctx, sub) {
+// whether a patch is shown as every tone a strip and a block a tab (PALETTE), or a tone at a time (the tone page)
+const palette = (ctx) => !!ctx.state.palette;
+const toneMode = (ctx, P) => !palette(ctx) && !isMulti(ctx, P);
+// the block the tone pages are on: the one shown, else the one last shown
+function blockNow(ctx) {
+	const T = toneOf((ctx.state.sub[ctx.state.mode] || '').replace(PART, ''));
+	return T ? T.block : ctx.state.toneBlock || 'WG';
+}
+// PARTS, before the banks of a browser that copies part of a sound (tonekit.js partsBank): the other parts of the
+// performance or multitimbre, by what each plays; null where the machine has no performance
+function partsBank(ctx, kind) {
+	let parts;
+	try {
+		parts = allParts(ctx).filter((p) => p !== ctx.part);
+		ctx.partAt(0);
+		(kind === 'RHYTHM SETS' ? ctx.tempRhythm : ctx.tempPatch)(0);
+	} catch {
+		return null;
+	}
+	return partsIn(ctx, kind, parts, (p) => selText(ctx, ctx.partAt(p)));
+}
+
+// what the tone page (tone_xv.js) is told: pre the sub-pages' lead ('Part › ' on a performance's part)
+const toneKnows = (ctx, pre) => ({ groupType, filterOf, curve, patchIn: (at) => patchIn(ctx, at), parts: (kind) => partsBank(ctx, kind),
+	go: (t, block) => ctx.goto(ctx.state.mode, pre + toneSub(t, block || blockNow(ctx))), goCommon: () => ctx.goto(ctx.state.mode, pre + 'Common'),
+	goController: () => ctx.goto(ctx.state.mode, pre + 'Controller') });
+
+// PALETTE thrown: the place shown on the other kind of page, the tone's block on the tab that holds it and back
+const TO_PALETTE = { WG: 'WG \u00b7 Pitch', PITCH: 'WG \u00b7 Pitch', TVF: 'TVF', TVA: 'TVA', OUTPUT: 'TVA', 'LFO 1': 'LFO', 'LFO 2': 'LFO', CONTROL: 'Matrix Control' };
+const FROM_PALETTE = { Ranges: 'WG', 'WG \u00b7 Pitch': 'WG', TVF: 'TVF', TVA: 'TVA', LFO: 'LFO 1', 'Control Switch': 'WG', 'Matrix Control': 'CONTROL' };
+function togglePalette(ctx, pre, sub) {
+	ctx.state.palette = !ctx.state.palette;
+	ctx.goto(ctx.state.mode, paletteSub(ctx, pre + sub), 'replace');
+}
+// A sub-page (a part's led by PART) as the kind of page PALETTE now shows has it: a tone's block on the palette's tab
+// that holds it and back, a rhythm key's wave's block likewise; the pages' mapSub, for a place in the history kept from
+// the other kind (the shell's)
+export function paletteSub(ctx, sub) {
+	const st = ctx.state, pre = sub.startsWith(PART) ? PART : '', s = sub.slice(pre.length);
+	if (s.startsWith(KEY)) {
+		const k = s.slice(KEY.length), W = waveOf(k);
+		return pre + KEY + (st.palette ? (W ? KEY_TO_PALETTE[W.block] : k) : KEY_FROM_PALETTE[k] ? waveSub(st.waveSel || 0, KEY_FROM_PALETTE[k]) : k);
+	}
+	const T = toneOf(s);
+	return pre + (st.palette ? (T ? TO_PALETTE[T.block] : s) : FROM_PALETTE[s] ? toneSub(st.toneSel || 0, FROM_PALETTE[s]) : s);
+}
+// the tone page's blocks as its views, on the first tone's page (the tours')
+function toneViews(ctx, tab, pre) {
+	const s = ctx.state.sub[tab] || '';
+	const T = s.startsWith(pre) ? toneOf(s.slice(pre.length)) : null;
+	return !T || T.t ? [] : TONE_BLOCKS.filter((b) => b !== T.block).map((b) => ({ name: b, show: () => ctx.goto(tab, pre + toneSub(0, b)) }));
+}
+
+function buildPatch(ctx, sub, pre = '') {
 	const P = patchAt(ctx);
+	const T = toneOf(sub);
+	if (T && toneMode(ctx, P)) {
+		ctx.state.toneBlock = T.block;
+		ctx.state.toneSel = T.t;
+		return [xvTone(ctx, P, T.t, T.block, toneKnows(ctx, pre))];
+	}
+	// the patch's own page, its values as sections; its controller's likewise
+	if (sub === 'Common' && toneMode(ctx, P))
+		return [xvPatch(ctx, P, toneKnows(ctx, pre))];
+	// a Multi-Partial Patch's own page (its tones play no part, PALETTE is not offered)
+	if (sub === 'Common' && isMulti(ctx, P))
+		return [xvPatch(ctx, P, toneKnows(ctx, pre), true)];
+	if (sub === 'Controller' && P.controller && toneMode(ctx, P))
+		return [xvController(ctx, P.controller, 'Arpeggio', `${P.at.base}`)];
 	linkTones(ctx, P.tones);
 	// a page of the other kind of patch (a tone's on a Multi-Partial Patch) is its Common
 	if (!patchPageNames(ctx).includes(sub))
@@ -575,19 +599,30 @@ function readsPatch(ctx, sub) {
 				ctx.partials = null;
 			}
 		} }];
+	// (row 2's CONTROLLER chip on the tone page reads the controller)
+	const chip = toneMode(ctx, P) && P.controller ? [P.controller] : [];
 	if (sub === 'Effects')
-		return [P.common, P.mfx, P.chorus, P.reverb, () => (isMulti(ctx, P) ? SPLIT_KEYS.map((n) => P.key(n)) : P.tones)];
-	// the system controls the matrix's System control sources are
+		return [P.common, P.mfx, P.chorus, P.reverb, ...chip, () => (isMulti(ctx, P) ? SPLIT_KEYS.map((n) => P.key(n)) : P.tones)];
+	// (on the tone page, with the tones row 2's chips show)
 	if (sub === 'Controller')
-		return [P.common, P.controller];
-	return [P.common, P.tmt, ...P.tones, ...(sub === 'Matrix Control' ? [ctx.common] : [])];
+		return [P.common, P.controller, ...(toneMode(ctx, P) ? [P.tmt, ...P.tones] : [])];
+	// the system controls the matrix's System control sources are
+	return [P.common, P.tmt, ...P.tones, ...chip, ...(sub === 'Matrix Control' || toneOf(sub) ? [ctx.common] : [])];
 }
 
 // whether the map's patches or rhythm sets have a controller block (the Fantom's)
 const hasEntry = (ctx, name) => Object.values(ctx.map.blocks).some((b) => (b.entries || []).some((e) => e.name === name));
 // a patch's pages, the controller's where it has one; a Multi-Partial Patch's its common, its split keys and its effects
-const patchPageNames = (ctx, part = ctx.part) => (isMulti(ctx, patchAt(ctx, part)) ? ['Common', 'Splits', 'Effects']
-	: Object.keys(PATCH_PAGES).filter((k) => k !== 'Splits' && (k !== 'Controller' || hasEntry(ctx, 'Patch Controller'))));
+// (the tone page: its own pages, a tone's page a tone at the block shown, its effects)
+function patchPageNames(ctx, part = ctx.part) {
+	if (isMulti(ctx, patchAt(ctx, part)))
+		return ['Common', 'Splits', 'Effects'];
+	const all = Object.keys(PATCH_PAGES).filter((k) => k !== 'Splits' && (k !== 'Controller' || hasEntry(ctx, 'Patch Controller')));
+	if (palette(ctx))
+		return all;
+	const b = blockNow(ctx);
+	return [...all.filter((k) => k === 'Common' || k === 'Controller'), ...[0, 1, 2, 3].map((t) => toneSub(t, b)), 'Effects'];
+}
 
 // a sub-page's label on its tab: the first names the item
 export const tabLabel = (sub, first) => (sub === 'Common' ? first : sub.toUpperCase());
@@ -611,27 +646,36 @@ function posOf(ctx, kind, pre) {
 
 // A patch's frame: its crumb after `crumbs`, its tabs (their sub-pages led by `pre`: a part's 'Part › '), a
 // Multi-Partial Patch's split keys in row 2.  o.part the part it is (null: the patch mode's), o.pos, o.list
+// On the tone page row 2 is the patch's chip and its tones', the crumbs end in the tone, and the patch's own pages
+// alone have tabs; PALETTE (not on a Multi-Partial Patch) turns it to the other kind of page
 function patchFrame(ctx, sub, pre, crumbs, o) {
-	const P = patchAt(ctx, o.part);
-	tabOf(ctx).patch = sub.slice(pre.length);
+	const P = patchAt(ctx, o.part), s = sub.slice(pre.length);
+	tabOf(ctx).patch = s;
+	const multi = isMulti(ctx, P), tones = toneMode(ctx, P), T = tones ? toneOf(s) : null;
+	const go = (x) => ctx.goto(ctx.state.mode, pre + x);
+	const tone = T ? { name: `Tone ${T.t + 1}`, sub, list: () => [0, 1, 2, 3].map((i) => ({ pos: '', name: `Tone ${i + 1}`, sel: i === T.t, go: () => go(toneSub(i, T.block)) })) } : null;
 	return {
-		crumbs: [...crumbs, { pos: o.pos, name: ctx.store.name(P.common), sub: pre + 'Common', list: o.list }],
-		strip: isMulti(ctx, P) ? splitMap(ctx, P) : null,
-		tabs: patchPageNames(ctx, o.part).filter((n) => n !== 'Effects').map((n) => [pre + n, tabLabel(n, 'PATCH')]),
+		crumbs: [...crumbs, { pos: o.pos, name: ctx.store.name(P.common), sub: pre + 'Common', list: o.list }, tone].filter(Boolean),
+		strip: multi ? splitMap(ctx, P) : tones ? toneChips(ctx, P, T ? T.t : null, toneKnows(ctx, pre), s === 'Controller' ? 'CONTROLLER' : 'PATCH') : null,
+		// (the controller a chip of row 2 on the tone page)
+		tabs: T || (tones && P.controller) ? null : patchPageNames(ctx, o.part).filter((n) => n !== 'Effects' && !toneOf(n)).map((n) => [pre + n, tabLabel(n, 'PATCH')]),
+		switches: multi ? null : [{ label: 'PALETTE', on: palette(ctx), title: 'Every tone as a strip, a tab a block', run: () => togglePalette(ctx, pre, s) }],
 	};
 }
 
 export const patchPage = {
 	get nav() { return null; },
 	navOf(ctx) { return [['PATCH', patchPageNames(ctx)]]; },
+	mapSub: paletteSub,
 	over: () => [['Effects', 'EFFECTS']],
 	frame(ctx, sub) {
 		const F = patchFrame(ctx, sub, '', [], { part: null, pos: posOf(ctx, 'PATCHES') });
 		return { ...F, tree: () => [{ d: 0, pos: F.crumbs[0].pos, name: F.crumbs[0].name, sel: true }] };
 	},
-	build(ctx) { return buildPatch(ctx, ctx.state.sub.PATCH || 'Common'); },
+	build(ctx) { return buildPatch(ctx, ctx.state.sub.PATCH || 'Common', ''); },
 	reads(ctx) { return readsPatch(ctx, ctx.state.sub.PATCH || 'Common'); },
 	title(ctx) { return ctx.store.name(patchAt(ctx).common); },
+	views: (ctx) => [...effectsViews(ctx, 'PATCH', 'PATCH'), ...toneViews(ctx, 'PATCH', '')],
 	// the patch's type changed: its pages are the other kind's (an undo names no parameter: the shell's replay sees it)
 	edited(ctx, at, p) { if (p && p.name === 'Tone Type') ctx.reloadSoon(); },
 };
@@ -723,28 +767,33 @@ const outputName = (ctx, t) => {
 };
 
 const PERF_PAGES = {
-	Common: (ctx, X) => {
+	// the set's own values as sections in a row (tonepage.js), over its parts' rows: its name with COPY FROM… and INIT,
+	// the modes the multitimbre plays in where it has several (the Fantom's MULTI and GM modes), MASTER, and each part's
+	// voice reserve as a bar
+	Common: (ctx, X, tab) => {
 		const S = ctx.store, C = X.common, F = ctx.machine.family;
-		// the modes the multitimbre plays in, where it has several (the Fantom's MULTI and GM modes)
-		const modes = F.multiModes && ctx.multi === 'Multitimbre' ? band('MODE', cell('The unit’s mode', h('div', { class: 'grid' },
-			F.multiModes(ctx).map((m) => h('button', { class: m.on ? 'on' : '', onclick: () => {
-				m.send();
-				ctx.status(`${m.label} mode set.`);
-				ctx.unitReset();
-				ctx.modeSent(m.kind);
-			} }, m.label)))),
-		grow(cell(null, h('div', { class: 'hint' }, 'GM1, GM2 and GS load the GM2 Template, every part on its GM sounds; MULTI loads the multitimbre the unit had chosen again, so edits made in a GM mode are lost.')))) : null;
+		const { has, L, T, G } = kit(ctx);
 		const kind = ctx.multi === 'Multitimbre' ? 'MULTITIMBRES' : 'PERFORMANCES';
-		return [soundHead(ctx, kind, ctx.multi.toUpperCase(), nameField(S, C, 'Name')), modes, band('MASTER',
-			cell('Solo', auto(S, C, 'Solo Part Select', { label: 'Part' })),
-			// the channel that controls the MFX (an XV-5080's on its MIDI 1 and 2), or each MFX's on its port (a Studio Canvas)
-			ctx.map.has(C.id, 'MFX Control Channel')
-				? cell('MFX control', auto(S, C, 'MFX Control Channel', { label: 'Channel' }), toggle(S, C, 'MFX Control MIDI1', { label: 'MIDI 1' }),
-					toggle(S, C, 'MFX Control MIDI2', { label: 'MIDI 2' }))
-				: [1, 2, 3].filter((m) => ctx.map.has(C.id, `MFX${m} Control Channel`)).map((m) => cell(`MFX${m} control`,
-					auto(S, C, `MFX${m} Control Channel`, { label: 'Channel' }), auto(S, C, `MFX${m} Control PORT`, { label: 'Port' })))),
-		band('VOICE RESERVE', cell('Voices kept for each part', h('div', { class: 'grid16' }, allParts(ctx).map((i) =>
-			knob(S, C, `Voice Reserve ${i + 1}`, { label: `${i + 1}`, size: 13 })))))];
+		const modes = F.multiModes && ctx.multi === 'Multitimbre' ? { id: 'MODE', title: 'MODE', forms: [{ lines: [[{ title: 'The unit’s mode', cols: 4, h: 30,
+			node: h('div', { class: 'grid' }, F.multiModes(ctx).map((m) => h('button', { class: m.on ? 'on' : '',
+				title: 'GM1, GM2 and GS load the GM2 Template; MULTI loads the multitimbre the unit had chosen again',
+				onclick: () => {
+					m.send();
+					ctx.status(`${m.label} mode set.`);
+					ctx.unitReset();
+					ctx.modeSent(m.kind);
+				} }, m.label))) }]] }] } : null;
+		// the channel that controls the MFX (an XV-5080's on its MIDI 1 and 2), or each MFX's on its port (a Studio Canvas:
+		// the three side by side in one box)
+		const mfxs = [1, 2, 3].filter((m) => has(C, `MFX${m} Control Channel`));
+		const master = { id: 'MASTER', title: 'MASTER', forms: [{ lines: [[G('Solo', L(C, 'Solo Part Select', 'Part', 64)),
+			G('MFX control', L(C, 'MFX Control Channel', 'Channel', 64), T(C, 'MFX Control MIDI1', 'MIDI 1'), T(C, 'MFX Control MIDI2', 'MIDI 2')),
+			mfxs.length ? G('MFX control', { cols: mfxs.length, h: 72, node: h('div', { class: 'hsl', style: { gridTemplateColumns: `max-content ${mfxs.map(() => '64px').join(' ')}`, columnGap: '6px' }, title: 'The channel and the port each MFX is controlled on' },
+				h('span', {}), mfxs.map((m) => h('label', {}, `MFX ${m}`)),
+				[['Channel', 'Ch'], ['PORT', 'Port']].map(([x, t]) => [h('label', {}, t), mfxs.map((m) => select(S, C, `MFX${m} Control ${x}`, { label: '', w: 64, labels: (l) => String(l).replace(/^PORT ?/, '') }))])) }) : null].filter(Boolean)] }] };
+		return setTab(ctx, tab, partsOf(ctx, tab, X), { key: `perfown:${ctx.machine.id}:${tab}`, shown: `${tab}:${S.name(C)}`, title: ctx.multi.toUpperCase(),
+			name: { node: nameField(S, C, 'Name'), cols: 3, h: 50 }, tools: soundTools(ctx, kind), sections: [modes, master],
+			reserve: { S, at: C, names: allParts(ctx).map((i) => `Voice Reserve ${i + 1}`).filter((n) => has(C, n)) } });
 	},
 	Parts: (ctx, X, tab) => partList(ctx, tab, partsOf(ctx, tab, X)),
 	Tone: (ctx, X, tab) => toneTable(ctx, partsOf(ctx, tab, X)),
@@ -756,11 +805,12 @@ const PERF_PAGES = {
 			const nm = partName(ctx, p);
 			const b = partBank(ctx, at);
 			const name = live(watchStore(S, nm.at), () => h('div', { class: 'pname', title: 'Click to choose what the part plays',
-				onclick: (e) => { e.stopPropagation(); st.part = p; soundBrowser(ctx, p); } },
+				onclick: (e) => { e.stopPropagation(); st.part = p; soundPicker(ctx, p); } },
 			h('small', { class: nm.rhythm ? 'rhy' : '' }, `${b.kind} ${b.text}`), nm.name() || '—'));
 			const edit = h('button', { title: 'Edit the part’s patch or rhythm set', onclick: (e) => { e.stopPropagation(); partsOf(ctx, tab, X).edit(p); } }, 'EDIT');
 			const part = h('button', { title: 'PARTS, this part’s row open', onclick: (e) => { e.stopPropagation(); openPart(ctx, tab, p); } }, 'PART');
-			return h('div', { class: 'strip' + (st.part === p ? ' sel' : ''), onclick: () => { if (st.part !== p) { st.part = p; ctx.render(); } } },
+			return h('div', { class: 'strip' + (st.part === p ? ' sel' : ''), reveal: st.revealPart === p ? 'x' : false,
+				onclick: () => { st.revealPart = null; if (st.part !== p) { st.part = p; ctx.render(); } } },
 				h('div', { class: 'head' }, `PART ${p + 1}`), name,
 				select(S, at, 'Receive Channel', { label: '', labels: (t) => `Channel ${t}` }),
 				h('div', { class: 'grid opt', style: { gap: '2px', justifyContent: 'center' } },
@@ -856,10 +906,10 @@ function partsOf(ctx, tab, X) {
 			return { n: String(p + 1), ch: `CH ${S.text(at, 'Receive Channel')}`, bank: `${b.kind} ${b.text}`, name: nm.name(), rhythm: nm.rhythm, used: partUsed(ctx, p) };
 		},
 		watch: (p) => partName(ctx, p).at,
-		pick: (p) => { st.part = p; soundBrowser(ctx, p); },
+		pick: (p) => { st.part = p; soundPicker(ctx, p); },
 		edit, canEdit: () => true,
 		set: { pos: posOf(ctx, ctx.multi === 'Multitimbre' ? 'MULTITIMBRES' : 'PERFORMANCES', ctx.multi), name: S.name(C) },
-		tops: tops.map((n) => [n, tabLabel(n, ctx.multi.toUpperCase())]),
+		tops: tops.map((n) => [n, tabLabel(n, ctx.multi.toUpperCase())]), listTab: 'Common',
 		sound: (sub, crumbs, o) => {
 			const nm = partName(ctx, st.part);
 			return !nm.edits ? null : nm.rhythm ? rhythmFrame(ctx, sub, PART, crumbs, o) : patchFrame(ctx, sub, PART, crumbs, o);
@@ -867,41 +917,44 @@ function partsOf(ctx, tab, X) {
 		cols: (H) => [H.pick('Receive Channel', 'Ch', 60), H.sound,
 			H.slider('Part Level (CC# 7)', 'Level', 120), H.slider('Part Pan (CC# 10)', 'Pan', 100),
 			H.slider('Part Chorus Send Level (CC# 93)', 'Chorus', 70), H.slider('Part Reverb Send Level (CC# 91)', 'Reverb', 70),
-			H.bend, H.pick('Part Mono/Poly (MONO ON/POLY ON)', 'Mode', 76), H.meter, H.pick('Part Output Assign', 'Output', 88)],
+			H.keys, H.slider('Part Octave Shift', 'Octave', 64, 2), H.slider('Part Coarse Tune (RPN# 2)', 'Coarse', 76, 3),
+			H.slider('Part Cutoff Offset (CC# 74)', 'Cutoff', 76, 4), H.slider('Part Resonance Offset (CC# 71)', 'Reso', 76, 5),
+			H.slider('Part Attack Time Offset (CC# 73)', 'Attack', 76, 6), H.slider('Part Release Time Offset (CC# 72)', 'Release', 76, 7),
+			H.bend, H.pick('Part Mono/Poly (MONO ON/POLY ON)', 'Mode', 76, 0.2, { dim: (v, t) => t === 'PATCH' }), H.meter, H.pick('Part Output Assign', 'Output', 88, null, { dim: (v, t) => t === 'PATCH' })],
 		mute: has('Mute Switch') ? (p) => ({ on: !!S.get(X.parts[p], 'Mute Switch'), toggle: () => S.set(X.parts[p], 'Mute Switch', S.get(X.parts[p], 'Mute Switch') ? 0 : 1) }) : null,
 		solo: ctx.map.has(C.id, 'Solo Part Select') ? (p) => ({ on: S.get(C, 'Solo Part Select') === p + 1,
 			toggle: () => S.set(C, 'Solo Part Select', S.get(C, 'Solo Part Select') === p + 1 ? 0 : p + 1) }) : null,
+		// an open row: PART what is set most (its tune, its offsets to its sound, its voice, where it goes), then the
+		// rest, each a tab of boxes; the velocity's with the vibrato's where the part has one, else with MIDI's
 		body: (p) => {
 			const at = X.parts[p], M = midiAt(p), c = ctx.partChannel(p);
-			const k = (n, label) => (has(n) ? knob(S, at, n, { label }) : null);
-			const a = (n, label, o = {}) => (has(n) ? auto(S, at, n, { label, ...o }) : null);
-			const pick = (n, label, w) => (has(n) ? select(S, at, n, { label, w }) : null);
-			const of = (re) => ctx.map.block(at.id).params.filter((q) => re.test(q.name) && !q.absent);
+			const { K, T, L, A, G } = kit(ctx);
+			const of = (a, re) => ctx.map.block(a.id).params.filter((q) => re.test(q.name) && !q.absent);
+			const boxes = (...g) => [partBoxes(ctx, tab, g)];
+			const vib = G('Vibrato', K(at, 'Part Vibrato Rate (CC# 76)', 'Rate'), K(at, 'Part Vibrato Depth (CC# 77)', 'Depth'), K(at, 'Part Vibrato Delay (CC# 78)', 'Delay'));
+			const velocity = G('Velocity', K(at, 'Part Velocity Sens Offset', 'Sens'), M ? A(M, 'Velocity Curve Type', 'Curve') : null, M ? T(M, 'Phase Lock', 'Phase lock') : null);
+			const outs = [L(at, 'Part Output Assign', 'Output', 100), L(at, 'Part Output MFX Select', 'MFX', 100)].filter(Boolean);
 			return {
-				MIDI: () => [cell('Receive', pick('Receive Channel', 'Channel', 60), of(/^Receive (?!Channel)/).map((q) => auto(S, at, q.name, { label: rxShort(q.name) }))),
-					M ? cell(`Channel ${c.ch + 1} receives`, ctx.map.block(M.id).params.filter((q) => !q.absent && q.max - q.min === 1 && /^Receive /.test(q.name)).map((q) =>
-						toggle(S, M, q.name, { label: rxShort(q.name) }))) : null],
-				VELOCITY: () => [M && ctx.map.has(M.id, 'Velocity Curve Type') ? cell('Channel', auto(S, M, 'Velocity Curve Type', { label: 'Curve' }),
-					ctx.map.has(M.id, 'Phase Lock') ? toggle(S, M, 'Phase Lock', { label: 'Phase lock' }) : null) : null,
-				cell('Part', k('Part Velocity Sens Offset', 'Sens'))],
-				TUNE: () => [cell('Tune', k('Part Coarse Tune (RPN# 2)', 'Coarse'), k('Part Fine Tune (RPN# 1)', 'Fine'), k('Part Octave Shift', 'Octave')),
-					cell('Bend', k('Part Pitch Bend Range (RPN# 0)', 'Range'))],
-				SCALE: () => [cell('Scale tune', of(/Scale Tune/).map((q) => knob(S, at, q.name, { label: q.name.replace(/^Part /, '').replace(/Scale Tune(?: for)? ?/, '') || q.name })))],
-				TONE: () => [cell('Filter', k('Part Cutoff Offset (CC# 74)', 'Cutoff'), k('Part Resonance Offset (CC# 71)', 'Resonance')),
-					cell('Envelope', k('Part Attack Time Offset (CC# 73)', 'Attack'), k('Part Decay Time Offset (CC# 75)', 'Decay'), k('Part Release Time Offset (CC# 72)', 'Release')),
-					cell('Vibrato', k('Part Vibrato Rate (CC# 76)', 'Rate'), k('Part Vibrato Depth (CC# 77)', 'Depth'), k('Part Vibrato Delay (CC# 78)', 'Delay')),
-					cell('Voice', a('Part Mono/Poly (MONO ON/POLY ON)', 'Mode'), a('Part Legato Switch (CC# 68)', 'Legato')),
-					cell('Portamento', a('Part Portamento Switch (CC# 65)', 'Portamento'), k('Part Portamento Time (CC# 5)', 'Time'))],
-				CONTROL: () => [['CAf ', 'Aftertouch'], ['CC ', 'Control change'], ['Mod ', 'Modulation']].map(([pre, title]) =>
-					cell(title, of(new RegExp(`^${pre}`)).map((q) => auto(S, at, q.name, { label: q.name.slice(pre.length).replace(/ Control$/, '') })))),
-				OUTPUT: () => [cell('Output', pick('Part Output Assign', 'Output', 88), pick('Part Output MFX Select', 'MFX', 80)),
-					cell('Sends', k('Part Dry Send Level', 'Dry'), k('Part Chorus Send Level (CC# 93)', 'Chorus'), k('Part Reverb Send Level (CC# 91)', 'Reverb')),
-					ctx.map.has(C.id, `Voice Reserve ${p + 1}`) ? cell('Voices', knob(S, C, `Voice Reserve ${p + 1}`, { label: 'Reserve' })) : null,
-					cell('GM2', of(/^GM2 /).map((q) => auto(S, at, q.name, { label: q.name.slice(4) })))],
+				PART: () => boxes(
+					G('Tune', K(at, 'Part Octave Shift', 'Octave'), K(at, 'Part Coarse Tune (RPN# 2)', 'Coarse'), K(at, 'Part Fine Tune (RPN# 1)', 'Fine'), K(at, 'Part Pitch Bend Range (RPN# 0)', 'Bend range')),
+					G('Offsets', K(at, 'Part Cutoff Offset (CC# 74)', 'Cutoff'), K(at, 'Part Resonance Offset (CC# 71)', 'Resonance'), K(at, 'Part Attack Time Offset (CC# 73)', 'Attack'),
+						K(at, 'Part Decay Time Offset (CC# 75)', 'Decay'), K(at, 'Part Release Time Offset (CC# 72)', 'Release')),
+					G('Voice', A(at, 'Part Mono/Poly (MONO ON/POLY ON)', 'Mode'), A(at, 'Part Legato Switch (CC# 68)', 'Legato'), A(at, 'Part Portamento Switch (CC# 65)', 'Portamento'),
+						K(at, 'Part Portamento Time (CC# 5)', 'Time')),
+					G('Output', outs.length > 1 ? { node: stack(outs.map((i) => i.node)), cols: outs[0].cols, h: 104 } : outs[0], K(at, 'Part Dry Send Level', 'Dry'))),
+				[vib ? 'MIDI' : 'MIDI · VELOCITY']: () => boxes(G('Receive', L(at, 'Receive Channel', 'Channel', 60), ...of(at, /^Receive (?!Channel)/).map((q) => A(at, q.name, rxShort(q.name)))),
+					M ? G(`Channel ${c.ch + 1} receives`, ...ctx.map.block(M.id).params.filter((q) => !q.absent && q.max - q.min === 1 && /^Receive /.test(q.name)).map((q) => T(M, q.name, rxShort(q.name)))) : null,
+					vib ? null : velocity),
+				...(vib ? { 'VELOCITY · VIBRATO': () => boxes(vib, velocity) } : {}),
+				SCALE: () => boxes(G('Scale tune', ...of(at, /Scale Tune/).map((q) => ({ node: knob(S, at, q.name, { label: q.name.replace(/^Part /, '').replace(/Scale Tune(?: for)? ?/, '') || q.name }), cols: 1, h: 84 })))),
+				CONTROL: () => boxes([['CAf ', 'Aftertouch'], ['CC ', 'Control change'], ['Mod ', 'Modulation']].map(([pre, title]) =>
+					G(title, ...of(at, new RegExp(`^${pre}`)).map((q) => A(at, q.name, q.name.slice(pre.length).replace(/ Control$/, '')))))),
+				GM2: () => boxes(G('GM2', ...of(at, /^GM2 /).map((q) => A(at, q.name, q.name.slice(4))))),
 			};
 		},
 		midi: [...ctx.map.block(P0.id).params.filter((q) => /^Receive /.test(q.name) && !q.absent).map((q) => ({ q, label: rxShort(q.name), at: (p) => X.parts[p] })),
-			...(X.midi.length ? ctx.map.block(X.midi[0].id).params.filter((q) => !q.absent).map((q) => ({ q, label: rxShort(q.name), at: midiAt })) : [])],
+			...(X.midi.length ? ctx.map.block(X.midi[0].id).params.filter((q) => !q.absent).map((q) => ({ q, label: rxShort(q.name), at: midiAt,
+				g: 'Channel' })) : [])],
 		tone: [['Part Coarse Tune (RPN# 2)', 'Coarse'], ['Part Fine Tune (RPN# 1)', 'Fine'], ['Part Octave Shift', 'Octave'], ['Part Cutoff Offset (CC# 74)', 'Cutoff'],
 			['Part Resonance Offset (CC# 71)', 'Reso'], ['Part Attack Time Offset (CC# 73)', 'Attack'], ['Part Decay Time Offset (CC# 75)', 'Decay'],
 			['Part Release Time Offset (CC# 72)', 'Release'], ['Part Vibrato Rate (CC# 76)', 'Vib rate'], ['Part Vibrato Depth (CC# 77)', 'Vib depth'],
@@ -941,8 +994,9 @@ export function controllerBands(ctx, C) {
 function multiPage(tab) {
 	return {
 		get nav() { return null; },
-		first: 'Parts',
+		first: 'Common',
 		navOf(ctx) { return [[modeName(ctx, tab), perfPageNames(ctx)], ['PART', partPages(ctx).map((s) => PART + s)]]; },
+		mapSub: paletteSub,
 		over: () => [['Mixer', 'MIXER'], ['Effects', 'EFFECTS']],
 		frame(ctx, sub) { return partsFrame(ctx, tab, sub, partsOf(ctx, tab, perfAt(ctx))); },
 		// a program or bank change heard on some channels: on the set's own pages the parts on those channels and their
@@ -955,7 +1009,10 @@ function multiPage(tab) {
 		},
 		build(ctx) { return perfBody(ctx, tab); },
 		reads(ctx) { return perfReads(ctx, tab); },
-		title(ctx) { return ctx.store.name(perfAt(ctx).common); },
+		views: (ctx) => [...effectsViews(ctx, tab, tab), ...toneViews(ctx, tab, PART), ...keyViews(ctx, tab, PART),
+			...(ctx.state.sub[tab] === 'Parts' ? partsViews(ctx, tab, partsOf(ctx, tab, perfAt(ctx))) : [])],
+		// (on a part's pages the part's sound)
+		title(ctx) { return ctx.part != null ? partName(ctx, ctx.part).name() : ctx.store.name(perfAt(ctx).common); },
 	};
 }
 export const perfPage = multiPage('PERFORMANCE');
@@ -963,7 +1020,7 @@ export const mtPage = multiPage('MULTITIMBRE');
 
 // the page a tab of parts' sub-page shows, and what it reads
 function perfBody(ctx, tab) {
-	const sub = ctx.state.sub[tab] || 'Parts';
+	const sub = ctx.state.sub[tab] || 'Common';
 	if (sub.startsWith(PART)) {
 		const s = sub.slice(PART.length);
 		const nm = partName(ctx, ctx.state.part);
@@ -971,15 +1028,15 @@ function perfBody(ctx, tab) {
 			return [h('div', { class: 'hint' }, nm.gm != null
 				? `Part ${ctx.state.part + 1} plays the GM2 sound “${nm.gm}”, which has no edit buffer to edit.`
 				: `Part ${ctx.state.part + 1} plays nothing: its bank select names no patch or rhythm set. Choose one in PARTS, with its sound’s name.`)];
-		return nm.rhythm ? buildRhythm(ctx, s) : buildPatch(ctx, s);
+		return nm.rhythm ? buildRhythm(ctx, s, PART) : buildPatch(ctx, s, PART);
 	}
 	if (sub === 'Effects')
 		return effects(ctx, tab);
-	return (PERF_PAGES[sub] || PERF_PAGES.Parts)(ctx, perfAt(ctx), tab);
+	return (PERF_PAGES[sub] || PERF_PAGES.Common)(ctx, perfAt(ctx), tab);
 }
 
 function perfReads(ctx, tab) {
-	const sub = ctx.state.sub[tab] || 'Parts';
+	const sub = ctx.state.sub[tab] || 'Common';
 	const X = perfAt(ctx);
 	// a part on a GM2 sound has no edit buffer to name it
 	const names = () => range(ctx.map.parts).filter((p) => partName(ctx, p).edits).map((p) => ({ at: partName(ctx, p).at, n: 12 }));
@@ -995,8 +1052,9 @@ function perfReads(ctx, tab) {
 
 // ------------------------------------------------------------------ the rhythm set
 
-export function rhythmAt(ctx, part = ctx.part) {
-	const at = ctx.tempRhythm(part);
+export const rhythmAt = (ctx, part = ctx.part) => rhythmIn(ctx, ctx.tempRhythm(part));
+// a rhythm set's leaves in an area that holds one
+export function rhythmIn(ctx, at) {
 	const c = (n) => ctx.map.child(at, n);
 	return {
 		at, common: c('Rhythm Common'), mfx: c('Rhythm Common MFX'), chorus: c('Rhythm Common Chorus'), reverb: c('Rhythm Common Reverb'),
@@ -1006,26 +1064,72 @@ export function rhythmAt(ctx, part = ctx.part) {
 	};
 }
 
-// a rhythm set's pages: its own (the controller's where it has one), a key's three, its effects
+// a rhythm set's pages: its own (the controller's where it has one), a key's, its effects.  A key's pages are its
+// own page (KEY) and its four waves' at the block shown (the tone page), or with PALETTE its three as tabs.
 const KEY_TABS = [['Key', 'RHYTHM KEY'], ['WG', 'WG'], ['Envelopes', 'PITCH \u00b7 TVF \u00b7 TVA']];
-const rhythmSubs = (ctx) => ['Common', ...(hasEntry(ctx, 'Rhythm Controller') ? ['Controller'] : []), ...KEY_TABS.map(([k]) => KEY + k), 'Effects'];
+const KEY_TAILS = ['Key', ...[0, 1, 2, 3].flatMap((w) => KEY_BLOCKS.map((b) => waveSub(w, b)))];
+// the block a key's waves' pages are on: the one shown, else the one last shown
+function keyBlockNow(ctx) {
+	const s = (ctx.state.sub[ctx.state.mode] || '').replace(PART, '');
+	const W = s.startsWith(KEY) ? waveOf(s.slice(KEY.length)) : null;
+	return W ? W.block : ctx.state.keyBlock || 'WG';
+}
+const keyTails = (ctx) => (palette(ctx) ? KEY_TABS.map(([k]) => k) : ['Key', ...[0, 1, 2, 3].map((w) => waveSub(w, keyBlockNow(ctx)))]);
+const rhythmSubs = (ctx) => ['Common', ...(hasEntry(ctx, 'Rhythm Controller') ? ['Controller'] : []), ...keyTails(ctx).map((k) => KEY + k), 'Effects'];
 const RHYTHM_KEYS = range(88).map((i) => i + 21);
 
-// a rhythm set's frame (parts.js keysFrame): the patch mode's, or a part's (o.part, o.pos, o.list)
-function rhythmFrame(ctx, sub, pre, crumbs, o) {
-	const S = ctx.store, R = rhythmAt(ctx, o.part);
-	return keysFrame(ctx, sub, pre, crumbs, { S, name: S.name(R.common), pos: o.pos, list: o.list, lo: 21, hi: 108, keyName: (n) => S.name(R.key(n)),
-		watch: (n) => watchStore(S, R.key(n), (q) => !q || /Name/.test(q.name)), keyTabs: KEY_TABS,
-		setTabs: [['Common', 'RHYTHM SET'], ...(hasEntry(ctx, 'Rhythm Controller') ? [['Controller', 'CONTROLLER']] : [])] });
+// what a key's tone pages (tone_xv.js) are told: pre the sub-pages' lead ('Part › ' on a performance's part)
+const keyKnows = (ctx, pre) => ({ groupType, filterOf, curve, rhythmIn: (at) => rhythmIn(ctx, at), parts: (kind) => partsBank(ctx, kind),
+	go: (w, block) => ctx.goto(ctx.state.mode, pre + KEY + waveSub(w ?? ctx.state.waveSel ?? 0, block || keyBlockNow(ctx))),
+	goKey: () => ctx.goto(ctx.state.mode, pre + KEY + 'Key') });
+
+// PALETTE thrown on a rhythm set: a wave's block on the tab that holds it and back
+const KEY_TO_PALETTE = { WG: 'WG', PITCH: 'Envelopes', TVF: 'Envelopes', TVA: 'Envelopes', OUTPUT: 'Key' };
+const KEY_FROM_PALETTE = { WG: 'WG', Envelopes: 'PITCH' };
+function keyPalette(ctx, pre, tail) {
+	ctx.state.palette = !ctx.state.palette;
+	ctx.goto(ctx.state.mode, paletteSub(ctx, pre + tail), 'replace');
+}
+// a key's blocks as its views, on its first wave's page (the tours')
+function keyViews(ctx, tab, pre) {
+	const s = ctx.state.sub[tab] || '';
+	const W = s.startsWith(pre + KEY) ? waveOf(s.slice(pre.length + KEY.length)) : null;
+	return !W || W.w ? [] : KEY_BLOCKS.filter((b) => b !== W.block).map((b) => ({ name: b, show: () => ctx.goto(tab, pre + KEY + waveSub(0, b)) }));
 }
 
-function buildRhythm(ctx, sub) {
+// a rhythm set's frame (parts.js keysFrame): the patch mode's, or a part's (o.part, o.pos, o.list).  On the tone page a
+// key's pages have no tabs: under the key strip the key's chip and its waves', the crumbs ending in the wave.
+function rhythmFrame(ctx, sub, pre, crumbs, o) {
+	const S = ctx.store, R = rhythmAt(ctx, o.part), tones = !palette(ctx), tail = sub.slice(pre.length);
+	const onKey = tail.startsWith(KEY), W = tones && onKey ? waveOf(tail.slice(KEY.length)) : null;
+	const go = (x) => ctx.goto(ctx.state.mode, pre + x);
+	const wave = W ? { name: `Wave ${W.w + 1}`, sub, list: () => [0, 1, 2, 3].map((i) => ({ pos: '', name: `Wave ${i + 1}`, sel: i === W.w, go: () => go(KEY + waveSub(i, W.block)) })) } : null;
+	const F = keysFrame(ctx, sub, pre, crumbs, { S, name: S.name(R.common), pos: o.pos, list: o.list, lo: 21, hi: 108, keyName: (n) => S.name(R.key(n)),
+		watch: (n) => watchStore(S, R.key(n), (q) => !q || /Name/.test(q.name)), keyTabs: tones ? null : KEY_TABS, keyTails: tones ? KEY_TAILS : null, keyOwn: tones ? 'Key' : null,
+		crumb: wave, chips: tones && onKey ? () => keyChips(ctx, R, R.key(ctx.state.key), W ? W.w : null, keyKnows(ctx, pre)) : null,
+		takers: tones && onKey ? (at) => keyStripTakers(ctx, R, R.key(ctx.state.key), W ? W.w : null, at) : null,
+		setChips: tones && R.controller ? () => setChips(ctx, R, tail === 'Controller', { goCommon: () => go('Common'), goController: () => go('Controller') }) : null,
+		setTabs: [['Common', 'RHYTHM SET'], ...(hasEntry(ctx, 'Rhythm Controller') ? [['Controller', 'CONTROLLER']] : [])] });
+	return { ...F, switches: [{ label: 'PALETTE', on: palette(ctx), title: 'A key’s waves as strips, its blocks on tabs', run: () => keyPalette(ctx, pre, tail) }] };
+}
+
+function buildRhythm(ctx, sub, pre = '') {
 	if (sub === 'Effects')
 		return effects(ctx, 'RHYTHM');
 	const S = ctx.store, st = ctx.state, R = rhythmAt(ctx);
 	if (sub === 'Controller')
-		return controllerBands(ctx, R.controller);
+		return palette(ctx) ? controllerBands(ctx, R.controller) : [xvController(ctx, R.controller, 'Pattern', `${R.at.base}`)];
 	const K = R.key(st.key);
+	// the tone page: a wave's page, else the key's own (a PALETTE page's name among them)
+	if (!palette(ctx) && sub.startsWith(KEY)) {
+		const W = waveOf(sub.slice(KEY.length));
+		if (W) {
+			st.keyBlock = W.block;
+			st.waveSel = W.w;
+			return [xvRhythmWave(ctx, R, K, W.w, W.block, keyKnows(ctx, pre))];
+		}
+		return [xvKey(ctx, R, K, keyKnows(ctx, pre))];
+	}
 	const k = (n, label) => knob(S, K, n, { label });
 	if (sub === KEY + 'WG') {
 		// the key's four waves as strips; a switch thrown dims or lights its strip
@@ -1075,103 +1179,39 @@ function buildRhythm(ctx, sub) {
 					k('Tone Reverb Send Level', 'Reverb')),
 				cell('Receive', k('Tone Pitch Bend Range', 'Bend'), toggle(S, K, 'Tone Receive Expression', { label: 'Expression' }),
 					toggle(S, K, 'Tone Receive Hold-1', { label: 'Hold-1' }), auto(S, K, 'Tone Receive Pan Mode', { label: 'Pan' }))))];
-	return [soundHead(ctx, 'RHYTHM SETS', 'RHYTHM SET', nameField(S, R.common, 'Name')),
-		band('MASTER',
-			cell('Output', knob(S, R.common, 'Rhythm Level', { label: 'Level' })),
-			cell('Tempo', auto(S, R.common, 'Rhythm Clock Source', { label: 'Clock' }), knob(S, R.common, 'Rhythm Tempo', { label: 'Tempo' })),
-			cell('Play', toggle(S, R.common, 'One Shot Mode', { label: 'One shot' })))];
+	// the set's own page
+	return [xvRhythmSet(ctx, R)];
 }
 
 function readsRhythm(ctx, sub) {
 	const R = rhythmAt(ctx);
+	// (the set's own pages' CONTROLLER chip, under the key strip on the tone page, reads the controller)
+	const chip = !palette(ctx) && R.controller && !sub.startsWith(KEY) ? [R.controller] : [];
 	if (sub === 'Effects')
-		return [R.common, R.mfx, R.chorus, R.reverb, ...RHYTHM_KEYS.map((n) => R.key(n))];
+		return [R.common, R.mfx, R.chorus, R.reverb, ...chip, ...RHYTHM_KEYS.map((n) => R.key(n))];
 	if (sub === 'Controller')
 		return [R.common, R.controller, ...RHYTHM_KEYS.map((n) => ({ at: R.key(n), n: 12 }))];
-	return [R.common, R.key(ctx.state.key), ...RHYTHM_KEYS.map((n) => ({ at: R.key(n), n: 12 }))];
+	return [R.common, ...chip, R.key(ctx.state.key), ...RHYTHM_KEYS.map((n) => ({ at: R.key(n), n: 12 }))];
 }
 
 export const rhythmPage = {
 	get nav() { return null; },
 	first: KEY + 'Key',
 	navOf(ctx) { return [['RHYTHM SET', rhythmSubs(ctx)]]; },
+	mapSub: paletteSub,
 	over: () => [['Effects', 'EFFECTS']],
 	frame(ctx, sub) {
 		const F = rhythmFrame(ctx, sub, '', [], { part: null, pos: posOf(ctx, 'RHYTHM SETS') });
 		return { ...F, tree: () => [{ d: 0, pos: F.crumbs[0].pos, name: F.crumbs[0].name, sel: F.crumbs.length === 1, open: true, go: () => ctx.goto('RHYTHM', 'Common') }, ...F.keys(1)] };
 	},
-	build(ctx) { return buildRhythm(ctx, ctx.state.sub.RHYTHM || 'Common'); },
-	reads(ctx) { return readsRhythm(ctx, ctx.state.sub.RHYTHM || 'Common'); },
+	// (the sub-page the shell shows where none is chosen: the first)
+	build(ctx) { return buildRhythm(ctx, ctx.state.sub.RHYTHM || KEY + 'Key', ''); },
+	reads(ctx) { return readsRhythm(ctx, ctx.state.sub.RHYTHM || KEY + 'Key'); },
+	views: (ctx) => [...effectsViews(ctx, 'RHYTHM', 'RHYTHM'), ...keyViews(ctx, 'RHYTHM', '')],
 	title(ctx) { return ctx.store.name(rhythmAt(ctx).common); },
 };
 
 // ------------------------------------------------------------------ the effects
-
-// The routing graph: columns (sources, MFX, chorus and reverb, outputs) with gaps between them.  A wire between
-// neighbouring columns turns once in the gap, on a track of its own; a wire that skips a column climbs to a lane
-// in the band above the nodes, crosses there and comes down in the gap before its target.  No wire crosses a node.
-export function routing(ctx, model) {
-	const band = 18 + 9 * model.longWires;
-	// the nodes' places down the columns, which the width does not change
-	const top = band + 10;
-	const rows = [[0, model.sources, top, model.sourceH || 22, 6], [1, model.mfx, top + 10, 62, 20], [2, model.fx2, top + 30, 62, 36], [3, model.outputs, top, 26, 8]];
-	const Hh = Math.max(...rows.flatMap(([, items, t, h_, gap]) => items.map((_, i) => t + i * (h_ + gap) + h_))) + 16;
-	const draw = (g, width) => {
-		const W = Math.max(900, width - 2);
-		const colX = [0, 0.24, 0.52, 0.82].map((f) => Math.round(f * W));
-		const colW = [Math.round(0.16 * W), Math.round(0.16 * W), Math.round(0.16 * W), Math.round(0.14 * W)];
-		const nodes = [];
-		for (const [col, items, t, h_, gap] of rows)
-			items.forEach((it, i) => nodes.push({ ...it, col, x: colX[col], y: t + i * (h_ + gap), w: colW[col], h: h_ }));
-		const find = (id) => nodes.find((n) => n.id === id);
-		const track = new Map();
-		const lane = { n: 0 };
-		const gapX = (gp) => {
-			const x0 = colX[gp] + colW[gp] + 10, x1 = colX[gp + 1] - 10;
-			const k = track.get(gp) || 0;
-			track.set(gp, k + 1);
-			return x0 + ((k * 9) % Math.max(10, x1 - x0));
-		};
-		const portY = new Map();
-		const port = (n, side) => {
-			const key = n.id + side;
-			const k = portY.get(key) || 0;
-			portY.set(key, k + 1);
-			return n.y + Math.min(n.h - 4, 8 + k * 5);
-		};
-		for (const w of model.wires) {
-			const a = find(w.from), b = find(w.to);
-			if (!a || !b)
-				continue;
-			const y1 = port(a, 'r'), y2 = port(b, 'l');
-			const x1 = a.x + a.w, x2 = b.x;
-			let pts;
-			if (b.col === a.col + 1) {
-				const gx = gapX(a.col);
-				pts = [[x1, y1], [gx, y1], [gx, y2], [x2, y2]];
-			} else {
-				const gx1 = gapX(a.col), gx2 = gapX(b.col - 1);
-				const ly = 8 + 9 * lane.n++;
-				pts = [[x1, y1], [gx1, y1], [gx1, ly], [gx2, ly], [gx2, y2], [x2, y2]];
-			}
-			g.path('M' + pts.map((q) => q.join(',')).join(' L'), { fill: 'none', stroke: w.color, width: 1.5, dash: w.dash ? '5,4' : null, opacity: 0.85 });
-		}
-		for (const n of nodes) {
-			const on = n.click ? { click: () => n.click() } : null;
-			const cursor = n.click ? 'pointer' : null;
-			const stroke = n.col === 1 ? 'accent' : n.col === 2 ? 'orange' : 'line2';
-			const fill = n.col === 1 ? 'mfx-node' : n.col === 2 ? 'fx-node' : 'pane2';
-			g.rect(n.x, n.y, n.w, n.h, { rx: 4, fill, stroke: n.sel ? 'white' : stroke, width: n.sel ? 2 : 1, cursor }).on = on;
-			g.text(n.x + 8, n.y + 15, n.label, { role: 'route-text', cursor, ...(n.col === 1 ? { fill: 'accent', weight: 'bold' } : n.col === 2 ? { fill: 'orange', weight: 'bold' } : {}) }).on = on;
-			if (n.sub)
-				g.text(n.x + 8, n.y + (n.levels ? 34 : n.h > 40 ? 38 : n.h - 6), n.sub, { role: n.col === 0 ? 'route-small' : 'route-text', cursor }).on = on;
-			if (n.levels)
-				g.text(n.x + 8, n.y + n.h - 9, n.levels, { role: 'route-small', cursor }).on = on;
-		}
-	};
-	return h('div', { class: 'section routing' }, h('h3', {}, h('span', {}, 'ROUTING'), h('small', {}, model.note)),
-		picture({ w: 900, h: Hh, fill: true, cls: 'graph', draw }));
-}
 
 // whether a tab's effects are an area of parts' (a performance's, a multitimbre's)
 const ofParts = (mode) => mode !== 'PATCH' && mode !== 'RHYTHM';
@@ -1204,222 +1244,21 @@ function fxSourceReads(ctx, tab) {
 	return [...B.mfx, B.chorus, B.reverb].filter((b) => b.from != null).map((b) => b.at);
 }
 
-function effectsModel(ctx, mode) {
-	const S = ctx.store, st = ctx.state;
-	const OUT = outputsOf(ctx), outLabels = [...OUT.mains, ...OUT.singles];
-	// where an effect goes: its own output assign, or the first main output of a unit whose effects have none
-	const outOf = (at, name) => (ctx.map.has(at.id, name) ? S.text(at, name) : OUT.mains[0]);
-	const sel = (k) => () => { st.fxSel = k; ctx.render(); };
-	const B = fxBlocks(ctx, mode);
-	const G = 'green', BL = 'accent', O = 'orange';
-	const sources = [], wires = [];
-	const fromText = (b) => (b.from == null ? '' : `part ${b.from + 1}'s: `);
-	const mfx = B.mfx.map((b, i) => ({ id: `mfx${i + 1}`, label: mfxName(ctx, i, B.mfx.length),
-		sub: fromText(b) + S.text(b.at, 'MFX Type'), click: sel(`mfx${i + 1}`), sel: st.fxSel === `mfx${i + 1}`,
-		levels: `dry ${S.text(b.at, 'MFX Dry Send Level')} · cho ${S.text(b.at, 'MFX Chorus Send Level')} · rev ${S.text(b.at, 'MFX Reverb Send Level')}` }));
-	let sourceH = 22;
-	if (ofParts(mode)) {
-		const X = perfAt(ctx);
-		for (const p of bankParts(ctx)) {
-			const at = X.parts[p], i = p;
-			sources.push({ id: `s${i}`, label: `${p + 1} ${partName(ctx, p).name() || ''}`.slice(0, 20), click: sel(`part${p}`), sel: st.fxSel === `part${p}` });
-			const a = S.text(at, 'Part Output Assign');
-			const m = ctx.map.has(at.id, 'Part Output MFX Select') && !ctx.map.param(at.id, 'Part Output MFX Select').absent ? S.get(at, 'Part Output MFX Select') : 0;
-			if (a === 'MFX')
-				wires.push({ from: `s${i}`, to: `mfx${m + 1}`, color: BL });
-			else if (a !== 'PATCH' && a !== 'PAT')
-				wires.push({ from: `s${i}`, to: `o${a}`, color: G });
-		}
-	} else if (mode === 'PATCH' && isMulti(ctx, patchAt(ctx))) {
-		// a Multi-Partial Patch: its split keys in one, wired to every output a key with a partial takes
-		const P = patchAt(ctx), assign = S.text(P.common, 'Patch Output Assign');
-		const keys = SPLIT_KEYS.filter((n) => S.get(P.key(n), 'Partial Number'));
-		sourceH = 34;
-		sources.push({ id: 's0', label: 'Split keys', sub: `${keys.length} keys with a partial`, click: () => ctx.goto('PATCH', 'Splits') });
-		for (const a of new Set(keys.map((n) => (assign === 'TONE' ? S.text(P.key(n), 'Split Output Assign') : assign))))
-			wires.push({ from: 's0', to: a === 'MFX' ? 'mfx1' : `o${a}`, color: a === 'MFX' ? BL : G });
-	} else if (mode === 'PATCH') {
-		const P = patchAt(ctx), assign = S.text(P.common, 'Patch Output Assign');
-		sourceH = 34;
-		for (let t = 0; t < 4; t++) {
-			const at = P.tones[t];
-			const a = assign === 'TONE' ? S.text(at, 'Tone Output Assign') : assign;
-			const viaMfx = a === 'MFX';
-			const sends = `dry ${S.get(at, 'Tone Dry Send Level')} · cho ${S.get(at, viaMfx ? 'Tone Chorus Send Level (MFX)' : 'Tone Chorus Send Level (non MFX)')} · rev ${S.get(at, viaMfx ? 'Tone Reverb Send Level (MFX)' : 'Tone Reverb Send Level (non MFX)')}`;
-			sources.push({ id: `s${t}`, label: `Tone ${t + 1}`, sub: sends, click: sel(`tone${t}`), sel: st.fxSel === `tone${t}` });
-			wires.push({ from: `s${t}`, to: viaMfx ? 'mfx1' : `o${a}`, color: viaMfx ? BL : G });
-		}
-	} else {
-		const R = rhythmAt(ctx);
-		sources.push({ id: 's0', label: 'Rhythm keys', click: sel('keys'), sel: st.fxSel === 'keys' });
-		const a = S.text(R.common, 'Rhythm Output Assign');
-		wires.push({ from: 's0', to: a === 'MFX' || a === 'TONE' ? 'mfx1' : `o${a}`, color: BL });
-	}
-	const choOn = S.get(B.chorus.at, 'Chorus Type') !== 0, revOn = S.get(B.reverb.at, 'Reverb Type') !== 0;
-	const fx2 = [
-		{ id: 'cho', label: 'CHORUS', sub: fromText(B.chorus) + S.text(B.chorus.at, 'Chorus Type'), click: sel('chorus'), sel: st.fxSel === 'chorus',
-			levels: choOn ? `level ${S.text(B.chorus.at, 'Chorus Level')}` : null },
-		{ id: 'rev', label: 'REVERB', sub: fromText(B.reverb) + S.text(B.reverb.at, 'Reverb Type'), click: sel('reverb'), sel: st.fxSel === 'reverb',
-			levels: revOn ? `level ${S.text(B.reverb.at, 'Reverb Level')}` : null },
-	];
-	B.mfx.forEach((b, i) => {
-		const id = `mfx${i + 1}`;
-		wires.push({ from: id, to: `o${outOf(b.at, 'MFX Output Assign')}`, color: G });
-		if (choOn && S.get(b.at, 'MFX Chorus Send Level'))
-			wires.push({ from: id, to: 'cho', color: O, dash: true });
-		if (revOn && S.get(b.at, 'MFX Reverb Send Level'))
-			wires.push({ from: id, to: 'rev', color: O, dash: true });
-	});
-	const cs = S.text(B.chorus.at, 'Chorus Output Select');
-	if (choOn && cs !== 'REV')
-		wires.push({ from: 'cho', to: `o${outOf(B.chorus.at, 'Chorus Output Assign')}`, color: G });
-	if (choOn && revOn && cs !== 'MAIN')
-		wires.push({ from: 'cho', to: 'rev', color: O, dash: true });
-	if (revOn)
-		wires.push({ from: 'rev', to: `o${outOf(B.reverb.at, 'Reverb Output Assign')}`, color: G });
-	const outputs = outLabels.map((o) => ({ id: `o${o}`, label: OUT.mains.includes(o) ? `OUTPUT ${o} L·R` : OUT.single === 'Individual' ? `INDIV ${o}` : `OUTPUT ${o}` }));
-	const used = new Set(wires.map((w) => w.to));
-	// the main outputs the parts can be assigned to, and any other in use
-	const assign = ctx.map.param(perfAt(ctx).parts[0].id, 'Part Output Assign');
-	const mains = OUT.mains.filter((o) => assign.fmt.labels.includes(o)).map((o) => `o${o}`);
-	const outs = outputs.filter((o) => mains.includes(o.id) || used.has(o.id));
-	const cols = Object.fromEntries([...sources.map((s) => [s.id, 0]), ...mfx.map((m) => [m.id, 1]), ...fx2.map((f) => [f.id, 2]), ...outs.map((o) => [o.id, 3])]);
-	const longWires = wires.filter((w) => cols[w.to] - cols[w.from] > 1).length;
-	return {
-		B, sources, sourceH, mfx, fx2, outputs: outs, wires, longWires,
-		note: ofParts(mode) ? `the parts shown; ${mfx.length > 1 ? `${mfxName(ctx, 0, 3)}–${mfxName(ctx, 2, 3).slice(-1)}` : 'one MFX'}, one chorus, one reverb, each the ${ctx.multi.toLowerCase()}’s own or a part’s`
-			: mode === 'PATCH' ? (isMulti(ctx, patchAt(ctx)) ? 'click the split keys for their outputs and sends' : 'click a tone for its output and sends') : 'one MFX, one chorus, one reverb',
-	};
-}
-
+// the page itself (fx_xv.js), told what this file knows of the unit
+const fxKnows = () => ({ outputs: outputsOf, fxBlocks, ofParts, perfAt, patchAt, rhythmAt, partName, isMulti, allParts, openMixer, mfxName, SPLIT_KEYS });
 function effects(ctx, mode) {
-	const S = ctx.store, st = ctx.state;
-	const model = effectsModel(ctx, mode);
-	const B = model.B;
-	// a block's parameters as its type names them (the firmware's tables), else as the map's numbered ones
-	const typedDefs = (at, kind, typeName, prefix) => {
-		const defs = ctx.fx && ctx.fx[kind] && ctx.fx[kind][S.get(at, typeName)];
-		if (!defs)
-			return null;
-		return defs.map((d, k) => {
-			return { d, c: fxControl(S, at, fxParam(S, at, `${prefix} ${d.n || k + 1}`, d), d.name) };
-		});
-	};
-	const typed = (at, kind, typeName, prefix) => {
-		const t = typedDefs(at, kind, typeName, prefix);
-		return t ? t.map((x) => x.c) : group(ctx, at, new RegExp(`^${prefix} \\d`), { strip: prefix + ' ', w: 56 }).kids;
-	};
-	// an MFX type's parameters in the groups its own page shows: the XV-5080's under their headings (Overdrive,
-	// Chorus, Output), the XV-3080's a page each, untitled
-	const sectioned = (at) => {
-		const t = typedDefs(at, 'mfx', 'MFX Type', 'MFX Parameter');
-		if (!t) {
-			const fig = diagramFor(ctx.map.model, 'mfx', S.get(at, 'MFX Type'));
-			return [band(null, fig ? cell(null, fig) : null, grow(cell('Parameters', typed(at, 'mfx', 'MFX Type', 'MFX Parameter'))))];
-		}
-		// the parameters in cells by section (the XV-3080's by page, untitled)
-		const cellsOf = (xs) => {
-			const keyOf = (d) => (d.section != null ? `s:${d.section}` : d.page != null ? `p:${d.page}` : 'all');
-			const groups = [];
-			for (const x of xs) {
-				const k = keyOf(x.d);
-				let g = groups.find((y) => y.k === k);
-				if (!g)
-					groups.push(g = { k, title: x.d.section != null ? x.d.section : groups.length ? null : 'Parameters', items: [] });
-				g.items.push(x.c);
-			}
-			return groups.map((g) => cell(g.title, g.items));
-		};
-		const fig = diagramFor(ctx.map.model, 'mfx', S.get(at, 'MFX Type'));
-		// a type of several pages (the MULTI types) keeps what every page shows beside its diagram and the rest in
-		// tabs, a page each, named by its title
-		const pageCount = Math.max(0, ...t.map((x) => (x.d.pages ? Math.max(...x.d.pages) + 1 : 0)));
-		if (pageCount < 2)
-			return [band(null, fig ? cell(null, fig) : null, cellsOf(t))];
-		const common = t.filter((x) => !x.d.pages || x.d.pages.length === pageCount);
-		const titles = (ctx.fx.mfx_pages || [])[S.get(at, 'MFX Type')] || [];
-		const tabs = Array.from({ length: pageCount }, (_, i) => Object.assign(t.filter((x) => x.d.pages && x.d.pages.length < pageCount && x.d.pages[0] === i), { title: titles[i] }))
-			.filter((xs) => xs.length);
-		const key = `fxPage:${S.get(at, 'MFX Type')}`;
-		const cur = Math.min(ctx.state[key] || 0, tabs.length - 1);
-		const bar = h('div', { class: 'grid tabs' }, tabs.map((xs, i) => h('button', { class: i === cur ? 'on' : '',
-			onclick: () => { ctx.state[key] = i; ctx.render(); } }, xs.title)));
-		return [band(null, fig ? cell(null, fig) : null, cellsOf(common)), bar, band(null, cellsOf(tabs[cur]))];
-	};
-	const k = (at, n, label) => knob(S, at, n, { label });
-	let body;
-	const sel = st.fxSel || 'mfx1';
-	const m = sel.match(/^mfx(\d)$/);
-	if (sel === 'chorus' || sel === 'reverb') {
-		const C = sel === 'chorus' ? 'Chorus' : 'Reverb', b = B[sel];
-		body = [band(C.toUpperCase(),
-			cell('Type', auto(S, b.at, `${C} Type`, { label: 'Type' })),
-			cell('Output', k(b.at, `${C} Level`, 'LEVEL'), ctx.map.has(b.at.id, `${C} Output Assign`) ? auto(S, b.at, `${C} Output Assign`, { label: 'Assign' }) : null,
-				sel === 'chorus' ? auto(S, b.at, 'Chorus Output Select', { label: 'To' }) : null)),
-		followType(S, b.at, `${C} Type`, () => [band(null, cell(null, diagramFor(ctx.map.model, sel, S.get(b.at, `${C} Type`))),
-			grow(cell('Parameters', typed(b.at, sel, `${C} Type`, `${C} Parameter`))))])];
-	} else if (/^tone\d$/.test(sel) && mode === 'PATCH' && !isMulti(ctx, patchAt(ctx))) {
-		const P = patchAt(ctx), t = +sel.slice(4), at = P.tones[t];
-		body = band(`TONE ${t + 1}`,
-			cell('Output', auto(S, P.common, 'Patch Output Assign', { label: 'Patch' }), auto(S, at, 'Tone Output Assign', { label: 'Tone (patch: TONE)' })),
-			cell('Dry', k(at, 'Tone Dry Send Level', 'DRY')),
-			cell('Sends through the MFX', k(at, 'Tone Chorus Send Level (MFX)', 'CHORUS'), k(at, 'Tone Reverb Send Level (MFX)', 'REVERB')),
-			cell('Sends past the MFX', k(at, 'Tone Chorus Send Level (non MFX)', 'CHORUS'), k(at, 'Tone Reverb Send Level (non MFX)', 'REVERB')));
-	} else if (/^part\d+$/.test(sel) && ofParts(mode)) {
-		const p = +sel.slice(4), at = perfAt(ctx).parts[p];
-		body = band(`PART ${p + 1}`,
-			cell('Output', auto(S, at, 'Part Output Assign', { label: 'Assign' }), auto(S, at, 'Part Output MFX Select', { label: 'MFX' })),
-			cell('Sends', k(at, 'Part Dry Send Level', 'DRY'), k(at, 'Part Chorus Send Level (CC# 93)', 'CHORUS'), k(at, 'Part Reverb Send Level (CC# 91)', 'REVERB')));
-	} else if (sel === 'keys' && mode === 'RHYTHM') {
-		const R = rhythmAt(ctx);
-		body = band('RHYTHM SET', cell('Output', auto(S, R.common, 'Rhythm Output Assign', { label: 'Assign' })));
-	} else {
-		// a control's destination among the type's own, named by the parameter it moves (maps/mfx_controls.json; the
-		// one that moves none is SLICER's pattern reset)
-		const destinations = (at, c) => {
-			const p = S.param(at, `MFX Control Assign ${c}`);
-			const type = S.get(at, 'MFX Type');
-			const d = ctx.fx && ctx.fx.mfx_controls ? ctx.fx.mfx_controls[type] : null;
-			if (d == null)
-				return p;
-			const params = (ctx.fx.mfx && ctx.fx.mfx[type]) || [];
-			const named = (q) => (q.section ? `${q.section} \u00b7 ${q.name}` : q.name);
-			const names = d.map((n) => { const q = params.find((r) => r.n === n); return n == null ? 'Reset' : q ? named(q) : `Parameter ${n}`; });
-			return { ...p, max: p.min + names.length, fmt: { ...p.fmt, labels: ['OFF', ...names] } };
-		};
-		const i = Math.min(m ? +m[1] - 1 : 0, B.mfx.length - 1);
-		const b = B.mfx[i];
-		// the types a second or third MFX takes, where the unit limits them (the Fantom's, THROUGH among them)
-		const bc = i > 0 && ctx.fx && ctx.fx.mfx_bc ? [0, ...ctx.fx.mfx_bc] : null;
-		body = [band(mfxName(ctx, i, B.mfx.length),
-			cell('Type', select(S, b.at, 'MFX Type', bc ? { label: 'Type', only: bc } : { label: 'Type' })),
-			cell('Sends', k(b.at, 'MFX Dry Send Level', 'DRY'), k(b.at, 'MFX Chorus Send Level', 'CHORUS'), k(b.at, 'MFX Reverb Send Level', 'REVERB')),
-			ctx.map.has(b.at.id, 'MFX Output Assign') ? cell('Output assign', auto(S, b.at, 'MFX Output Assign', { label: 'To' })) : null),
-		followType(S, b.at, 'MFX Type', () => [...sectioned(b.at),
-			band('CONTROL', [[1, 2], [3, 4]].map((cs) => line(cs.map((c) => cell(`Control ${c}`, select(S, b.at, `MFX Control ${c} Source`, { label: 'Source' }),
-				k(b.at, `MFX Control ${c} Sens`, 'SENS'), select(S, b.at, destinations(b.at, c), { label: 'Parameter' }))))))])];
-	}
-	const head = ofParts(mode) ? partBanks(ctx, 'Click a block or a part for its settings.') : h('div', { class: 'hint' }, 'Click a block for its settings.');
-	// a source chosen anew changes which blocks the graph names
-	if (ofParts(mode))
-		S.bind(perfAt(ctx).common, (q) => { if (q && / Source$/.test(q.name)) ctx.render(true); });
-	// each block's source a list of the parts by the names of what they play
-	const sourceOf = (n, label) => select(S, perfAt(ctx).common, n, { label, w: 170,
-		labels: (t, v) => (v === 0 ? t : `Part ${v}${v <= ctx.map.parts ? `: ${partName(ctx, v - 1).name() || '\u2014'}` : ''}`) });
-	const own = ctx.map.param(perfAt(ctx).common.id, 'Chorus Source').fmt.text(0);
-	const sources = ofParts(mode) ? band('SOURCES', cell(`The ${ctx.multi.toLowerCase()}\u2019s own (${own}) or a part\u2019s patch\u2019s`,
-		B.mfx.map((_, i) => sourceOf(`MFX${i + 1} Source`, mfxName(ctx, i, B.mfx.length))),
-		sourceOf('Chorus Source', 'Chorus'), sourceOf('Reverb Source', 'Reverb'))) : null;
-	// the graph follows the sends, levels, outputs and types as they change, redrawn alone (once a frame) so a control held
-	// keeps going
-	const routes = (q) => !q || /Send Level|^(Chorus|Reverb) Level$|Output (Assign|Select|MFX Select)| Type$/.test(q.name);
-	const watched = [...B.mfx.map((b) => b.at), B.chorus.at, B.reverb.at, ...(mode === 'PATCH' ? [patchAt(ctx).common, ...(isMulti(ctx, patchAt(ctx)) ? SPLIT_KEYS.map((n) => patchAt(ctx).key(n)) : patchAt(ctx).tones)]
-		: mode === 'RHYTHM' ? [rhythmAt(ctx).common] : bankParts(ctx).map((p) => perfAt(ctx).parts[p]))];
-	let first = model;
-	const graph = live(watched.map((at) => watchStore(S, at, routes)), () => {
-		const m = first || effectsModel(ctx, mode);
-		first = null;
-		return routing(ctx, m);
-	}, { lazy: true });
-	return [head, graph, sources, body];
+	return xvEffectsPage(ctx, mode, fxKnows());
+}
+// the page's description of its blocks (the checks')
+export const effectsOf = (ctx, mode) => xvEffects(ctx, mode, fxKnows());
+// EFFECTS with each of its blocks chosen, for the page tours (pagetrees.js, pageshots.js)
+function effectsViews(ctx, tab, mode) {
+	if (ctx.state.sub[tab] !== 'Effects')
+		return [];
+	const blocks = xvEffects(ctx, mode, fxKnows()).blocks.filter((b) => b.kind !== 'end');
+	// the first MFX's type browser open, all its types and those of one category
+	const typed = blocks.find((b) => b.type && b.type.browse);
+	return [...blocks.map((b) => ({ name: b.title, show: () => { ctx.state.fxSel = b.id; ctx.render(false); } })),
+		...(typed ? [{ name: `${typed.title} types`, show: () => typed.type.browse() },
+			{ name: `${typed.title} types in Delay`, show: () => typed.type.browse({ cat: 1 }) }] : [])];
 }

@@ -3,7 +3,7 @@
 // elements in place, so what has the pointer or the keys keeps them.
 
 import { install, view } from './view.js';
-import { takeKeys, dropKeys, valueDrag, parseValue } from './ui.js';
+import { takeKeys, dropKeys, keysFinder, valueDrag, parseValue } from './ui.js';
 import { record } from './draw.js';
 import { color, styled, fonts, metrics, css } from './theme.js';
 
@@ -17,7 +17,27 @@ function settle() {
 	after = [];
 	for (const fn of fns)
 		fn();
+	snapAll();
 }
+
+// The pictures kept on whole pixels (o.snap): each drawn shifted by what its place has past a whole pixel (its
+// viewBox's origin), looked at as a page settles and a few times a second, as a part beside one may move it
+const snapped = new Set();
+function snapAll() {
+	for (const s of snapped) {
+		if (!s.isConnected) {
+			if (s.__shown)
+				snapped.delete(s);
+			continue;
+		}
+		s.__shown = true;
+		const r = s.getBoundingClientRect();
+		const vb = `${+(r.left - Math.round(r.left)).toFixed(3)} ${+(r.top - Math.round(r.top)).toFixed(3)} ${s.__n.w} ${s.__n.h}`;
+		if (s.getAttribute('viewBox') !== vb)
+			s.setAttribute('viewBox', vb);
+	}
+}
+setInterval(snapAll, 250);
 
 // ------------------------------------------------------------------ plain elements
 
@@ -75,7 +95,7 @@ function attrs(e, was, now) {
 		}
 		if (k === 'reveal') {
 			if (v && !was.reveal)
-				later(() => requestAnimationFrame(() => reveal(e)));
+				later(() => requestAnimationFrame(() => reveal(e, v === 'x')));
 			continue;
 		}
 		// a region that scrolls, put where it was when it is first made
@@ -123,13 +143,17 @@ function watchBox(e) {
 }
 
 // an element centred in the region that scrolls about it, the nearest alone: scrollIntoView would move every
-// region around it too, the page with a list inside it
-function reveal(e) {
+// region around it too, the page with a list inside it.  across: the region that scrolls from side to side (a strip
+// of the mixer's)
+function reveal(e, across = false) {
 	for (let p = e.parentElement; p; p = p.parentElement) {
-		const y = getComputedStyle(p).overflowY;
-		if ((y === 'auto' || y === 'scroll') && p.scrollHeight > p.clientHeight) {
+		const s = getComputedStyle(p), o = across ? s.overflowX : s.overflowY;
+		if ((o === 'auto' || o === 'scroll') && (across ? p.scrollWidth > p.clientWidth : p.scrollHeight > p.clientHeight)) {
 			const r = e.getBoundingClientRect(), q = p.getBoundingClientRect();
-			p.scrollTop += (r.top + r.bottom) / 2 - (q.top + q.bottom) / 2;
+			if (across)
+				p.scrollLeft += (r.left + r.right) / 2 - (q.left + q.right) / 2;
+			else
+				p.scrollTop += (r.top + r.bottom) / 2 - (q.top + q.bottom) / 2;
 			return;
 		}
 	}
@@ -358,6 +382,8 @@ function rasterOf(n) {
 			g.putImageData(img, it.x, it.y);
 		}
 	};
+	if (n.on)
+		pointer(cv, () => null, n.on, () => n.w, () => n.h);
 	watchWhileShown(cv, n.watch, draw);
 	draw();
 	return cv;
@@ -400,6 +426,10 @@ function pictureOf(n) {
 		svg.setAttribute('title', n.title);
 	if (n.fill && n.w)
 		svg.style.minWidth = `${n.w}px`;
+	if (n.snap && n.w && n.h && !n.view) {
+		snapped.add(svg);
+		later(snapAll);
+	}
 	const draw = () => svg.replaceChildren(...record(n.draw, n.view ? n.view[0] : W, n.view ? n.view[1] : H).map(itemOf).filter(Boolean));
 	let queued = false;
 	const again = () => {
@@ -423,6 +453,10 @@ function pictureOf(n) {
 		}).observe(svg);
 	// the pointer: the item pressed takes the moves and the release, else the picture's own handlers do
 	pointer(svg, (ev) => (ev.target.__item && ev.target.__item.on) || null, n.on, () => W, () => H);
+	if (n.on && n.on.keys) {
+		const k = n.on.keys();
+		keyed(svg, k.store, k.at, k.p);
+	}
 	return svg;
 }
 
@@ -430,7 +464,18 @@ function pictureOf(n) {
 // the press from the element's own) or the element's own.  A handler's event: the pointer in the element, how far it
 // has moved since the press, the button, the keys held, the wheel, and take(store, at, p), which hands the arrow keys
 // to that parameter.  A down that answers false takes no moves; a wheel that answers false is left to what scrolls
-// around the element.
+// around the element.  e.keys(fn) gives the keyboard's keys to fn(key) (answering whether it took one) until another
+// control takes them.
+// the drags held (a press a picture took), and what waits for the last to end
+let held = 0, afterHeld = [];
+function release() {
+	held = Math.max(0, held - 1);
+	if (held)
+		return;
+	const fs = afterHeld;
+	afterHeld = [];
+	fs.forEach((f) => f());
+}
 function pointer(el, item, own, width = () => 0, height = () => 0) {
 	let active = null;
 	const at = (ev) => {
@@ -439,7 +484,8 @@ function pointer(el, item, own, width = () => 0, height = () => 0) {
 		return { x, y, w: width() || r.width, h: height() || r.height, dx: active ? x - active.x : 0, dy: active ? y - active.y : 0,
 			button: ev.button, buttons: ev.buttons, clientX: ev.clientX, clientY: ev.clientY, shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, altKey: ev.altKey, deltaX: ev.deltaX, deltaY: ev.deltaY,
 			box: r,
-			take: (store, at_, p) => takeKeys(tokenFor(el, store, at_, p)) };
+			take: (store, at_, p) => takeKeys(tokenFor(el, store, at_, p)),
+			keys: (fn) => takeKeys({ key: fn, alive: () => el.isConnected, mark: (on) => el.classList.toggle('keys', on) }) };
 	};
 	el.addEventListener('pointerdown', (ev) => {
 		const it = item(ev), on = it || own;
@@ -448,6 +494,8 @@ function pointer(el, item, own, width = () => 0, height = () => 0) {
 		const e = at(ev);
 		if (on.down(e) === false)
 			return;
+		if (!active)
+			held++;
 		active = { on, x: e.x, y: e.y };
 		try { el.setPointerCapture(ev.pointerId); } catch { /* still drags */ }
 		if (it)
@@ -460,6 +508,8 @@ function pointer(el, item, own, width = () => 0, height = () => 0) {
 		active = null;
 		if (a && a.on.up)
 			a.on.up(at(ev));
+		if (a)
+			release();
 	};
 	el.addEventListener('pointerup', up);
 	el.addEventListener('pointercancel', up);
@@ -471,7 +521,44 @@ function pointer(el, item, own, width = () => 0, height = () => 0) {
 
 // ------------------------------------------------------------------ controls
 
-const tokenFor = (el, store, at, p) => ({ store, at, p, alive: () => el.isConnected, mark: (on) => el.classList.toggle('keys', on) });
+// A control that can have the arrow keys: its parameter and, for a picker, its step through its own list, kept on
+// its element so that a control drawn in its place takes the keys on (keysFinder): the same store, leaf and parameter,
+// and the same run of enclosing elements (a type on a card, not the same type in a panel's head)
+const keyable = new Set();
+function keyed(e, store, at, p, step = null) {
+	e.__keys = { store, at, p, step };
+	keyable.add(e);
+}
+const sameAt = (a, b) => a === b || (!!a && !!b && a.base === b.base && a.id === b.id);
+const sameP = (a, b) => a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && (a.id ?? a.name) === (b.id ?? b.name) && a.offset === b.offset);
+function placeOf(el) {
+	const out = [];
+	for (let e = el.parentElement; e && e !== document.body; e = e.parentElement)
+		out.push(typeof e.className === 'string' && e.className ? e.className.split(' ')[0] : e.tagName);
+	return out.join('<');
+}
+function tokenFor(el, store, at, p) {
+	const k = el.__keys && sameP(el.__keys.p, p) ? el.__keys : null;
+	return { store, at, p, step: k ? k.step : null, place: el.isConnected ? placeOf(el) : null,
+		alive: () => el.isConnected, mark: (on) => el.classList.toggle('keys', on) };
+}
+keysFinder((t) => {
+	let first = null;
+	for (const e of keyable) {
+		if (!e.isConnected) {
+			keyable.delete(e);
+			continue;
+		}
+		const k = e.__keys;
+		if (k.store !== t.store || !sameAt(k.at, t.at) || !sameP(k.p, t.p))
+			continue;
+		const tok = tokenFor(e, k.store, k.at, k.p);
+		if (tok.place === t.place)
+			return tok;
+		first = first || tok;
+	}
+	return first;
+});
 
 // a value typed in place: an input over the element, Enter or leaving it sets, Escape leaves it as it was
 function typeIn(el, store, at, p) {
@@ -525,7 +612,9 @@ function control(n) {
 		store.bind(at, upd);
 		upd();
 		if (o.cls === 'val') {
-			pointer(e, () => null, valueDrag(store, at, p, 4));
+			if (o.step)
+				keyed(e, store, at, p, (d) => store.set(at, p, store.get(at, p) + d * o.step));
+			pointer(e, () => null, valueDrag(store, at, p, 4, o.step));
 			e.addEventListener('dblclick', () => typeIn(e, store, at, p));
 		} else
 			e.addEventListener('click', () => typeIn(e, store, at, p));
@@ -546,10 +635,14 @@ function control(n) {
 		const vals = n.values;
 		const index = () => (vals ? vals.indexOf(store.get(at, p)) : store.get(at, p) - p.min);
 		const pick = (k) => { if (k >= 0 && k < n.labels.length) store.set(at, p, vals ? vals[k] : p.min + k); };
+		keyed(e, store, at, p, (d) => pick(Math.max(0, Math.min(n.labels.length - 1, Math.max(0, index()) + d))));
 		// a value outside the range (an effect's left from the type before, which the unit keeps) shows as its number
 		const upd = () => {
 			const k = index();
 			text.textContent = k >= 0 && k < n.labels.length ? n.labels[k] : `(${store.get(at, p) - (p.fmt.zero || 0)})`;
+			// (o.dim(value, text): the value it is left at, dimmed so that what is set stands out)
+			if (o.dim)
+				e.classList.toggle('dflt', !!o.dim(store.get(at, p), text.textContent));
 		};
 		store.bind(at, upd);
 		upd();
@@ -581,6 +674,11 @@ function control(n) {
 				k0 = null;
 				if (!held || moved || off())
 					return;
+				// (a list of its own, a browser, in place of the one dropped here)
+				if (o.open) {
+					o.open();
+					return;
+				}
 				const cur = index();
 				let d = null;
 				d = browser.drop(ev.box, () => n.labels.map((l, i) => ({ tag: 'div', attrs: { class: `crow${i === cur ? ' sel' : ''}`, reveal: i === cur,
@@ -599,7 +697,7 @@ function control(n) {
 	}
 	case 'slider': {
 		// a value as a bar in its box (a part's level, pan and sends): dragged sideways, double-clicked to type; one
-		// about a middle fills from the middle; o.rnd(value) the value that is no place on it (a random pan), striped
+		// about a middle fills from the middle, and is dimmed at it (as one at o.def is); o.rnd(value) the value that is no place on it (a random pan), striped
 		e = el('div', 'lv', { title: o.title || p.name });
 		const mid = p.fmt.center != null ? (p.fmt.center - p.min) / Math.max(1, p.max - p.min) : null;
 		const fill = el('i'), text = el('span');
@@ -615,6 +713,8 @@ function control(n) {
 			const v = store.get(at, p), f = (v - p.min) / Math.max(1, p.max - p.min), rnd = !!(o.rnd && o.rnd(v));
 			const a = Math.min(f, mid ?? 0), z = Math.max(f, mid ?? 0);
 			e.classList.toggle('rnd', rnd);
+			// (dimmed at the value it is left at: a middle's middle, or o.def)
+			e.classList.toggle('dflt', !rnd && (o.def != null ? v === o.def : p.fmt.center != null && v === p.fmt.center));
 			fill.style.display = rnd ? 'none' : '';
 			fill.style.left = `${a * 100}%`;
 			fill.style.width = `${(z - a) * 100}%`;
@@ -703,6 +803,8 @@ function control(n) {
 	default:
 		e = el('span', '', { textContent: `(${n.kind})` });
 	}
+	if (!e.__keys && p && typeof p === 'object')
+		keyed(e, store, at, p);
 	e.__n = n;
 	return e;
 }
@@ -769,7 +871,7 @@ let dialogNow = null, dropNow = null;
 const typing = (t) => t && t.matches && (t.matches('input[type=text], input[type=number], input:not([type]), textarea, select') || t.isContentEditable);
 const key = (ev) => ({
 	key: ev.key, ctrlKey: ev.ctrlKey, shiftKey: ev.shiftKey, altKey: ev.altKey, metaKey: ev.metaKey, repeat: ev.repeat,
-	typing: !!typing(ev.target), dialog: dlg.open, preventDefault: () => ev.preventDefault(),
+	typing: !!typing(ev.target), dialog: dlg.open && !(dialogNow && dialogNow.notes), preventDefault: () => ev.preventDefault(),
 });
 
 const browser = {
@@ -805,6 +907,11 @@ const browser = {
 				ev.preventDefault();
 				return;
 			}
+			// a dialog that takes keys of its own (a list stepped by the arrow keys) has them first
+			if (dialogNow && dialogNow.key && dlg.open && dialogNow.key(key(ev))) {
+				ev.preventDefault();
+				return;
+			}
 			view.onKey(key(ev));
 		});
 		document.addEventListener('keyup', (ev) => view.onKeyUp(key(ev)));
@@ -830,7 +937,7 @@ const browser = {
 		const was = pane(), at = keepScroll && was ? { top: was.scrollTop, left: was.scrollLeft } : place || null;
 		// the regions that scroll inside the page (a split page's list and pane), kept where they were in turn,
 		// but for one its page puts back at its top (a list whose filter changed)
-		const INNER = '.list, .pane, .liblist, .mediascroll, .ctree';
+		const INNER = '.list, .pane, .liblist, .sbscroll, .mediascroll, .ctree';
 		const inner = keepScroll ? [...pg.querySelectorAll(INNER)].map((e) => e.scrollTop) : [];
 		try {
 			pg.replaceChildren(...nodes.map(create));
@@ -919,6 +1026,8 @@ const browser = {
 				place();
 			},
 			close() { if (dialogNow === d) dlg.close(); },
+			key: o.onKey || null,
+			notes: !!o.notes,
 			gone() {
 				dialogNow = null;
 				dlg.removeEventListener('close', d.gone);
@@ -942,6 +1051,13 @@ const browser = {
 		return d;
 	},
 	title(t) { document.title = t; },
+	// f run once no drag is held (at once where none is): a page drawn again then, not under the pointer's drag
+	afterDrag(f) {
+		if (held)
+			afterHeld.push(f);
+		else
+			f();
+	},
 };
 
 install(browser);

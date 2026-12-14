@@ -13,6 +13,9 @@
 #include <stdint.h>
 #include "quickdom/quickdom.h"
 
+namespace scemu::editor
+{
+
 typedef struct editor_host editor_host_t;
 
 /* a file dialog the editor asks for: a file to open, files to open (their paths answered a line each), a file to save
@@ -62,6 +65,13 @@ typedef struct editor_host_ops
 	/* what the board in socket `socket` (0-3 SR-JV80 A-D, 4-7 SRX E-H) lists, JSON (scmachine_board_contents),
 	 * malloc'd; NULL without one */
 	char *(*board)(void *user, int socket);
+	/* a window's: a script's request of the window itself (js/scripting.js's): "size" its size in the page's pixels
+	 * (WxH), "shot PATH" a picture of it as it is next drawn, written as a PPM (its number answered), "shots" the count
+	 * of those written, "quit" the window closed; malloc'd, NULL for another */
+	char *(*window)(void *user, const char *request);
+	/* whether scripting was asked for (scgui's --control and --eval, scemu-cli --editor --run): only then does the page
+	 * get __host.input (the pointer and keys put into the document), __host.midiAt and __host.window */
+	bool scripting;
 } editor_host_ops_t;
 
 #define EDITOR_GLASS_MAX (1 << 21)
@@ -75,8 +85,9 @@ editor_host_t *editor_host_create(const editor_host_ops_t *ops, const char *opti
 void editor_host_destroy(editor_host_t *h);
 
 /* what the editor keeps between sessions (storage's favorites, names read and choices; js/native.js), kept in the
- * file at `path` (JSON), read when a module asks and written whole when it changes; before the editor starts */
-void editor_host_keep(editor_host_t *h, const char *path);
+ * file at `path` (JSON), read when a module asks and, where `write`, written whole when it changes; before the editor
+ * starts */
+void editor_host_keep(editor_host_t *h, const char *path, bool write);
 /* the same kept in memory instead (a plugin's state), the editor's view (its mode, page and part) with it: `text` what
  * it starts from (or NULL), and the text it holds now, NULL where it holds none; the host's own, valid until the editor
  * next writes it */
@@ -108,8 +119,27 @@ void editor_host_browsed(editor_host_t *h, int id, const char *path);
 char *editor_host_take(editor_host_t *h, const char *name);
 void editor_host_call(editor_host_t *h, const char *name);
 
+/* A test's questions (scgui's --control), answered by js/control.js, loaded at the first: `kind` and its argument
+ * (JSON) as __control takes them, the answer malloc'd, or NULL where the script failed */
+char *editor_host_ask(editor_host_t *h, const char *kind, const char *arg);
+/* whether the editor is idle: no request of the machine's awaiting its answer or queued, no page being read, no
+ * sounds being copied, and no MIDI to or from the machine for `quiet` ms of the editor's time; why not in why */
+bool editor_host_idle(editor_host_t *h, double quiet, char *why, size_t why_size);
+/* the script's errors since the last call (an exception a handler, a timer or a job threw, a promise rejected with no
+ * handler; each its message and stack), each ended by 0x1e, malloc'd; NULL where there were none */
+char *editor_host_take_errors(editor_host_t *h);
+
+/* A line of JavaScript a test hands over (scemu-cli --run, scgui's --eval and --control), run by js/scripting.js
+ * (loaded at the first) with the page's names in reach: its number, or -1 where the script did not take it; its answer
+ * once it has settled, a promise waited for: "ok VALUE" or "error WHY", malloc'd, NULL while it has not (each answer
+ * given once) */
+int editor_host_eval(editor_host_t *h, const char *line);
+char *editor_host_answer(editor_host_t *h, int id);
+
 /* whether the module started has settled, and its value as a string (a thrown error's message and stack), or NULL */
 bool editor_host_done(const editor_host_t *h);
 const char *editor_host_result(const editor_host_t *h);
+
+}
 
 #endif

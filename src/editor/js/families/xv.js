@@ -61,6 +61,8 @@ export const xv = {
 	},
 	// the unit reports the patch mode's sound by its bank select, which the library finds again
 	reportsSlot: false,
+	// its system chooses every mode's sound: put back as it was, it puts back the sound of the mode it was in
+	modeKeepsSounds: true,
 	// the wave group of a board in a socket: an SR-JV80's 1, an SRX's 2
 	boardGroup: (srx) => (srx ? 2 : 1),
 	// a wave group's number as its board prints it, and the name of a group that is no board's

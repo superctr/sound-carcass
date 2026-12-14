@@ -8,7 +8,8 @@ import { platform } from './platform.js';
 
 const SOUND_TABS = ['PATCH', 'PERFORMANCE', 'MULTITIMBRE', 'RHYTHM', 'GM'];
 
-export const singular = (kind) => ({ PATCHES: 'patch', PERFORMANCES: 'performance', MULTITIMBRES: 'multitimbre', 'RHYTHM SETS': 'rhythm set' }[kind]);
+export const singular = (kind) => ({ PATCHES: 'patch', PROGRAMS: 'program', PERFORMANCES: 'performance', MULTITIMBRES: 'multitimbre', 'RHYTHM SETS': 'rhythm set',
+	SETUPS: 'setup', INSTRUMENTS: 'instrument', 'DRUM SETS': 'drum set' }[kind]);
 
 // what the sound tabs edit: a kind of sound, and the part it belongs to (null for the patch mode's buffers and the
 // performance or multitimbre itself); null on the other tabs

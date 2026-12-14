@@ -1,9 +1,11 @@
 // LIBRARY's MEDIA pages: the board, card, disk, disc and floppy images the host's library found under the user's
-// folders (scgui's library requests), listed for the machine's sockets, drives and slots and put in them from the
-// list.  A page follows the hardware: Expansions where the model has sockets or a PCM card slot, Hard disks and
-// Sample CDs where it has SCSI IDs, Floppies where it has a floppy drive, Memory cards where it has a card slot.  A
-// board and a hard disk go through MACHINE's draft and its banner; a disc, a floppy, a memory card and a PCM card
-// go in and out of the running machine at once.  Without the library (the plugin, the browser) there are none.
+// folders (scgui's library requests), listed for the machine's sockets, drives and slots and put in them from the list.
+// A page follows the hardware: Expansions where the model has sockets or a PCM card slot, Hard disks and Sample CDs
+// where it has SCSI IDs, Sample CDs where the host's CD player feeds it, Floppies where it has a floppy drive, Memory
+// cards where it has a card slot; Software first where it runs more than one program (software.js).  A board and a hard
+// disk go through MACHINE's draft and its banner; a disc, a floppy, a memory card and a PCM card go in and out of the
+// running machine at once.  Without the library (the plugin, the
+// browser) there are none.
 
 import { h, live, signal, watchSignal, holdHandlers } from './ui.js';
 import { platform } from './platform.js';
@@ -11,6 +13,10 @@ import { view } from './view.js';
 import { cdBar, cdChanged, cdPlay } from './cdplayer.js';
 import { importFile } from './library.js';
 import * as syx from './syx.js';
+import { listedFiles, fileOf, contentsText, pins, setPinned, recentFiles, usedFile, addFile, filesHere, newFileDialog, sendAll,
+	restoreDialog, modelOfItem, cachedFile } from './libfiles.js';
+import { librarySources } from './soundbrowser.js';
+import { softwarePage, hasSoftware } from './software.js';
 
 // MACHINE's profile, draft and dialogs (machine.js's machineMedia), handed over by machine.js as it loads
 let MM = null;
@@ -24,10 +30,10 @@ const PAGES = {
 	'Sample CDs': { key: 'cds', head: 'SAMPLE CDS', one: 'disc', many: 'discs', what: 'sample CDs', mine: 'IN A DRIVE', types: 'Every format' },
 	Floppies: { key: 'floppies', head: 'FLOPPY DISKS', one: 'image', many: 'images', what: 'floppy images', mine: 'IN THE DRIVE', types: 'Every type' },
 	'Memory cards': { key: 'cards', head: 'MEMORY CARDS', one: 'card', many: 'cards', what: 'memory cards', mine: 'IN THE SLOT', types: 'Every type' },
-	Profiles: { key: 'profiles', head: 'PROFILES', one: 'profile', many: 'profiles', what: 'profiles', mine: null, types: 'Every model' },
 	Sysex: { key: 'sysex', head: 'SYSTEM EXCLUSIVE FILES', one: 'file', many: 'files', what: 'system exclusive files', mine: null, types: 'Every model' },
 };
 const COLUMNS = [['name', 'NAME'], ['type', 'TYPE'], ['info', 'CONTENTS'], ['size', 'SIZE'], ['where', 'FOLDER'], ['at', 'IN']];
+const SYSEX_COLUMNS = [['name', 'NAME'], ['type', 'MODEL'], ['info', 'CONTENTS'], ['size', 'SIZE'], ['where', 'FOLDER']];
 
 const ask = (request) => MM.ask(request);
 // a row's file: a profile's memory is listed as "memory:MODEL:FILE"
@@ -45,15 +51,13 @@ export function mediaPages(ctx) {
 	if (!M.info || !M.info.profile || !M.draft)
 		return [];
 	const hw = MM.hardware(M.draft.model);
-	return Object.keys(PAGES).filter((p) => (p === 'Expansions' ? hw.sockets.length > 0 || hw.pcm_card
+	return [...(hasSoftware(M.draft.model) ? ['Software'] : []), ...Object.keys(PAGES).filter((p) => (p === 'Expansions' ? hw.sockets.length > 0 || hw.pcm_card
 		: p === 'Sample CDs' ? hw.scsi_ids > 0 || cdPlayerOf(M.draft.model) : p === 'Hard disks' ? hw.scsi_ids > 0
-			: p === 'Floppies' ? hw.floppy_drives > 0 : p === 'Sysex' ? takesSysex(ctx) : p === 'Profiles' ? takesSysex(ctx) && !sampler(ctx) : !!hw.data_card));
+			: p === 'Floppies' ? hw.floppy_drives > 0 : p === 'Sysex' ? takesSysex(ctx) : !!hw.data_card))];
 }
 
-// whether LIBRARY's import takes a file's Data Sets on this machine: the JV-1080's, its own or an XV's to take, and
-// the JV-880's
-const takesSysex = (ctx) => !!(ctx.map && ctx.midi && ((ctx.map.modelId.length === 1 && [0x6A, 0x46].includes(ctx.map.modelId[0]))
-	|| (ctx.machine.takes || []).some((t) => t.map === 'jv1080') || sampler(ctx)));
+// whether the machine takes a file's Data Sets: one with sound kinds the browser lists (libfiles.js), and a sampler
+const takesSysex = (ctx) => filesHere(ctx) || sampler(ctx);
 // an S-700 sampler: its Data Sets name places in the memory it has loaded, and no sound is chosen a place
 const sampler = (ctx) => !!(ctx.map && ctx.map.modelId.length === 1 && ctx.map.modelId[0] === 0x34);
 
@@ -133,14 +137,15 @@ function toggleFavorite(path) {
 // in (how: 'draft' through MACHINE's draft, 'live' into the running machine)
 // the type filter's value for the discs with audio tracks
 const CDDA = '\u0001cdda';
-// a machine with no drive of its own and a digital input: an audio disc goes in a CD player wired to it (the host's)
+// a machine with no drive of its own and a digital input: an audio disc goes in a CD player wired to it (the host's),
+// and a sample heard from a disc's contents goes where the player's sound does
 const cdPlayerOf = (model) => model === 'sd90';
 
 function baysOf(ctx, page) {
 	const M = MM.state(), d = M.draft, p = M.info.profile, hw = MM.hardware(d.model);
 	const base = MM.dirOf(p.path), w = (v) => MM.whole(v || '', base);
 	const running = !!M.info.running;
-	if (page === 'Sysex' || page === 'Profiles')
+	if (page === 'Sysex')
 		return [];
 	if (page === 'Expansions') {
 		const out = hw.sockets.map((s) => {
@@ -210,17 +215,64 @@ const pageState = (ctx, page) => {
 
 // the items of a page, asked again when the library's generation has moved
 const got = {};
-function itemsOf(page) {
-	const key = PAGES[page].key;
+function itemsOf(key, after = 1000) {
 	const st = ask('library-state') || {};
-	// the profiles' memories change without the library's knowing: asked again after a second
-	const stale = key === 'profiles' && got[key] && Date.now() - got[key].at > 1000;
+	// the profiles' memories change without the library's knowing: asked again after a while
+	const stale = key === 'profiles' && got[key] && Date.now() - got[key].at > after;
 	if (!got[key] || got[key].generation !== st.generation || stale) {
 		const a = ask(`library ${key}`);
 		got[key] = { generation: st.generation, items: (a && a.items) || [], at: Date.now() };
 	}
 	return { items: got[key].items, state: st };
 }
+
+// The library as the sound browser's files reach it (libfiles.js), null without one: its rows of a page (the
+// profiles' asked again after `after` ms), its requests, the folders of system exclusive files, a scan asked for and
+// the page drawn again once it is done, a file shown in its folder
+export function mediaLibrary() {
+	if (!MM || !platform.machine || !hasLibrary())
+		return null;
+	return {
+		ask,
+		items: (key, after) => itemsOf(key, after).items,
+		folders: () => ((MM.state().info || {}).sysex || []),
+		rescan(ctx) {
+			ask('library-scan');
+			delete got.profiles;
+			if (!ctx)
+				return;
+			let n = 0;
+			const wait = () => {
+				const s = ask('library-state') || {};
+				if (s.scanning && ++n < 100)
+					return platform.timer(wait, 300);
+				ctx.render();
+			};
+			platform.timer(wait, 300);
+		},
+		show: (path) => ask(`library-show ${path}`),
+	};
+}
+
+// OPEN: a file as a source of the sound browser on LIBRARY, while it is open; the kind shown one it holds
+export function openFile(ctx, row) {
+	const F = fileOf(ctx, row);
+	if (F && F.error)
+		return ctx.status(`${row.name}: ${F.error}.`);
+	ctx.state.libOpen = row.path;
+	usedFile(ctx, row.path);
+	const st = ctx.state;
+	if (F && !(F.sounds[st.libKind] || []).length) {
+		const k = Object.keys(kinds(ctx)).find((x) => (F.sounds[x] || []).length);
+		if (k)
+			st.libKind = k;
+	}
+	st.libSel = [];
+	st.libCat = null;
+	const src = librarySources(ctx, st.libKind).find((x) => x.id === `F:${row.path}`);
+	ctx.goto('LIBRARY', src ? src.label : undefined);
+}
+const kinds = (ctx) => ctx.machine.kinds || {};
 
 // the dialog's frame: a title, a sentence, offers (a pill, what, its button), and the buttons after Cancel
 function ask3(title, text, offers, buttons) {
@@ -245,17 +297,10 @@ function actionOf(ctx, page, row, bays, names) {
 		ctx.status(said);
 		ctx.render();
 	};
+	// a sampler's file: its Data Sets to the places they name; another machine's opened in the sound browser
 	if (page === 'Sysex')
-		return { label: 'SEND…', cls: 'cool', disabled: !M.info.running, title: M.info.running ? 'Every sound of the file, each where it is chosen to go'
-			: 'The machine is not running', run: () => sendSyx(ctx, row.name, -1, row.path) };
-	// the playing profile's memory is listed as it is now; SAVE writes it to its file at once, for another scgui to list
-	if (page === 'Profiles')
-		return row.running ? { label: 'SAVE NOW', title: "The machine's memory written to its file at once: another running scgui then lists what is stored here",
-			run: () => {
-				const r = ask('library-memory save');
-				ctx.status(r && r.error ? `Not saved: ${r.error}.` : `${row.name}'s memory is saved.`);
-				ctx.render();
-			} } : null;
+		return sampler(ctx) ? { label: 'SEND…', cls: 'cool', disabled: !M.info.running, title: M.info.running ? 'Every data set to the place it names' : 'The machine is not running',
+			run: () => sendSyx(ctx, row.name, -1, row.path) } : { label: 'OPEN', cls: 'on', run: () => openFile(ctx, row) };
 	if (page === 'Expansions') {
 		const hot = row.kind === 'pcm' ? bays.find((b) => b.kind === 'pcm' && b.how === 'live') : null;
 		if (hot)
@@ -307,6 +352,9 @@ function actionOf(ctx, page, row, bays, names) {
 			run: draftEdit(bays[0], row.path, `${row.name} is in the card slot when the machine starts again.`) };
 	if (!M.info.running)
 		return { label: 'INSERT…', disabled: true, title: 'The machine is not running' };
+	// the host's CD player plays an audio disc alone
+	if (live.length && live[0].bay.kind === 'player' && !row.cdda)
+		return { label: `INSERT IN ${live[0].pill}`, disabled: true, title: 'The disc has no audio tracks' };
 	if (page === 'Floppies' || page === 'Memory cards') {
 		const b = live[0];
 		return { label: page === 'Floppies' ? 'INSERT IN FD' : 'INSERT IN CARD', cls: 'cool', title: b.live ? `Takes ${nameOf(b.live)} out first` : '',
@@ -328,16 +376,17 @@ function discAction(ctx, row, drives, nameOf) {
 		run: () => {
 			MM.edit(null, () => { d.scsi = d.scsi || []; d.scsi[id] = MM.specOf({ kind: 'cd', path: row.path }); });
 			MM.used(row.path);
-			MM.apply(ctx);
+			ctx.status(`${row.name} is in a CD-ROM drive at SCSI ${id} when the machine starts again.`);
+			ctx.render();
 		},
 	};
 	if (drives.length)
 		return { label: 'INSERT…', cls: 'cool', run: () => ask3('Every CD-ROM drive holds a disc',
-			add ? `Replace a disc, or add a drive at SCSI ${id}, which restarts the machine.` : 'Replace a disc.',
+			add ? `Replace a disc, or add a drive at SCSI ${id}, which takes effect when the machine starts again.` : 'Replace a disc.',
 			drives.map((b) => ({ pill: b.pill, what: nameOf(b.live), label: 'REPLACE', run: () => MM.insertMedium(ctx, b.bay, row.path) })),
 			[toMachine(ctx), add].filter(Boolean)) };
 	if (add)
-		return { label: 'INSERT…', cls: 'cool', run: () => ask3('The machine has no CD-ROM drive', `Add one at SCSI ${id}, which restarts the machine.`, [], [toMachine(ctx), add]) };
+		return { label: 'INSERT…', cls: 'cool', run: () => ask3('The machine has no CD-ROM drive', `Add one at SCSI ${id}, which takes effect when the machine starts again.`, [], [toMachine(ctx), add]) };
 	return { label: 'INSERT…', cls: 'cool', run: () => ask3('The machine has no CD-ROM drive', 'Every SCSI ID holds a hard disk. Make room for a drive in MACHINE.', [],
 		[{ ...toMachine(ctx), cls: 'cool' }]) };
 }
@@ -426,7 +475,8 @@ function whereOf(row, bays, recent) {
 		if (hold === 'leaving')
 			return `comes out of ${b.pill} when the machine starts again`;
 		if (hold === 'in')
-			return /^HD/.test(b.pill) ? `connected at SCSI ${b.id}` : /^CD/.test(b.pill) ? `in the CD-ROM drive at SCSI ${b.id}`
+			return /^HD/.test(b.pill) ? `connected at SCSI ${b.id}` : b.bay && b.bay.kind === 'player' ? 'in the CD player'
+				: /^CD/.test(b.pill) ? `in the CD-ROM drive at SCSI ${b.id}`
 				: b.pill === 'FD' ? 'in the drive' : b.pill === 'CARD' ? 'in the card slot' : `installed in ${b.pill}`;
 	}
 	if ((row.profiles || []).length)
@@ -654,11 +704,19 @@ function contentsPane(ctx, row, close) {
 
 function mediaPage(ctx, page) {
 	MM.state();
-	MM.refresh();
+	MM.refresh(ctx);
 	const P = PAGES[page], st = pageState(ctx, page), M = MM.state();
-	const { items, state } = itemsOf(page);
+	// the system exclusive files: the machine's own and those of the models it takes, each with its model, what the
+	// editor read of it where it has, pinned per model
+	const sysex = page === 'Sysex';
+	const got = itemsOf(P.key), state = got.state;
+	const items = sysex ? listedFiles(ctx).map((x) => {
+		const F = cachedFile(x.path);
+		return { ...x, type: F && F.model !== '—' ? F.model : modelOfItem(ctx, x), contents: F ? contentsText(F) : x.contents || '—', read: true };
+	}) : got.items;
 	const bays = baysOf(ctx, page);
-	const favs = favorites(), recent = MM.recent();
+	const favs = sysex ? new Set(pins(ctx)) : favorites();
+	const recent = sysex ? recentFiles(ctx).map((path) => ({ path })) : MM.recent();
 	const names = new Map(items.map((x) => [x.path, x.name]));
 	const others = (row) => {
 		const o = row.profiles || [];
@@ -673,7 +731,7 @@ function mediaPage(ctx, page) {
 	const mine = (row) => bays.some((b) => holdOf(b, row.path));
 	const recentPaths = new Set(recent.map((r) => r.path));
 	const q = st.search.trim().toLowerCase();
-	const shown = items.filter((x) => (st.chip === 'ALL' || (st.chip === 'MINE' ? mine(x) : st.chip === 'FAVORITES' ? favs.has(x.path) : recentPaths.has(x.path)))
+	const shown = items.filter((x) => (st.chip === 'ALL' || (st.chip === 'MINE' ? mine(x) : st.chip === 'FAVORITES' || st.chip === 'PINNED' ? favs.has(x.path) : recentPaths.has(x.path)))
 		&& (!st.type || (st.type === CDDA ? !!x.cdda : x.type === st.type))
 		&& (!q || `${x.name}\n${x.type}\n${x.folder}`.toLowerCase().includes(q)));
 	const key = { name: (x) => x.name.toLowerCase(), type: (x) => x.type.toLowerCase(), info: (x) => x.contents, size: (x) => x.size,
@@ -712,13 +770,16 @@ function mediaPage(ctx, page) {
 		const fav = favs.has(x.path);
 		return h('div', { class: `mrow${x.path === st.sel ? ' sel' : ''}${x.read ? '' : ' unread'}`, key: x.path, title: fileOfRow(x), reveal: x.path === revealing,
 			onclick: () => select(x.path), oncontextmenu: (e) => { e.preventDefault(); select(x.path); menu(x, e); }, ondblclick: () => { select(x.path); const a = actionOf(ctx, page, x, bays, names); if (a && a.run && !a.disabled) a.run(); } },
-		h('span', { class: `star${fav ? ' on' : ''}`, title: 'Favorite: click to add or remove',
-			onclick: (e) => { e.stopPropagation(); toggleFavorite(x.path); ctx.render(); }, ondblclick: (e) => e.stopPropagation() }, fav ? '★' : '☆'),
+		sysex ? h('span', { class: `pin${fav ? ' on' : ''}`, title: 'Pinned: a source of the sound browser',
+			onclick: (e) => { e.stopPropagation(); setPinned(ctx, x.path, !fav); ctx.render(); }, ondblclick: (e) => e.stopPropagation() }, fav ? '●' : '○')
+			: h('span', { class: `star${fav ? ' on' : ''}`, title: 'Favorite: click to add or remove',
+				onclick: (e) => { e.stopPropagation(); toggleFavorite(x.path); ctx.render(); }, ondblclick: (e) => e.stopPropagation() }, fav ? '★' : '☆'),
 		h('span', { class: 'name' }, x.name), h('span', { class: 'type' }, x.running ? `${x.type} · running` : x.type),
 		h('span', { class: 'info' }, x.read ? x.contents : 'reading…'), h('span', { class: 'size' }, sizeText(x.size)),
-		h('span', { class: 'where' }, x.folder), h('span', { class: 'at' }, pills(x)));
+		h('span', { class: 'where' }, x.folder), sysex ? null : h('span', { class: 'at' }, pills(x)));
 	};
-	const canView = !!state.formats;
+	// (a sampler's file shows its contents beside the list; another machine's opens in the sound browser)
+	const canView = !!state.formats && !(sysex && filesHere(ctx));
 	const setView = (on) => { st.view = on; if (!on) ask('library-view'); ctx.render(); };
 	// a row's menu at the pointer: what its button does, its contents, its star, its folder
 	const menu = (x, e) => {
@@ -728,15 +789,16 @@ function mediaPage(ctx, page) {
 			h('div', { class: 'menu-head' }, x.name),
 			a && a.run && !a.disabled ? item(mixed(a.label), () => a.run()) : null,
 			canView ? item(st.view ? 'Hide contents' : 'View contents', () => setView(!st.view)) : null,
-			item(fav ? 'Remove from favorites' : 'Add to favorites', () => { toggleFavorite(x.path); ctx.render(); }),
+			sysex ? item(fav ? 'Unpin' : 'Pin', () => { setPinned(ctx, x.path, !fav); ctx.render(); })
+				: item(fav ? 'Remove from favorites' : 'Add to favorites', () => { toggleFavorite(x.path); ctx.render(); }),
 			item('Show in its folder', () => ask(`library-show ${fileOfRow(x)}`)),
 		], { cls: 'ctxmenu', at: { x: e.clientX, y: e.clientY } });
 	};
 	// the rows in view alone, and the room the rest take above and below them
 	const table = live(watchSignal(moved), () => {
 		const first = Math.max(0, Math.floor(st.top / ROW) - 8), last = Math.min(shown.length, Math.ceil((st.top + st.height) / ROW) + 8);
-		return h('div', { class: `mtable ${widthClass(st.width)}` },
-			h('div', { class: 'mrow mhead' }, h('span', {}, ''), COLUMNS.map(([c, t]) => h('span', { class: `${c}${st.sort === c ? ' sorted' : ''}`,
+		return h('div', { class: `mtable ${widthClass(st.width)}${sysex ? ' sysex' : ''}` },
+			h('div', { class: 'mrow mhead' }, h('span', {}, sysex ? 'PIN' : ''), (sysex ? SYSEX_COLUMNS : COLUMNS).map(([c, t]) => h('span', { class: `${c}${st.sort === c ? ' sorted' : ''}`,
 				onclick: () => { st.down = st.sort === c ? !st.down : false; st.sort = c; st.rewind = true; ctx.render(); } }, st.sort === c ? `${t} ${st.down ? '▾' : '▴'}` : t))),
 			h('div', { style: { height: `${first * ROW}px` } }),
 			live(watchSignal(picked), () => h('div', {}, shown.slice(first, last).map(row))),
@@ -761,14 +823,19 @@ function mediaPage(ctx, page) {
 		h('span', {}, state.scanning ? `Reading ${state.done} of ${state.total}`
 			: `${items.length} ${items.length === 1 ? P.one : P.many}${at ? ` · read ${two(at.getHours())}:${two(at.getMinutes())}` : ''}`),
 		h('button', { title: 'Read the folders again', onclick: () => { ask('library-scan'); ctx.render(); } }, '⟳'));
-	const chips = [['ALL', 'ALL'], ['MINE', P.mine], ['FAVORITES', 'FAVORITES'], ['RECENT', 'RECENT']].filter(([, t]) => t);
+	const chips = (sysex ? [['ALL', 'ALL'], ['PINNED', 'PINNED'], ['RECENT', 'RECENT']] : [['ALL', 'ALL'], ['MINE', P.mine], ['FAVORITES', 'FAVORITES'], ['RECENT', 'RECENT']])
+		.filter(([, t]) => t);
+	if (!chips.some(([c]) => c === st.chip))
+		st.chip = 'ALL';
 	const bar = h('div', { class: 'mediabar' },
 		h('div', { class: 'chips' }, chips.map(([c, t]) => h('button', { class: st.chip === c ? 'on' : null, onclick: () => { st.chip = c; st.rewind = true; ctx.render(); } }, t))),
-		h('input', { type: 'text', placeholder: 'Search name, type or folder', value: st.search, spellcheck: 'false', autofocus: typing,
+		h('input', { type: 'text', placeholder: sysex ? 'Search name, model or folder' : 'Search name, type or folder', value: st.search, spellcheck: 'false', autofocus: typing,
 			oninput: (e) => { st.search = e.value; st.rewind = true; typing = true; ctx.render(); } }),
 		h('select', { onchange: (e) => { st.type = e.value; st.rewind = true; ctx.render(); } }, h('option', { value: '', selected: !st.type }, P.types),
 			types.map((t) => h('option', { value: t, selected: st.type === t }, t)),
 			cdda ? h('option', { value: CDDA, selected: st.type === CDDA }, 'With CDDA tracks') : null),
+		// a file from anywhere on disk, opened in the sound browser as the library's are
+		sysex && filesHere(ctx) && platform.browse ? h('button', { title: 'A file from anywhere, opened in the browser', onclick: () => addAny(ctx) }, 'ADD…') : null,
 		scan);
 	typing = false;
 	// the selected image's contents beside the list
@@ -785,6 +852,8 @@ function mediaPage(ctx, page) {
 	const foot = live(watchSignal(picked), () => {
 		const x = items.find((i) => i.path === st.sel);
 		const a = x ? actionOf(ctx, page, x, bays, names) : null;
+		if (sysex)
+			return sysexFoot(ctx, x, a, favs, P);
 		const where = x ? whereOf(x, bays, recent) : '';
 		return h('div', { class: 'mediafoot' },
 			h('div', { class: 'about' }, h('b', {}, x ? x.name : '—'),
@@ -812,14 +881,46 @@ function mediaPage(ctx, page) {
 			h('div', { class: 'mediasplit' },
 				h('div', { class: 'mediascroll', onbox: box, scrollto: rewind ? 0 : st.top || null }, shown.length ? table
 					: h('p', { class: 'hint mempty' }, items.length ? `No ${P.one} matches.` : state.scanning ? 'Reading the folders…'
-						: `No ${P.what} found yet: the library reads the sample folders (MACHINE › Samples), the ROM sets’ and the profile’s.`)),
+						: sysex ? 'No system exclusive files found yet: the library reads its folders (MACHINE › Library Paths) and the profile’s.'
+							: `No ${P.what} found yet: the library reads the sample folders (MACHINE › Library Paths), the ROM sets’ and the profile’s.`)),
 				pane)),
 		foot];
+}
+
+// the Sysex page's foot: the file, SHOW FILE, NEW FILE…, PIN or UNPIN, SEND ALL… (RESTORE… on a backup), OPEN; a
+// sampler's SEND…
+function sysexFoot(ctx, x, a, favs, P) {
+	const own = filesHere(ctx), F = x && own ? fileOf(ctx, x) : null;
+	const pinned = x && favs.has(x.path);
+	const conv = F && F.foreign ? `the ${ctx.machine.title} converts a ${F.model}’s sounds itself` : null;
+	const send = !x || !own ? null : F && F.backup
+		? h('button', { class: 'warm', disabled: !ctx.midi.connected(), onclick: () => restoreDialog(ctx, F) }, 'RESTORE…')
+		: h('button', { disabled: !ctx.midi.connected() || !F || !!F.error, onclick: () => sendAll(ctx, F) }, 'SEND ALL…');
+	return h('div', { class: 'mediafoot' },
+		h('div', { class: 'about' }, h('b', {}, x ? x.name : '—'),
+			h('span', {}, x ? [fileOfRow(x), x.type, sizeText(x.size), conv].filter(Boolean).join(' · ') : `No ${P.one} chosen.`)),
+		x ? h('button', { onclick: () => ask(`library-show ${fileOfRow(x)}`) }, 'SHOW FILE') : null,
+		own && platform.writePath ? h('button', { onclick: () => newFileDialog(ctx) }, 'NEW FILE…') : null,
+		x ? h('button', { onclick: () => { setPinned(ctx, x.path, !pinned); ctx.render(); } }, pinned ? 'UNPIN' : 'PIN') : null,
+		send,
+		a ? h('button', { class: a.cls || null, disabled: !!a.disabled, title: a.title || '', onclick: () => a.run && a.run() }, a.label) : null);
+}
+
+// ADD…: a file from anywhere on disk, kept beside the library's and opened in the browser
+async function addAny(ctx) {
+	const path = await platform.browse({ kind: 'open', title: 'A system exclusive file', start: (mediaLibrary()?.folders() || [])[0] || '~',
+		filters: [['.syx, .mid, .svd', 'syx,mid,smf,svd']] });
+	if (!path)
+		return;
+	addFile(ctx, path);
+	const row = listedFiles(ctx).find((r) => r.path === path);
+	if (row)
+		openFile(ctx, row);
 }
 
 // LIBRARY's MEDIA group, as library.js takes a machine's own pages
 export const mediaGroup = {
 	group: 'MEDIA',
 	pagesOf: mediaPages,
-	build: (ctx, page) => mediaPage(ctx, page),
+	build: (ctx, page) => (page === 'Software' ? (MM.refresh(ctx), softwarePage(ctx, MM, sizeText)) : mediaPage(ctx, page)),
 };

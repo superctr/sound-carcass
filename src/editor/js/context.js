@@ -125,6 +125,11 @@ export async function makeContext() {
 	// a machine without an address map yet has its panel and MACHINE alone
 	const map = machine.map === null ? null : await AddressMap.load(machine.map || model);
 	const midi = new Midi(map ? map.modelId : [], map ? map.addrBytes : 4);
+	// a unit whose own pace between an answer's messages is longer than the default's (machine.gap, ms)
+	if (machine.gap)
+		midi.gap = machine.gap;
+	if (machine.universalAll)
+		midi.universalAll = true;
 	const store = map ? new Store(map, midi) : null;
 	if (store)
 		store.runs = machine.reads || null;
@@ -160,7 +165,7 @@ export async function makeContext() {
 	const multis = machine.multis || {};
 	const state = {
 		mode: 'PATCH', sub: {}, soundMode: 1, part: 0, partBank: 0, tones: [0, 1, 2, 3], linked: [], key: 36,
-		fxSel: 'mfx1', libKind: 'PATCHES', libSel: [0], libFilter: '', libCat: null, gsPart: 0,
+		fxSel: 'mfx1', libKind: 'PATCHES', libSel: [], libFilter: '', libCat: null, libBank: null, libFav: false, gsPart: 0,
 		lastPatch: null, lastRhythm: null, writeFrom: null,
 	};
 	Object.assign(state, platform.storage.get(VIEW_KEY(model)) || {});
@@ -169,12 +174,12 @@ export async function makeContext() {
 	if (lib && typeof lib === 'object') {
 		if (lib.sub)
 			state.sub.LIBRARY = lib.sub;
-		for (const k of ['libKind', 'libFilter', 'libCat', 'libSel', 'media'])
+		for (const k of ['libKind', 'libFilter', 'libCat', 'libBank', 'libFav', 'libSel', 'media'])
 			if (lib[k] != null)
 				state[k] = lib[k];
 	}
 	if (!Array.isArray(state.libSel))
-		state.libSel = [0];
+		state.libSel = [];
 
 	// the wave names, gathered once the editor stands (tables.js), with the effect tables, the
 	// velocity curves and the names of the sounds without an address

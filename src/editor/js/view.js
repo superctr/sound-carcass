@@ -9,8 +9,11 @@
 //                                { close() }; it takes no focus, and a press outside it or Escape closes it
 //   onResize()                   set by the editor: the window's size changed
 //   dialog(build, o)             a modal dialog of build()'s nodes: { update(), close() }; o.cls, o.onClose, and o.at
-//                                { x, y } in the window for a menu there, which a press outside closes
+//                                { x, y } in the window for a menu there, which a press outside closes; o.onKey(e)
+//                                the keys first while it is open (true where it took one); o.notes: the computer
+//                                keys play notes while it is open
 //   title(text)                  the window's title
+//   afterDrag(f)                 f run once no drag of a control is held (at once where none is)
 //   onKey(e) / onKeyUp(e)        set by the editor: { key, ctrlKey, shiftKey, altKey, metaKey, repeat, typing,
 //                                dialog, preventDefault() }; typing while a text box has the keys, dialog while one
 //                                is open

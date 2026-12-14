@@ -145,6 +145,17 @@ export async function readJV1080(model, cards, say = () => {}) {
 	return out;
 }
 
+// the JV-2080: the JV-1080's, its internal waves, velocity curves and resonance table the JV-1080's own (the same
+// tables in its flash)
+export async function readJV2080(model, cards, say = () => {}) {
+	const out = empty();
+	await own(model, out, say);
+	Object.assign(out.waves, await load('maps/waves/jv1080.json'));
+	await boards(model, cards, out, say, () => 2, (sock) => `EXP-${sock.toUpperCase()}`);
+	out.curves = await load('maps/curves_jv1080.json');
+	return out;
+}
+
 // the JV-880: its board's waves in group 1; the board's sounds are read through its addresses, as INT's
 export async function readJV880(model, cards, say = () => {}) {
 	const out = empty();

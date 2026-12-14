@@ -2,45 +2,51 @@
 // controllers, the effects (gs.js).  Each page reads what it shows from the unit, and the mixer follows the channels
 // the unit hears.
 
-import { h, section, select, nameField, auto, band, cell, line, knob, num, toggle, live, watchStore, heldNote, holdHandlers, previewNote, previewPick, PREVIEW_MS } from './ui.js';
-import { view } from './view.js';
+import { h, select, nameField, live, watchStore, heldNote, holdHandlers, previewNote, PREVIEW_MS } from './ui.js';
 import { noteName } from './map.js';
 import { platform } from './platform.js';
-import { group, range, modeName, word } from './pages_xv.js';
-import { drumStrip } from './strips.js';
-import { stripOf } from './parts.js';
-import { gsPages, gsFrame, hasMonitor, monitorAnswers, gsFollow, GS_CHANNEL, groupTabs, shownGroup, partMap, gmBrowser, modifyBand, toneName, userSource, userInstName,
-	userInstReads } from './gs.js';
+import { range, modeName, word } from './pages_xv.js';
+import { drumStrip, slider } from './strips.js';
+import { stripOf, partsViews } from './parts.js';
+import { gsPages, gsFrame, hasMonitor, monitorAnswers, gsFollow, GS_CHANNEL, groupTabs, shownGroup, partMap, pickSound, modifyGroups, toneName, userSource, userInstName,
+	userInstReads, gsParts } from './gs.js';
+import { soundPicker } from './soundbrowser.js';
+import { mapName, romBanks } from './library_sc.js';
+import { scEffectsReads, scEffectsViews } from './fx_sc.js';
+import { ownPage } from './tonepage.js';
+import { kit, sliderRows } from './tonekit.js';
 
 // what a machine calls the things these pages name, shared with the XVs' pages
 export { word };
 
 const NAV = ['System', 'Parts', 'Tone', 'MIDI', 'Splits', 'Mixer', 'Effects'];
-// the pages that show every part, each read whole
-const WHOLE = ['Parts', 'Tone', 'MIDI', 'Splits'];
+// the pages that show every part, each read whole (the system's has the parts' rows under it)
+const WHOLE = ['System', 'Parts', 'Tone', 'MIDI', 'Splits'];
 // what the mixer shows of a part
 const MIXER = ['Rx. Channel', 'Use for Rhythm Part', ...Object.values(GS_CHANNEL)];
 // and of its extension: the map its sounds are named from, and its EFX
 const MIXER_EXT = ['Tone Map Number', 'Tone Map-0 Number', 'Part EFX Assign'];
 
-// the system: GS RESET, the system mode where there is one (the SC-88's single or double module), the master settings
+// The system as an own page of sections (tonepage.js): PATCH (the temporary patch's name; GS RESET, which puts every
+// part and effect back to its defaults, in its bar), the system mode where there is one (the SC-88's single or
+// double module), MASTER; under them the parts' rows, as PARTS has them
 function systemPage(ctx, G) {
-	const S = G.store, gctx = { ...ctx, map: G.map, store: S };
+	const S = G.store, { G: grp } = kit({ ...ctx, map: G.map, store: S });
 	const reset = () => {
 		S.set(G.system, 'Mode Set', 0, false, true);
 		S.flush();
 		ctx.status('GS Reset sent.');
 		ctx.unitReset();
 	};
-	return [
-		section(word(ctx, 'PATCH'), `the ${word(ctx, 'temporary patch')}’s name, as the unit shows it`, h('div', { class: 'grid' },
-			nameField(S, G.common, 'Name', NAME_LENGTH))),
-		section('GS', 'GS RESET puts every part and effect back to its defaults', h('div', { class: 'grid' },
-			h('button', { onclick: reset }, 'GS RESET'))),
-		G.has(G.setup, 'System Mode Set') ? section('SYSTEM MODE', 'one module of 32 parts, or two of 16 (each port group its own)',
-			h('div', { class: 'grid' }, select(S, G.setup, 'System Mode Set', { label: 'Mode', w: 160 }))) : null,
-		section('MASTER', null, group(gctx, G.system, /^Master/, { knobs: true })),
-	];
+	const patch = { id: 'PATCH', title: word(ctx, 'PATCH'), tools: [{ label: 'GS RESET', title: 'Every part and effect back to its defaults', run: reset }],
+		forms: [{ lines: [[grp(capital(word(ctx, 'PATCH').toLowerCase()), { node: nameField(S, G.common, 'Name', NAME_LENGTH), cols: 3, h: 50 })]] }] };
+	const mode = G.has(G.setup, 'System Mode Set') ? { id: 'SYSTEM', title: 'SYSTEM', forms: [{ lines: [[grp('System mode',
+		{ node: select(S, G.setup, 'System Mode Set', { label: 'Mode', w: 160 }), cols: 3, h: 50 })]] }] } : null;
+	const masters = G.map.block(G.system.id).params.filter((p) => /^Master/.test(p.name));
+	const master = { id: 'MASTER', title: 'MASTER', forms: [{ lines: [[grp('Master', sliderRows(Math.min(2, masters.length),
+		masters.map((p) => [p.name.replace(/^Master /, ''), slider(S, G.system, p.name)])))]] }] };
+	return [ownPage({ key: `scown:${ctx.machine.id}`, shown: 'system', top: true, rows: [[patch, mode, master].filter(Boolean)], narrow: [[patch, mode].filter(Boolean), [master]],
+		again: () => ctx.render(false) }), ...gsPages.Parts(ctx, G)];
 }
 
 // the patch's name: the common's first sixteen bytes
@@ -73,21 +79,28 @@ function readsOf(ctx, sub) {
 				out.push({ at: G.ext(p), only: [...MIXER_EXT, ...(hasMonitor(G) && monitorAnswers(G) ? ['Part Monitor Level'] : [])].filter((n) => G.has(G.ext(p), n)) });
 		});
 	// an open row's controllers
-	if (sub === 'Parts')
+	if (sub === 'Parts' || sub === 'System')
 		out.push(...((ctx.state.open || {})[ctx.state.mode] || []).filter((p) => p < G.parts && G.ctrl(p)).map((p) => G.ctrl(p)));
 	if (sub === 'Effects')
-		out.push(...[G.common, G.eq, G.efx, G.userEfxTypes].filter(Boolean));
+		out.push(...[G.common, G.eq, G.efx, G.userEfxTypes].filter(Boolean), ...scEffectsReads(ctx, G));
 	return out;
 }
 
 const capital = (w) => w[0].toUpperCase() + w.slice(1);
 
 // the page the tab opens on until another is chosen
-const FIRST = 'Parts';
+const FIRST = 'System';
+
+// The temporary patch's name in the mode bar opens LIBRARY's setups: what the unit plays is a setup, kept in files
+const setupsPick = (ctx) => ({ title: 'The setups in LIBRARY', run: () => {
+	ctx.state.libKind = 'SETUPS';
+	ctx.state.libSel = [];
+	ctx.goto('LIBRARY', 'The setup now');
+} });
 
 // The temporary patch's tab, as `mode`; what the mode bar's name picks where the machine has one (the SC-880's patches
-// and performances)
-export function scSoundPage(mode, namePick = null) {
+// and performances), else LIBRARY's setups
+export function scSoundPage(mode, namePick = setupsPick) {
 	const sub = (ctx) => (NAV.includes(ctx.state.sub[mode]) ? ctx.state.sub[mode] : FIRST);
 	return {
 		navOf: () => [[mode, NAV]],
@@ -107,6 +120,8 @@ export function scSoundPage(mode, namePick = null) {
 			return s === 'System' ? systemPage(ctx, ctx.gs) : gsPages[s](ctx, ctx.gs);
 		},
 		reads: (ctx) => readsOf(ctx, sub(ctx)),
+		// EFFECTS with each of its blocks chosen, for the page tours
+		views: (ctx) => (sub(ctx) === 'Effects' ? scEffectsViews(ctx, ctx.gs) : sub(ctx) === 'Parts' ? partsViews(ctx, ctx.state.mode, gsParts(ctx, ctx.gs)) : []),
 		namePick,
 		// the patch's name, as the unit keeps it in the patch common
 		title(ctx) {
@@ -249,6 +264,9 @@ function keyOf(ctx, notes) {
 const noteHolds = new WeakMap();
 const noteHold = (midi) => noteHolds.get(midi) || noteHolds.set(midi, heldNote(midi)).get(midi);
 
+// which parts play what a page edits, in words, as an item of a group on the columns its words take
+const whoItem = (who) => ({ node: h('span', { class: 'hint' }, who), cols: Math.max(2, Math.ceil((who.length * 7 + 16) / 68)), h: 24 });
+
 function drumPage(ctx, G) {
 	const st = ctx.state, user = isUser(ctx), g = shownGroup(ctx, G), D = drumOf(ctx, G);
 	// the set's own store (an SC-880 User Rhythm Set's), and G with it for what edits the set
@@ -259,24 +277,23 @@ function drumPage(ctx, G) {
 	// heard on the part that plays the map, or the User Drum Set; on none, nothing
 	const player = playerOf(ctx, G);
 	const hold = noteHold(ctx.midi);
-	const k = (n, label) => (G.has(K, n) ? knob(S, K, n, { label }) : null);
 	const name = (notes.find(([n]) => n === key) || [])[1];
 	const who = user ? (player ? `part ${G.label(player.p)}` : 'no part: LOAD it on one to hear it')
 		: players.length ? players.map((x) => `part ${G.label(x.p)}: ${playedName(ctx, G, x)}`).join(', ')
 			: `no part of this group (named as ${setName(ctx, ownMap(ctx), 0)})`;
+	const { K: Kn, T, V, G: grp } = kit({ ...ctx, map: G.map, store: S });
+	const title = user ? `${word(ctx, 'User Drum Set').toUpperCase()} ${drumSub(ctx).slice(-2)}` : `${word(ctx, 'drum map').toUpperCase()} ${m + 1}`;
+	const set = { id: 'SET', title, forms: [{ lines: [[grp('Name', { node: nameField(S, D.name, 'Name', 12), cols: 3, h: 50 }),
+		grp(user ? 'Plays as' : 'Played by', whoItem(who)),
+		grp('Play on a part', { node: loader(ctx, G, user ? +drumSub(ctx).slice(-2) - 65 : null, m, g), cols: 3, h: 30 })]] }] };
+	const instrument = grp('Instrument', { node: h('span', {}, name || '\u2014'), cols: 2, h: 24 }, user ? { node: sourceField(ctx, GD, K, key), cols: 5, h: 50 } : null,
+		Kn(K, user ? 'Play Note' : 'Play Note Number', 'Pitch'));
+	const output = grp('Output', Kn(K, 'Level', 'Level'), Kn(K, 'Panpot', 'Pan'));
+	const sends = grp('Sends', Kn(K, 'Reverb Send Level', 'Reverb'), Kn(K, 'Chorus Send Level', 'Chorus'), Kn(K, 'Delay Send Level', 'Delay'));
+	const play = grp('Play', V(K, 'Assign Group Number', 'Group'), T(K, 'Rx. Note Off', 'Note off'), T(K, 'Rx. Note On', 'Note on'));
+	const keySec = { id: 'KEY', title: `KEY ${noteName(key)}`, forms: [{ lines: [[instrument, output, sends, play]] }, { lines: [[instrument, output], [sends, play]] }] };
 	return [user ? null : groupTabs(ctx, G),
-		band(user ? `${word(ctx, 'User Drum Set').toUpperCase()} ${drumSub(ctx).slice(-2)}` : `${word(ctx, 'drum map').toUpperCase()} ${m + 1}`,
-			cell('Name', nameField(S, D.name, 'Name', 12)),
-			cell(user ? 'Plays as' : 'Played by', h('span', { class: 'hint' }, who)),
-			cell('Play on a part', loader(ctx, G, user ? +drumSub(ctx).slice(-2) - 65 : null, m, g))),
-		band(`KEY ${noteName(key)}`,
-			line(cell('Instrument', h('span', {}, name || '\u2014')),
-				user ? cell('Source', sourceField(ctx, GD, K, key)) : null,
-				cell('Pitch', user ? k('Play Note', 'PITCH') : k('Play Note Number', 'PITCH'))),
-			line(cell('Output', k('Level', 'LEVEL'), k('Panpot', 'PAN')),
-				cell('Sends', k('Reverb Send Level', 'REV'), k('Chorus Send Level', 'CHO'), k('Delay Send Level', 'DLY')),
-				cell('Play', auto(S, K, 'Assign Group Number', { label: 'Group' }), toggle(S, K, 'Rx. Note Off', { label: 'Note off' }),
-					toggle(S, K, 'Rx. Note On', { label: 'Note on' }))))];
+		ownPage({ key: `scdrum:${ctx.machine.id}`, shown: `${drumSub(ctx)}:${key}`, rows: [[set], [keySec]], again: () => ctx.render(false) })];
 }
 
 // DRUM's frame: the map or the User Drum Set (its neighbours the others) and the key chosen; row 2 the keys, each
@@ -351,13 +368,24 @@ function drumPick(ctx) {
 		return null;
 	const at = ctx.channels.at(G.group(first.p), first.ch);
 	return { title: `Choose the drum set part ${G.label(first.p)} plays`,
-		run: () => gmBrowser(ctx, at, true, first.map, { title: `Part ${G.label(first.p)}'s drum set`, reload: true }) };
+		run: () => pickSound(ctx, { at, G, part: first.p, map: first.map, rhythm: true, title: `Part ${G.label(first.p)}'s drum set`, reload: true }) };
 }
 
-// a map's name as its tab shows it: the model's own the last
-function mapName(ctx, map) {
-	const n = ctx.scNames ? Object.keys(ctx.scNames.maps).length : 1;
-	return map === n ? ctx.machine.title : ['SC-55', 'SC-88', 'SC-88Pro', 'SC-8850'][map - 1] || `Map ${map}`;
+// The ROM's sounds of a kind as the sound browser's one source of them (a User Instrument's or a User Drum Set note's
+// source): the maps its banks, current(map, x) the one chosen, choose(map, x) taking it; o.side, o.channel as the
+// browser's
+function sourcePicker(ctx, kind, title, current, choose, o = {}) {
+	const banks = romBanks(ctx, kind), src = { id: 'ROM', label: kind === 'INSTRUMENTS' ? 'Instruments' : 'Drum sets', group: ctx.machine.title, banks };
+	const at = (b, k) => b.sel(k);
+	return soundPicker(ctx, null, null, { title, ...o, catalog: { kinds: [kind], sources: () => [src], opensBank: true,
+		current: () => {
+			for (const b of banks)
+				for (let k = 0; k < b.count; k++)
+					if (current(at(b, k)))
+						return { bank: b, k };
+			return null;
+		},
+		choose: (kd, b, k) => choose(at(b, k)) } });
 }
 
 // A User Drum Set note's source, as the wave field is: its map, set and note by name, the browser opened by a click
@@ -371,51 +399,26 @@ function sourceField(ctx, G, K, key) {
 	}));
 }
 
-// The source browser: a tab per map, a button per drum set of it, a filter, the set's notes; a click chooses (and
-// plays the note where a part plays the set), a double-click chooses and closes.  The filter is kept.  Until a tab, a
-// set or a note is clicked it follows the note's source, which the unit's answer may bring after it opens.
-const sourceFilter = { text: '' };
+// The source browser: the maps' drum sets in the sound browser, the set's notes beside the list.  A set pressed is
+// the source with the note it had; a note pressed the source, heard where a part plays the set (the set chosen again on
+// it first, which plays a copy of it)
 function sourceBrowser(ctx, G, K, key) {
-	const S = G.store, maps = ctx.scNames ? Object.keys(ctx.scNames.maps).map(Number) : [];
-	// the note heard while its row is held (a roll would ring on), after the set is chosen again on its part
-	const hold = heldNote(ctx.midi);
-	let map = S.get(K, SOURCE[0]), pc = S.get(K, SOURCE[1]), following = true;
-	S.bind(K, () => {
-		if (!following || (S.get(K, SOURCE[0]) === map && S.get(K, SOURCE[1]) === pc))
-			return d.update();
-		map = S.get(K, SOURCE[0]);
-		pc = S.get(K, SOURCE[1]);
-		d.update();
-	});
-	const build = () => {
-		const own = named(ctx, map) || { drums: [], notes: {} };
-		const names = noteNames(ctx, map, pc) || {};
-		const f = sourceFilter.text.trim().toLowerCase();
-		const rows = Object.entries(names).map(([k, n]) => [+k, n])
-			.filter(([k, n]) => !f || n.toLowerCase().includes(f) || String(k) === f || noteName(k).toLowerCase() === f);
-		const cur = S.get(K, SOURCE[0]) === map && S.get(K, SOURCE[1]) === pc ? S.get(K, SOURCE[2]) : -1;
-		return [h('h3', {}, 'The note\'s source'),
-			h('div', { class: 'grid' }, maps.map((m) => h('button', { class: m === map ? 'on' : '',
-				onclick: () => { following = false; map = m; if (!named(ctx, m).drums.some(([p]) => p === pc)) pc = 0; d.update(); } }, `${mapName(ctx, m)} (${named(ctx, m).drums.length})`))),
-			h('div', { class: 'grid', style: { margin: '8px 0' } }, own.drums.map(([p, n]) => h('button', { class: p === pc ? 'on' : '',
-				onclick: () => { following = false; pc = p; d.update(); } }, n))),
-			h('div', { class: 'grid', style: { margin: '8px 0' } },
-				h('input', { type: 'text', placeholder: 'Search name, number or note', value: sourceFilter.text, spellcheck: 'false', autofocus: true,
-					oninput: (e) => { sourceFilter.text = e.value; d.update(); } })),
-			h('div', { class: 'wavelist gm' }, rows.map(([k, n]) => h('div', { class: 'it' + (k === cur ? ' sel' : ''), key: `${map}:${pc}:${k}`, reveal: k === cur && following,
-				...holdHandlers(() => {
-					following = false;
-					S.group(() => { S.set(K, SOURCE[0], map); S.set(K, SOURCE[1], pc); S.set(K, SOURCE[2], k); });
-					S.flush();
-					// heard as chosen: the set chosen again on its part first, which plays a copy of it
-					chooseAgain(ctx);
-					hold.press(() => drumChannel(ctx), previewNote('note') ? key : null, 120);
-					d.update();
-				}, hold.release), ondblclick: () => d.close() },
-			h('span', { class: 'n' }, `${String(k).padStart(3, '0')} ${noteName(k)}`), h('span', {}, n)))),
-			h('div', { class: 'grid', style: { marginTop: '10px' } }, previewPick('note'), h('span', { style: { flex: 1 } }), h('button', { class: 'on', onclick: () => d.close() }, 'Close'))];
+	const S = G.store, hold = heldNote(ctx.midi);
+	const set = (map, pc, note) => {
+		S.group(() => { S.set(K, SOURCE[0], map); S.set(K, SOURCE[1], pc); S.set(K, SOURCE[2], note); });
+		S.flush();
+		chooseAgain(ctx);
 	};
-	const d = view.dialog(build, { cls: 'wide', onClose: () => { hold.stop(); ctx.render(false); } });
+	const notes = (update) => {
+		const map = S.get(K, SOURCE[0]), pc = S.get(K, SOURCE[1]), cur = S.get(K, SOURCE[2]);
+		const names = noteNames(ctx, map, pc) || {};
+		return h('div', { class: 'sside' }, h('div', { class: 'sh' }, 'NOTE'), h('div', { class: 'sn' }, setName(ctx, map, pc)),
+			h('div', { class: 'keys' }, Object.entries(names).map(([k, n]) => h('div', { class: `it${+k === cur ? ' sel' : ''}`, key: `${map}:${pc}:${k}`, reveal: +k === cur,
+				...holdHandlers(() => { set(map, pc, +k); hold.press(() => drumChannel(ctx), previewNote('note') ? key : null, 120); update(); }, hold.release) },
+			h('span', { class: 'n' }, noteName(+k)), h('span', {}, n)))));
+	};
+	sourcePicker(ctx, 'DRUM SETS', 'The note’s source', ([, map, pc]) => S.get(K, SOURCE[0]) === map && S.get(K, SOURCE[1]) === pc,
+		([, map, pc]) => set(map, pc, S.get(K, SOURCE[2])), { side: notes, channel: () => drumChannel(ctx), closed: () => { hold.stop(); ctx.render(false); } });
 }
 
 // what DRUM reads: the group's parts (which map and set each plays); the name and the note chosen; a User Drum Set's
@@ -518,11 +521,12 @@ function instPage(ctx, G) {
 	const st = ctx.state, b = instBank(ctx), pp = instProgram(ctx), U = G.userInst(b, pp);
 	const players = instPlayers(ctx, G, b, pp);
 	const who = players.length ? players.map((x) => `part ${G.label(x.p)}`).join(', ') : 'no part: LOAD it on one to hear it';
-	return [band(`${word(ctx, 'User Instrument').toUpperCase()} ${instNumber(b, pp)}`,
-		cell('Source', instSourceField(ctx, G, U)),
-		cell('Played by', h('span', { class: 'hint' }, who)),
-		cell('Play on a part', instLoader(ctx, G, b, pp))),
-	modifyBand(G, U, 'TONE MODIFY')];
+	const { G: grp } = kit({ ...ctx, map: G.map, store: G.store });
+	const inst = { id: 'INST', title: `${word(ctx, 'User Instrument').toUpperCase()} ${instNumber(b, pp)}`, forms: [{ lines: [[grp('Source', { node: instSourceField(ctx, G, U), cols: 5, h: 50 }),
+		grp('Played by', whoItem(who)),
+		grp('Play on a part', { node: instLoader(ctx, G, b, pp), cols: 3, h: 30 })]] }] };
+	const modify = { id: 'MODIFY', title: 'TONE MODIFY', forms: [{ lines: [modifyGroups(G, U)] }] };
+	return [ownPage({ key: `scinst:${ctx.machine.id}`, shown: `${b}:${pp}`, rows: [[inst], [modify]], again: () => ctx.render(false) })];
 }
 
 // INSTRUMENT's frame: the bank and the instrument chosen; the sidebar the banks, the one shown with its 128
@@ -573,44 +577,17 @@ function instSourceField(ctx, G, U) {
 	}));
 }
 
-// The source browser: a tab per map, a filter, the map's tones; pressing one takes it, and plays a note while held
-// where a part plays the User Instrument; a double-click or Close closes it.  Until a tab is clicked it follows the
-// source's map, which the unit's answer may bring after it opens.
-const instFilter = { text: '' };
+// The source browser: the maps' tones in the sound browser; a press takes one, heard where a part plays the User
+// Instrument (chosen again on it first)
 const SOURCE_TONE = ['Source Tone Map', 'Source Tone CC#00 Value', 'Source Tone PC Value'];
 function instSourceBrowser(ctx, G, U) {
-	const S = G.store, maps = ctx.scNames ? Object.keys(ctx.scNames.maps).map(Number) : [];
-	const hold = heldNote(ctx.midi);
-	let map = (userSource(G, U) || { map: ownMap(ctx) }).map, following = true;
-	S.bind(U, () => {
-		if (following && userSource(G, U))
-			map = userSource(G, U).map;
-		d.update();
-	});
-	const build = () => {
-		const own = named(ctx, map) || { tones: [] };
-		const f = instFilter.text.trim().toLowerCase();
-		const rows = own.tones.filter(([m, p, n]) => !f || n.toLowerCase().includes(f) || String(p + 1) === f || `${m}:${p + 1}` === f.replace(/:0+(?=\d)/, ':'));
-		const s = userSource(G, U), cur = (m, p) => s && s.map === map && s.msb === m && s.pc === p;
-		return [h('h3', {}, 'The User Instrument\'s source'),
-			h('div', { class: 'grid' }, maps.map((m) => h('button', { class: m === map ? 'on' : '',
-				onclick: () => { following = false; map = m; d.update(); } }, `${mapName(ctx, m)} (${named(ctx, m).tones.length})`))),
-			h('div', { class: 'grid', style: { margin: '8px 0' } },
-				h('input', { type: 'text', placeholder: 'Search name or number', value: instFilter.text, spellcheck: 'false', autofocus: true,
-					oninput: (e) => { instFilter.text = e.value; d.update(); } })),
-			h('div', { class: 'wavelist gm' }, rows.map(([m, p, n]) => h('div', { class: 'it' + (cur(m, p) ? ' sel' : ''), key: `${map}:${m}:${p}`, reveal: cur(m, p) && following,
-				...holdHandlers(() => {
-					following = false;
-					S.group(() => { S.set(U, SOURCE_TONE[0], map); S.set(U, SOURCE_TONE[1], m); S.set(U, SOURCE_TONE[2], p); });
-					S.flush();
-					instChooseAgain(ctx);
-					hold.press(() => instChannel(ctx), previewNote('tone'), 120);
-					d.update();
-				}, hold.release), ondblclick: () => d.close() },
-			h('span', { class: 'n' }, `${m}:${String(p + 1).padStart(3, '0')}`), h('span', {}, n)))),
-			h('div', { class: 'grid', style: { marginTop: '10px' } }, previewPick('tone'), h('span', { style: { flex: 1 } }), h('button', { class: 'on', onclick: () => d.close() }, 'Close'))];
-	};
-	const d = view.dialog(build, { cls: 'wide', onClose: () => { hold.stop(); ctx.render(false); } });
+	const S = G.store;
+	sourcePicker(ctx, 'INSTRUMENTS', 'The User Instrument’s source', ([msb, map, pc]) => { const s = userSource(G, U); return !!s && s.map === map && s.msb === msb && s.pc === pc; },
+		([msb, map, pc]) => {
+			S.group(() => { S.set(U, SOURCE_TONE[0], map); S.set(U, SOURCE_TONE[1], msb); S.set(U, SOURCE_TONE[2], pc); });
+			S.flush();
+			instChooseAgain(ctx);
+		}, { channel: () => instChannel(ctx), closed: () => ctx.render(false) });
 }
 
 // what INSTRUMENT reads: group A's parts (which plays the instrument), the bank's every parameter (a row a request:

@@ -23,7 +23,7 @@ export const s7 = {
 				return true;
 			ctx.status(`Waiting for the unit to answer… (${k + 1})`);
 		}
-		ctx.status('The unit does not answer: check the ports and the device ID (the unit’s own, under System › MIDI).');
+		ctx.status('The unit does not answer: check the ports, the device ID and that the unit takes system exclusive (System › MIDI: on an S-770 or S-750 its System Exclusive).');
 		return false;
 	},
 };

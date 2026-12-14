@@ -1,5 +1,6 @@
 // MIDI through the platform's ports, and Roland's exclusive messages: Data Set 1 (DT1) out, Data Request 1
-// (RQ1) out and the DT1 the unit answers with, and the identity request.  One RQ1 is outstanding at a time.  A
+// (RQ1) out and the DT1 the unit answers with, and the identity request.  One RQ1 is outstanding at a time; one
+// queued behind it whose asker no longer wants it (alive() false) is dropped unsent, answered null.  A
 // second model ID the unit answers to (the XV's GS map, three-byte addresses) is a view of the same ports:
 // view(modelId, addressBytes).
 //
@@ -48,6 +49,8 @@ export class Midi {
 		this.groups = 1;              // the unit's port groups (a Sound Canvas's), and the first address byte's
 		this.otherGroup = 0;          //   step to the other group's parts from the same port (10H), or 0
 		this.device = 0x10;
+		this.universalAll = false;
+		this.gap = 120;               // ms a long answer may pause between its messages before it counts as ended
 		this.input = null;
 		this.output = null;
 		this.thru = null;
@@ -73,7 +76,7 @@ export class Midi {
 		const self = this;
 		const v = {
 			modelId, alen, groups, onData: () => {},
-			dt1: (a, d) => self.dt1(a, d, v), rq1: (a, n) => self.rq1(a, n, v),
+			dt1: (a, d) => self.dt1(a, d, v), rq1: (a, n, _, alive) => self.rq1(a, n, v, alive),
 			connected: () => self.connected(), get device() { return self.device; }, get writes() { return self.writes; },
 		};
 		this.views.push(v);
@@ -146,17 +149,30 @@ export class Midi {
 		this.send([...this.header(0x12, v), ...body, checksum(body), 0xf7], this.portOf(addr, v));
 	}
 
-	// the bytes at [addr, addr + size), or null when the unit does not answer
-	rq1(addr, size, v = null) {
+	// the bytes at [addr, addr + size), or null when the unit does not answer or the request was dropped (alive)
+	rq1(addr, size, v = null, alive = null) {
 		if (!this.connected())
 			return Promise.resolve(null);
 		return new Promise((resolve) => {
-			this.queue.push({ addr, size, resolve, v });
+			this.queue.push({ addr, size, resolve, v, alive });
+			this.pump();
+		});
+	}
+
+	// a data set the unit answers with one of its own at the same address (a command and the status it ends with): the
+	// answer's bytes, or null when none has come in `ms`; in turn with the requests
+	command(addr, data, ms = 700) {
+		if (!this.connected())
+			return Promise.resolve(null);
+		return new Promise((resolve) => {
+			this.queue.push({ addr, size: 1, data, ms, resolve, v: null, alive: null });
 			this.pump();
 		});
 	}
 
 	pump() {
+		while (!this.busy && this.queue.length && this.queue[0].alive && !this.queue[0].alive())
+			this.queue.shift().resolve(null);
 		if (this.busy || !this.queue.length)
 			return;
 		const q = this.busy = this.queue.shift();
@@ -173,10 +189,15 @@ export class Midi {
 			this.pump();
 		};
 		q.done = done;
-		q.timer = platform.timer(() => done(q.have > 0), 700);
+		q.timer = platform.timer(() => done(q.have > 0), q.ms || 700);
 		q.asOf = this.writes;
 		q.port = this.portOf(q.addr, q.v);
-		this.send([...this.header(0x11, q.v), ...body, checksum(body), 0xf7], q.port);
+		if (q.data) {
+			const set = [...fromAddr(q.addr, n), ...q.data];
+			this.writes++;
+			this.send([...this.header(0x12, q.v), ...set, checksum(set), 0xf7], q.port);
+		} else
+			this.send([...this.header(0x11, q.v), ...body, checksum(body), 0xf7], q.port);
 	}
 
 	// What the unit sends for a request whose size names what it wants rather than how much (a bulk dump, a list of
@@ -229,7 +250,7 @@ export class Midi {
 				q.done(true);
 			else {
 				platform.cancel(q.timer);
-				q.timer = platform.timer(() => q.done(true), 120);
+				q.timer = platform.timer(() => q.done(true), this.gap);
 			}
 		}
 	}
@@ -280,11 +301,14 @@ export class Midi {
 		});
 	}
 
-	// the universal messages: GM1/GM2 on, the master volume, GM2's global reverb and chorus parameters
-	gmOn(level) { this.send([0xf0, 0x7e, 0x7f, 0x09, level === 2 ? 0x03 : 0x01, 0xf7]); }
-	gmOff() { this.send([0xf0, 0x7e, 0x7f, 0x09, 0x02, 0xf7]); }
-	masterVolume(v) { this.send([0xf0, 0x7f, 0x7f, 0x04, 0x01, 0x00, v & 0x7f, 0xf7]); }
-	gm2Global(slot, pp, vv) { this.send([0xf0, 0x7f, 0x7f, 0x04, 0x05, 0x01, 0x01, 0x01, 0x01, slot, pp, vv, 0xf7]); }
+	// the universal messages: GM1/GM2 on, the master volume, GM2's global reverb and chorus parameters; addressed to
+	// the unit's own device ID, as its exclusive messages are, so that other units on the same chain ignore them, but
+	// to every device where the unit takes them no other way (universalAll)
+	get universalId() { return this.universalAll ? 0x7f : this.device; }
+	gmOn(level) { this.send([0xf0, 0x7e, this.universalId, 0x09, level === 2 ? 0x03 : 0x01, 0xf7]); }
+	gmOff() { this.send([0xf0, 0x7e, this.universalId, 0x09, 0x02, 0xf7]); }
+	masterVolume(v) { this.send([0xf0, 0x7f, this.universalId, 0x04, 0x01, 0x00, v & 0x7f, 0xf7]); }
+	gm2Global(slot, pp, vv) { this.send([0xf0, 0x7f, this.universalId, 0x04, 0x05, 0x01, 0x01, 0x01, 0x01, slot, pp, vv, 0xf7]); }
 
 	// a note on a channel: 0-15 port A's, 16 and on the later ports' (a Sound Canvas's groups)
 	note(ch, n, vel) { this.send([(vel ? 0x90 : 0x80) | (ch & 15), n, vel || 64], ch >> 4); }

@@ -64,7 +64,7 @@ export function systemPage(ctx) {
 	const sec = (title, ...kids) => (kids.flat(3).some(Boolean) ? section(title, null, ...kids) : null);
 
 	const master = sec('MASTER',
-		row(K(['Master Tune', 'Master tune'], 'TUNE'), K('Master Key Shift', 'KEY SHIFT'), K('Master Level', 'LEVEL'), K('System Tempo', 'TEMPO')),
+		row(K(['Master Tune', 'Master tune'], 'TUNE'), K('Master Key Shift', 'KEY SHIFT'), K('Master Level', 'LEVEL'), K(['System Tempo', 'System tempo'], 'TEMPO')),
 		row(A(['System Clock Source', 'Clock source'], 'Clock'), A(['Patch Remain', 'Patch remain'], 'Patch remain'), A(['Mix/Parallel', 'Output mode'], 'Outputs'),
 			A('Rhythm edit key', 'Rhythm edit key')),
 		row(A(['MFX Switch', 'EFX switch'], ctx.machine.fxName), A(['Chorus Switch', 'Chorus switch'], 'Chorus'), A(['Reverb Switch', 'Reverb switch'], 'Reverb')));
@@ -130,7 +130,8 @@ export function systemPage(ctx) {
 
 	// what else the system holds
 	const rest = ctx.map.block(at.id).params.filter((p) => !used.has(p.name) && !ELSEWHERE.test(p.name));
-	const other = sec('OTHER', row(rest.map((p) => A(p.name, p.name))));
+	// (by the unit's own short names where the map gives them)
+	const other = sec(used.size ? 'OTHER' : 'SYSTEM', row(rest.map((p) => A(p.name, p.short || p.name))));
 
 	return [h('div', { class: 'hint' }, 'The unit’s SYSTEM settings, sent to it as they change, as on its panel; it keeps them in its battery memory.'),
 		h('div', { class: 'machine' }, master, setup, controls, scale, midi, keyboard, eq, preview, other)];

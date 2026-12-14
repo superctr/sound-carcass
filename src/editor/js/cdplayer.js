@@ -1,8 +1,9 @@
 // A CD-ROM drive's transport, for a machine whose firmware plays no disc itself (and beside the S-760's own CD Player,
 // which drives the same drive): the host's cd-player request, asked while a transport is shown.  The disc is heard on
-// the main output and feeds the DIGITAL IN, so a track playing can be sampled.  MONITOR shows it for whatever audio
-// disc is in a drive, with the disc's level in the main output under the keys; LIBRARY's contents pane for the disc it
-// lists when that one is in.
+// the main output and feeds the DIGITAL IN, so a track playing can be sampled; the host's own player (the SD-90's) feeds the
+// DIGITAL IN alone.  MONITOR shows it for whatever audio disc is in a drive,
+// with the disc's level in the main output under the keys; LIBRARY's contents pane for the disc it lists when that one
+// is in.
 
 import { h, live, signal, watchSignal, section } from './ui.js';
 import { platform } from './platform.js';
@@ -46,20 +47,22 @@ const clock = (sectors) => {
 	return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
-// the keys and the place: previous, back, play or pause, stop, on, next; "Track 2 of 5 · 01:23 / 04:56"
+// the keys and the place: previous, back, play or pause, stop, on, next, and for the host's own player round the
+// track or not; "Track 2 of 5 · 01:23 / 04:56"
 function transport(d) {
 	const audio = d.tracks.filter((t) => t.audio), t = d.tracks.find((x) => x.n === d.track);
 	const at = t && t.audio ? `Track ${t.n} of ${d.tracks[d.tracks.length - 1].n} · ${clock(d.sector - t.start)} / ${clock(t.sectors)}`
 		: `${audio.length} audio track${audio.length === 1 ? '' : 's'}`;
 	const key = (label, verb, title, on) => h('button', { class: on ? 'on' : '', title, onclick: () => ask(verb) }, label);
 	return h('div', { class: 'cdp' },
-		h('div', { class: 'cdp-keys' },
+		h('div', { class: `cdp-keys${d.player ? ' loops' : ''}` },
 			key('|◁', 'prev', 'The start of the track, or the track before'),
 			key('−10', 'skip -10', 'Ten seconds back'),
 			d.state === 'playing' ? key('❙❙', 'pause', 'Pause', true) : key('▶', 'play', d.state === 'paused' ? 'Go on' : 'Play'),
 			key('■', 'stop', 'Stop'),
 			key('+10', 'skip 10', 'Ten seconds on'),
-			key('▷|', 'next', 'The next track')),
+			key('▷|', 'next', 'The next track'),
+			d.player ? key('↻', `loop ${d.loop ? 0 : 1}`, 'Go round the track it plays', d.loop) : null),
 		h('div', { class: 'cdp-at' }, `${at}${d.state === 'paused' ? ' · paused' : ''}`));
 }
 

@@ -8,6 +8,7 @@ import { metrics } from './theme.js';
 import { view } from './view.js';
 import { noteName } from './map.js';
 import { platform } from './platform.js';
+import { lift, take, area, ghost, carried, carryChanged } from './carry.js';
 
 export const COLUMN = metrics.column;
 // a picture's width across a strip of n columns
@@ -34,7 +35,7 @@ export function slider(store, at, name, o = {}) {
 
 // A channel's activity (channels.js) as a bar on its side, as wide as its cell: green, orange from half, red near the
 // top
-export const meter = (C, at) => picture({ w: 0, h: 14, fill: true, cls: 'pmeter', title: 'The notes the part plays', watch: watchSignal(C.levelChanged),
+export const meter = (C, at) => picture({ w: 0, h: 14, fill: true, cls: 'pmeter', title: 'The notes the part plays', watch: C.watchLevel(at), lazy: true,
 	draw: (g, W) => {
 		const v = C.level(at);
 		g.rect(0.5, 3.5, Math.max(0, W - 1), 7, { rx: 3, fill: 'well', stroke: 'line' });
@@ -44,11 +45,11 @@ export const meter = (C, at) => picture({ w: 0, h: 14, fill: true, cls: 'pmeter'
 
 // The mixer's strips in their box, as tall as the pane leaves it: where that is too short for a whole strip, the
 // strips' parts marked `opt` (the pan and send knobs) are left out and the faders take what there is.
-// o.before and o.after: nodes at its left and right (the arrows to its other groups)
+// o.before and o.after: nodes at its left and right (the arrows to its other groups); o.cls a class of its own (wide)
 const mixerAt = {};
 export function mixerBox(strips, o = {}) {
 	const short = signal();
-	const box = live(watchSignal(short), () => h('div', { class: `mixer${mixerAt.short ? ' short' : ''}`, onbox: (b) => {
+	const box = live(watchSignal(short), () => h('div', { class: `mixer${o.cls ? ` ${o.cls}` : ''}${mixerAt.short ? ' short' : ''}`, onbox: (b) => {
 		const s = b.height < 500;
 		if (b.height && s !== !!mixerAt.short) {
 			mixerAt.short = s;
@@ -120,16 +121,6 @@ export const vc = (k, n = 1, left = false) => h('div', { class: `vc${left ? ' l'
 // this tab were built from, in order.  Once the pointer leaves the head it pressed, its label follows the pointer and
 // the others read "COPY TO ..."; a release anywhere but on another head, or the pointer leaving the strips, lets the
 // drag go.
-let dragFrom = null;
-const dragged = signal();
-const letGo = () => {
-	if (!dragFrom)
-		return;
-	const was = dragFrom.moving;
-	dragFrom = null;
-	if (was)
-		dragged.emit();
-};
 export function strips(items, rows, o = {}) {
 	const n = o.cols || 4, SW = n * COLUMN + 16;
 	const last = (i) => (i === items.length - 1 ? ' lastcol' : '');
@@ -153,41 +144,19 @@ export function strips(items, rows, o = {}) {
 			S.param = param;
 		}
 	})]).filter(([, , cells]) => cells.some((c) => c.some(([k]) => k)));
-	// a head pressed and let go on another's: that one copied onto it
-	const drag = (i) => (o.copy ? {
-		onpointerdown: (e) => { if (e.button === 0) dragFrom = { set: shown, i, moving: false, x: e.clientX, y: e.clientY }; },
-		onpointerleave: () => {
-			if (dragFrom && dragFrom.set === shown && dragFrom.i === i && !dragFrom.moving) {
-				dragFrom.moving = true;
-				dragged.emit();
-			}
-		},
-		onpointerup: () => {
-			const d = dragFrom;
-			letGo();
-			// asked once the release is through, not inside it
-			if (d && d.set === shown && d.i !== i)
-				platform.timer(() => o.copy(d.i, i, shown), 0);
-		},
-	} : {});
-	// the dragged head's label beside the pointer
-	const follow = (e) => {
-		if (dragFrom && dragFrom.moving && dragFrom.set === shown) {
-			dragFrom.x = e.clientX;
-			dragFrom.y = e.clientY;
-			dragged.emit();
-		}
-	};
-	const ghost = o.copy ? live(watchSignal(dragged), () => (dragFrom && dragFrom.moving && dragFrom.set === shown
-		? h('div', { class: 'dragghost', style: { left: `${dragFrom.x + 14}px`, top: `${dragFrom.y + 10}px` } }, items[dragFrom.i].label) : h('div', { class: 'dragghost off' }))) : null;
-	// a head's name, or what a drop on it does while another is dragged
-	const nameOf = (t, i) => (o.copy ? live(watchSignal(dragged), () => (dragFrom && dragFrom.moving && dragFrom.set === shown && dragFrom.i !== i
-		? `COPY TO ${t.label}` : t.label)) : t.label);
+	// a head lifted and let go on another's: that one copied onto it (every other head reads so: which one the pointer
+	// is over matters not)
+	const drag = (t, i) => (o.copy ? { ...lift(shown, i, t.label, i), onpointerup: take(shown, i, (from) => { if (from !== i) o.copy(from, i, shown); }).onpointerup } : {});
+	// a head's name, or what a drop on it does while another is carried
+	const nameOf = (t, i) => (o.copy ? live(watchSignal(carryChanged), () => {
+		const c = carried(shown);
+		return c && c.what !== i ? `COPY TO ${t.label}` : t.label;
+	}) : t.label);
 	return h('div', { class: 'vgrid', style: { gridTemplateColumns: `136px repeat(${items.length}, ${SW}px)` },
-		...(o.copy ? { onpointerup: letGo, onpointerleave: letGo, onpointermove: follow } : {}) },
+		...(o.copy ? area(shown) : {}) },
 		h('div', { class: 'vcorner' }, o.head || null),
 		items.map((t, i) => h('div', { class: `shead${cls(t)}${last(i)}${o.copy ? ' drag' : ''}`,
-			title: o.copy ? `Drag onto another ${o.word || 'strip'} to copy this one into it` : null, ...drag(i) }, t.sw || null,
+			title: o.copy ? `Drag onto another ${o.word || 'strip'} to copy this one into it` : null, ...drag(t, i) }, t.sw || null,
 			h('span', { class: 'name' }, nameOf(t, i)),
 			t.pick ? h('button', { class: `link${t.linked ? ' on' : ''}`, title: 'Edit together with the other linked ones: an edit to one goes to all',
 				onclick: t.pick }, 'LINK') : null)),
@@ -197,7 +166,7 @@ export function strips(items, rows, o = {}) {
 				items.map((t, i) => h('div', { class: `vcell${cls(t)}${last(i)}${lr}` }, cells[i].map(([k, w, l]) => vc(k, w || 1, l))))];
 		}),
 		// last, so it is drawn over the heads
-		ghost);
+		o.copy ? ghost(shown) : null);
 }
 
 // The copy a dragged strip asks for: the parameters this tab shows (shown[from], each matched to shown[to] in order),
@@ -205,20 +174,43 @@ export function strips(items, rows, o = {}) {
 // with linking off.  label(i) names an item.
 export function copyStrip(store, from, to, shown, all, label) {
 	const tab = shown[from].map((x, k) => [x, shown[to][k]]).filter(([, y]) => y);
-	const run = (pairs) => {
-		const was = store.linked;
-		store.linked = null;
-		try {
-			store.group(() => pairs.forEach(([[a, p], [b, q]]) => store.set(b, q, store.get(a, p))));
-		} finally {
-			store.linked = was;
-		}
-	};
+	const run = (pairs) => copyPairs(store, pairs);
 	const d = view.dialog(() => [h('h3', {}, `Copy ${label(from)} into ${label(to)}`),
 		h('p', {}, `The parameters on this tab (${tab.length}), or all of ${label(from)}’s?`),
 		h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }),
 			h('button', { class: 'cool', disabled: !tab.length, onclick: () => { d.close(); run(tab); } }, 'THIS TAB'),
 			h('button', { class: 'cool', onclick: () => { d.close(); run(all(from, to)); } }, 'ALL PARAMETERS'),
+			h('button', { onclick: () => d.close() }, 'Cancel'))]);
+}
+
+// [[leaf, parameter], [leaf, parameter]] pairs, each the first's value set into the second, as one step to undo with
+// linking off.  With a unit, every leaf of them not yet read whole is read first: a value the editor never heard would
+// be copied, or left unsent where the copy's equals it, and undone to.  -> false (nothing set) where the unit did not
+// answer
+export async function copyPairs(store, pairs) {
+	const leaves = new Map();
+	for (const [[a], [b]] of pairs)
+		for (const l of [a, b])
+			leaves.set(`${l.base}:${l.id}`, l);
+	if (store.midi && store.midi.connected && store.midi.connected())
+		for (const l of leaves.values())
+			if (!store.leaf(l).known && !(await store.read(l)))
+				return false;
+	const was = store.linked;
+	store.linked = null;
+	try {
+		store.group(() => pairs.forEach(([[a, p], [b, q]]) => store.set(b, q, store.get(a, p))));
+	} finally {
+		store.linked = was;
+	}
+	return true;
+}
+
+// A copy confirmed after a drop: the question, a line of what goes, COPY (ok another word) and Cancel; run() on it
+export function confirmCopy(question, what, run, ok = 'COPY') {
+	const d = view.dialog(() => [h('h3', {}, question), what ? h('p', {}, what) : null,
+		h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }),
+			h('button', { class: 'cool', onclick: () => { d.close(); run(); } }, ok),
 			h('button', { onclick: () => d.close() }, 'Cancel'))]);
 }
 
@@ -253,7 +245,8 @@ export function drawKeys(g, lo, hi, X, cw, y, H, o = {}) {
 // A key strip: one height whatever its width.  A column a semitone, at least o.min px; where every key fits, the
 // columns widen to fill it; else it shows what fits about o.focus, and ◀ ▶ move it an octave, greyed at the end.
 //   o.H its height, o.lo and o.hi its keys (21 to 108), o.at an object that keeps where it is ({ from }),
-//   o.paint(g, from, to, X, cw, W) what is drawn, o.watch what it is drawn again for, o.cls
+//   o.paint(g, from, to, X, cw, W) what is drawn, o.watch what it is drawn again for, o.cls; o.picAttrs the drawing's
+//   box's handlers, o.over a node over it (at.from and at.cw tell where the keys are)
 export function keyStrip(o) {
 	const lo = o.lo ?? 21, hi = o.hi ?? 108, at = o.at || {}, moved = signal(), ends = signal();
 	let end = [true, true], told = null;
@@ -270,6 +263,7 @@ export function keyStrip(o) {
 			}
 			at.from = Math.max(lo, Math.min(hi - n + 1, at.from));
 			const from = at.from, to = from + n - 1;
+			at.cw = cw;
 			o.paint(g, from, to, (k) => (k - from) * cw, cw, W);
 			const now = [from <= lo, to >= hi];
 			if (now[0] !== end[0] || now[1] !== end[1]) {
@@ -280,14 +274,15 @@ export function keyStrip(o) {
 		} });
 	const step = (d) => () => { at.from = (at.from ?? lo) + d; moved.emit(); };
 	const button = (k, d, label, title) => live(watchSignal(ends), () => h('button', { class: 'scroll', title, disabled: end[k], onclick: step(d) }, label));
-	return h('div', { class: 'kstrip', style: { height: `${o.H}px` } }, button(0, -12, '◀', 'An octave down'), h('div', { class: 'pic' }, pic), button(1, 12, '▶', 'An octave up'));
+	return h('div', { class: 'kstrip', style: { height: `${o.H}px` } }, button(0, -12, '◀', 'An octave down'),
+		h('div', { class: 'pic', ...(o.picAttrs || {}) }, pic, o.over || null), button(1, 12, '▶', 'An octave up'));
 }
 
 // A rhythm set's keys, each named on a slant above it, the chosen key outlined: name(n) a key's name, cur the chosen
-// key or null, pick(n) a press on a key or its name
+// key or null, pick(n) a press on a key or its name; o.picAttrs and o.over as keyStrip's
 export function drumStrip(o) {
 	const H = 124, LH = 82;
-	return keyStrip({ H, min: 30, lo: o.lo, hi: o.hi, focus: o.cur ?? 48, at: o.at, watch: o.watch, paint: (g, from, to, X, cw, W) => {
+	return keyStrip({ H, min: 30, lo: o.lo, hi: o.hi, focus: o.cur ?? 48, at: o.at, watch: o.watch, picAttrs: o.picAttrs, over: o.over, paint: (g, from, to, X, cw, W) => {
 		for (let n = from; n <= to; n++) {
 			const name = o.name(n);
 			if (name) {
@@ -356,32 +351,45 @@ export const tabBar = (tabs, on, pick, extra) => h('div', { class: 'tabs' }, tab
 
 // ------------------------------------------------------------------ a performance's parts as rows
 
-// Parts as thin rows under one heading row, across the pane's width: every column keeps its width, the columns with a
-// priority show in its order as the width allows, and what is left stands at the 'gap' column.
+// Parts as thin rows under one heading row, across the pane's width: the columns with a priority show in its order
+// as the width allows (a 'gap' column counted at its least), and what is left goes to the 'gap' column, else to the
+// flex column, which narrows to its least before the rows scroll sideways.
 //   cols:  [{ t (heading), w (px, or 'gap'), cell(part) -> node, pri (0 or none: always), tip, head (the heading's
-//            own node) }]
+//            own node), min (a 'gap' column's least), flex and least (the column that takes what is left);
+//            in a spread table: lead (kept at the left when it scrolls), g (its group's title), gt (a lead
+//            column's own title in the groups' row) }]
 //   parts: [{ key, open, here, idle, toggle() (its ▸), body() -> nodes (an open row's) }]
 //   at:    an object that keeps the width seen ({ w })
-// o.cls, o.fixed (the columns as given, no fitting: the grid as wide as they are)
+// o.cls, o.fixed (the columns as given, no fitting: the grid as wide as they are), o.spread (a table: every column
+// shown, sharing the width in its groups, spreadRows)
 export function partRows(cols, parts, at = {}, o = {}) {
 	const fitted = signal();
+	// The columns shown at a width: those with no priority always; the rest in their order while it has room (the
+	// meter, which takes what is left of the width and at least c.min, among them).  Where no such column shows, the
+	// column marked flex (the sound) takes what is left, and narrows to c.least before the rows scroll sideways.
+	const gap = (c) => c.w === 'gap', least = (c) => (gap(c) ? c.min || 0 : c.w);
 	const shows = (W) => {
 		const show = cols.map((c) => !c.pri);
-		let used = 28 + cols.filter((c) => !c.pri && c.w !== 'gap').reduce((n, c) => n + c.w, 0), full = false;
+		let used = 28 + cols.filter((c) => !c.pri).reduce((n, c) => n + least(c), 0), full = false;
 		cols.map((c, i) => [c, i]).filter(([c]) => c.pri).sort((x, y) => x[0].pri - y[0].pri).forEach(([c, i]) => {
-			if (!full && used + c.w <= W) {
+			if (!full && used + least(c) <= W) {
 				show[i] = true;
-				used += c.w;
+				used += least(c);
 			} else
 				full = true;
 		});
 		return show;
 	};
+	if (o.spread)
+		return spreadRows(cols, parts, o);
 	return live(watchSignal(fitted), () => {
 		const show = o.fixed ? cols.map(() => true) : shows((at.w || 1340) - 2);
-		const tmpl = `28px ${cols.filter((c, i) => show[i]).map((c) => (c.w === 'gap' ? 'minmax(0, 1fr)' : `${c.w}px`)).join(' ')}`;
+		const on = cols.filter((c, i) => show[i]), spread = on.some((c) => gap(c) && (c.min || c.pri));
+		const flex = (c) => !o.fixed && !spread && c.flex;
+		const tmpl = `28px ${on.map((c) => (gap(c) ? `minmax(${c.min || 0}px, 1fr)` : flex(c) ? `minmax(${c.least || c.w}px, 1fr)` : `${c.w}px`)).join(' ')}`;
+		const min = 28 + on.reduce((n, c) => n + (flex(c) ? c.least || c.w : least(c)), 0);
 		const row = (cls, kids, a = {}) => h('div', { class: `prt ${cls}`, style: { gridTemplateColumns: tmpl }, ...a }, kids);
-		return h('div', { class: `plist${o.fixed ? '' : ' wide'}${o.cls ? ` ${o.cls}` : ''}`, onbox: o.fixed ? null : (b) => {
+		return h('div', { class: `plist${o.fixed ? '' : ' wide'}${o.cls ? ` ${o.cls}` : ''}`, style: o.fixed ? null : { minWidth: `${min}px` }, onbox: o.fixed ? null : (b) => {
 			const was = shows((at.w || 1340) - 2).join();
 			at.w = b.width;
 			if (shows(b.width - 2).join() !== was)
@@ -394,8 +402,70 @@ export function partRows(cols, parts, at = {}, o = {}) {
 		p.open && p.body ? h('div', { class: `pbody${p.here ? ' here' : ''}`, key: `b${p.key}` }, p.body()) : null]));
 	});
 }
+// Every part's voice reserve as a bar a part, as wide as its cell: a bar dragged up and down, its count in it, its
+// part under it, a gap after each sixteen; a bar is full at 32 voices (or the most a part may keep, where less),
+// and dragged on past its top for more.  names: the parameters, a part each, in `at`
+export function reserveBars(store, at, names, o = {}) {
+	const H = o.h || 58, TOP = 1, BOT = 12, n = names.length, gaps = Math.ceil(n / 16) - 1;
+	const p0 = store.param(at, names[0]), max = p0.max - p0.min || 1, top = Math.min(max, 32);
+	const bw = (W) => (W - 8 * gaps) / n, x = (i, W) => i * bw(W) + 8 * Math.floor(i / 16);
+	const at_ = (e) => { for (let i = n - 1; i >= 0; i--) if (e.x >= x(i, e.w)) return i; return 0; };
+	const set = (i, e) => store.set(at, names[i], p0.min + Math.max(0, Math.min(max, Math.round((1 - (e.y - TOP) / (H - TOP - BOT)) * top))));
+	let held = 0;
+	return picture({ w: 0, h: H, fill: true, cls: 'pic vreserve', title: 'Voices kept for each part: drag a bar', watch: watchStore(store, at, (q) => !q || names.includes(q.name)),
+		on: { down: (e) => { held = at_(e); set(held, e); return true; }, move: (e) => set(held, e) },
+		draw: (g, W) => {
+			const b = Math.max(3, bw(W) - 3), hh = H - TOP - BOT;
+			names.forEach((nm, i) => {
+				const v = store.get(at, nm) - p0.min, x0 = x(i, W), f = Math.min(1, v / top);
+				g.rect(x0 + 0.5, TOP + 0.5, b, hh, { rx: 3, fill: 'well', stroke: 'line', cursor: 'ns-resize' });
+				if (v) {
+					g.rect(x0 + 1, TOP + 1 + hh * (1 - f), b - 1, hh * f - 1, { rx: 2, fill: 'accent-dim' });
+					g.rect(x0 + 1, TOP + 1 + hh * (1 - f), b - 1, 2, { fill: 'accent' });
+					g.text(x0 + b / 2, TOP + 11, String(v), { size: 10, fill: 'text', anchor: 'middle' });
+				}
+				g.text(x0 + b / 2, H - 2, String(i + 1), { size: b < 14 ? 8.5 : 9.5, fill: 'dim', anchor: 'middle' });
+			});
+		} });
+}
+
+// A table of every part (TONE, MIDI; o.spread): the columns marked lead (the part, its sound) keep their widths and
+// stay at the left when the table scrolls sideways; the others share the pane's width, each at least c.w and at most
+// SPREAD times it, so a table of few columns is no wider than they need.  Columns with a group (c.g) stand under its
+// title, a rule before each group.
+const SPREAD = 1.6, CARET = 28;
+function spreadRows(cols, parts, o) {
+	const cap = (c) => Math.round(c.w * SPREAD);
+	const tmpl = `${CARET}px ${cols.map((c) => (c.lead ? `${c.w}px` : `minmax(${c.w}px, ${cap(c)}px)`)).join(' ')}`;
+	const min = CARET + cols.reduce((n, c) => n + c.w, 0), most = CARET + cols.reduce((n, c) => n + (c.lead ? c.w : cap(c)), 0);
+	// a lead column's place at the left, the pane's padding taken off
+	const left = (i) => CARET + cols.slice(0, i).reduce((n, c) => n + c.w, 0) - 16;
+	const first = (i) => !cols[i].lead && (i === 0 || cols[i - 1].lead || cols[i - 1].g !== cols[i].g);
+	const cls = (c, i) => `${c.cls || ''}${c.lead ? ' lead' : ''}${first(i) ? ' g0' : ''}`.trim() || null;
+	const style = (c, i) => (c.lead ? { left: `${left(i)}px` } : null);
+	const row = (kind, kids, a = {}) => h('div', { class: `prt ${kind}`, style: { gridTemplateColumns: tmpl }, ...a }, kids);
+	return h('div', { class: `plist spread${most > 1300 ? ' wide' : ''}${o.cls ? ` ${o.cls}` : ''}`, style: { minWidth: `${min}px` } },
+		// (a group's title in its first column's cell, running on over the cells after it; a lead column's own, gt)
+		cols.some((c) => c.g) ? row('phead gh', [h('span', { class: 'lead', style: { left: '-16px' } }),
+			cols.map((c, i) => h('span', { class: cls(c, i), style: style(c, i) }, first(i) ? c.g || '' : c.gt || ''))]) : null,
+		row('phead', [h('span', { class: 'lead', style: { left: '-16px' } }), cols.map((c, i) => h('span', { class: cls(c, i), style: style(c, i), title: c.tip || null }, c.head || c.t))]),
+		parts.map((p) => row(`${p.here ? ' here' : ''}${p.idle ? ' idle' : ''}`,
+			[h('span', { class: 'lead', style: { left: '-16px' } }), cols.map((c, i) => h('div', { class: cls(c, i), style: style(c, i) }, c.cell(p) || null))], { key: `r${p.key}`, reveal: p.reveal || null })));
+}
+
 // the column that takes what is left of the width
 export const GAP = { t: '', w: 'gap', cell: () => null };
+
+// a part's key range drawn small in its row (span() its ends as shares of all the keys, fade() its fades'), drawn again
+// as the part changes; a click goes where `go` says (SPLITS)
+export const rowRange = (store, at, span, color, go) => h('div', { class: 'rrange', title: 'The key range: SPLITS', onclick: go },
+	picture({ w: 88, h: 16, cls: 'krange', watch: watchStore(store, at), draw: (g, w) => {
+		const x = (f) => 1 + Math.max(0, Math.min(1, f)) * (w - 2), [a, z, fa, fz] = span();
+		g.rect(0.5, 2.5, w - 1, 11, { rx: 2, fill: 'well', stroke: 'line' });
+		if (fa < a || fz > z)
+			g.path(`M${x(fa)},13 L${x(a)},4 L${x(z)},4 L${x(fz)},13 Z`, { fill: color || 'accent', opacity: 0.35 });
+		g.rect(x(a), 4, Math.max(1, x(z) - x(a)), 9, { rx: 1.5, fill: color || 'accent', opacity: 0.85 });
+	} }));
 
 // A key range over all 128 keys (a part's in SPLITS), under the keyboard splitKeys draws once in the heading: the
 // range's ends dragged by their white grips, its fades (names.fadeLower, fadeUpper: where the machine has them) by a

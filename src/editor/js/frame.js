@@ -1,6 +1,7 @@
 // The frame of an edit page (docs/editor/style.md): a head that never scrolls over a pane that does.  The head's
 // rows: the breadcrumbs with, at the right, the switches that hold for the whole page and the pages that open over
-// any other; what is edited, on a key strip or a part strip; the item's tabs.  A row with nothing to show is left out.
+// any other; what is edited, on a key strip or a part strip; the item's tabs; the page's own pinned rows (class
+// pinned: the tone page's pipeline).  A row with nothing to show is left out.
 // Beside it the sidebar, the sounds as a tree, top to bottom as the crumbs run left to right.
 //
 // A page with a frame gives, besides its build and reads:
@@ -9,14 +10,18 @@
 //     crumbs   [{ pos, name, sub (the place a click goes to), list() -> [{ pos, name, sel, go() }] (its neighbours) }],
 //              the last the item shown
 //     strip    row 2's node, or null
-//     tabs     [[sub, label]...] the item's tabs, or null where one page holds it
+//     tabs     [[sub, label]...] the item's tabs, or null where one page holds it; tabsFirst: over row 2, not under
+//              it (a set of parts, whose first tab has no strip: the tabs keep their place)
 //     tree()   the sidebar's rows [{ d (depth), pos, name, sel, open (true, false: a caret), empty, go() }], or
 //              tree null for a page with no sidebar; all: whether it has unassigned rows to show
 //     heard(note, channel, port)  a played key, while the page follows the keys (its switch shown when given)
+//     switches [{ label, on, title, run }]: buttons beside the pages that open over others, the page's own switches
+//              (PALETTE)
 
-import { h } from './ui.js';
+import { h, hasClass } from './ui.js';
 import { view } from './view.js';
 import { tabBar } from './strips.js';
+import { area, ghost } from './carry.js';
 
 const crow = (r, close) => h('div', { class: `crow${r.sel ? ' sel' : ''}${r.sep ? ' sep' : ''}`, reveal: !!r.sel,
 	onclick: () => { close(); r.go(); } }, h('span', { class: 'pos' }, r.pos || ''), h('span', { class: 'name' }, r.name));
@@ -42,11 +47,18 @@ export function framePage(ctx, F, o, body) {
 		h('div', { class: 'right' },
 			F.heard && !o.over ? h('div', { class: `toggle${st.follow !== false ? ' on' : ''}`, title: 'A key played chooses what is edited',
 				onclick: () => { st.follow = st.follow === false; o.again(); } }, h('div', { class: 'sw' }), h('span', {}, 'Follow played key')) : null,
+			F.switches && !o.over ? [F.switches.map((x) => h('button', { class: x.on ? 'on' : null, title: x.title || null, onclick: x.run }, x.label)), h('span', { class: 'gap' })] : null,
 			o.overs.map(([sub, label]) => h('button', { class: o.over && o.over[0] === sub ? 'on' : null, title: `${label}: opens over any page, and closes back to it`,
 				onclick: () => o.goto(o.mode, o.over && o.over[0] === sub ? o.base : sub) }, label))));
-	return [h('div', { class: 'head' }, crumbs, o.over ? null : F.strip || null,
-		!o.over && F.tabs && F.tabs.length > 1 ? tabBar(F.tabs, o.sub, (sub) => o.goto(o.mode, sub)) : null),
-	h('div', { class: 'tpane' }, body)];
+	// (a body's pinned rows go under the head's, out of the pane's scrolling)
+	const pinned = body.filter((n) => hasClass(n, 'pinned'));
+	// (what row 2 and the pinned rows carry to each other is carried within the head)
+	const strip = o.over ? null : F.strip || null;
+	const tabs = !o.over && F.tabs && F.tabs.length > 1 ? tabBar(F.tabs, o.sub, (sub) => o.goto(o.mode, sub)) : null;
+	return [h('div', { class: 'head', ...area(null) }, crumbs, F.tabsFirst ? [tabs, strip] : [strip, tabs], pinned),
+	h('div', { class: 'tpane' }, body.filter((n) => !pinned.includes(n))),
+	// (its label last, drawn over the pane)
+	ghost(null)];
 }
 
 // the sidebar: the rows in the same columns at every depth (caret, position, name)

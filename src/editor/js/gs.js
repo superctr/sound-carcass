@@ -2,14 +2,16 @@
 // its parts, their controllers and the system effects, and the sounds a channel plays.  The XVs' GM mode (gm.js) and
 // the Sound Canvases' PATCH are both made of it; what a map does not have is left out.
 
-import { h, section, auto, live, watchStore, band, cell, line, knob, toggle, select, choice, fader, hslider, num, activity, fxControl, dropdown, heldNote, holdHandlers, previewNote, previewPick } from './ui.js';
-import { scDiagram } from './fx_diagrams.js';
-import { group, range } from './pages_xv.js';
-import { openPart, partsFrame, partList, midiTable, splitsTable, muteSolo, toneTable } from './parts.js';
-import { mixerBox, slider } from './strips.js';
-import { view } from './view.js';
+import { h, live, watchStore, cell, knob, toggle, select, fader, hslider, num, activity } from './ui.js';
+import { range } from './pages_xv.js';
+import { openPart, partsFrame, partList, midiTable, splitsTable, muteSolo, toneTable, partBoxes } from './parts.js';
+import { kit } from './tonekit.js';
+import { mixerBox, slider, partRows } from './strips.js';
+import { scEffectsPage } from './fx_sc.js';
 import { platform } from './platform.js';
-import { gmScheme, schemeSounds, schemeSound, capitalSound, soundNumber } from './banks.js';
+import { gmScheme, schemeSounds, schemeSound, capitalSound, soundNumber, gmGroups } from './banks.js';
+import { soundPicker } from './soundbrowser.js';
+import { isKit } from './library.js';
 
 const X = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 10, 11, 12, 13, 14, 15];
 
@@ -106,8 +108,8 @@ export function gsDefaults(G) {
 }
 
 // GS's reverb and chorus macros (and the reverb's characters, named as its macros are)
-const GS_REVERB = ['Room 1', 'Room 2', 'Room 3', 'Hall 1', 'Hall 2', 'Plate', 'Delay', 'Panning Delay'];
-const GS_CHORUS = ['Chorus 1', 'Chorus 2', 'Chorus 3', 'Chorus 4', 'Feedback Chorus', 'Flanger', 'Short Delay', 'Short Delay (FB)'];
+export const GS_REVERB = ['Room 1', 'Room 2', 'Room 3', 'Hall 1', 'Hall 2', 'Plate', 'Delay', 'Panning Delay'];
+export const GS_CHORUS = ['Chorus 1', 'Chorus 2', 'Chorus 3', 'Chorus 4', 'Feedback Chorus', 'Flanger', 'Short Delay', 'Short Delay (FB)'];
 
 // General MIDI's instrument names, by program
 const GM_PROGRAMS = [
@@ -133,27 +135,6 @@ const GM_PROGRAMS = [
 	'Gunshot',
 ];
 
-// the names of the GM sounds by program, a rhythm part's or a tone part's: the scheme's sounds (banks.js) with no
-// variation, the capital tones; else General MIDI's own names for a tone part, and none for a rhythm part
-function programNames(ctx, rhythm, map = null, msb = 0) {
-	// a Sound Canvas's map: the bank's names, else the capital tone's, which the unit plays for a variation it lacks
-	if (map) {
-		const out = new Array(128).fill(''), all = gmSounds(ctx, rhythm, map);
-		for (const s of all)
-			if (rhythm || s.msb === msb)
-				out[s.pc] = s.name;
-		for (const s of all)
-			if (!rhythm && s.msb === 0 && !out[s.pc])
-				out[s.pc] = s.name;
-		return out;
-	}
-	const scheme = gmScheme(ctx), all = scheme ? schemeSounds(ctx, scheme, rhythm) : [];
-	if (!all.length)
-		return rhythm ? null : GM_PROGRAMS;
-	const out = new Array(128).fill('');
-	all.forEach((s) => { if (s.lsb === 0 && !out[s.pc]) out[s.pc] = s.name; });
-	return out;
-}
 const isRhythm = (S, at) => S.get(at, 'Use for Rhythm Part') !== 0;
 
 // GS's drum sets by program, the names every GS module gives them
@@ -318,98 +299,129 @@ export function partMap(ctx, G, p, lsb = 0) {
 	return maps.length;
 }
 
-// a moment for the unit to take a sound chosen before it is heard
-const SELECT_MS = 100;
-
-// A channel's sound chosen from a list, as a performance part's is: searched by name or number, a pressed one heard
-// on the channel while held, closed by a double-click or Close
-let gmFilter = '';
-// `o`: the GS part on the channel ({ G, part }), whose MELODIC, DRUM 1 and DRUM 2 (Use for Rhythm Part) the list then
-// switches between; a title of its own.  A Sound Canvas's User Instruments (variations 64 and 65) are a tab of their own,
-// USER, out of MELODIC's list.
-export function gmBrowser(ctx, at, rhythm, map = null, o = {}) {
-	const C = o.chooser || ctx.channels, G = o.G, part = o.part, hold = heldNote(ctx.midi);
-	const partAt = G && part != null && G.has(G.part(part), 'Use for Rhythm Part') ? G.part(part) : null;
-	const hasUser = !!map && userTones(ctx, map).length > 0;
-	const isUser = (s) => hasUser && !rhythm && (s.msb === 64 || s.msb === 65);
-	let all = gmSounds(ctx, rhythm, map);
-	// the scheme the channel's bank select is read by (banks.js), none on a Sound Canvas's map
-	const scheme = !map && gmScheme(ctx);
-	const chosen = () => scheme.selection(C.get(at, 'Bank MSB'), C.get(at, 'Bank LSB'), C.get(at, 'Program'), rhythm);
-	// a Sound Canvas's map's by the MSB; else as the scheme says, else GM2's bank MSB left out (GM2's 120 and 121 and
-	// GS's 0 choose the same sound)
-	const isCur = (s) => (map ? s.pc === C.get(at, 'Program') && (rhythm || s.msb === C.get(at, 'Bank MSB'))
-		: scheme ? scheme.current(s, chosen())
-			: s.pc === C.get(at, 'Program') && s.lsb === C.get(at, 'Bank LSB') && (rhythm || s.msb >= 120 || s.msb === C.get(at, 'Bank MSB')));
-	// the USER tab shown: opened on it where the channel plays a User Instrument
-	let user = hasUser && !rhythm && isUser({ msb: C.get(at, 'Bank MSB') });
-	let scrolled = false;
-	// the part made a tone part or a drum part (map 1 or 2): the list its sounds, the page read again when it closes
-	let kindChanged = false;
-	const tabs = [['MELODIC', 0, false], ...(hasUser ? [['USER', 0, true]] : []), ...(partAt ? [['DRUM 1', 1, false], ['DRUM 2', 2, false]] : [])];
-	const kindOf = () => (partAt ? G.store.get(partAt, 'Use for Rhythm Part') : rhythm ? 1 : 0);
-	// a scheme with banks of its own (XG's): a tab a bank, the voices' and the kits' together, opened on the channel's
-	const banks = scheme && scheme.banks;
-	let bank = banks ? banks.find((b) => b.msb === chosen().msb) || banks[0] : null;
-	if (banks)
-		all = [...gmSounds(ctx, false), ...gmSounds(ctx, true)];
-	const bankTabs = () => h('div', { class: 'grid', style: { margin: '0 0 8px' } }, banks.map((b) => h('button', {
-		class: bank === b ? 'on' : '', onclick: () => { bank = b; scrolled = false; d.update(); } }, b.label)));
-	const kinds = () => (banks ? bankTabs() : partAt || hasUser ? h('div', { class: 'grid', style: { margin: '0 0 8px' } }, tabs.map(([label, v, u]) => h('button', {
-		class: kindOf() === v && (v !== 0 || user === u) ? 'on' : '',
-		onclick: () => {
-			if (partAt && kindOf() !== v) {
-				G.store.set(partAt, 'Use for Rhythm Part', v);
-				G.store.flush();
-				kindChanged = true;
-			}
-			rhythm = v !== 0;
-			user = u;
-			all = gmSounds(ctx, rhythm, map);
-			scrolled = false;
-			d.update();
-		} }, label))) : null);
-	const build = () => {
-		const f = gmFilter.trim().toLowerCase();
-		let marked = false;
-		// USER's a bank after the other
-		const shown = banks ? all.filter((s) => s.msb === bank.msb) : all.filter((s) => isUser(s) === user);
-		const number = (s) => (scheme ? scheme.number(s) : soundNumber(s.msb, s.lsb, s.pc));
-		const kit = banks ? bank.kit : rhythm;
-		if (user)
-			shown.sort((a, b) => a.msb - b.msb || a.pc - b.pc);
-		const items = shown.filter((s) => !f || s.name.toLowerCase().includes(f) || String(s.pc + 1) === f
-			|| number(s).replace(/:0+(?=\d)/, ':') === f.replace(/:0+(?=\d)/, ':')).map((s) => {
-			const sel = isCur(s);
-			marked = marked || sel;
-			return h('div', { class: 'it' + (sel ? ' sel' : ''), key: `${s.msb}:${s.lsb}:${s.pc}`, reveal: sel && !scrolled,
-				title: s.lsb ? `variation ${s.lsb}` : 'the capital tone',
-				...holdHandlers(() => { scrolled = true; C.select(at, s.msb, s.lsb, s.pc); hold.press(() => at.port * 16 + at.ch, previewNote(kit ? 'drum' : 'tone'), SELECT_MS); d.update(); }, hold.release),
-				ondblclick: () => d.close() },
-			h('span', { class: 'n' }, number(s)), h('span', {}, s.name));
-		});
-		scrolled = scrolled || marked;
-		return [h('h3', {}, o.title || `Channel ${at.ch + 1}${rhythm ? ' (drums)' : ''}`), kinds() || h('div', {}),
-			h('div', { class: 'grid', style: { margin: '8px 0' } },
-				h('input', { type: 'text', placeholder: 'Search name or number', value: gmFilter, spellcheck: 'false', autofocus: true,
-					oninput: (e) => { gmFilter = e.value; d.update(); } })),
-			h('div', { class: 'wavelist gm' }, items),
-			h('div', { class: 'grid', style: { marginTop: '10px' } }, previewPick(kit ? 'drum' : 'tone'), h('span', { style: { flex: 1 } }), h('button', { class: 'on', onclick: () => d.close() }, 'Close'))];
+// A part's drum map (Use for Rhythm Part 1 or 2) as last seen, by part, so that a drum part made a tone part and
+// back plays the map it did (DRUM 1 where none was seen)
+const drumMaps = new WeakMap();
+export function rhythmOf(G, p) {
+	const v = G.store.get(G.part(p), 'Use for Rhythm Part');
+	if (v) {
+		if (!drumMaps.has(G))
+			drumMaps.set(G, new Map());
+		drumMaps.get(G).set(p, v);
+	}
+	return v;
+}
+export const drumMapOf = (G, p) => (drumMaps.get(G) && drumMaps.get(G).get(p)) || 1;
+// A part's sound as it is now (drum map, bank, program, Tone Map Number), and what puts exactly that back: the drum
+// switch first, the sound a moment after it where the switch changed (the unit takes the switch's own sound with it)
+const SOUND_OF = ['Use for Rhythm Part', 'Tone Number CC#00 Value', 'Tone Number PC Value'];
+export function keepPart(ctx, G, p) {
+	const S = G.store, at = G.part(p), ext = G.ext(p), map = G.has(ext, 'Tone Map Number') ? S.get(ext, 'Tone Map Number') : null;
+	const was = SOUND_OF.map((n) => S.get(at, n));
+	rhythmOf(G, p);
+	return () => {
+		const tone = () => {
+			S.group(() => {
+				if (map != null)
+					S.set(ext, 'Tone Map Number', map, true, true);
+				S.set(at, SOUND_OF[1], was[1], true, true);
+				S.set(at, SOUND_OF[2], was[2], true, true);
+			});
+			S.flush();
+		};
+		if (S.get(at, SOUND_OF[0]) !== was[0]) {
+			S.set(at, SOUND_OF[0], was[0], true, true);
+			S.flush();
+			platform.timer(tone, 150);
+		} else
+			tone();
 	};
-	const d = view.dialog(build, { cls: 'wide', onClose: () => { hold.stop(); if (kindChanged || o.reload) ctx.reloadSoon(300); } });
+}
+
+// What a channel or a part plays, chosen in the sound browser (soundbrowser.js): o.at its channel, o.G and o.part the GS
+// part on it (whose Use for Rhythm Part a drum set chosen sets, DRUM MAP 1 or 2 in the head), o.map a Sound Canvas's
+// map (the machine's own INSTRUMENTS and DRUM SETS then, chosen by the part's parameters), o.rhythm a drum channel's,
+// o.title, o.chooser what reads and sets the channel's selection (partChooser: a GS part's), o.reload the page read
+// again as it closes.  Elsewhere the sounds of the GM mode's scheme (banks.js), else General MIDI's programs and GS's
+// drum sets, a bank each, the instruments by their GM groups.
+export function pickSound(ctx, o) {
+	const at = o.at, G = o.G, part = o.part;
+	const partAt = G && part != null && G.has(G.part(part), 'Use for Rhythm Part') ? G.part(part) : null;
+	const hearOn = () => at.port * 16 + at.ch;
+	let changed = false;
+	// a drum part's map, as the units' own DRUM 1 and DRUM 2: set as it is pressed
+	const head = (kind, update) => (partAt && isKit(kind) ? h('div', { class: 'chips' }, [1, 2].map((v) => h('button', {
+		class: G.store.get(partAt, 'Use for Rhythm Part') === v ? 'on' : '', title: `The part plays drum map ${v}`,
+		onclick: () => { G.store.set(partAt, 'Use for Rhythm Part', v); G.store.flush(); changed = true; update(); } }, `DRUM ${v}`))) : null);
+	const closed = () => { if (changed || o.reload) ctx.reloadSoon(300); };
+	if (o.map != null && (ctx.machine.kinds || {}).INSTRUMENTS) {
+		if (part != null)
+			ctx.state.gsPart = part;
+		return soundPicker(ctx, part, null, { title: o.title, channel: hearOn, head, closed, noFiles: true });
+	}
+	// (Put back: the channel's selection as it was, and the part's drum switch)
+	const C = o.chooser || ctx.channels, sel = ['Bank MSB', 'Bank LSB', 'Program'].map((n) => C.get(at, n)), was = partAt ? rhythmOf(G, part) : null;
+	const restore = () => () => {
+		if (partAt && G.store.get(partAt, 'Use for Rhythm Part') !== was) {
+			G.store.set(partAt, 'Use for Rhythm Part', was);
+			G.store.flush();
+			platform.timer(() => C.select(at, ...sel), 150);
+		} else
+			C.select(at, ...sel);
+	};
+	return soundPicker(ctx, part, null, { title: o.title || `Channel ${at.ch + 1}`, channel: hearOn, head, closed, restore,
+		catalog: gmCatalog(ctx, o, partAt, () => { changed = true; }) });
+}
+
+// the GM mode's sounds as the browser's sources (pickSound): a bank of each kind, XG's banks each its own
+function gmCatalog(ctx, o, partAt, changed) {
+	const C = o.chooser || ctx.channels, at = o.at, G = o.G, scheme = gmScheme(ctx);
+	const bank = (id, label, list, kit) => ({ id, label, count: list.length, list, kit, names: () => list.map((s) => s.name),
+		sel: (k) => [list[k].msb, list[k].lsb, list[k].pc], tag: (k) => (scheme ? scheme.number(list[k]) : soundNumber(list[k].msb, list[k].lsb, list[k].pc)),
+		...(kit ? {} : { category: (k) => (list[k].pc >> 3) + 1 }) });
+	const all = scheme && scheme.banks
+		? scheme.banks.map((b) => bank(`XG${b.msb}`, b.label, gmSounds(ctx, b.kit).filter((s) => s.msb === b.msb), b.kit))
+		: [bank('GM', scheme ? scheme.key : 'GM', gmSounds(ctx, false), false), bank('KITS', 'Drum sets', gmSounds(ctx, true), true)];
+	const banksOf = (kind) => all.filter((b) => b.kit === isKit(kind) && b.count);
+	const rhythmNow = () => (partAt ? G.store.get(partAt, 'Use for Rhythm Part') !== 0 : !!o.rhythm);
+	// a part that switches between tones and drums, or a scheme whose drum kits are banks of their own (GM2's, XG's)
+	const both = !!partAt || !!scheme && scheme.id !== 'gs';
+	return {
+		kinds: both ? ['INSTRUMENTS', 'DRUM SETS'] : [o.rhythm ? 'DRUM SETS' : 'INSTRUMENTS'],
+		sources: (kind) => banksOf(kind).map((b) => ({ id: b.id, label: b.label, group: 'GENERAL MIDI', banks: [b] })),
+		categories: (kind) => (isKit(kind) ? { abbr: [], full: [] } : gmGroups),
+		opensBank: true,
+		current(kind) {
+			const msb = C.get(at, 'Bank MSB'), lsb = C.get(at, 'Bank LSB'), pc = C.get(at, 'Program'), rhythm = rhythmNow();
+			if (!scheme?.banks && isKit(kind) !== rhythm)
+				return null;
+			const chosen = scheme ? scheme.selection(msb, lsb, pc, rhythm) : null;
+			const isCur = (s) => (scheme ? scheme.current(s, chosen)
+				: s.pc === pc && s.lsb === lsb && (rhythm || s.msb >= 120 || s.msb === msb));
+			for (const b of banksOf(kind)) {
+				const k = b.list.findIndex(isCur);
+				if (k >= 0)
+					return { bank: b, k };
+			}
+			return null;
+		},
+		// (a part made a drum part or a tone part: its own drum map, and the sound chosen a moment after the switch)
+		choose(kind, b, k) {
+			const s = b.list[k];
+			if (partAt && isKit(kind) !== rhythmNow()) {
+				rhythmOf(G, o.part);
+				G.store.set(partAt, 'Use for Rhythm Part', isKit(kind) ? drumMapOf(G, o.part) : 0);
+				G.store.flush();
+				changed();
+				platform.timer(() => C.select(at, s.msb, s.lsb, s.pc), 150);
+				return;
+			}
+			C.select(at, s.msb, s.lsb, s.pc);
+		},
+	};
 }
 const channelName = (t) => (/^\d+$/.test(t) ? `Channel ${t}` : t);
-const programLabel = (names) => (t, v) => `${v + 1}${names && names[v] ? ` ${names[v]}` : ''}`;
 
-// a part's bank and program as lists, the program's by the names of what it plays (a rhythm part's its sets')
-function programPick(ctx, S, at, o = {}) {
-	return [select(S, at, 'Tone Number CC#00 Value', { label: o.label ? 'Bank' : '', w: 56 }),
-		live(watchStore(S, at, (q) => !q || q.name === 'Use for Rhythm Part' || (o.map && q.name === 'Tone Number CC#00 Value')), () => select(S, at, 'Tone Number PC Value',
-			{ label: o.label ? 'Program' : '', w: o.w || 170,
-				labels: programLabel(programNames(ctx, isRhythm(S, at), o.map || null, S.get(at, 'Tone Number CC#00 Value'))) }))];
-}
-
-let macroRead = null;
 export const gsPages = {
 	// a strip a MIDI channel, as GM knows them: what the channels' messages set (channels.js), followed from what the
 	// unit hears and sent as channel messages, which every GM mode takes; on the XV machines the GS parts on the
@@ -423,12 +435,13 @@ export const gsPages = {
 			const part = G ? range(16).map((k) => g * 16 + k).find((p) => G.store.get(G.part(p), 'Rx. Channel') === ch) : null;
 			const rhythm = part != null ? isRhythm(G.store, G.part(part)) : !G && ch === 9;
 			const mine = G ? part : ch, sel = mine != null && (st.gsPart || 0) === mine;
-			return h('div', { class: 'strip' + (sel ? ' sel' : ''), onclick: () => { if (mine != null && !sel) { st.gsPart = mine; ctx.render(); } } },
+			return h('div', { class: 'strip' + (sel ? ' sel' : ''), reveal: mine != null && st.revealPart === mine ? 'x' : false,
+				onclick: () => { st.revealPart = null; if (mine != null && !sel) { st.gsPart = mine; ctx.render(); } } },
 				h('div', { class: 'head' }, `CH ${ch + 1}`),
 				live(watchStore(C, at, (q) => !q || /^(Program|Bank)/.test(q.name)), () => {
 					const msb = C.get(at, 'Bank MSB'), lsb = C.get(at, 'Bank LSB'), pc = C.get(at, 'Program');
 					const map = partMap(ctx, G, part, lsb), s = channelSound(ctx, G, part, rhythm, msb, lsb, pc, map);
-					return h('div', { class: 'pname', title: 'Click to choose what the channel plays', onclick: (e) => { e.stopPropagation(); gmBrowser(ctx, at, rhythm, map, { G, part }); } },
+					return h('div', { class: 'pname', title: 'Click to choose what the channel plays', onclick: (e) => { e.stopPropagation(); pickSound(ctx, { at, rhythm, map, G, part }); } },
 						h('small', { class: s.kit ? 'rhy' : '' }, `${s.word} ${s.number}`),
 						s.name || '\u2014');
 				}),
@@ -448,40 +461,8 @@ export const gsPages = {
 	Tone: (ctx, G) => toneTable(ctx, gsParts(ctx, G)),
 	MIDI: (ctx, G) => midiTable(ctx, gsParts(ctx, G)),
 	Splits: (ctx, G) => splitsTable(ctx, gsParts(ctx, G)),
-	Effects: (ctx, G) => {
-		const S = G.store, C = G.common, gctx = { ...ctx, map: G.map, store: S };
-		const k = (n, label) => knob(S, C, n, { label });
-		// a macro sets its effect's parameters on the unit: read back once it has, as the insertion effect's type is
-		const laid = (S.map.block(C.id).params || []).filter((q) => q.offset >= 0x30 && q.offset <= 0x5a).map((q) => q.name);
-		S.bind(C, (q) => {
-			if (q && /^(Reverb|Chorus|Delay) Macro$/.test(q.name)) {
-				platform.cancel(macroRead);
-				macroRead = platform.timer(() => S.read(C, 0, laid), 300);
-			}
-		});
-		return [band('REVERB',
-			cell('Type', select(S, C, 'Reverb Macro', { label: 'Macro', w: 150, labels: (t, v) => GS_REVERB[v] || t }),
-				select(S, C, 'Reverb Character', { label: 'Character', w: 150, labels: (t, v) => GS_REVERB[v] || t })),
-			cell('Sound', k('Reverb Pre-LPF', 'Pre-LPF'), k('Reverb Time', 'TIME'), k('Reverb Delay Feedback', 'Delay FB'),
-				G.has(C, 'Reverb Predelay Time') ? k('Reverb Predelay Time', 'PREDELAY') : null),
-			cell('Output', k('Reverb Level', 'LEVEL'), G.has(C, 'Reverb Send Level to Chorus') ? k('Reverb Send Level to Chorus', 'TO CHORUS') : null)),
-		band('CHORUS',
-			cell('Type', select(S, C, 'Chorus Macro', { label: 'Macro', w: 150, labels: (t, v) => GS_CHORUS[v] || t })),
-			cell('Sound', k('Chorus Pre-LPF', 'Pre-LPF'), k('Chorus Feedback', 'FEEDBACK'), k('Chorus Delay', 'DELAY'), k('Chorus Rate', 'RATE'),
-				k('Chorus Depth', 'DEPTH')),
-			cell('Output', k('Chorus Level', 'LEVEL'), k('Chorus Send Level to Reverb', 'TO REVERB'),
-				G.has(C, 'Chorus Send Level to Delay') ? k('Chorus Send Level to Delay', 'TO DELAY') : null)),
-		G.has(C, 'Delay Macro') ? band('DELAY',
-			cell('Type', select(S, C, 'Delay Macro', { label: 'Macro', w: 150 })),
-			cell('Time', k('Delay Time Center', 'CENTER'), k('Delay Time Ratio Left', 'LEFT %'), k('Delay Time Ratio Right', 'RIGHT %')),
-			cell('Taps', k('Delay Level Center', 'CENTER'), k('Delay Level Left', 'LEFT'), k('Delay Level Right', 'RIGHT')),
-			cell('Sound', k('Delay Pre-LPF', 'Pre-LPF'), k('Delay Feedback', 'FEEDBACK')),
-			cell('Output', k('Delay Level', 'LEVEL'), k('Delay Sendlevel to Reverb', 'TO REVERB'))) : null,
-		G.eq ? band('EQ', cell('Low', select(S, G.eq, 'EQ Low Freq', { label: 'Freq', w: 80 }), knob(S, G.eq, 'EQ Low Gain', { label: 'GAIN' })),
-			cell('High', select(S, G.eq, 'EQ High Freq', { label: 'Freq', w: 80 }), knob(S, G.eq, 'EQ High Gain', { label: 'GAIN' }))) : null,
-		G.efx ? efxBand(ctx, G) : null,
-		G.has(C, /^Voice Reserve/) ? section('VOICE RESERVE', 'GS, a part each', group(gctx, C, /^Voice Reserve/, { strip: 'Voice Reserve ', w: 40 })) : null];
-	},
+	// the routing as the page (fx_sc.js): the parts, the insertion effect, the reverb, chorus and delay, the equalizer
+	Effects: (ctx, G, more) => scEffectsPage(ctx, G, more),
 };
 
 // The port group the mixer and the parts' table show (a Sound Canvas's A to D), and the tabs that choose it; none on a
@@ -524,14 +505,15 @@ function partMixer(ctx, G) {
 		return live(watchStore(S, at, (q) => !q || q.name === 'Rx. Channel'), () => {
 			const ch = S.get(at, 'Rx. Channel'), chan = C.at(g, ch < 16 ? ch : k);
 			const ours = (x) => (ch < 16 ? x : h('div', { style: { visibility: 'hidden' } }, x));
-			return h('div', { class: 'strip' + (st.gsPart === p ? ' sel' : ''), onclick: () => { if (st.gsPart !== p) { st.gsPart = p; ctx.render(); } } },
+			return h('div', { class: 'strip' + (st.gsPart === p ? ' sel' : ''), reveal: st.revealPart === p ? 'x' : false,
+				onclick: () => { st.revealPart = null; if (st.gsPart !== p) { st.gsPart = p; ctx.render(); } } },
 				h('div', { class: 'head' }, `PART ${G.label(p)}`),
 				live([watchStore(S, at, (q) => !q || /^(Tone Number|Use for Rhythm Part)/.test(q.name)), G.ext(p) ? watchStore(S, G.ext(p), (q) => !q || /^Tone Map/.test(q.name)) : null,
 					watchStore(C, chan, (q) => !q || q.name === 'Bank LSB')], () => {
 					const rhythm = isRhythm(S, at), msb = S.get(at, GS_CHANNEL['Bank MSB']), pc = S.get(at, GS_CHANNEL.Program);
 					const map = partMap(ctx, G, p);
 					return h('div', { class: 'pname', title: 'Click to choose what the part plays', onclick: (e) => { e.stopPropagation();
-						gmBrowser(ctx, chan, rhythm, map, { G, part: p, title: `Part ${G.label(p)}`, chooser: partChooser(C, G, p, map) }); } },
+						pickSound(ctx, { at: chan, rhythm, map, G, part: p, title: `Part ${G.label(p)}`, chooser: partChooser(C, G, p, map) }); } },
 					...(() => { const s = channelSound(ctx, G, p, rhythm, msb, partLsb(C, G, p, map), pc, map);
 						return [h('small', { class: s.kit ? 'rhy' : '' }, `${s.word} ${s.number}`), s.name || '\u2014']; })());
 				}),
@@ -603,82 +585,6 @@ function efxButton(G, p) {
 	});
 }
 
-// The insertion effect: its type, chosen by name (the unit takes its MSB and LSB as one message, and sets the type's
-// parameters to its defaults, which are then read back), its diagram, its parameters by name and value as the type
-// has them (maps/sc_efx.json), its sends and its two control sources, each with the parameter it moves.  A type the
-// file does not have shows its twenty parameters by number.
-let efxRead = null;
-let efxShown = null;
-// a cell as wide as its controls, onto the next row whole where the line has no room for it (the widest, a rotary's
-// twelve, fits a line at 1600 by 1000)
-// (a key of its type's and place's own: a cell kept from another type keeps that one's width)
-const whole = (c, key) => Object.assign(c, { attrs: { ...c.attrs, key, style: { flex: 'none' } } });
-function efxBand(ctx, G) {
-	const S = G.store, E = G.efx, k = (n, label) => knob(S, E, n, { label });
-	const presets = (ctx.scEfx || {}).types || [];
-	// and the User Effects (EFX type 40 pp), each as its source type once their types are read
-	const T = G.userEfxTypes;
-	const users = T && S.leaf(T).seen ? range(64).map((pp) => {
-		const n = String(pp + 1).padStart(2, '0');
-		const src = presets.find((t) => t.msb === S.get(T, `User Effect ${n} Type`) && t.lsb === S.get(T, `User Effect ${n} Type LSB`));
-		return src && { ...src, msb: 0x40, lsb: pp, label: `${n}x ${src.name}` };
-	}).filter(Boolean) : [];
-	const types = [...presets, ...users];
-	const typeOf = () => types.find((t) => t.msb === S.get(E, 'EFX Type') && t.lsb === S.get(E, 'EFX Type LSB'));
-	// the list shows the presets or the User Effects, as chosen above it; until then, the set the type is one of
-	const shown = T ? efxShown || (S.get(E, 'EFX Type') === 0x40 ? 'user' : 'preset') : 'preset';
-	const list = shown === 'user' ? users : presets;
-	const listStore = { bind: () => {}, param: () => ({ name: 'The unit\'s types or the User Effects', min: 0, max: 1, fmt: { labels: ['Preset', 'User'] } }),
-		get: () => (shown === 'user' ? 1 : 0), set: (at, p, v) => { efxShown = v ? 'user' : 'preset'; ctx.render(false); } };
-	const which = T ? choice(listStore, E, 'List', { cols: 2, label: 'List' }) : null;
-	const choose = (t) => {
-		// both bytes, even one the store holds already: the unit takes neither alone
-		S.group(() => { S.set(E, 'EFX Type', t.msb, true, true); S.set(E, 'EFX Type LSB', t.lsb, true, true); });
-		S.flush();
-		// the type's defaults, which the unit has set, read back into the page as it stands (a reload would rebuild it
-		// and take the focus from the list)
-		platform.cancel(efxRead);
-		efxRead = platform.timer(() => S.read(E), 300);
-	};
-	// the type as one list, kept as the same control while the page redraws (so the arrow keys step through it): its
-	// place in the list read from and written to the type's two bytes
-	// a dash first where the type is none of the list's (a preset's while the User Effects are shown)
-	const off = list.includes(typeOf()) ? 0 : 1;
-	const typeStore = { bind: (at, f) => S.bind(E, f), get: () => list.indexOf(typeOf()) + off, set: (at, p, v) => list[v - off] && choose(list[v - off]) };
-	const typeParam = { name: 'EFX Type', min: 0, max: Math.max(list.length - 1 + off, 0), fmt: {} };
-	const typeField = types.length ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } }, which,
-		h('div', { class: 'ctl' }, h('label', {}, 'Type'),
-			dropdown(typeStore, E, typeParam, { w: 220 }, [...(off ? ['—'] : []), ...list.map((x) => x.label || `${String(x.n).padStart(2, '0')} ${x.name}`)])))
-		: h('div', { class: 'grid' }, num(S, E, 'EFX Type', { label: 'MSB', w: 48 }), num(S, E, 'EFX Type LSB', { label: 'LSB', w: 48 }));
-	// what each control source moves in the type
-	const moves = (c) => live(watchStore(S, E, (q) => !q || q.name.startsWith('EFX Type')), () => {
-		const t = typeOf(), p = t && t.params.find((x) => x.ctrl === c);
-		return h('span', { class: 'hint' }, t ? (p ? `moves ${p.name}` : 'moves nothing') : '');
-	});
-	const params = live(watchStore(S, E, (q) => !q || q.name.startsWith('EFX Type')), () => {
-		const t = typeOf();
-		// rows as a band draws its lines
-		const rows = (rs) => h('div', { class: 'lines' }, rs.map((r) => h('div', { class: 'line' }, r)));
-		if (!t)
-			return rows([0, 10].map((a) => [cell(`${a + 1} - ${a + 10}`, range(10).map((i) => k(`EFX Parameter ${a + i + 1}`, String(a + i + 1))))]));
-		// beside the diagram, as the XVs' MFX, the type's parameters in groups (efxGroups), each a cell: a long type's
-		// in two lines (efxLines), a line wrapping a group whole where the band ends
-		const groupCell = (g, i) => whole(cell(g.title, g.params.map(([d, label]) => fxControl(S, E, efxParam(ctx, S, E, d), label))), `${t.msb}:${t.lsb}:${i}`);
-		let at = 0;
-		const lines = efxLines(efxGroups(t)).map((gs) => h('div', { class: 'line' }, gs.map((g) => groupCell(g, at++))));
-		return h('div', { class: 'grid', style: { alignItems: 'stretch', flexWrap: 'nowrap', gap: '0' } },
-			h('div', { style: { padding: '6px 16px 4px 16px', flex: 'none', display: 'flex', alignItems: 'center', borderRight: '1px solid var(--line)' } }, scDiagram(t.n)),
-			h('div', { class: 'lines', style: { flex: '1', minWidth: '0' } }, t.params.length ? lines : null));
-	});
-	return [band('INSERTION EFFECT',
-		cell('Type', typeField),
-		cell('Sends', k('EFX Send Level to Reverb', 'REVERB'), k('EFX Send Level to Chorus', 'CHORUS'), k('EFX Send Level to Delay', 'DELAY'),
-			toggle(S, E, 'EFX Send EQ Switch', { label: 'EQ' })),
-		cell('Control', h('div', {}, select(S, E, 'EFX Control Source 1', { label: 'Source 1', w: 120 }), moves(1)), k('EFX Control Depth 1', 'DEPTH 1'),
-			h('div', {}, select(S, E, 'EFX Control Source 2', { label: 'Source 2', w: 120 }), moves(2)), k('EFX Control Depth 2', 'DEPTH 2'))),
-	band(null, params)];
-}
-
 // A type's parameters in groups, from their names: the output at the end (its balance, EQ, pan and level), and before
 // it each run of two or more that share their first word (a multi-effect's "OD Drive", "OD Amp", a Stereo-EQ's band),
 // titled as its diagram names the block, the abbreviation written out, and each named without the word; the rest,
@@ -690,7 +596,7 @@ const EFX_PREFIXES = { OD: 'Overdrive', OD1: 'Overdrive 1', OD2: 'Overdrive 2', 
 	M2: 'Mid 2' };
 // the blocks a type's diagram draws where its names do not part them: (title, how many) in order
 const EFX_BLOCKS = { 34: [['Lo-Fi', 3], ['Noise', 11]] };
-function efxGroups(t) {
+export function efxGroups(t) {
 	const ps = t.params;
 	let end = ps.length;
 	while (end > 0 && EFX_OUTPUT.has(ps[end - 1].name))
@@ -738,24 +644,10 @@ function efxGroups(t) {
 	return groups;
 }
 
-// A type's groups in lines: one where it has up to 14 parameters (a line at 1600 by 1000 holds about that many), else
-// two, parted between groups where the two come nearest in size
-const EFX_LINE = 14;
-function efxLines(groups) {
-	const n = (gs) => gs.reduce((a, g) => a + g.params.length, 0);
-	if (n(groups) <= EFX_LINE || groups.length < 2)
-		return [groups];
-	let best = 1;
-	for (let k = 1; k < groups.length; k++)
-		if (Math.max(n(groups.slice(0, k)), n(groups.slice(k))) < Math.max(n(groups.slice(0, best)), n(groups.slice(best))))
-			best = k;
-	return [groups.slice(0, best), groups.slice(best)];
-}
-
 // An insertion effect parameter as its type has it: the EFX block's Parameter n (40 03 03 is the first), with the
 // type's name for it, its range, its default and its values' texts (a list's names, a range's numbers and unit, a pan,
 // a balance, a column of the conversion table)
-function efxParam(ctx, S, E, d) {
+export function efxParam(ctx, S, E, d) {
 	const bp = S.param(E, `EFX Parameter ${d.addr - 2}`);
 	const X = ctx.scEfx;
 	let min, max, text, center, gap;
@@ -792,12 +684,13 @@ function efxParam(ctx, S, E, d) {
 
 // The eight Tone Modify offsets of a part or a User Instrument, as knobs: vibrato, filter, envelope
 const modifyName = (G, at, i) => (G.map.block(at.id).params.find((q) => q.name.startsWith(`Tone Modify ${i} `)) || {}).name;
-function modifyCells(G, at) {
-	const mk = (label, i) => knob(G.store, at, modifyName(G, at, i), { label });
-	return [cell('Vibrato', mk('Rate', 1), mk('Depth', 2), mk('Delay', 8)), cell('Filter', mk('Cutoff', 3), mk('Resonance', 4)),
-		cell('Envelope', mk('Attack', 5), mk('Decay', 6), mk('Release', 7))];
+// (each group's offsets: their labels and their numbers)
+const MODIFY = [['Vibrato', [['Rate', 1], ['Depth', 2], ['Delay', 8]]], ['Filter', [['Cutoff', 3], ['Resonance', 4]]], ['Envelope', [['Attack', 5], ['Decay', 6], ['Release', 7]]]];
+const modifyKnob = (G, at, label, i) => knob(G.store, at, modifyName(G, at, i), { label });
+// the same as groups of an own page's section (tonepage.js)
+export function modifyGroups(G, at) {
+	return MODIFY.map(([title, ks]) => ({ title, items: ks.map(([l, i]) => ({ node: modifyKnob(G, at, l, i), cols: 1, h: 84 })) }));
 }
-export const modifyBand = (G, at, title) => band(title, modifyCells(G, at));
 
 // Solo, where the map has the level a part plays at while another is monitored (the Sound Canvases from the SC-88 on:
 // what their Part Monitor and SOLO write): a part is soloed while some other part's level is 0 and its own is not.
@@ -847,6 +740,7 @@ export function gsParts(ctx, G, o = {}) {
 		return { rhythm, map, s: channelSound(ctx, G, p, rhythm, S.get(at, GS_CHANNEL['Bank MSB']), partLsb(C, G, p, map), S.get(at, GS_CHANNEL.Program), map) };
 	};
 	const chan = (p) => { const ch = S.get(G.part(p), 'Rx. Channel'); return C.at(G.group(p), ch < 16 ? ch : p % 16); };
+	const pick = (p) => { const x = sound(p); st.gsPart = p; pickSound(ctx, { at: chan(p), rhythm: x.rhythm, map: x.map, G, part: p, title: `Part ${G.label(p)}`, chooser: partChooser(C, G, p, x.map) }); };
 	return {
 		S, parts, at: (p) => G.part(p), C, chan: (p) => (S.get(G.part(p), 'Rx. Channel') < 16 ? chan(p) : null),
 		// a row opened: its controllers read, where they have not been
@@ -865,14 +759,16 @@ export function gsParts(ctx, G, o = {}) {
 			if (c)
 				watchStore(C, c, (q) => !q || q.name === 'Bank LSB')(cb);
 		},
-		pick: (p) => { const x = sound(p); st.gsPart = p; gmBrowser(ctx, chan(p), x.rhythm, x.map, { G, part: p, title: `Part ${G.label(p)}`, chooser: partChooser(C, G, p, x.map) }); },
+		pick,
 		// a drum part's set is edited on DRUM, where the machine has the tab
 		rhythmWord: 'drum set', canEdit: (p) => !!o.drum && isRhythm(S, G.part(p)), edit: o.drum ? (p) => { st.gsPart = p; st.gsGroup = G.group(p); o.drum(p); } : null,
-		set: o.set || { pos: '', name: '' }, tops: o.tops || [['Parts', 'PARTS']],
+		set: o.set || { pos: '', name: '' }, tops: o.tops || [['Parts', 'PARTS']], listTab: o.tops ? o.tops[0][0] : null,
 		cols: (H) => [H.pick('Rx. Channel', 'Ch', 72), H.sound,
 			H.slider(GS_CHANNEL.Volume, 'Level', 120), H.slider(GS_CHANNEL.Pan, 'Pan', 100, 0, { rnd: (v) => v === 0 }),
 			H.slider(GS_CHANNEL.Reverb, 'Reverb', 70), H.slider(GS_CHANNEL.Chorus, 'Chorus', 70), H.slider('Delay Send Level', 'Delay', 70),
-			H.bend, H.pick('Mono / Poly Mode', 'Mode', 76), H.meter],
+			H.keys, H.slider('Pitch Key Shift', 'Key shift', 76, 2), H.slider(modifyName(G, P0, 3), 'Cutoff', 76, 3), H.slider(modifyName(G, P0, 4), 'Reso', 76, 4),
+			H.slider(modifyName(G, P0, 5), 'Attack', 76, 5), H.slider(modifyName(G, P0, 7), 'Release', 76, 6),
+			H.bend, H.pick('Mono / Poly Mode', 'Mode', 76, 0.2, { dim: (v, t) => /^poly$/i.test(t) }), H.meter],
 		extra: G.has(G.ext(0), 'Part EFX Assign') ? (p) => efxButton(G, p) : null,
 		// a part muted, as the units' own MUTE keys mute one: its notes not received
 		mute: has('Rx. Note Message') ? (p) => ({ on: !S.get(G.part(p), 'Rx. Note Message'), title: 'Mute (Rx. Note Message off)',
@@ -880,23 +776,38 @@ export function gsParts(ctx, G, o = {}) {
 		solo: hasMonitor(G) ? soloOf(G, parts) : null,
 		msWatch: (p) => [watchStore(S, G.part(p), (q) => !q || q.name === 'Rx. Note Message'),
 			...(hasMonitor(G) ? parts.map((q) => watchStore(S, G.ext(q), (r) => !r || r.name === MONITOR)) : [])],
+		// an open row: PART what is set most (its tune, its offsets to its sound, its voice), then the rest, each a tab
+		// of boxes
 		body: (p) => {
 			const at = G.part(p), gctx = { ...ctx, map: G.map, store: S };
-			const tg = (n) => toggle(S, at, n, { label: rxShort(n) });
-			const k = (n, label) => (G.has(at, n) ? knob(S, at, n, { label }) : null);
+			const { K, T, A, L, G: grp } = kit(gctx);
+			const tab = ctx.state.mode, boxes = (...g) => [partBoxes(ctx, tab, g)];
+			const tg = (n) => T(at, n, rxShort(n));
 			return {
-				MIDI: () => [line(cell('Channel', select(S, at, 'Rx. Channel', { label: 'Channel', w: 72 })), cell('Notes and programs', RX.slice(0, 4).filter((n) => G.has(at, n)).map(tg)),
-					cell('Messages', RX.slice(4, 10).filter((n) => G.has(at, n)).map(tg))),
-				line(cell('Controllers', RX.slice(10).filter((n) => G.has(at, n)).map(tg)))],
-				VELOCITY: () => [cell('Velocity', k('Velocity Sens Depth', 'Depth'), k('Velocity Sens Offset', 'Offset'))],
-				TONE: () => modifyCells(G, at),
-				SCALE: () => [cell('Each note of the octave, in cents', NOTES.map((n) => knob(S, at, `Scale Tuning ${n}`, { label: n, size: 13 })))],
-				CONTROL: () => (G.ctrl(p) ? Object.entries(SOURCES).map(([src, title]) => line(cell(title, group(gctx, G.ctrl(p), new RegExp(`^${src} `), { strip: `${src} `, knobs: true }).kids))) : []),
-				MODE: () => [cell('Sound', programPick(ctx, S, at, { label: true, w: 200, map: partMap(ctx, G, p) })),
-					cell('Voice', auto(S, at, 'Mono / Poly Mode', { label: 'Mode' }), G.has(at, 'Assign Mode') ? auto(S, at, 'Assign Mode', { label: 'Assign' }) : null,
-						auto(S, at, 'Use for Rhythm Part', { label: 'Rhythm' })),
-					cell('Pitch', k('Pitch Key Shift', 'Key shift'), k('Pitch Offset Fine', 'Offset')),
-					cell('Controllers', num(S, at, 'CC1 Controller Number', { label: 'CC1', w: 48 }), num(S, at, 'CC2 Controller Number', { label: 'CC2', w: 48 }))],
+				PART: () => boxes(grp('Tune', K(at, 'Pitch Key Shift', 'Key shift'), K(at, 'Pitch Offset Fine', 'Offset')),
+					...modifyGroups(G, at).slice(1), modifyGroups(G, at)[0],
+					grp('Voice', A(at, 'Mono / Poly Mode', 'Mode'), A(at, 'Assign Mode', 'Assign'), A(at, 'Use for Rhythm Part', 'Rhythm'))),
+				'MIDI · VELOCITY': () => boxes(grp('Channel', L(at, 'Rx. Channel', 'Channel', 72)), grp('Notes and programs', ...RX.slice(0, 4).map(tg)),
+					grp('Messages', ...RX.slice(4, 10).map(tg)), grp('Controllers', ...RX.slice(10).map(tg)),
+					grp('Velocity', K(at, 'Velocity Sens Depth', 'Depth'), K(at, 'Velocity Sens Offset', 'Offset'))),
+				SCALE: () => boxes(grp('Each note of the octave, in cents', ...NOTES.map((n) => K(at, `Scale Tuning ${n}`, n)))),
+				// what each controller moves: a source a row, a slider a depth, as a table (CC1's and CC2's numbers in their rows)
+				CONTROL: () => {
+					const ctl = G.ctrl(p);
+					if (!ctl)
+						return [];
+					const names = G.map.block(ctl.id).params.filter((q) => !q.absent).map((q) => q.name);
+					const srcs = Object.entries(SOURCES).filter(([s]) => names.some((n) => n.startsWith(`${s} `)));
+					if (!srcs.length)
+						return [];
+					const tails = [...new Set(names.filter((n) => n.startsWith(`${srcs[0][0]} `)).map((n) => n.slice(srcs[0][0].length + 1)))];
+					const cc = (s) => (G.has(at, `${s} Controller Number`) ? num(S, at, `${s} Controller Number`, { label: '', w: 44 }) : null);
+					const cols = [{ t: 'Source', w: 190, lead: true, cell: (r) => h('div', { class: 'csrc' }, h('span', { class: 'pname' }, srcs[r.n][1]), cc(srcs[r.n][0])) },
+						...tails.map((x) => ({ t: x.replace(/^LFO\d /, '').replace(/ (Control|Depth)$/, '').replace(/^TVF Cutoff$/, 'Cutoff').replace(/^TV([FA])$/, 'TV$1 depth'),
+							g: /^LFO1 /.test(x) ? 'LFO 1' : /^LFO2 /.test(x) ? 'LFO 2' : 'Depth', w: 80,
+							cell: (r) => (names.includes(`${srcs[r.n][0]} ${x}`) ? slider(S, ctl, `${srcs[r.n][0]} ${x}`) : null) }))];
+					return [partRows(cols, srcs.map((s, i) => ({ key: `${p}:${i}`, n: i })), {}, { spread: true, cls: 'tone ctltable' })];
+				},
 			};
 		},
 		midi: [{ q: G.map.param(P0.id, 'Rx. Channel'), label: 'Channel', at: (p) => G.part(p) },
@@ -905,6 +816,7 @@ export function gsParts(ctx, G, o = {}) {
 			[modifyName(G, P0, 6), 'Decay'], [modifyName(G, P0, 7), 'Release'], [modifyName(G, P0, 1), 'Vib rate'], [modifyName(G, P0, 2), 'Vib depth'],
 			[modifyName(G, P0, 8), 'Vib delay']],
 		split: { names: { lower: 'Keyboard Range Low', upper: 'Keyboard Range High' }, color: (p) => (isRhythm(S, G.part(p)) ? 'orange' : null) },
+		splitTab: has('Keyboard Range Low') ? 'Splits' : null,
 	};
 }
 // The MIDI channels as parts.js lays parts out, where the unit has no GS map (a GM mode that answers nothing): a part
@@ -919,8 +831,8 @@ export function gmParts(ctx, o = {}) {
 		cur: () => st.gsPart || 0, choose: (p) => { st.gsPart = p; },
 		info: (p) => { const s = sound(p); return { n: `${p + 1}`, ch: `CH ${p + 1}`, bank: `${s.word} ${s.number}`, name: s.name, rhythm: !!s.kit, used: true }; },
 		watch: (p) => watchStore(C, at(p), (q) => !q || /^(Program|Bank)/.test(q.name)),
-		pick: (p) => { st.gsPart = p; gmBrowser(ctx, at(p), rhythm(p), map(p)); },
-		set: o.set || { pos: '', name: '' }, tops: o.tops || [['Parts', 'PARTS']],
+		pick: (p) => { st.gsPart = p; pickSound(ctx, { at: at(p), rhythm: rhythm(p), map: map(p) }); },
+		set: o.set || { pos: '', name: '' }, tops: o.tops || [['Parts', 'PARTS']], listTab: o.tops ? o.tops[0][0] : null,
 		cols: (H) => [H.sound, col('Volume', 'Level', 120), col('Pan', 'Pan', 100), col('Reverb', 'Reverb', 70), col('Chorus', 'Chorus', 70),
 			col('Expression', 'Expr', 100), H.bend, H.meter],
 	};

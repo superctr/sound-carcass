@@ -48,7 +48,7 @@ export const fantom = {
 		return [{ label: 'MULTI', on: v === 2, kind: 'multi', send: setMode(2) },
 			{ label: 'GM1', on: v === 3, kind: 'gm1', send: () => ctx.midi.gmOn(1) },
 			{ label: 'GM2', on: v === 4, kind: 'gm2', send: () => ctx.midi.gmOn(2) },
-			{ label: 'GS', on: v === 5, kind: 'gs', send: () => ctx.midi.send([0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x00, 0x41, 0xf7]) }];
+			{ label: 'GS', on: v === 5, kind: 'gs', send: () => ctx.midi.send([0xf0, 0x41, ctx.midi.device, 0x42, 0x12, 0x40, 0x00, 0x7f, 0x00, 0x41, 0xf7]) }];
 	},
 	select(ctx, tab, want) {
 		if (want !== 1)

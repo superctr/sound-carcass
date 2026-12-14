@@ -1,6 +1,8 @@
 // The Sound Canvases' ways: no sound modes to switch between, one temporary patch (the GS map itself, model ID 42H),
-// which the unit answers requests for in every mode.  Its parts' sounds are chosen by bank select and program change,
-// on their channels.
+// which the unit answers requests for in every mode.  Its parts' sounds are chosen by their own parameters (a program
+// change on a channel chooses for every part on it); the library's kinds and banks are library_sc.js's.
+
+import { scWays, scLibrary } from '../library_sc.js';
 
 export const sc = {
 	id: 'sc',
@@ -12,7 +14,6 @@ export const sc = {
 	rhythmPart: () => null,
 	playsRhythm: () => false,
 	reportsSlot: false,
-	partKinds: () => [],
 	// the block read to see the unit answer, and what of it: the system's master settings (its MODE SET is received
 	// only)
 	sys: (map) => map.top('System'),
@@ -28,4 +29,7 @@ export const sc = {
 		ctx.status('The unit does not answer: check the ports and the device ID.');
 		return false;
 	},
+	// the library: its kinds' banks, what a part plays and how it is chosen, its own tools and files
+	...scWays,
+	library: scLibrary,
 };

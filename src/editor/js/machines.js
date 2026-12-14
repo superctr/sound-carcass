@@ -1,19 +1,21 @@
 import { xv } from './families/xv.js';
 import { jv1080 as jv1080Family } from './families/jv1080.js';
+import { jv2080 as jv2080Family } from './families/jv2080.js';
 import { jv880 as jv880Family } from './families/jv880.js';
 import { sc } from './families/sc.js';
 import { sd } from './families/sd.js';
 import { fantom as fantomFamily } from './families/fantom.js';
 import { xv5080, xv3080 } from './panels/xv.js';
 import { jv1080 } from './panels/jv1080.js';
+import { jv2080 } from './panels/jv2080.js';
 import { jv880 } from './panels/jv880.js';
-import { readXV, readJV1080, readJV880, readSD, readFantom } from './tables.js';
+import { readXV, readJV1080, readJV2080, readJV880, readSD, readFantom } from './tables.js';
 import { patchPage, perfPage, mtPage, rhythmPage } from './pages_xv.js';
 import { jv1080PatchPage, jv1080PerfPage, jv1080RhythmPage } from './pages_jv1080.js';
 import { jv880PatchPage, jv880PerfPage, jv880RhythmPage } from './pages_jv880.js';
 import { scPatchPage, scSoundPage, scDrumPage, scInstPage } from './pages_sc.js';
-import { sc880Lists, sc880Pick, sc880Family } from './pages_sc880.js';
-import { scLibraryPage } from './library_sc.js';
+import { sc880Pick, sc880Family } from './pages_sc880.js';
+import { scUserEffects } from './library_sc.js';
 import { audioPage, sdFiles } from './pages_sd.js';
 import { monitorPage } from './monitor.js';
 import { s7 as s7Family } from './families/s7.js';
@@ -90,9 +92,11 @@ const JV1080 = {
 };
 
 // The Sound Canvases: their own GS maps (maps/sc*.json), the temporary patch on PATCH; their full panels drawn, and no
-// compact strip yet (compact false); a headless one has no panel, and its editor is always shown
+// compact strip yet (compact false); a headless one has no panel, and its editor is always shown.  LIBRARY's kinds
+// (library_sc.js): the setups, which no memory of theirs keeps, the maps' instruments and drum sets with the user ones
+const SC_KINDS = { SETUPS: { count: 0 }, INSTRUMENTS: { count: 0, home: 'INST' }, 'DRUM SETS': { count: 0, home: 'DRUM' } };
 const SC = { family: sc, modes: ['PATCH', 'INSTRUMENT', 'DRUM', 'LIBRARY', 'MACHINE'],
-	sounds: { PATCH: scPatchPage, INSTRUMENT: scInstPage, DRUM: scDrumPage, LIBRARY: scLibraryPage }, compact: false, strip: null, tables: null,
+	sounds: { PATCH: scPatchPage, INSTRUMENT: scInstPage, DRUM: scDrumPage }, compact: false, strip: null, tables: null, kinds: SC_KINDS,
 	// the map is a GS map: the GS editor works on it directly
 	gs: 'self', systemControls: [], system: false,
 	// a request answered only as far as the next gap in the map (the SC-55s: one parameter a request)
@@ -103,20 +107,23 @@ const SC = { family: sc, modes: ['PATCH', 'INSTRUMENT', 'DRUM', 'LIBRARY', 'MACH
 	mixer: 'parts' };
 // the SC-55s: no User Instruments; a request answered a parameter at a time; no answer to the identity request (the
 // mkII shows Address Error for it)
-const SC55 = { reads: 'param', modes: ['PATCH', 'DRUM', 'LIBRARY', 'MACHINE'], identity: false };
+const SC55 = { reads: 'param', modes: ['PATCH', 'DRUM', 'LIBRARY', 'MACHINE'], identity: false, universalAll: true };
+// the SC-88Pro's: its preset and user patches, its User Effects on a page of LIBRARY's own
+const SC88PRO = { kinds: { SETUPS: SC_KINDS.SETUPS, PATCHES: { count: 16 }, INSTRUMENTS: SC_KINDS.INSTRUMENTS, 'DRUM SETS': SC_KINDS['DRUM SETS'] },
+	libraryFiles: scUserEffects };
 // each with its map (the SC-88VL takes the SC-88's, the VE-GS Pro the SC-88Pro's) and the file of what it calls its
 // sounds (maps/names/<id>.json; the VE-GS Pro the SC-88Pro's)
 const SOUND_CANVASES = Object.fromEntries([
 	['sc55', 'SC-55', SC55], ['sc55mk2', 'SC-55mkII', SC55],
-	['sc88', 'SC-88', { identity: false }], ['sc88vl', 'SC-88VL', { map: 'sc88' }], ['sc88pro', 'SC-88Pro'],
-	['vegspro', 'VE-GS Pro', { headless: true, map: 'sc88pro', nameFile: 'sc88pro' }],
+	['sc88', 'SC-88', { identity: false, universalAll: true }], ['sc88vl', 'SC-88VL', { map: 'sc88' }], ['sc88pro', 'SC-88Pro', SC88PRO],
+	['vegspro', 'VE-GS Pro', { ...SC88PRO, headless: true, map: 'sc88pro', nameFile: 'sc88pro' }],
 	// the SC-880: the SC-88Pro's map and sounds under its own names, its patches and performances loaded by its own
-	// banks (listed on LIBRARY, picked by the mode bar's name), its user memories under model ID 45H (docs/editor/machines.md)
+	// banks (LIBRARY's, picked by the mode bar's name), its user memories under model ID 45H (docs/editor/machines.md)
 	['sc880', 'SC-880', { nameFile: 'sc88pro', modes: ['PERFORMANCE', 'PATCH', 'TONE', 'RHYTHM', 'LIBRARY', 'MACHINE'],
 		sounds: { PERFORMANCE: scSoundPage('PERFORMANCE', sc880Pick.performance), PATCH: scSoundPage('PATCH', sc880Pick.patch),
-			TONE: scInstPage, RHYTHM: scDrumPage, LIBRARY: scLibraryPage },
-		// LIBRARY's performances and patches, preset and user
-		libraryLists: sc880Lists,
+			TONE: scInstPage, RHYTHM: scDrumPage },
+		// LIBRARY's performances and patches, preset and user, before the setups
+		kinds: { PERFORMANCES: { count: 8 }, PATCHES: { count: 128 }, ...SC_KINDS }, libraryFiles: scUserEffects,
 		// its patch and performance modes, which the PATCH and PERFORMANCE tabs follow
 		family: sc880Family,
 		modeNames: { INSTRUMENT: 'TONE', DRUM: 'RHYTHM' },
@@ -154,19 +161,27 @@ const SD = { family: sd, modes: ['MULTITIMBRE', 'GM', 'MACHINE'], modeNames: { M
 // The S-7xx samplers: the volume's records by their numbers (pages_s7.js), MACHINE, LIBRARY's MEDIA pages where the host
 // has its library, and MONITOR where the machine has a CRT (the SP-700 has none); the
 // full panel, and in place of a compact strip the CRT beside the RC-100 (crt: panel.js); their memory the EEPROM's settings;
-// device ID 1 as they leave the factory, since they do not answer the identity request
+// device ID 1 as they leave the factory, since they do not answer the identity request; a record's answer in messages of
+// 256 bytes some 150 ms apart
 const S7_SOUNDS = { PERFORMANCE: s7PerfPage, PATCH: s7PatchPage, PARTIAL: s7PartialPage };
 const S7_MODES = ['PERFORMANCE', 'PATCH', 'PARTIAL', 'LIBRARY', 'MACHINE'];
 const S7 = { family: s7Family, modes: S7_MODES, sounds: S7_SOUNDS, strip: null, tables: null, gs: null, system: false, device: 0,
-	systemControls: [], names: {}, memory: 'settings', mameNvram: false };
+	systemControls: [], names: {}, memory: 'settings', mameNvram: false, gap: 400 };
 const S7_CRT = { ...S7, crt: true, modes: ['MONITOR', ...S7_MODES], sounds: { MONITOR: monitorPage, ...S7_SOUNDS } };
 
 export const MACHINES = {
 	xv5080: { ...XV, id: 'xv5080', title: 'XV-5080', strip: xv5080,
 		presets: { PATCHES: 7, 'RHYTHM SETS': 7, PERFORMANCES: 2 } },
-	xv3080: { ...XV, id: 'xv3080', title: 'XV-3080', strip: xv3080,
+	xv3080: { ...XV, id: 'xv3080', title: 'XV-3080', strip: xv3080, universalAll: true,
 		presets: { PATCHES: 6, 'RHYTHM SETS': 6, PERFORMANCES: 2 } },
-	jv1080: { ...JV1080, id: 'jv1080', title: 'JV-1080', strip: jv1080, tables: readJV1080 },
+	jv1080: { ...JV1080, id: 'jv1080', title: 'JV-1080', strip: jv1080, tables: readJV1080, universalAll: true },
+	// the JV-2080: the JV-1080's pages over its own map (more at each block's end: three EFX in a performance, a part's
+	// EFX select, a patch's category and clock source), five preset groups and eight sockets (families/jv2080.js); its
+	// presets' categories in the library's finder
+	jv2080: { ...JV1080, id: 'jv2080', title: 'JV-2080', strip: jv2080, family: jv2080Family, tables: readJV2080,
+		kinds: { ...JV1080_KINDS }, systemControls: [1, 2].map((c) => `System control source ${c}`),
+		// a name read takes a patch's whole common: its category is at the end of it
+		nameBytes: { PATCHES: 74, PERFORMANCES: 12, 'RHYTHM SETS': 12 } },
 	// the JV-880: its own pages (pages_jv880.js) over the JV-1080's layout
 	jv880: { ...JV1080, id: 'jv880', title: 'JV-880', strip: jv880, family: jv880Family,
 		sounds: { PATCH: jv880PatchPage, PERFORMANCE: jv880PerfPage, RHYTHM: jv880RhythmPage }, modes: ['PERFORMANCE', 'PATCH', 'RHYTHM', 'LIBRARY', 'MACHINE'],
@@ -200,4 +215,5 @@ export const MACHINES = {
 	s750: { ...S7_CRT, id: 's750', title: 'S-750' },
 };
 
+// a machine's description
 export const machineOf = (id) => MACHINES[id] || null;

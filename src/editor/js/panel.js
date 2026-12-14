@@ -21,7 +21,7 @@ const UNDER_BRUSH = new Set(['sc55', 'sc55mk2', 'sc88', 'sc88vl', 'sc88pro']);
 import { view } from './view.js';
 
 
-export async function makePanel({ model, name, strip, compact, crt = false, lcd, textGlass, midiLamp, editor, controllers = null, media = null, monitor = () => false }) {
+export async function makePanel({ model, name, strip, compact, crt = false, lcd, textGlass, midiLamp, editor, controllers = null, media = null, monitor = () => false, switchingOn, switchedOn }) {
 	const P = platform.panel || null;
 	const map = await platform.load(`panel/${model}.json`, 'json');
 	const keys = map ? Object.fromEntries(map.keys.map((k) => [k.name, k])) : {};
@@ -106,7 +106,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 
 	// ---------------------------------------------------------------- the unit's keys, lamps, dial and knob
 	// the keys, whoever presses them (controls.js), and the combinations of one asked for in a menu at the pointer
-	const controls = makeControls({ model, map, P, changed, dial: (steps) => turn(steps), menu: (name, at) => comboMenu(name, at) });
+	const controls = makeControls({ model, map, P, changed, dial: (steps) => turn(steps), menu: (name, at) => comboMenu(name, at), switchingOn, switchedOn });
 	const shownDown = controls.shown;
 	// the lamps, of the glass whether the display is on and the Sound Canvases' L and R marks are lit, whether
 	// the machine is switched on (on, off or booting), and a glass's row of segment digits (the SC-880's: a byte a
@@ -144,9 +144,11 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 		};
 		poll();
 	}
+	// a lamp's bit lit
+	const lampOn = (n) => n != null && n < 32 && ((lamps >>> n) & 1) === 1;
 	const lit = (name) => {
-		const k = keys[name], led = k && k.lamp ? k.lamp.led : null;
-		return led != null && ((lamps >>> led) & 1) === 1;
+		const k = keys[name];
+		return lampOn(k && k.lamp ? k.lamp.led : null);
 	};
 
 	// the combinations a key takes part in, a menu at the pointer to choose one from; each one's keys shown pressed
@@ -200,6 +202,13 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	// their pointers turn a 24th of a turn a detent
 	const encoderAt = {};
 	const encoders = (map && map.knobs || []).filter((k) => /^v\d$/.test(k.name));
+	// a pointer the map gives whole (`from` and `to`, mm from the centre) with the notch in the cap over it
+	function knobMarks(g, k, a) {
+		const [cx, cy] = k.centre, pt = k.pointer, at = (r) => [cx + r * Math.cos(a), cy - r * Math.sin(a)];
+		g.line(...at(pt.from), ...at(pt.to), { stroke: pt.colour || '#ececec', width: pt.width || 0.6, cap: 'butt' });
+		if (pt.notch)
+			g.line(...at(pt.notch[0]), ...at(pt.notch[1]), { stroke: pt.notchColour || '#101114', width: (pt.width || 0.6) * 1.1, cap: 'butt' });
+	}
 	function encoderTurn(name, steps) {
 		if (!steps || !P || !P.knob)
 			return;
@@ -228,7 +237,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 		const a = P && P.analog ? P.analog() : null;
 		if (!a)
 			return;
-		const tick = (on, text) => `${on ? '✓' : '\u2003'} ${text}`;
+		const tick = (on, text) => [h('span', { class: 'tick' }, on ? '✓' : ''), text];
 		const item = (on, text, act) => h('div', { class: 'combo', title: 'The model of the unit’s analog circuits; without it the outputs are the converter’s words',
 			onclick: () => { d.close(); act(); if (view.analogChanged) view.analogChanged(); } }, tick(on, text));
 		const d = view.dialog(() => (a.forced_off ? [h('div', { class: 'hint combo' }, 'Analog simulation is left out for this run (--no-analog).')]
@@ -285,6 +294,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	const levels = P && P.level ? (map && map.knobs || []).filter((k) => /^(rec-level(-[lr])?|sens)$/.test(k.name) && P.level(k.name) != null) : [];
 	const levelAt = Object.fromEntries(levels.map((k) => [k.name, P.level(k.name)]));
 	const ringOf = (k) => !!(map.knob && Math.hypot(k.centre[0] - map.knob.centre[0], k.centre[1] - map.knob.centre[1]) < 0.5 && k.r > map.knob.r);
+	const innerOf = () => map.knob.r;
 	function levelSet(name, v) {
 		v = Math.max(0, Math.min(127, Math.round(v)));
 		if (v === levelAt[name])
@@ -305,13 +315,18 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	const slider = map && (map.sliders || []).find((x) => x.name === 'volume');
 	function sliderOn() {
 		let from = 0;
-		const travel = slider.slot[3] - 2 * (slider.cap[1] + slider.cap[3] / 2 - slider.slot[1]);
+		const travel = capTravel(slider)[1];
 		return {
 			down: () => { from = volume; },
 			move: (e, s) => setVolume(from - e.dy / (s * travel) * 127),
 			wheel: (e) => (wheelStep(e) ? setVolume(volume + 4 * wheelStep(e)) : false),
 		};
 	}
+
+	// a slider's cap: where it is drawn at the top of its travel and how far it travels (the map's `travel`, the cap's
+	// top at either end; else the cap as drawn is at the top, as far from the slot's end as it can go at the bottom)
+	const capTravel = (sl) => (sl.travel ? [sl.travel[0], sl.travel[1] - sl.travel[0]]
+		: [sl.cap[1], sl.slot[3] - 2 * (sl.cap[1] + sl.cap[3] / 2 - sl.slot[1])]);
 
 	// ---------------------------------------------------------------- a drawn panel's sprites
 	// A Sound Canvas's panel is a picture with what changes on it as sprites of an atlas (tools/panel_bake.py
@@ -334,7 +349,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	// the unlit glass while the display is off, else the glass's L and R marks; the lamps lit; the keys held; the knob's
 	// pointer and the dial's knurl where they stand
 	const sprites = (k) => live([watchSignal(changed.lamps), watchSignal(changed.pressed), watchSignal(changed.volume), watchSignal(changed.dial)], () => {
-		const out = [], on = (n) => n != null && ((lamps >>> n) & 1) === 1;
+		const out = [], on = lampOn;
 		if (!display && map.off)
 			out.push(sprite(map.off, k));
 		else if (marks && map.mark_l)
@@ -356,26 +371,26 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	// (tools/panel_bake_rack.py)
 	// (a key's lamp left out where both dies of its two-colour lens show as one), a disk in the drive, and the cards in
 	// their slots, a RAM card's switch drawn over it where it is at PROTECT
-	const drawnLamps = (k, m, bits, who) => {
-		const out = [], on = (n) => n != null && ((bits >>> n) & 1) === 1, covered = coveredBy(m, on);
+	const drawnLamps = (k, m, on, who, own = who === model) => {
+		const out = [], covered = coveredBy(m, on);
 		for (const l of shownLamps(on, m))
 			out.push(sprite(l.sprite, k, false, 'lamps', m.lamp_atlas, who));
 		for (const key of m.keys)
 			if (key.lamp && key.lamp.sprite && on(key.lamp.led) && !covered.has(key.lamp.led))
 				out.push(sprite(key.lamp.sprite, k, false, 'lamps', m.lamp_atlas, who));
-		if (who === model && m.disk && m.disk.sprite && floppy)
+		if (own && m.disk && m.disk.sprite && floppy)
 			out.push(sprite(m.disk.sprite, k, false, 'lamps', m.lamp_atlas, who));
-		for (const c of (who === model && m.cards) || [])
+		for (const c of (own && m.cards) || [])
 			if (c.sprite && (c.name === 'pcm' ? pcm : card)) {
 				out.push(sprite(c.sprite, k, false, 'lamps', m.lamp_atlas, who));
 				if (c.protect && c.protect.sprite && protect)
 					out.push(sprite(c.protect.sprite, k, false, 'lamps', m.lamp_atlas, who));
 			}
-		if (who === model && m.off && m.off.sprite && power === 'off')
+		if (own && m.off && m.off.sprite && power === 'off')
 			out.push(sprite(m.off.sprite, k, false, 'lamps', m.lamp_atlas, who));
 		return h('div', { style: { position: 'absolute', left: '0px', top: '0px' } }, out);
 	};
-	const lampSprites = (k) => live([watchSignal(changed.lamps)], () => drawnLamps(k, map, lamps, model));
+	const lampSprites = (k) => live([watchSignal(changed.lamps)], () => drawnLamps(k, map, lampOn, model, true));
 
 	// ---------------------------------------------------------------- the floppy drive
 	// a disk image chosen in the desktop's file dialog and put in the drive, the disk there taken out by the eject key;
@@ -413,7 +428,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	async function insertCard(slot) {
 		if (!platform.browse)
 			return;
-		const path = await platform.browse({ kind: 'open', title: `A ${SLOT_NAMES[cardOf(slot).name].toLowerCase().replace(/^(pcm|data)/, (m) => m.toUpperCase())} image`,
+		const path = await platform.browse({ kind: 'open', title: `A ${SLOT_NAMES[cardOf(slot).name].toLowerCase().replace(/^(pcm|data|pc)\b/, (m) => m.toUpperCase())} image`,
 			start: cardDir[slot] || media.start(slot) });
 		if (!path)
 			return;
@@ -493,18 +508,22 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 				const x = e.x * mw / e.w, y = e.y * mh / e.h;
 				for (const k of levels) {
 					const d = Math.hypot(x - k.centre[0], y - k.centre[1]);
-					if (d <= k.r + 2 && (!ringOf(k) || d > map.knob.r))
+					if (d <= k.r + 2 && (!ringOf(k) || d > innerOf(k)))
 						return levelOn(k.name).wheel(e);
 				}
 				for (const [c, on] of [[map.dial, dialOn(null)], [map.knob, knobOn(null)], ...encoders.map((k) => [k, encoderOn(k.name)]),
 					...realtime.map((k) => [k, realtimeOn(k.name)])])
 					if (c && Math.hypot(x - c.centre[0], y - c.centre[1]) <= c.r + 2)
 						return on.wheel(e);
-				if (slider) {
-					const [sx, sy, sw, sh] = slider.slot, [, , cw] = slider.cap;
+				for (const sl of map.sliders || []) {
+					const [sx, sy, sw, sh] = sl.slot, [, , cw] = sl.cap;
 					if (Math.abs(x - (sx + sw / 2)) <= cw / 2 && y >= sy && y <= sy + sh)
-						return sliderOn().wheel(e);
+						return sl.name === 'volume' ? sliderOn().wheel(e) : false;
 				}
+				// over the display the wheel is the VALUE dial: what is chosen there is what it turns
+				const scr = map.screen || map.glass;
+				if (map.dial && scr && x >= scr[0] && x <= scr[0] + scr[2] && y >= scr[1] && y <= scr[1] + scr[3])
+					return dialOn(null).wheel(e);
 				return false;
 			} } : null,
 			draw: (g) => {
@@ -534,18 +553,20 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 						g.circle(d.dp[0], d.dp[1], d.dp[2], { fill: map.ink || '#000' });
 				});
 				for (const l of map.lamps || [])
-					if (l.box && !l.sprite && l.led != null && ((lamps >>> l.led) & 1)) {
+					if (l.box && !l.sprite && lampOn(l.led)) {
 						const [x, y, w, hh] = l.box;
 						g.rect(x, y, w, hh, { fill: l.rgb, rx: 0.4 });
 					}
-				// a ring's hold under the volume knob's, so that the knob keeps its own
+				// a ring's hold under the knob's it surrounds, so that the knob keeps its own
 				for (const k of levels.filter(ringOf))
 					g.circle(k.centre[0], k.centre[1], k.r, { fill: '#00000000', cursor: 'ns-resize' }).on = levelOn(k.name);
 				const kn = map.knob;
 				if (kn) {
 					const a = knobAngle(), [cx, cy] = kn.centre, top = kn.r * 0.82;
 					// a drawn panel's pointer is a sprite
-					if (!kn.frames)
+					if (!kn.frames && kn.pointer)
+						knobMarks(g, kn, kn.sweep ? ((90 + kn.sweep / 2 - kn.sweep * volume / 127) * Math.PI) / 180 : a);
+					else if (!kn.frames)
 						g.line(cx + 0.45 * top * Math.cos(a), cy - 0.45 * top * Math.sin(a), cx + 0.9 * top * Math.cos(a), cy - 0.9 * top * Math.sin(a),
 							{ stroke: '#ececec', width: 0.6, cap: 'round' });
 					const it = g.circle(cx, cy, kn.r, { fill: '#00000000', cursor: P ? 'ns-resize' : null });
@@ -556,11 +577,18 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 				// the rest at the top; the map's pointer its own start (mm from the centre), colour and width
 				for (const k of map.knobs || []) {
 					const at = k.name in realtimeAt ? realtimeAt[k.name] : levelAt[k.name];
-					const a = at != null ? ((KNOB_FROM - KNOB_TRAVEL * at / 127) * Math.PI) / 180
+					// a knob's own sweep where its map gives one, centred on the top
+					const from = k.sweep ? 90 + k.sweep / 2 : KNOB_FROM, travel = k.sweep || KNOB_TRAVEL;
+					const a = at != null ? ((from - travel * at / 127) * Math.PI) / 180
 						: Math.PI / 2 - (encoderAt[k.name] || 0) * Math.PI / 12, [cx, cy] = k.centre, top = k.r * 0.82;
 					const pt = k.pointer || {}, ring = levels.includes(k) && ringOf(k);
+					// a pointer the map draws whole: the mark on the brim and the notch in the cap
+					if (pt.to != null && !ring) {
+						knobMarks(g, k, a);
+						continue;
+					}
 					// a ring's pointer on the ring, outside the knob it surrounds
-					const r0 = ring ? map.knob.r + 0.2 : pt.from != null ? pt.from : 0.45 * top, r1 = ring ? k.r - 0.3 : 0.9 * top;
+					const r0 = ring ? innerOf(k) + 0.2 : pt.from != null ? pt.from : 0.45 * top, r1 = ring ? k.r - 0.3 : 0.9 * top;
 					g.line(cx + r0 * Math.cos(a), cy - r0 * Math.sin(a), cx + r1 * Math.cos(a), cy - r1 * Math.sin(a),
 						{ stroke: pt.colour || '#ececec', width: pt.width || 0.6, cap: 'round' });
 				}
@@ -571,14 +599,18 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 					g.circle(k.centre[0], k.centre[1], k.r, { fill: '#00000000', cursor: 'ns-resize' }).on = realtimeOn(k.name);
 				for (const k of levels.filter((x) => !ringOf(x)))
 					g.circle(k.centre[0], k.centre[1], k.r, { fill: '#00000000', cursor: 'ns-resize' }).on = levelOn(k.name);
-				// the slider's cap where the volume stands: ribbed, a white line across its middle
-				if (slider) {
-					const [sx, sy, sw, sh] = slider.slot, [cx, cy0, cw, ch] = slider.cap;
-					const travel = sh - 2 * (cy0 + ch / 2 - sy), cy = cy0 + travel * (1 - volume / 127);
+				// the sliders' caps where they stand, VOLUME where the volume does: ribbed, a white line across the middle
+				for (const sl of map.sliders || []) {
+					const own = sl.name === 'volume';
+					if (!own)
+						continue;
+					const [, sy, , sh] = sl.slot, [cx, , cw, ch] = sl.cap, [cy0, travel] = capTravel(sl);
+					const cy = cy0 + travel * (1 - volume / 127);
 					g.rect(cx + 0.5, cy + 0.8, cw, ch, { fill: '#00000066', rx: 0.9 });
 					g.rect(cx, cy, cw, ch, { fill: '#33363b', stroke: '#5d6268', width: 0.25, rx: 0.9 });
-					for (let i = 0; i < 9; i++)
-						g.line(cx + 0.6, cy + 5 + i * 1.1, cx + cw - 0.6, cy + 5 + i * 1.1, { stroke: '#00000073', width: 0.24 });
+					const ribs = Math.min(9, Math.floor((ch - 2) / 1.1));
+					for (let i = 0; i < ribs; i++)
+						g.line(cx + 0.6, cy + (ch - (ribs - 1) * 1.1) / 2 + i * 1.1, cx + cw - 0.6, cy + (ch - (ribs - 1) * 1.1) / 2 + i * 1.1, { stroke: '#00000073', width: 0.24 });
 					g.rect(cx + 0.5, cy + ch / 2 - 0.35, cw - 1, 0.7, { fill: '#e4e5e2' });
 					if (P) {
 						const on = sliderOn();
@@ -696,8 +728,8 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	const shifted = (target, label, title) => combo('shift', target, label, title);
 	// a lamp of the map's (MIDI MESSAGE's bar), lit as the unit drives it
 	const lampBar = (name) => {
-		const l = (map.lamps || []).find((x) => x.name === name);
-		return live(watchSignal(changed.lamps), () => h('span', { class: `pbar${l && ((lamps >>> l.led) & 1) ? ' lit' : ''}` }));
+		const l = ((map && map.lamps) || []).find((x) => x.name === name);
+		return live(watchSignal(changed.lamps), () => h('span', { class: `pbar${l && lampOn(l.led) ? ' lit' : ''}` }));
 	};
 	// what the window's width leaves beside a strip's glass and the parts every strip has: `left` the width of what
 	// is left of the glass, `gaps` the gaps between its columns
@@ -851,7 +883,8 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 		const out = video && video.outputs && video.outputs[0];
 		return out ? out.aspect[0] / out.aspect[1] : 4 / 3;
 	};
-	// the picture at cw by H pixels, or a note where there is none
+	// the picture at cw by H pixels, or a note where there is none; the wheel over it the VALUE dial, turning what the
+	// pointer has chosen
 	function crtScreen(cw, H) {
 		const out = video && video.outputs && video.outputs[0];
 		const [fw, fh] = frame ? [frame.width, frame.height] : CRT_FALLBACK;
@@ -859,6 +892,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			? h('div', { class: 'crt', style: { position: 'relative', width: `${cw}px`, height: `${H}px`, background: '#000', cursor: 'crosshair', flex: 'none' },
 				onpointermove: crtMove, onpointerdown: crtDown, onpointerup: crtUp, onpointerleave: crtLeave, oncontextmenu: (e) => e.preventDefault() },
 			picture({ w: cw, h: H, view: [fw, fh], raster: true, watch: [watchSignal(changed.video), watchSignal(changed.lamps)],
+				on: { wheel: (e) => dialOn(null).wheel(e) },
 				draw: (g) => {
 					if (power === 'off')
 						g.image(0, 0, fw, fh, { width: fw, height: fh, rgba: blackOf(fw, fh) });
@@ -920,7 +954,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 		return h('div', { id: 'panel-remote', style: { position: 'relative', width: `${W}px`, height: `${H}px`, flex: 'none', opacity: plugged ? '1' : '0.45' },
 			title: plugged ? '' : 'The RC-100 is not on the EXT CTRL port (MACHINE, Hardware)' },
 		h('img', { src: 'panel/rc100.png', alt: 'RC-100', style: { position: 'absolute', left: '0px', top: '0px', width: `${W}px`, height: `${H}px` } }),
-		live([watchSignal(changed.remote)], () => drawnLamps(W / rc.image[0], rc, remote, 'rc100')),
+		live([watchSignal(changed.remote)], () => drawnLamps(W / rc.image[0], rc, (n) => n != null && ((remote >>> n) & 1) === 1, 'rc100')),
 		h('div', { style: { position: 'absolute', left: '0px', top: '0px' } }, over));
 	}
 
@@ -981,6 +1015,8 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			changed.size.emit();
 	});
 	return {
+		// whether the panel's POWER switches the emulated unit off and on (not the firmware's standby key)
+		powerSwitch: !!P && controls.hardPower,
 		// the CRT for the editor's MONITOR page: its shape, the picture at a size, and the signals it is drawn again on
 		crt: crt && P ? { aspect: crtAspect, screen: crtScreen, signals: [changed.size, changed.window],
 			fullHeight: () => (map ? Math.round(map.size[1] * fullWidth() / map.size[0]) : 0) } : null,

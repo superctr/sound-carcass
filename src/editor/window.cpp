@@ -5,10 +5,15 @@
 #include "editor/window.h"
 #ifdef EDITOR_BROWSE
 #include <pthread.h>
-#include <stdatomic.h>
+#include "host/atomic.h"
 #include <sys/stat.h>
 #include <nfd.h>
 #endif
+
+namespace scemu::editor
+{
+using namespace scemu::host;
+
 
 /* the window's entry: the platform over the host, the DOM renderer on quickdom's document, the editor */
 static const char ENTRY[] =
@@ -22,7 +27,7 @@ static const char ENTRY[] =
 enum { JOB_OPEN, JOB_ANSWERED, JOB_LEFT };
 typedef struct browse_job
 {
-	atomic_int state;
+	SCEMU_ATOMIC(int) state;
 	int id, kind;
 	char *title, *start, *name, *filters[EDITOR_BROWSE_FILTERS][2];
 	int filter_count;
@@ -43,33 +48,38 @@ struct editor_window
 	browse_job_t *job;
 #endif
 	char *canned;                 /* the next file dialog's answer, for tests: no dialog opened */
+	/* a script's pictures of the window, the next drawn as the window is next pumped: where, and how many asked and
+	 * written; and whether it asked the window to close */
+	char shot_path[1024];
+	int shots_asked, shots_done;
+	bool quit;
 };
 
 /* ---------------------------------------------------------------- the host's operations */
 
 static void op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	if (w->outer.midi_send)
 		w->outer.midi_send(w->outer.user, port, bytes, count);
 }
 
 static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	if (w->outer.read)
 		w->outer.read(w->outer.user, space, address, buffer, count, width);
 }
 
 static char *op_board(void *user, int socket)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	return w->outer.board ? w->outer.board(w->outer.user, socket) : NULL;
 }
 
 static void op_log(void *user, const char *text)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	if (w->outer.log)
 		w->outer.log(w->outer.user, text);
 	else
@@ -78,35 +88,73 @@ static void op_log(void *user, const char *text)
 
 static bool op_glass(void *user, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	return w->outer.glass && w->outer.glass(w->outer.user, pitch, clear, version, rgba, width, height);
 }
 
 static bool op_video(void *user, int output, uint32_t *generation, uint8_t *rgba, size_t size, int *width, int *height)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	return w->outer.video && w->outer.video(w->outer.user, output, generation, rgba, size, width, height);
 }
 
 static char *op_machine(void *user, const char *request)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	return w->outer.machine ? w->outer.machine(w->outer.user, request) : NULL;
 }
 
 static void op_resize(void *user, int width, int height)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	if (w->outer.resize)
 		w->outer.resize(w->outer.user, width, height);
 	else
 		qdom_window_set_size(w->win, width, height);
 }
 
+static char *answer_text(const char *text)
+{
+	char *out = (char *)malloc(strlen(text) + 1);
+	if (out)
+		strcpy(out, text);
+	return out;
+}
+
+static char *op_window(void *user, const char *request)
+{
+	editor_window_t *w = (editor_window_t *)user;
+	char text[64];
+	if (!strcmp(request, "size"))
+	{
+		int width, height;
+		editor_window_size(w, &width, &height);
+		snprintf(text, sizeof(text), "%dx%d", width, height);
+		return answer_text(text);
+	}
+	if (!strncmp(request, "shot ", 5) && request[5])
+	{
+		snprintf(w->shot_path, sizeof(w->shot_path), "%s", request + 5);
+		snprintf(text, sizeof(text), "%d", ++w->shots_asked);
+		return answer_text(text);
+	}
+	if (!strcmp(request, "shots"))
+	{
+		snprintf(text, sizeof(text), "%d", w->shots_done);
+		return answer_text(text);
+	}
+	if (!strcmp(request, "quit"))
+	{
+		w->quit = true;
+		return answer_text("");
+	}
+	return NULL;
+}
+
 #ifdef EDITOR_BROWSE
 static char *copy(const char *s)
 {
-	char *out = s ? malloc(strlen(s) + 1) : NULL;
+	char *out = s ? (char *)malloc(strlen(s) + 1) : NULL;
 	if (out)
 		strcpy(out, s);
 	return out;
@@ -137,7 +185,7 @@ static char *start_folder(const char *path)
 #else
 	const char *home = getenv("HOME");
 #endif
-	char *out = malloc(strlen(path) + (home ? strlen(home) : 0) + 1);
+	char *out = (char *)malloc(strlen(path) + (home ? strlen(home) : 0) + 1);
 	if (!out)
 		return NULL;
 	if (path[0] == '~' && (path[1] == '/' || path[1] == '\\' || !path[1]) && home)
@@ -165,7 +213,7 @@ static char *start_folder(const char *path)
 
 static void *browse_thread(void *arg)
 {
-	browse_job_t *j = arg;
+	browse_job_t *j = (browse_job_t *)arg;
 	nfdu8char_t *path = NULL;
 	nfdresult_t r = NFD_Init();
 	const bool init = r == NFD_OKAY;
@@ -218,14 +266,14 @@ static void *browse_thread(void *arg)
 				nfdpathsetsize_t count = 0;
 				NFD_PathSet_GetCount(set, &count);
 				size_t size = 1, used = 0;
-				char *all = malloc(size);
+				char *all = (char *)malloc(size);
 				for (nfdpathsetsize_t i = 0; all && i < count; i++)
 				{
 					nfdu8char_t *one = NULL;
 					if (NFD_PathSet_GetPathU8(set, i, &one) != NFD_OKAY)
 						continue;
 					const size_t n = strlen(one);
-					char *grown = realloc(all, size + n + 1);
+					char *grown = (char *)realloc(all, size + n + 1);
 					if (grown)
 					{
 						all = grown;
@@ -271,10 +319,10 @@ static void *browse_thread(void *arg)
 
 static bool op_browse(void *user, int id, const editor_browse_t *b)
 {
-	editor_window_t *w = user;
+	editor_window_t *w = (editor_window_t *)user;
 	if (w->job || (!qdom_window_native(w->win) && !w->canned))
 		return false;
-	browse_job_t *j = calloc(1, sizeof(*j));
+	browse_job_t *j = (browse_job_t *)calloc(1, sizeof(*j));
 	if (!j)
 		return false;
 	if (w->canned)
@@ -284,11 +332,11 @@ static bool op_browse(void *user, int id, const editor_browse_t *b)
 		if (!j->path)
 			free(w->canned);
 		w->canned = NULL;
-		atomic_init(&j->state, JOB_ANSWERED);
+		atomic_store_explicit(&j->state, JOB_ANSWERED, memory_order_relaxed);
 		w->job = j;
 		return true;
 	}
-	atomic_init(&j->state, JOB_OPEN);
+	atomic_store_explicit(&j->state, JOB_OPEN, memory_order_relaxed);
 	j->id = id;
 	j->kind = b->kind;
 	j->title = copy(b->title);
@@ -349,7 +397,8 @@ static bool keep_path(char *out, size_t size)
 	return n > 0 && (size_t)n < size;
 }
 
-/* a new host in the window, its document shown there, the editor started; the editor's own keeps its storage */
+/* a new host in the window, its document shown there, the editor started; the editor's own keeps its storage, and
+ * another entry (a test's page shots, the playlist's window) reads it without writing it */
 static bool start(editor_window_t *w, const char *options, const char *const *files)
 {
 	w->host = editor_host_create(&w->mine, options, files);
@@ -358,8 +407,8 @@ static bool start(editor_window_t *w, const char *options, const char *const *fi
 	char path[1024];
 	if (w->outer.kept)
 		editor_host_keep_text(w->host, w->outer.kept(w->outer.user));
-	else if (!w->entry && keep_path(path, sizeof(path)))
-		editor_host_keep(w->host, path);
+	else if (keep_path(path, sizeof(path)))
+		editor_host_keep(w->host, path, !w->entry);
 	editor_host_windowed(w->host);
 	qdom_window_attach(w->win, editor_host_dom(w->host));
 	return editor_host_start(w->host, "js/scemu_window.js", w->entry ? w->entry : ENTRY);
@@ -369,7 +418,7 @@ editor_window_t *editor_window_create(const editor_host_ops_t *ops, const char *
                                       const char *title, int width, int height, uintptr_t parent, const char *entry,
                                       char *err, size_t err_size)
 {
-	editor_window_t *w = calloc(1, sizeof(*w));
+	editor_window_t *w = (editor_window_t *)calloc(1, sizeof(*w));
 	if (!w)
 		return NULL;
 	w->outer = *ops;
@@ -383,6 +432,8 @@ editor_window_t *editor_window_create(const editor_host_ops_t *ops, const char *
 	w->mine = mine;
 	w->mine.video = op_video;
 	w->mine.board = op_board;
+	w->mine.window = op_window;
+	w->mine.scripting = ops->scripting;
 	w->entry = entry;
 	const qdom_window_options_t o = { .title = title ? title : "scemu", .class_name = "scemu", .width = width, .height = height,
 	                                  .min_width = 640, .min_height = 120, .parent = parent };
@@ -484,6 +535,23 @@ void editor_window_advance(editor_window_t *w, double ms)
 void editor_window_pump(editor_window_t *w, double timeout)
 {
 	qdom_window_update(w->win, timeout);
+	/* a script's picture of the window, drawn as it is now */
+	if (w->shots_done < w->shots_asked)
+	{
+		int width, height;
+		editor_window_size(w, &width, &height);
+		uint8_t *rgba = width > 0 && height > 0 ? (uint8_t *)malloc((size_t)width * height * 4) : NULL;
+		FILE *f = rgba && editor_window_snapshot(w, rgba, width, height) ? fopen(w->shot_path, "wb") : NULL;
+		if (f)
+		{
+			fprintf(f, "P6\n%d %d\n255\n", width, height);
+			for (size_t i = 0; i < (size_t)width * height; i++)
+				fwrite(rgba + i * 4, 1, 3, f);
+			fclose(f);
+		}
+		free(rgba);
+		w->shots_done = w->shots_asked;
+	}
 }
 
 editor_host_t *editor_window_host(editor_window_t *w)
@@ -493,7 +561,7 @@ editor_host_t *editor_window_host(editor_window_t *w)
 
 bool editor_window_closed(const editor_window_t *w)
 {
-	return qdom_window_closed(w->win);
+	return w->quit || qdom_window_closed(w->win);
 }
 
 bool editor_window_snapshot(editor_window_t *w, uint8_t *rgba, int width, int height)
@@ -506,6 +574,7 @@ void editor_window_browse_as(editor_window_t *w, const char *path)
 	free(w->canned);
 	w->canned = NULL;
 	const size_t n = strlen(path);
-	if ((w->canned = malloc(n + 1)))
+	if ((w->canned = (char *)malloc(n + 1)))
 		memcpy(w->canned, path, n + 1);
+}
 }

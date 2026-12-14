@@ -2,10 +2,14 @@
 // global reverb and chorus), and on the XV machines the GS editor (gs.js) over the GS map their manual prints (model
 // ID 42H): the system, the effects and each part.
 
-import { h, band, cell, knob, select } from './ui.js';
-import { group } from './pages_xv.js';
-import { gsPages, gsFrame, gmParts } from './gs.js';
-import { partsFrame, partList } from './parts.js';
+import { h } from './ui.js';
+import { slider } from './strips.js';
+import { ownPage } from './tonepage.js';
+import { sliderRows } from './tonekit.js';
+import { gsPages, gsFrame, gmParts, gsParts } from './gs.js';
+import { scEffectsViews } from './fx_sc.js';
+import { item as fxItem, group as fxGroup } from './fx_synth.js';
+import { partsFrame, partList, partsViews } from './parts.js';
 
 // the sound modes that are GM ones, as the unit's own system parameter names them (none where the mode is no
 // parameter: a Studio Canvas's are its family's)
@@ -62,39 +66,54 @@ function gm2Store(ctx) {
 		bind: (at, fn) => binds.add(fn), begin() {}, end() {}, group: (f) => f() };
 }
 
+// The GM2 reverb and chorus as groups of EFFECTS' REVERB and CHORUS panels (fx_sc.js), sent and not read back
+function gm2Groups(ctx) {
+	const U = gm2Store(ctx), it = (n, label, o) => fxItem(U, GM2_AT, n, label, o);
+	return { rev: [fxGroup('GM2 reverb', [it('Reverb Type', 'Type'), it('Reverb Time', 'Time', { knob: true })])],
+		cho: [fxGroup('GM2 chorus', [it('Chorus Type', 'Type'), it('Chorus Mod Rate', 'Rate', { knob: true }), it('Chorus Mod Depth', 'Depth', { knob: true }),
+			it('Chorus Feedback', 'Feedback', { knob: true }), it('Chorus Send To Reverb', 'To reverb', { knob: true })])] };
+}
+
+// The mode page as an own page of sections (tonepage.js): MODE (the unit's GM modes, the resets), MASTER and the GS
+// system's master values where the unit has a GS map, as sliders, in one row; under them the parts' rows, as PARTS
+// has them.  The GM2 reverb and chorus are EFFECTS' (gm2Groups).  The GM2 values the editor sends
+// and does not read back.
+const item = (node, cols, hh) => ({ node, cols, h: hh });
+// buttons side by side, each [label, attributes], on the columns their labels take
+const buttons = (bs) => item(h('div', { class: 'grid mid' }, bs.map(([l, o]) => h('button', o, l))), Math.max(1, Math.ceil(bs.reduce((a, [l]) => a + l.length * 8 + 36, 0) / 68)), 30);
 const PAGES = {
 	Mode: (ctx) => {
 		const S = ctx.store, G = ctx.gs, F = ctx.machine.family;
 		const mode = ctx.N.soundMode ? S.get(ctx.sys, ctx.N.soundMode) : null;
-		const U = gm2Store(ctx), k = (n, label) => knob(U, GM2_AT, n, { label });
+		const U = gm2Store(ctx);
 		const sent = (what, kind) => () => { ctx.status(`${what} sent.`); ctx.unitReset(); ctx.modeSent(kind); };
+		const button = (label, o) => [label, o];
 		// a family's own modes, each set by its message, the editor following the unit after it (a Studio Canvas's)
 		const modes = F.gmModes
-			? cell('Mode', F.gmModes(ctx).map((m) => h('button', { class: m.on ? 'on' : '', title: 'Set by its reset message: every part to the mode’s sounds',
-				onclick: () => { m.send(); ctx.status(`${m.label} mode set.`); ctx.unitReset(); ctx.modeSent(m.kind); } }, m.label)))
-			: [cell('Sound mode', gmModes(ctx).map((m) => h('button', { class: mode === m.v ? 'on' : '', title: 'The unit’s sound mode',
-				onclick: () => { S.set(ctx.sys, ctx.N.soundMode, m.v); S.flush(); ctx.render(); } }, m.label))),
-			cell('Reset: every part to the mode’s sounds',
-				h('button', { onclick: () => { ctx.midi.gmOn(1); sent('GM System On', 'gm1')(); } }, 'GM SYSTEM ON'),
-				h('button', { onclick: () => { ctx.midi.gmOn(2); sent('GM2 System On', 'gm2')(); } }, 'GM2 SYSTEM ON'),
-				G ? h('button', { onclick: () => { G.store.set(G.system, 'Mode Set', 0, false, true); G.store.flush(); sent('GS Reset', 'gs')(); } }, 'GS RESET') : null)];
-		return [
-			band('MODE', modes),
-			band('MASTER', cell('Every GM module takes it', k('Master Volume', 'VOLUME'))),
-			band('GM2 REVERB', cell('Type', select(U, GM2_AT, 'Reverb Type', { label: '', w: 150 })), cell('Sound', k('Reverb Time', 'TIME'))),
-			band('GM2 CHORUS', cell('Type', select(U, GM2_AT, 'Chorus Type', { label: '', w: 150 })),
-				cell('Sound', k('Chorus Mod Rate', 'RATE'), k('Chorus Mod Depth', 'DEPTH'), k('Chorus Feedback', 'FEEDBACK')),
-				cell('Output', k('Chorus Send To Reverb', 'TO REVERB'))),
-			h('div', { class: 'hint' }, 'The master volume and the GM2 reverb and chorus are sent as they are set and not read back; the reverb and chorus are taken in GM2 mode only.'),
-			G ? band('GS SYSTEM', cell('Sent as GS Data Sets, not read back', group({ ...ctx, map: G.map, store: G.store }, G.system, /^Master/, { knobs: true }).kids)) : null,
-		];
+			? [[{ title: 'Mode', items: [buttons(F.gmModes(ctx).map((m) => button(m.label, { class: m.on ? 'on' : '', title: 'Set by its reset message: every part to the mode’s sounds',
+				onclick: () => { m.send(); ctx.status(`${m.label} mode set.`); ctx.unitReset(); ctx.modeSent(m.kind); } })))] }]]
+			: [[{ title: 'Sound mode', items: [buttons(gmModes(ctx).map((m) => button(m.label, { class: mode === m.v ? 'on' : '', title: 'The unit’s sound mode',
+				onclick: () => { S.set(ctx.sys, ctx.N.soundMode, m.v); S.flush(); ctx.render(); } })))] },
+			{ title: 'Reset: every part to the mode’s sounds', items: [buttons([
+				button('GM SYSTEM ON', { onclick: () => { ctx.midi.gmOn(1); sent('GM System On', 'gm1')(); } }),
+				button('GM2 SYSTEM ON', { onclick: () => { ctx.midi.gmOn(2); sent('GM2 System On', 'gm2')(); } }),
+				G ? button('GS RESET', { onclick: () => { G.store.set(G.system, 'Mode Set', 0, false, true); G.store.flush(); sent('GS Reset', 'gs')(); } }) : null].filter(Boolean))] }]];
+		const gsM = G ? G.map.block(G.system.id).params.filter((p) => /^Master/.test(p.name)) : [];
+		const gs = G ? { title: 'Master', items: [sliderRows(Math.min(2, gsM.length), gsM.map((p) => [p.name.replace(/^Master /, ''), slider(G.store, G.system, p.name)]))] } : null;
+		const sec = (id, title, tag, lines) => ({ id, title, tag, forms: [{ lines }] });
+		const own = sec('MODE', 'MODE', null, modes);
+		const gsSys = gs ? sec('GS', 'GS SYSTEM', 'not read back', [[gs]]) : null;
+		const master = sec('MASTER', 'MASTER', 'not read back', [[{ title: 'Master', items: [sliderRows(1, [['Volume', slider(U, GM2_AT, 'Master Volume')]])] }]]);
+		return [ownPage({ key: `gmown:${ctx.machine.id}`, shown: 'gm', top: true, rows: [[own, master, gsSys].filter(Boolean)],
+			narrow: [[own], [master, gsSys].filter(Boolean)], again: () => ctx.render(false) }),
+		...(G ? gsPages.Parts(ctx, G) : partList(ctx, ctx.state.mode, gmParts(ctx)))];
 	},
 };
 
 export const gmPage = {
 	nav: null,
 	navOf(ctx) { return [['GENERAL MIDI', ctx.gs ? ['Mode', 'Parts', 'Tone', 'MIDI', 'Splits', 'Mixer', 'Effects'] : ['Mode', 'Parts', 'Mixer']]]; },
-	first: 'Parts',
+	first: 'Mode',
 	// in the frame as a performance: the GS map's parts where the unit has one, else the MIDI channels as parts; the
 	// mixer, and a GS map's effects, over them
 	over: (ctx) => (ctx.gs ? [['Mixer', 'MIXER'], ['Effects', 'EFFECTS']] : [['Mixer', 'MIXER']]),
@@ -105,15 +124,18 @@ export const gmPage = {
 		return gsFrame(ctx, ctx.gs, sub, { set, tops: [['Mode', 'GM'], ['Parts', 'PARTS'], ['Tone', 'TONE'], ['MIDI', 'MIDI'], ['Splits', 'SPLITS']] });
 	},
 	build(ctx) {
-		const sub = ctx.state.sub.GM || 'Parts';
+		const sub = ctx.state.sub.GM || 'Mode';
 		if (!ctx.gs && sub === 'Parts')
 			return partList(ctx, ctx.state.mode, gmParts(ctx));
 		if (sub === 'Mode' || !gsPages[sub] || !ctx.gs && sub !== 'Mixer')
 			return PAGES.Mode(ctx);
-		return gsPages[sub](ctx, ctx.gs);
+		return gsPages[sub](ctx, ctx.gs, sub === 'Effects' ? gm2Groups(ctx) : undefined);
 	},
 	// a unit in a GM mode answers no requests: the system is what the editor last set or read
 	reads() { return []; },
+	// EFFECTS with each of its blocks chosen, for the page tours
+	views: (ctx) => ((ctx.state.sub.GM || 'Mode') === 'Effects' && ctx.gs ? scEffectsViews(ctx, ctx.gs)
+		: ctx.state.sub.GM === 'Parts' && ctx.gs ? partsViews(ctx, ctx.state.mode, gsParts(ctx, ctx.gs)) : []),
 	title(ctx) {
 		const F = ctx.machine.family;
 		if (F.gmModes) {

@@ -36,6 +36,8 @@ install({
 					o.onClose();
 			},
 			nodes: build(),
+			key: o.onKey || null,
+			notes: !!o.notes,
 		};
 		shown.dialog = d;
 		return d;

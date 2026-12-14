@@ -68,8 +68,9 @@ const panel = H.machine && ask('volume') ? {
 	floppy: (path) => { const a = ask(path ? `floppy ${path}` : 'floppy'); return a && a.error ? a.error : a ? null : 'no answer'; },
 	// keys on the machine's clock: [ms from now, name, 1 down or 0 up]
 	keys: (timeline) => ask(`timeline\n${timeline.map(([t, n, d]) => `${Math.round(t)} ${n} ${d}`).join('\n')}`),
-	// the power switch: off, or on with keys held through the boot and a timeline from its end
-	power: (on, hold = [], timeline = []) => ask(on ? `power 1\nhold ${hold.join(' ')}\n${timeline.map(([t, n, d]) => `${Math.round(t)} ${n} ${d}`).join('\n')}` : 'power 0'),
+	// the power switch: off, or on with keys held through the boot and a timeline from its end; on with the profile
+	// changed, the machine is made again of it (the editor started again, on `tab` where that is MACHINE or LIBRARY)
+	power: (on, hold = [], timeline = [], tab = '') => ask(on ? `power 1${tab ? ` ${tab}` : ''}\nhold ${hold.join(' ')}\n${timeline.map(([t, n, d]) => `${Math.round(t)} ${n} ${d}`).join('\n')}` : 'power 0'),
 	combos: () => { const a = ask('combos'); return (a && a.combos) || []; },
 	volume: (v) => { const a = ask(v == null ? 'volume' : `volume ${v}`); return a ? a.volume : 127; },
 	// the analog output stage's model, turned on or off where `on` is given: { on, variant, variants, forced_off }, or
@@ -103,9 +104,9 @@ const kept = new Map();
 const VIEW = { 'xv-editor-panel': 'panel', 'xv-editor-shown': 'editor' };
 const shown = H.machine && ask('view') ? () => ask('view') : null;
 // what lasts from one session to the next, where the host keeps a file of it: the favorites, the names read by
-// scanning a bank, the SC-88Pro's preset names, the views chosen, the keyboard's port, channel and octave; written
-// whole when one of them changes
-const LASTING = /^(xv-favorites:|media-favorites:|media-recent$|xv-names:|sc-presets:|xv-editor-preview-|xv-editor-keys:|xv-editor-env$|xv-editor-tvf-graph$)/;
+// scanning a bank, the SC-88Pro's preset names, the views chosen, the keyboard's port, channel and octave, the programs
+// added to LIBRARY's Software and the cards each ran from; written whole when one of them changes
+const LASTING = /^(xv-favorites:|media-favorites:|media-recent$|software-added:|software-cards$|sysex-pins:|sysex-added:|sysex-recent:|xv-names:|sc-presets:|xv-editor-preview-|xv-editor-keys:|xv-editor-env$|xv-editor-tvf-graph$)/;
 const lasting = (() => {
 	try { return (H.kept && JSON.parse(H.kept() || '{}')) || {}; } catch { return {}; }
 })();
@@ -193,6 +194,12 @@ install({
 		if (path && !H.writeFile(path, bytes))
 			console.warn(`${path}: not written`);
 	},
+	// a file by its path, read whole (null where it cannot be), and written whole (whether it was)
+	readPath: (path) => {
+		const got = H.readFile(path);
+		return got ? new Uint8Array(got) : null;
+	},
+	writePath: (path, bytes) => !!H.writeFile(path, bytes),
 	async openFile(accept) {
 		const exts = String(accept || '').split(',').map((x) => x.trim().replace(/^\./, '')).filter(Boolean);
 		const path = browse && await browse({ kind: 'open', title: 'Open', filters: exts.length ? [[exts.map((x) => `.${x}`).join(', '), exts.join(',')]] : [] });

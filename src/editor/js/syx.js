@@ -9,11 +9,13 @@ import { platform } from './platform.js';
 
 const checksum = (bytes) => (128 - (bytes.reduce((a, b) => a + b, 0) % 128)) % 128;
 
+// whether a file's bytes are a Standard MIDI File's, whatever its name
+export const isSmf = (bytes) => bytes.length >= 4 && bytes[0] === 0x4d && bytes[1] === 0x54 && bytes[2] === 0x68 && bytes[3] === 0x64;     // MThd
+
 // every exclusive message of a .syx or .mid file
 function exclusives(bytes) {
 	const out = [];
-	const smf = bytes[0] === 0x4d && bytes[1] === 0x54 && bytes[2] === 0x68 && bytes[3] === 0x64;     // MThd
-	if (!smf) {
+	if (!isSmf(bytes)) {
 		for (let i = 0; i < bytes.length; i++) {
 			if (bytes[i] !== 0xf0)
 				continue;
@@ -55,22 +57,56 @@ function exclusives(bytes) {
 	return out;
 }
 
+// a Data Set's fields, or null for another message
+function dataSet(m, alen) {
+	if (m[1] !== 0x41 || m.length < 10)
+		return null;
+	const n = m[3] === 0x00 ? 2 : 1;
+	const c = 3 + n;
+	if (m[c] !== 0x12)
+		return null;
+	const body = [...m.slice(c + 1, m.length - 2)];
+	return { model: [...m.slice(3, c)], device: m[2], addr: toAddr(body.slice(0, alen)), data: body.slice(alen),
+		ok: checksum(body) === m[m.length - 2] };
+}
+
 // the Data Sets in a file, with the model they name; a model ID is one byte (the JV-1080's 6A, GS's 42) or two
 // (00 10); an address four bytes, or a GS map's three (alen)
 export function parse(bytes, alen = 4) {
-	const msgs = [];
-	for (const m of exclusives(bytes)) {
-		if (m[1] !== 0x41 || m.length < 10)
-			continue;
-		const n = m[3] === 0x00 ? 2 : 1;
-		const c = 3 + n;
-		if (m[c] !== 0x12)
-			continue;
-		const body = [...m.slice(c + 1, m.length - 2)];
-		msgs.push({ model: [...m.slice(3, c)], device: m[2], addr: toAddr(body.slice(0, alen)), data: body.slice(alen),
-			ok: checksum(body) === m[m.length - 2] });
+	return exclusives(bytes).map((m) => dataSet(m, alen)).filter(Boolean);
+}
+
+// every exclusive message of a file in its order, { bytes }, a Data Set's with its fields and dt1 true
+export function messages(bytes, alen = 4) {
+	const entry = (m) => {
+		const d = dataSet(m, alen);
+		return d ? { bytes: m, dt1: true, ...d } : { bytes: m, dt1: false };
+	};
+	if (isSmf(bytes))
+		return exclusives(bytes).map(entry);
+	// (a .syx file's bytes between its messages kept as entries of their own, so that it is written back as it was)
+	const out = [];
+	for (let i = 0; i < bytes.length;) {
+		let j = i;
+		if (bytes[i] !== 0xf0) {
+			while (j < bytes.length && bytes[j] !== 0xf0)
+				j++;
+			out.push({ bytes: bytes.slice(i, j), dt1: false, gap: true });
+		} else {
+			j = i + 1;
+			while (j < bytes.length && bytes[j] !== 0xf7)
+				j++;
+			j = Math.min(bytes.length, j + 1);
+			out.push(entry(bytes.slice(i, j)));
+		}
+		i = j;
 	}
-	return msgs;
+	return out;
+}
+// a Data Set's address and data as a map of `alen` address bytes reads them (another model's width than the file
+// was first parsed with)
+export function fieldsOf(m, alen) {
+	return dataSet(m.bytes, alen);
 }
 
 // the map's sounds: areas whose block is made of parameter blocks, with their span
@@ -116,10 +152,15 @@ export function classify(map, msgs) {
 			groups.set(s.base, { area: s, msgs: [] });
 		groups.get(s.base).msgs.push(m);
 	}
-	// a sound's name: its first block's first twelve bytes when they are text
+	// a sound's name: its first block's first bytes when they are text, as many as the block's name has characters
 	for (const g of groups.values()) {
 		const first = g.msgs.find((m) => m.addr === g.area.base);
-		const t = first && first.data.length >= 12 ? first.data.slice(0, 12) : null;
+		const leaf = map.leaves(g.area)[0], ps = leaf ? map.block(leaf.id).params : [];
+		let n = 0;
+		while (n < ps.length && ps[n].offset === n && ps[n].size === 1 && ps[n].fmt && ps[n].fmt.ascii)
+			n++;
+		n = Math.max(12, n);
+		const t = first && first.data.length >= n ? first.data.slice(0, n) : null;
 		g.name = t && t.every((b) => b >= 32 && b < 127) ? String.fromCharCode(...t).trim() : '';
 	}
 	return { groups: [...groups.values()], stray, all };

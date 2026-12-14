@@ -29,6 +29,13 @@ const CC_NAMES = {
 	83: 'GENERAL 8', 84: 'PORTA CONTROL', 91: 'REVERB', 92: 'TREMOLO', 93: 'CHORUS', 94: 'CELESTE', 95: 'PHASER',
 };
 export const noteName = (n) => NOTE[n % 12] + (Math.floor(n / 12) - 1);
+// a time or a rate in note values, as the XVs' manuals list them (MUSICAL-NOTES, an effect's "note"): the 22 from
+// a sixty-fourth-note triplet to a double note; the effects' shorter list is the ten from the sixteenth to the half
+export const NOTE_VALUES = ['64th triplet', '64th', '32nd triplet', '32nd', '16th triplet', 'dotted 32nd', '16th', '8th triplet', 'dotted 16th', '8th',
+	'quarter triplet', 'dotted 8th', 'quarter', 'half triplet', 'dotted quarter', 'half', 'whole triplet', 'dotted half', 'whole', 'double triplet',
+	'dotted whole', 'double'];
+// the note value the k-th (from 1) of a list of n reads as, or null where the list is not one of the two
+export const noteValue = (k, n) => (n === 22 ? NOTE_VALUES[k - 1] : n === 10 ? NOTE_VALUES[k + 5] : null) ?? null;
 
 export class AddressMap {
 	static async load(model) {
@@ -183,22 +190,27 @@ function enumFormat(p, labels) {
 
 // How a raw value reads, from the manual's display line: "OFF, ON", "-63 - +63", "L64 - 63R", "C-1 - G9",
 // "0 - 127, PATCH", "OFF, CC01 - CC31, CC33 - CC95, BEND, AFT", "-100.0 - 100.0 [cent]", "200, 400 [Hz]".
-export function makeFormat(p) {
+function makeFormat(p) {
 	const n = p.max - p.min + 1;
 	let disp = (p.display || '').trim();
 	let unit = '';
 	const u = disp.match(/\s*\[(.*?)\]$/);
 	if (u) {
-		unit = u[1] === 'ASCII' ? '' : ' ' + u[1];
+		// (semitones are told by what the value is, a key shift or a bend range: no unit after them)
+		unit = u[1] === 'ASCII' || u[1] === 'semitone' ? '' : ' ' + u[1];
 		disp = disp.slice(0, u.index);
 	}
 	if (p.segments)
 		return segmentFormat(p, unit);
 	// a list the map gives a name a value (`labels`, whole: a name may hold a comma), each from min or each at its
-	// value in `values`
+	// value in `values`; the unit after a name that does not end with it already, a list of signed numbers centred
+	// where it reads 0
+	const bare = (l) => (unit && l.endsWith(unit.trim()) ? l.slice(0, -unit.trim().length) : l);
 	if (p.labels && !p.values) {
-		const text = (v) => (p.labels[v - p.min] != null ? p.labels[v - p.min] + unit : String(v));
-		return { text, count: n, labels: Array.from({ length: n }, (_, i) => text(p.min + i)) };
+		const text = (v) => (p.labels[v - p.min] != null ? (bare(p.labels[v - p.min]) === p.labels[v - p.min] ? p.labels[v - p.min] + unit : p.labels[v - p.min]) : String(v));
+		const nums = p.labels.map((l) => (/^[+-]?\d+(\.\d+)?$/.test(bare(l)) ? parseFloat(bare(l)) : NaN));
+		const zero = nums.every((x) => !Number.isNaN(x)) && nums.some((x) => x < 0) && nums.some((x) => x > 0) ? nums.indexOf(0) : -1;
+		return { text, count: n, labels: Array.from({ length: n }, (_, i) => text(p.min + i)), ...(zero >= 0 ? { bipolar: true, center: p.min + zero } : {}) };
 	}
 	// a list of the values the manual names, the others between them not to be chosen (MFX, A, PATCH at 0, 1, 13)
 	if (p.values) {
@@ -291,7 +303,7 @@ export function makeFormat(p) {
 					return x < 0 ? `L${-x}` : x > 0 ? `${x}R` : '0';
 				}
 				if (it.label)
-					return it.labelsFrom ? `${it.label.replace(/S$/, '')} ${k + 1}` : it.label;
+					return it.labelsFrom ? (it.label === 'MUSICAL-NOTES' && noteValue(k + 1, it.count)) || `${it.label.replace(/S$/, '')} ${k + 1}` : it.label;
 				if (it.raw)
 					return it.notes ? noteName(v) : String(v);
 				const step = it.half ? it.hi / it.half : it.count > 1 ? (it.hi - it.lo) / (it.count - 1) : 0;

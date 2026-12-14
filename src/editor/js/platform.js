@@ -25,6 +25,8 @@
 //   confirm(text)                   a yes or no from the user, as a promise
 //   saveFile(name, bytes)           bytes out to a file the user keeps
 //   openFile(accept)                a file the user chooses: { name, bytes }, or null
+//   readPath(path), writePath(path, bytes)  a file by its path read whole (bytes, or null) and written whole (whether
+//                                   it was), where the host reaches files by path (scgui), else absent
 //   browse(o)                       the desktop's file dialog (scemu's window), else null: o.kind 'open', 'save' or
 //                                   'folder', o.title, o.start (a path to start from), o.name (a save's), o.filters
 //                                   ([name, 'ext,ext'] pairs); a promise of the path chosen, or null
@@ -38,8 +40,10 @@
 //                                   key(name, down) a key pressed or let go, by the names of panel/<model>.json;
 //                                   dial(steps) the VALUE dial turned; knob(n, steps) encoder n beside the glass
 //                                   turned (the SD-90's V1-V3); keys(timeline) keys pressed and let go on the
-//                                   machine's clock ([ms, name, 1|0]); power(on, hold, timeline) the power switch, on
-//                                   with keys held through the boot and a timeline from its end; combos() the panel's
+//                                   machine's clock ([ms, name, 1|0]); power(on, hold, timeline, tab) the power switch, on
+//                                   with keys held through the boot and a timeline from its end, the machine made
+//                                   again where its profile has changed (the editor then starting on tab, MACHINE or
+//                                   LIBRARY, else on its mode); combos() the panel's
 //                                   button combinations; lamps() { lamps, display, marks, power }: the lamp drives (bit n is the map's
 //                                   led n), or null; volume(v) the VOLUME knob set (0-127) and its value, v null to read;
 //                                   analog(on) the analog output stage's model ({ on, variant, variants, forced_off },
@@ -49,8 +53,8 @@
 //                                   'rhythm', 'gm', 'multitimbre', or null where the emulator does not know the
 //                                   firmware; slot(kind) the patch mode's patch ('patch'), the performance
 //                                   mode's performance ('performance') or the rhythm mode's set ('rhythm') as the
-//                                   firmware keeps it in RAM, where the unit reports none over MIDI (the JV-880's
-//                                   and the JD-990's, 0-255, 64 a bank), else null
+//                                   firmware keeps it in RAM, where the unit reports none over MIDI (the JV-880's,
+//                                   0-255, 64 a bank), else null
 //   resizeWindow(w, h)              the window asked to take that size (scgui's), or null where the page cannot
 //   read(reqs)                      the machine's memory: reqs [[space, address, count, width]], space 'program' or
 //                                   'wave', width 8 or 16 bits a read; a promise of the bytes of each

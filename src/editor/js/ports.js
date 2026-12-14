@@ -20,8 +20,9 @@ export function makePorts(ctx, { changed, render, shown }) {
 	const DEV = ctx.machine.device ?? 0x10;
 	const chosen = { in: '', out: '', thru: '', dev: DEV };
 
-	// the unit on the ports chosen: asked for its ID, read until it answers, followed
-	async function apply() {
+	// the unit on the ports chosen: asked for its ID, read until it answers, followed; `picked` where the ID box chose
+	// the ID, which a family that finds the unit by asking then asks alone
+	async function apply(picked = false) {
 		midi.device = chosen.dev;
 		await midi.setPorts(chosen.in, chosen.out, chosen.thru);
 		const name = (l, k) => (l.find((p) => p.id === chosen[k]) || { name: NONE[k] }).name;
@@ -49,7 +50,8 @@ export function makePorts(ctx, { changed, render, shown }) {
 		}
 		// a unit with a way of its own to be asked (a Sound Canvas's)
 		if (ctx.machine.family.connect) {
-			await ctx.machine.family.connect(ctx);
+			await ctx.machine.family.connect(ctx, { only: picked });
+			sync();
 			await render(true);
 			return;
 		}
@@ -93,9 +95,20 @@ export function makePorts(ctx, { changed, render, shown }) {
 			apply();
 	}
 
+	// the ID the editor talks to now (a family that finds the unit, or follows a change of its ID, sets midi.device),
+	// shown in the box and kept
+	function sync() {
+		if (midi.device === chosen.dev)
+			return;
+		chosen.dev = midi.device;
+		const kept = platform.storage.get(PORTS_KEY) || {};
+		platform.storage.set(PORTS_KEY, { ...kept, dev: chosen.dev });
+		changed.emit();
+	}
+
 	// the status line's MIDI controls
 	function bar() {
-		const id = h('select', { title: 'The unit’s device ID (found from its answer to the identity request)', onchange: (e) => { chosen.dev = +e.value; apply(); } },
+		const id = h('select', { title: 'The unit’s device ID (found from its answer to the identity request)', onchange: (e) => { chosen.dev = +e.value; apply(true); } },
 			Array.from({ length: 32 }, (_, i) => h('option', { value: i, selected: i === chosen.dev }, `ID ${i + 1}`)));
 		const R = platform.midi && platform.midi.routing;
 		if (platform.midi && platform.midi.fixed)
@@ -128,5 +141,8 @@ export function makePorts(ctx, { changed, render, shown }) {
 	// the unit asked, where it was not while the editor was put away: the promise of it, else null
 	const resume = () => (waiting ? apply() : null);
 
-	return { update, bar, resume };
+	// the unit found and read again, as at the start (it has booted again)
+	const reconnect = () => apply();
+
+	return { update, bar, resume, sync, reconnect };
 }

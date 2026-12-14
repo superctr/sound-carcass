@@ -1,12 +1,15 @@
-# The editor's files built into the binary, for host.c and text.c:
-#   cmake -DBASE=<dir> -DFILES=<path,path...> -DOUTPUT=<file.c> [-DNAME=editor_bundle] -P bundle.cmake
+# The editor's files built into the binary, for host.cpp and text.cpp:
+#   cmake -DBASE=<dir> -DFILES=<path,path...> -DOUTPUT=<file.cpp> [-DNAME=editor_bundle] [-DNAMESPACE=scemu::editor] -P bundle.cmake
 # defines NAME[] ({ name, data, size }, a file each by its path under BASE, or NAME=PATH a file elsewhere by the name
 # given) and NAME_count.
 string(REPLACE "," ";" FILES "${FILES}")
 if(NOT NAME)
 	set(NAME editor_bundle)
 endif()
-set(body "#include <stddef.h>\ntypedef struct { const char *name; const unsigned char *data; size_t size; } editor_file_t;\n")
+if(NOT NAMESPACE)
+	set(NAMESPACE scemu::editor)
+endif()
+set(body "#include <stddef.h>\n\nnamespace ${NAMESPACE}\n{\ntypedef struct { const char *name; const unsigned char *data; size_t size; } editor_file_t;\n")
 set(table "")
 set(n 0)
 foreach(f ${FILES})
@@ -22,6 +25,6 @@ foreach(f ${FILES})
 	string(APPEND table "\t{ \"${f}\", file${n}, sizeof(file${n}) - 1 },\n")
 	math(EXPR n "${n} + 1")
 endforeach()
-string(APPEND body "const editor_file_t ${NAME}[] = {\n${table}};\nconst size_t ${NAME}_count = ${n};\n")
+string(APPEND body "extern const editor_file_t ${NAME}[];\nextern const size_t ${NAME}_count;\nconst editor_file_t ${NAME}[] = {\n${table}};\nconst size_t ${NAME}_count = ${n};\n}\n")
 file(WRITE "${OUTPUT}.tmp" "${body}")
 file(COPY_FILE "${OUTPUT}.tmp" "${OUTPUT}" ONLY_IF_DIFFERENT)

@@ -21,7 +21,7 @@ import { platform } from './platform.js';
 import { isControl, word } from './words.js';
 import { view } from './view.js';
 import { channel } from './unit.js';
-import { noteName } from './map.js';
+import { noteName, noteValue } from './map.js';
 
 export function h(tag, attrs = {}, ...kids) {
 	return { tag, attrs: attrs || {}, kids: kids.flat(Infinity).filter((k) => k != null && k !== false) };
@@ -49,8 +49,10 @@ export const live = (watch, build, o = {}) => ({ tag: 'live', watch: [watch].fla
 
 // A picture: o.draw(g, w, h) records it (draw.js), drawn again when what o.watch names changes; o.w and o.h its
 // size, o.fill to take its parent's width (o.w the least), o.fillH the height its flex column leaves it (o.h the
-// least), o.on the pointer on the whole picture, o.cls, o.title;
-// o.raster for pixels drawn as they are (images alone: the glass), o.view the size they are drawn at.
+// least), o.on the pointer on the whole picture, o.cls, o.title, o.lazy drawn again once a frame at most (a signal that
+// fires per MIDI message: the keyboard's lit keys, a channel's activity);
+// o.raster for pixels drawn as they are (images alone: the glass), o.view the size they are drawn at; o.snap its
+// drawing kept on whole pixels wherever the page lays it (a small glyph, whose lines are to fall on pixels).
 export const picture = (o) => ({ tag: 'picture', ...o, watch: [o.watch].flat().filter(Boolean) });
 
 export function section(title, right, ...kids) {
@@ -126,12 +128,39 @@ export function dropKeys() {
 		held.mark(false);
 	held = null;
 }
+// A page drawn again replaces its controls: the renderer's finder (keysFinder) hands the keys on to the control drawn
+// in the place of the one that had them, the same parameter at the same place in the page, so a picker stepped
+// through its list by the keys keeps them as the page follows each value
+let finder = null;
+export const keysFinder = (fn) => { finder = fn; };
+function holder() {
+	if (held && !held.alive() && finder) {
+		const next = finder(held);
+		if (next) {
+			held = next;
+			if (held.mark)
+				held.mark(true);
+		}
+	}
+	return held && held.alive() ? held : null;
+}
 // whether a control has the arrow keys
-export const hasKeys = () => !!held && held.alive();
+export const hasKeys = () => { const t = holder(); return !!(t && t.store); };
+// a key for what took the keys with a handler of its own (a picture's: e.keys(fn) in its pointer handlers): whether
+// it took it
+export function keyTo(e) {
+	const t = holder();
+	return !!(t && t.key && t.key(e));
+}
+// a step more or less for the control that has the keys (a picker's through its own list)
 export function nudge(d) {
-	if (!held || !held.alive())
+	const t = holder();
+	if (!t || !t.store)
 		return false;
-	held.store.set(held.at, held.p, held.store.get(held.at, held.p) + d);
+	if (t.step)
+		t.step(d);
+	else
+		t.store.set(t.at, t.p, t.store.get(t.at, t.p) + d);
 	return true;
 }
 
@@ -146,10 +175,15 @@ export function wheelStep(e) {
 }
 
 // vertical drag and the wheel, in raw steps (the wheel one a notch): the pointer handlers of a value box or a
-// knob.  e.take() hands the control the arrow keys.
-export function valueDrag(store, at, p, pxPerStep) {
+// knob.  e.take() hands the control the arrow keys.  step: where a value's raw steps are too fine to drag (a tempo in
+// ten-thousandths), the raw steps a drag's, the wheel's and a key's step make; shift keeps the raw ones.
+export function valueDrag(store, at, p, pxPerStep, step = 0) {
 	let v0 = null;
+	const by = (d) => store.set(at, p, store.get(at, p) + d * (step || 1));
 	return {
+		// (the control the handlers move, for the renderer to hand the arrow keys on; a function, as a tree snapshot
+		// takes no store)
+		keys: () => ({ store, at, p, step: step ? by : null }),
 		down: (e) => {
 			if (e.button !== 0)
 				return false;
@@ -164,6 +198,10 @@ export function valueDrag(store, at, p, pxPerStep) {
 		move: (e) => {
 			if (v0 == null)
 				return;
+			if (step && !e.shiftKey) {
+				store.set(at, p, v0 - Math.round(e.dy / pxPerStep) * step);
+				return;
+			}
 			const range = p.max - p.min;
 			const per = e.shiftKey ? 8 : Math.max(0.6, Math.min(pxPerStep, 300 / Math.max(range, 1)));
 			store.set(at, p, v0 - e.dy / per);
@@ -173,7 +211,7 @@ export function valueDrag(store, at, p, pxPerStep) {
 			const d = wheelStep(e);
 			if (!d)
 				return false;
-			store.set(at, p, store.get(at, p) + d);
+			store.set(at, p, store.get(at, p) + d * (e.shiftKey ? 1 : step || 1));
 		},
 	};
 }
@@ -222,18 +260,19 @@ const ctl = (kind, store, at, p, o, extra = {}) => ({ tag: 'ctl', kind, store, a
 // A value's text, bound to it: o.cls 'val' (a box that drags, typed into on a double-click) or 'v' (a knob's or a
 // fader's, typed into on a click); o.w the box's least width.  Typing keeps the text under the field, so the box
 // keeps its size.
-export const value = (store, at, p, o = {}) => ctl('value', store, at, p, o);
+const value = (store, at, p, o = {}) => ctl('value', store, at, p, o);
 
 export function num(store, at, name, o = {}) {
 	const p = store.param(at, name);
 	if (p.absent)
 		return null;
-	return h('div', { class: 'ctl' }, labelOf(name, o), value(store, at, p, { cls: 'val', w: o.w || 64,
+	return h('div', { class: 'ctl' }, labelOf(name, o), value(store, at, p, { cls: 'val', w: o.w || 64, step: o.step,
 		title: `${p.name}  (${p.min}–${p.max}); double-click to type` }));
 }
 
 // a list of every value, a value outside the range (an effect's left from the type before, which the unit keeps)
-// shown as its number; o.w its width, o.labels(text) a value's text in the list, o.disabled
+// shown as its number; o.w its width, o.labels(text) a value's text in the list, o.disabled; o.open() opens a list of
+// its own (a browser) in place of the one dropped under it
 // a dropdown over a store-like source of its own ({ bind, get, set }: a value that is more than one parameter), its
 // labels given
 export const dropdown = (store, at, p, o, labels) => ctl('dropdown', store, at, p, o, { labels });
@@ -346,7 +385,7 @@ export function activity(C, at, o = {}) {
 function activityBar(C, at, o) {
 	// as wide as a fader, its bar as wide as a fader's track and in the middle, so the gaps between them are even
 	const W = 26, B = 8;
-	return picture({ w: W, h: o.h || 80, fillH: true, title: 'The notes the channel plays', watch: watchSignal(C.levelChanged),
+	return picture({ w: W, h: o.h || 80, fillH: true, title: 'The notes the channel plays', watch: C.watchLevel(at), lazy: true,
 		draw: (g, w, hh) => {
 			const H = hh - 10, v = C.level(at), x = (W - B) / 2;
 			g.rect(x, 5, B, H, { rx: 3, fill: 'well', stroke: 'line' });
@@ -446,7 +485,8 @@ function envelopeValues(store, at, times, levels, W, H) {
 
 function envelopeGraph(store, at, times, levels, o = {}) {
 	const W = o.w || 380, H = o.h || 110, pad = 8;
-	const tp = times.map((n) => store.param(at, n));
+	// a time the envelope does not have (null) is none: its point stands on the one before
+	const tp = times.map((n) => (n ? store.param(at, n) : null));
 	const lp = levels.map((n) => (n ? store.param(at, n) : null));
 	const color = o.color || 'orange';
 	const lead = lp.find((x) => x);
@@ -459,14 +499,14 @@ function envelopeGraph(store, at, times, levels, o = {}) {
 		let start = null;
 		return {
 			down: () => {
-				start = { t: i ? store.get(at, tp[i - 1]) : 0, l: lp[i] ? store.get(at, lp[i]) : 0 };
+				start = { t: i && tp[i - 1] ? store.get(at, tp[i - 1]) : 0, l: lp[i] ? store.get(at, lp[i]) : 0 };
 				store.begin();
 				return true;
 			},
 			move: (e) => {
 				if (!start)
 					return;
-				if (i > 0)
+				if (i > 0 && tp[i - 1])
 					store.set(at, tp[i - 1], start.t + e.dx / seg * tp[i - 1].max);
 				if (lp[i])
 					store.set(at, lp[i], start.l - e.dy / (H - 2 * pad) * (lp[i].max - lp[i].min));
@@ -478,7 +518,7 @@ function envelopeGraph(store, at, times, levels, o = {}) {
 		};
 	});
 	return picture({ w: W, h: H, cls: 'env', watch: watchStore(store, at), draw: (g) => {
-		const t = tp.map((p) => store.get(at, p) / p.max);
+		const t = tp.map((p) => (p ? store.get(at, p) / p.max : 0));
 		const xs = [pad, pad + t[0] * seg];
 		xs.push(xs[1] + t[1] * seg, xs[1] + t[1] * seg + t[2] * seg);
 		xs.push(xoff + t[3] * seg);
@@ -499,35 +539,40 @@ function envelopeGraph(store, at, times, levels, o = {}) {
 	} });
 }
 
+// an LFO's waveform at phase ph (cycles), -1 to 1, as lfoPlot draws it
+const lfoRnd = Array.from({ length: 64 }, (_, i) => Math.sin(i * 12.9898 + 78.233) * 43758.5453 % 1);
+export function lfoWave(form, ph) {
+	const f = ph - Math.floor(ph);
+	switch (form) {
+	case 'SIN': return Math.sin(2 * Math.PI * f);
+	case 'TRI': return f < 0.25 ? 4 * f : f < 0.75 ? 2 - 4 * f : 4 * f - 4;
+	case 'SAW-UP': case 'SAW+': return 2 * f - 1;
+	case 'SAW-DW': case 'SAW-': return 1 - 2 * f;
+	case 'SQR': case 'SQU': return f < 0.5 ? 1 : -1;
+	case 'RND': case 'S&H': return lfoRnd[Math.floor(ph * 2) & 63];
+	case 'BEND-UP': case 'BEND+': return 1 - 2 * Math.pow(1 - Math.min(ph, 1), 2);
+	case 'BEND-DW': case 'BEND-': return -1 + 2 * Math.pow(1 - Math.min(ph, 1), 2);
+	case 'TRP': return f < 0.2 ? 5 * f : f < 0.5 ? 1 : f < 0.7 ? 1 - 5 * (f - 0.5) : 0;
+	case 'CHS': return Math.sin(7.3 * ph) * Math.cos(3.1 * ph * ph);
+	default: return 0;
+	}
+}
+
 // An LFO's shape as the unit plots it: four and a half cycles of its waveform at any rate, flat until its delay,
-// its fade in or out marked, shifted by its offset.  The names are the block's (prefix "LFO1 ").
+// its fade in or out marked, shifted by its offset.  The names are the block's (prefix "LFO1 "); o.timing as
+// lfoTimeline's.
 export function lfoPlot(store, at, prefix, o = {}) {
 	const W = o.w || 300, H = o.h || 80, pad = 6;
 	const N = { 'Wave Form': 'Wave Form', Offset: 'Offset', 'Delay Time': 'Delay Time', 'Fade Time': 'Fade Time', 'Fade Mode': 'Fade Mode', ...(o.names || {}) };
 	const P = (n) => store.param(at, prefix + N[n]);
-	const rnd = Array.from({ length: 64 }, (_, i) => Math.sin(i * 12.9898 + 78.233) * 43758.5453 % 1);
-	const wave = (form, ph) => {
-		const f = ph - Math.floor(ph);
-		switch (form) {
-		case 'SIN': return Math.sin(2 * Math.PI * f);
-		case 'TRI': return f < 0.25 ? 4 * f : f < 0.75 ? 2 - 4 * f : 4 * f - 4;
-		case 'SAW-UP': return 2 * f - 1;
-		case 'SAW-DW': return 1 - 2 * f;
-		case 'SQR': return f < 0.5 ? 1 : -1;
-		case 'RND': case 'S&H': return rnd[Math.floor(ph * 2) & 63];
-		case 'BEND-UP': return 1 - 2 * Math.pow(1 - Math.min(ph, 1), 2);
-		case 'BEND-DW': return -1 + 2 * Math.pow(1 - Math.min(ph, 1), 2);
-		case 'TRP': return f < 0.2 ? 5 * f : f < 0.5 ? 1 : f < 0.7 ? 1 - 5 * (f - 0.5) : 0;
-		case 'CHS': return Math.sin(7.3 * ph) * Math.cos(3.1 * ph * ph);
-		default: return 0;
-		}
-	};
 	return titled(picture({ w: W, h: H, cls: 'env', watch: watchStore(store, at), draw: (g) => {
 		const form = store.text(at, prefix + N['Wave Form']).replace(/^SAW$/, 'SAW-UP').replace(/^RND\d$/, 'RND');
 		const span = W - 2 * pad, unit = span * 0.35 / 127;
-		const delay = store.get(at, P('Delay Time')) * unit, fade = store.get(at, P('Fade Time')) * unit;
-		const mode = store.text(at, prefix + N['Fade Mode']);
-		const off = parseFloat(store.text(at, prefix + N.Offset)) || 0;
+		const t = o.timing ? o.timing.get() : null;
+		// (a delay to key off ends where lfoTimeline puts key off)
+		const delay = t && t.offKey ? span * 0.3 : (t ? t.delay : store.get(at, P('Delay Time'))) * unit, fade = (t ? t.fade : store.get(at, P('Fade Time'))) * unit;
+		const mode = t ? (t.fadeIn ? 'IN' : 'OUT') : store.text(at, prefix + N['Fade Mode']);
+		const off = t ? t.off : parseFloat(store.text(at, prefix + N.Offset)) || 0;
 		const amp = (H / 2 - pad) * 0.8;
 		const d = [];
 		for (let x = 0; x <= span; x++) {
@@ -536,7 +581,7 @@ export function lfoPlot(store, at, prefix, o = {}) {
 				gain = x < delay ? 0 : x < delay + fade ? (x - delay) / fade : 1;
 			else
 				gain = x < delay ? 1 : x < delay + fade ? 1 - (x - delay) / fade : 0;
-			const v = gain * (wave(form, x / span * 4.5) + off / 100);
+			const v = gain * (lfoWave(form, x / span * 4.5) + off / 100);
 			d.push(`${pad + x},${H / 2 - v * amp}`);
 		}
 		g.line(pad, H / 2, W - pad, H / 2, { stroke: 'line2', dash: '3,3' });
@@ -640,12 +685,14 @@ function keyPlot(store, watchAt, pivot, at, o = {}) {
 }
 
 // The TVA's bias: the level moved by the distance from the position, below it (LOWER), above it (UPPER), both ways
-// (LOWER&UPPER) or across it, down on one side and up on the other (ALL)
+// (LOWER&UPPER) or across it, down on one side and up on the other (ALL); o.names the machine's { level, position,
+// direction } for the XV's
 export function biasPlot(store, at, o = {}) {
-	const level = () => parseFloat(store.text(at, 'Bias Level')) || 0;
-	const pos = () => store.get(at, 'Bias Position');
+	const N = { level: 'Bias Level', position: 'Bias Position', direction: 'Bias Direction', ...(o.names || {}) };
+	const level = () => parseFloat(store.text(at, N.level)) || 0;
+	const pos = () => store.get(at, N.position);
 	const f = (k) => {
-		const d = (k - pos()) / 64 * level(), dir = store.text(at, 'Bias Direction');
+		const d = (k - pos()) / 64 * level(), dir = store.text(at, N.direction);
 		return dir === 'LOWER' ? (k < pos() ? -d : 0) : dir === 'UPPER' ? (k > pos() ? d : 0) : dir === 'ALL' ? d : Math.abs(d);
 	};
 	return titled(keyPlot(store, at, pos, f, o), 'Bias');
@@ -794,6 +841,8 @@ export function keyboard(lo, hi, onNote) {
 	const heard = new Map();     // channel * 128 + note -> how many note-ons the unit heard without their note-off
 	const sent = new Map();      // the same of what the unit's MIDI OUT played
 	const has = (m, n) => { for (let c = 0; c < 16; c++) if (m.has(c * 128 + n)) return true; return false; };
+	// how a key is lit: by the mouse or a computer key or a note heard, else by a note the unit plays, else not
+	const lit = (n) => (held.has(n) || has(heard, n) ? 1 : has(sent, n) ? 2 : 0);
 	// a note off the keys (the computer keyboard an octave further) plays all the same, unlit
 	const press = (n, vel) => {
 		if (n < 0 || n > 127)
@@ -820,7 +869,7 @@ export function keyboard(lo, hi, onNote) {
 		const m = out ? sent : heard;
 		const kind = d[0] & 0xf0, ch = d[0] & 15;
 		if (kind === 0x90 || kind === 0x80) {
-			const k = ch * 128 + d[1], c = m.get(k) || 0;
+			const k = ch * 128 + d[1], c = m.get(k) || 0, was = lit(d[1]);
 			if (kind === 0x90 && d[2])
 				m.set(k, c + 1);
 			else if (c > 1)
@@ -829,7 +878,9 @@ export function keyboard(lo, hi, onNote) {
 				m.delete(k);
 			else
 				return;
-			changed.emit();
+			// (drawn again only where the key's light changes, once a frame at most)
+			if (lit(d[1]) !== was)
+				changed.emit();
 		} else if (kind === 0xb0 && (d[1] === 120 || d[1] === 123)) {
 			// All Sound Off, All Notes Off: the channel's keys let go
 			let any = false;
@@ -863,7 +914,7 @@ export function keyboard(lo, hi, onNote) {
 		press(mouse, 0);
 		mouse = null;
 	};
-	const node = picture({ w: 0, h: 54, fill: true, cls: 'keyboard', watch: watchSignal(changed),
+	const node = picture({ w: 0, h: 54, fill: true, cls: 'keyboard', watch: watchSignal(changed), lazy: true,
 		on: {
 			down: (e) => {
 				const n = under(e);
@@ -892,7 +943,7 @@ export function keyboard(lo, hi, onNote) {
 						continue;
 					const k = keyAt(n);
 					const x = k.x * W, w = k.x * W + k.w * W;
-					g.rect(x + 0.5, -3, w - x - 1, k.h + 2.5, { rx: 3, fill: held.has(n) || has(heard, n) ? 'accent' : has(sent, n) ? 'orange' : pass ? 'key-black' : 'key', stroke: 'key-edge' });
+					g.rect(x + 0.5, -3, w - x - 1, k.h + 2.5, { rx: 3, fill: [pass ? 'key-black' : 'key', 'accent', 'orange'][lit(n)], stroke: 'key-edge' });
 				}
 		} });
 	const range = (from) => {
@@ -1015,10 +1066,17 @@ export function waveField(store, at, typeName, idName, numberName, ctx, o = {}) 
 			}
 			store.set(at, p, n - 1 + off);
 		}, o.label || 'Wave', off);
-	return h('div', { class: 'ctl' }, h('label', {}, o.label || 'Wave'), live(watchStore(store, at), () => {
+	return h('div', { class: 'ctl' }, o.label === '' ? null : h('label', {}, o.label || 'Wave'), live(watchStore(store, at), () => {
 		const v = store.get(at, p), n = v + 1 - off;
 		const names = ctx.waveNames(typeOf(), idOf(typeOf()));
-		return h('button', { class: 'wavebtn', title: 'Choose the wave in the wave browser', onclick: open },
+		// (o.box: its group and number small before its name)
+		if (o.box) {
+			const g = ctx.waveGroups().find((x) => x.type === typeOf() && x.id === idOf(typeOf()));
+			return h('button', { class: 'wavebtn wbox', title: 'Choose the wave in the wave browser', onclick: open },
+				off && v === 0 ? h('span', { class: 'none' }, 'OFF') : [h('small', {}, `${g ? g.label : ''} ${String(n).padStart(4, '0')}`.trim()),
+					h('span', {}, names && names[n - 1] ? names[n - 1] : '')], h('span', { class: 'dd' }, '▾'));
+		}
+		return h('button',{ class: 'wavebtn', title: 'Choose the wave in the wave browser', onclick: open },
 			off && v === 0 ? 'OFF' : `${String(n).padStart(4, '0')} ${names && names[n - 1] ? names[n - 1] : ''}`);
 	}));
 }
@@ -1072,9 +1130,11 @@ export function tri(store, at, name, o = {}) {
 // a list of them to choose from where they name choices, its middle where it has one.
 export function fxParam(store, at, blockName, def, Z = 32768) {
 	const bp = store.param(at, blockName);
+	// (a table's "note 1" … read as the note value it is)
+	const notes = def.values ? def.values.filter((x) => /^note \d+$/.test(x)).length : 0;
 	const text = (raw) => {
-		const t = def.values && def.values[raw - Z - def.min];
-		return t != null ? t : String(raw - Z);
+		const t = def.values && def.values[raw - Z - def.min], m = t != null && notes && /^note (\d+)$/.exec(t);
+		return m ? noteValue(Number(m[1]), notes) || t : t != null ? t : String(raw - Z);
 	};
 	const n = def.max - def.min + 1;
 	const labels = def.list && n <= 64 ? Array.from({ length: n }, (_, i) => text(def.min + i + Z)) : null;
@@ -1153,3 +1213,345 @@ export const holdHandlers = (press, release) => ({
 	onpointerdown: (e) => { if (e.button === 0) press(e); },
 	onpointerup: release, onpointerleave: release, onpointercancel: release,
 });
+
+// a drag on a ranges picture, one step to undo: make() gives set(e), called with the pointer where it is
+const rangeGesture = (store) => (make) => {
+	let f = null;
+	return { down: () => { f = make(); store.begin(); return true; }, move: (e) => f && f(e), up: () => { f = null; store.end(); } };
+};
+
+// ------------------------------------------------------------------ the tone page's pictures
+
+// Every envelope of a tone on one time scale: the chosen one (`which`) in full, its points dragged (sideways its time,
+// up and down its level, one step to undo a drag), the others behind it where shown.  envs: [{ id, name, color, at,
+// times: [T1..T4 names], levels: [L0..L4 names, null where fixed], tnames: the four times' names over them (none:
+// T1-T4; null, unnamed) }]; a held point with no time before it and the level before it is the one before it.  The time
+// from key on runs T1, T2, T3, then the key held until key off (the longest T1-T3 of them all and a little), then T4;
+// the scale is kept while a point is dragged.  o.w, o.h; o.small: the chosen one alone, nothing to drag (a card's);
+// o.seg() the chosen segment (0 the start, 1-4 T1-T4), o.pick(i) chooses one; o.hidden(id) whether one behind is
+// hidden; o.watch more to follow.
+let envScale = null;
+export function envelopeSet(store, envs, which, o = {}) {
+	const W = o.w || 380, H = o.h || 110, small = !!o.small, E = envs[which];
+	const pOf = (e) => ({ t: e.times.map((n) => (n ? store.param(e.at, n) : null)), l: e.levels.map((n) => (n ? store.param(e.at, n) : null)) });
+	const tsum = (e) => { const P = pOf(e); return [0, 1, 2].reduce((a, i) => a + (P.t[i] ? store.get(e.at, P.t[i]) : 0), 0); };
+	const box = small ? { L: 3, R: 3, T: 4, B: 4 } : { L: 34, R: 12, T: 12, B: 16 };
+	// (the scale filled by the longest of the envelopes shown, its release included, a small margin after it)
+	const t4 = (e) => { const P = pOf(e); return P.t[3] ? store.get(e.at, P.t[3]) : 0; };
+	const shown = () => envs.filter((e, i) => i === which || !(o.hidden && o.hidden(e.id)));
+	const scale = () => envScale || (() => {
+		const ko = Math.max(...shown().map(tsum)) + 24;
+		return { ko, span: Math.max(60, ko + Math.max(...shown().map(t4)) + 6) };
+	})();
+	const ats = [...new Map(envs.map((e) => [`${e.at.base}:${e.at.id}`, e.at])).values()];
+	// the points of an envelope: start, T1, T2, T3, held to key off, T4's end
+	const points = (e, u, ko) => {
+		const P = pOf(e), x0 = box.L, top = box.T, bot = H - box.B, bip = P.l.some((p) => p && p.fmt.center != null);
+		const y = (i) => (P.l[i] ? bot - (bot - top) * (store.get(e.at, P.l[i]) - P.l[i].min) / Math.max(1, P.l[i].max - P.l[i].min) : bip ? (top + bot) / 2 : bot);
+		const t = (i) => (P.t[i] ? store.get(e.at, P.t[i]) : 0);
+		let x = x0;
+		const p = [[x, y(0)]];
+		for (let i = 0; i < 3; i++)
+			p.push([x += t(i) * u, y(i + 1)]);
+		p.push([x0 + ko * u, y(3)], [x0 + ko * u + t(3) * u, y(4)]);
+		return { p, P, base: bip ? (top + bot) / 2 : bot, bip };
+	};
+	const path = (p) => 'M' + p.map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' L');
+	// a point's drag: node k of points (0, 1, 2, 3, 5), its time T(k) and level L(k)
+	const drag = (k) => {
+		const ti = k === 5 ? 3 : k - 1, li = k === 5 ? 4 : k;
+		let start = null;
+		return {
+			down: () => {
+				const P = pOf(E);
+				envScale = scale();
+				start = { t: ti >= 0 && P.t[ti] ? store.get(E.at, P.t[ti]) : 0, l: P.l[li] ? store.get(E.at, P.l[li]) : 0, u: (W - box.L - box.R) / envScale.span };
+				if (o.pick)
+					o.pick(k === 5 ? 4 : k);
+				store.begin();
+				return true;
+			},
+			move: (e) => {
+				const P = pOf(E);
+				if (!start)
+					return;
+				if (ti >= 0 && P.t[ti])
+					store.set(E.at, P.t[ti], start.t + e.dx / start.u);
+				if (P.l[li])
+					store.set(E.at, P.l[li], start.l - e.dy / (H - box.T - box.B) * (P.l[li].max - P.l[li].min));
+			},
+			up: () => {
+				start = null;
+				envScale = null;
+				store.end();
+				envChanged.emit();
+			},
+		};
+	};
+	return picture({ w: W, h: H, cls: small ? 'env thumb' : 'env', watch: [...ats.map((a) => watchStore(store, a)), watchSignal(envChanged), o.watch],
+		draw: (g) => {
+			const { ko, span } = scale(), u = (W - box.L - box.R) / span, top = box.T, bot = H - box.B, xko = box.L + ko * u;
+			const me = points(E, u, ko), c = E.color || 'orange';
+			if (!small) {
+				for (let t = 0; t < span; t += 25)
+					g.line(box.L + t * u, top, box.L + t * u, bot, { stroke: 'line', opacity: t % 100 ? 0.45 : 1 });
+				const lp = me.P.l.find(Boolean), lr = lp ? lp.max - lp.min : 127;
+				const marks = me.bip ? [[`+${Math.round(lr / 2)}`, top], ['0', (top + bot) / 2], [`−${Math.round(lr / 2)}`, bot]]
+					: [[String(lr), top], [String(Math.round(lr / 2)), (top + bot) / 2], ['0', bot]];
+				for (const [t, yy] of marks) {
+					g.line(box.L, yy, W - box.R, yy, { stroke: 'line2', dash: '3,3' });
+					g.text(box.L - 6, yy + 3, t, { size: 9, fill: 'faint', font: 'mono', anchor: 'end' });
+				}
+				g.rect(xko, top, Math.max(0, W - box.R - xko), bot - top, { fill: '#ffffff05' });
+				g.line(xko, 3, xko, H - 3, { stroke: 'dim', dash: '2,3' });
+				g.text(xko + 5, H - 4, 'KEY OFF', { size: 9, fill: 'dim' });
+				g.text(box.L + 2, H - 4, 'KEY ON', { size: 9, fill: 'dim' });
+				envs.forEach((e, i) => {
+					if (i === which || (o.hidden && o.hidden(e.id)))
+						return;
+					const q = points(e, u, ko).p;
+					g.path(path(q), { fill: 'none', stroke: e.color, width: 1.3, opacity: 0.38, join: 'round' });
+					g.text(q[5][0] + 5, q[5][1] + (q[5][1] > bot - 12 ? -4 : 10), e.name, { size: 8.5, fill: e.color, opacity: 0.6 });
+				});
+			}
+			const p = me.p;
+			g.path(`${path(p)} L${p[5][0].toFixed(1)},${me.base} L${box.L},${me.base} Z`, { fill: c, opacity: small ? 0.16 : 0.13, stroke: 'none' });
+			g.path(path(p), { fill: 'none', stroke: c, width: small ? 1.5 : 2, join: 'round' });
+			if (small)
+				return;
+			const seg = o.seg ? o.seg() : -1, si = [null, [0, 1], [1, 2], [2, 3], [4, 5]][seg];
+			if (si)
+				g.path(path([p[si[0]], p[si[1]]]), { fill: 'none', stroke: 'white', width: 2.4, cap: 'round' });
+			// the segments' names over them, where there is room
+			(E.tnames || ['T1', 'T2', 'T3', 'T4']).forEach((t, i) => {
+				const a = [0, 1, 2, 4][i], b = [1, 2, 3, 5][i];
+				if (t && p[b][0] - p[a][0] > 22)
+					g.text((p[a][0] + p[b][0]) / 2, top + 10, t, { size: 9, fill: 'faint', anchor: 'middle' });
+			});
+			// the nodes, the held one hollow; the start where it has a level
+			const held = !me.P.t[2] && E.levels[3] && E.levels[3] === E.levels[2] ? 2 : 3;
+			[0, 1, 2, 3, 5].forEach((k) => {
+				if ((k === 0 && !me.P.l[0]) || (k === 3 && held === 2))
+					return;
+				const on = si && si[1] === k || (seg === 0 && k === 0);
+				g.circle(p[k][0], p[k][1], on ? 6 : 4.5, { fill: k === held ? 'well' : c, stroke: on ? 'white' : k === held ? c : 'well', width: k === held || on ? 2 : 1.2, cursor: 'grab' }).on = drag(k);
+			});
+		} });
+}
+// the chosen segment or the envelopes shown changed (the picture and the segments' cards follow it)
+export const envChanged = signal();
+
+// An envelope's segments as cards under its picture, a Time and a Level knob each, the chosen one marked: START (its
+// first level), T1 · L1 to T4 · L4, the held one named so (env.names the machine's, null where a segment has no card);
+// a segment without a time or a level shows what it has.  o.seg(), o.pick(i) as envelopeSet's
+export function envSegments(store, env, o = {}) {
+	const names = env.names || ['START', 'T1 · L1', 'T2 · L2', 'T3 · L3 (HELD)', 'T4 · L4'];
+	return live(watchSignal(envChanged), () => h('div', { class: 'segs' }, names.map((t, i) => {
+		const tn = i ? env.times[i - 1] : null, ln = env.levels[i];
+		if (!t || (!tn && !ln))
+			return null;
+		return h('div', { class: `seg${o.seg && o.seg() === i ? ' on' : ''}`, onclick: () => { if (o.pick) o.pick(i); envChanged.emit(); } },
+			h('b', {}, ln || env.names ? t : t.replace(/ · L\d.*/, '')), h('div', { class: 'sk' }, tn ? knob(store, env.at, tn, { label: 'Time', size: 11 }) : null,
+				ln ? knob(store, env.at, ln, { label: 'Level', size: 11 }) : null));
+	})));
+}
+
+// The key and velocity ranges of a patch's tones: the keys across (a keyboard under them), the velocity up, a tone a
+// box and its fades the slopes outside it.  The chosen tone's box is dragged by its edges and its fades by the dots
+// at the slopes' feet, each drag one step to undo; another tone's box chooses it.  tones: [{ label, color, on(),
+// key: { lower, upper, fadeLower, fadeUpper }, vel: { ... } }] (names in `at`), cur the chosen; o.w, o.h, o.pick(i).
+// A tone whose velocity is not a range of its own gives vel: { of() { lower, upper, fadeLower, fadeUpper } (values),
+// end(lower) a setter of that end, fade(lower) of that side's fade (null where it does not move) }
+export function rangesPicture(store, at, tones, cur, o = {}) {
+	const W = o.w || 600, H = o.h || 300;
+	const L = 34, R = 12, T = 10, KH = 24, B = 4;
+	const cw = (W - L - R) / 128, y0 = H - B - KH - 6;
+	const X = (k) => L + Math.max(0, Math.min(128, k)) * cw, Y = (v) => y0 - Math.max(0, Math.min(127, v)) / 127 * (y0 - T);
+	const keyOf = (x) => (x - L) / cw, velOf = (y) => (y0 - y) / (y0 - T) * 127;
+	const atOf = (q) => q.at || at;
+	const get = (n, a = at) => (n && !store.param(a, n).absent ? store.get(a, n) : 0);
+	const gesture = rangeGesture(store);
+	const t = tones[cur];
+	return picture({ w: W, h: H, cls: 'env ranges', watch: [...[...new Set(tones.map(atOf))].map((a) => watchStore(store, a)), o.watch], draw: (g) => {
+		for (const v of [0, 64, 127]) {
+			g.line(L, Y(v), W - R, Y(v), { stroke: 'line2', dash: '3,3' });
+			g.text(L - 6, Y(v) + 3, String(v), { size: 9, fill: 'faint', font: 'mono', anchor: 'end' });
+		}
+		for (let k = 12; k < 128; k += 12)
+			g.line(X(k), T, X(k), y0, { stroke: 'line' });
+		g.text(10, (T + y0) / 2, 'VELOCITY', { size: 8.5, fill: 'dim', anchor: 'middle', rotate: -90 });
+		const box = (q, i, on) => {
+			const a = atOf(q), k = q.key, v = q.vel, lo = get(k.lower, a), hi = get(k.upper, a);
+			const V = v.of ? v.of() : { lower: get(v.lower, a), upper: get(v.upper, a), fadeLower: get(v.fadeLower, a), fadeUpper: get(v.fadeUpper, a) };
+			const vlo = V.lower, vhi = V.upper;
+			const x1 = X(lo), x2 = X(hi + 1), y1 = Y(vhi), y2 = Y(vlo - 1);
+			const xa = X(lo - get(k.fadeLower, a)), xb = X(hi + 1 + get(k.fadeUpper, a));
+			const ya = Y(vhi + V.fadeUpper), yb = Y(vlo - 1 - V.fadeLower);
+			const c = q.color;
+			g.path(`M${xa},${y2} L${x1},${y1} L${x2},${y1} L${xb},${y2} Z`, { fill: c, opacity: on ? 0.12 : 0.05, stroke: 'none' });
+			if (ya < y1 || yb > y2)
+				g.rect(x1, ya, x2 - x1, yb - ya, { fill: c, opacity: on ? 0.08 : 0.03, stroke: 'none' });
+			g.rect(x1, y1, Math.max(1, x2 - x1), Math.max(1, y2 - y1), { rx: 2, fill: c + (on ? '38' : '12'), stroke: c, width: on ? 1.8 : 1, opacity: on ? 1 : 0.6,
+				cursor: on ? null : 'pointer' }).on = on || !o.pick ? null : { click: () => o.pick(i) };
+			// (each name its own place along the box's top: a quarter of the width a tone, so boxes over each other read)
+			const lx = Math.max(x1 + 6, Math.min(L + i * (W - L - R) / 4 + 6, x2 - 54));
+			g.text(lx, y1 + 13, q.label, { size: 9.5, fill: c, weight: on ? 'bold' : null, opacity: on ? 1 : 0.6 });
+			if (!on)
+				return;
+			const ym = (y1 + y2) / 2, xm = (x1 + x2) / 2;
+			g.rect(x1 - 2, ym - 8, 4, 16, { rx: 1.5, fill: 'white' });
+			g.rect(x2 - 2, ym - 8, 4, 16, { rx: 1.5, fill: 'white' });
+			if (!v.of || v.end(false))
+				g.rect(xm - 8, y1 - 2, 16, 4, { rx: 1.5, fill: 'white' });
+			if (!v.of || v.end(true))
+				g.rect(xm - 8, y2 - 2, 16, 4, { rx: 1.5, fill: 'white' });
+			g.rect(x1 - 6, ym - 12, 12, 24, { fill: 'white', opacity: 0, cursor: 'ew-resize' }).on = gesture(() => { const f = endDrag(store, a, k, true); return (e) => f(keyOf(e.x)); });
+			g.rect(x2 - 6, ym - 12, 12, 24, { fill: 'white', opacity: 0, cursor: 'ew-resize' }).on = gesture(() => { const f = endDrag(store, a, k, false); return (e) => f(keyOf(e.x)); });
+			if (!v.of || v.end(false))
+				g.rect(xm - 12, y1 - 6, 24, 12, { fill: 'white', opacity: 0, cursor: 'ns-resize' }).on = gesture(() => { const f = v.of ? v.end(false) : endDrag(store, a, v, false); return (e) => f(velOf(e.y) + 1); });
+			if (!v.of || v.end(true))
+				g.rect(xm - 12, y2 - 6, 24, 12, { fill: 'white', opacity: 0, cursor: 'ns-resize' }).on = gesture(() => { const f = v.of ? v.end(true) : endDrag(store, a, v, true); return (e) => f(velOf(e.y) + 1); });
+			// the fades: a dot at each slope's foot, on the range's own end while it has none
+			const dot = (x, y, n, val) => {
+				if (n && !store.param(a, n).absent)
+					g.circle(x, y, 4.5, { fill: c, stroke: 'well', width: 1.2, cursor: 'grab' }).on = gesture(() => (e) => store.set(a, n, val(e)));
+			};
+			dot(xa, y2, k.fadeLower, (e) => lo - Math.round(keyOf(e.x)));
+			dot(xb, y2, k.fadeUpper, (e) => Math.round(keyOf(e.x)) - hi - 1);
+			if (v.of) {
+				const vdot = (y, lower, val) => {
+					const f = v.fade(lower);
+					if (f)
+						g.circle(xm + 14, y, 4.5, { fill: c, stroke: 'well', width: 1.2, cursor: 'grab' }).on = gesture(() => (e) => f(val(e)));
+				};
+				vdot(ya, false, (e) => Math.round(velOf(e.y)) - vhi);
+				vdot(yb, true, (e) => vlo - 1 - Math.round(velOf(e.y)));
+			} else {
+				dot(xm + 14, ya, v.fadeUpper, (e) => Math.round(velOf(e.y)) - vhi);
+				dot(xm + 14, yb, v.fadeLower, (e) => vlo - 1 - Math.round(velOf(e.y)));
+			}
+		};
+		tones.forEach((q, i) => { if (i !== cur && q.on()) box(q, i, false); });
+		box(t, cur, true);
+		// the keys, the chosen tone's lit
+		const ky = H - B - KH, lo = get(t.key.lower, atOf(t)), hi = get(t.key.upper, atOf(t)), black = (n) => [1, 3, 6, 8, 10].includes(n % 12);
+		for (let n = 0; n < 128; n++)
+			if (!black(n)) {
+				const a = X(n) - (n > 0 && black(n - 1) ? cw / 2 : 0), z = X(n + 1) + (n < 127 && black(n + 1) ? cw / 2 : 0);
+				g.rect(a + 0.5, ky, Math.max(0.5, z - a - 1), KH, { rx: 1.5, fill: n >= lo && n <= hi ? 'key' : '#a9acb2' });
+				if (n % 12 === 0 && z - a > 9)
+					g.text(a + 2, ky + KH - 3, noteName(n), { size: 8, fill: 'ink' });
+			}
+		for (let n = 0; n < 128; n++)
+			if (black(n))
+				g.rect(X(n) + 0.5, ky, Math.max(0.5, cw - 1), KH * 0.6, { rx: 1.5, fill: 'key-black' });
+	} });
+}
+
+// The velocity ranges of a key's waves: the velocity across, a lane a wave, its range a bar and its fades the slopes
+// either side of it.  The chosen wave's bar is dragged by its white ends and its fades by the round handles at the
+// slopes' feet, each drag one step to undo; another wave's bar chooses it.  waves: [{ label, name(), color, on(), vel:
+// { lower, upper, fadeLower, fadeUpper } }] (names in `at`), cur the chosen; o.w, o.h, o.pick(i)
+export function velocityRanges(store, at, waves, cur, o = {}) {
+	const W = o.w || 600, H = o.h || 300;
+	const L = 26, R = 20, T = 8, B = 20;
+	const lane = (H - T - B) / waves.length;
+	const X = (v) => L + Math.max(0, Math.min(127, v)) / 127 * (W - L - R), velOf = (x) => (x - L) / (W - L - R) * 127;
+	const atOf = (q) => q.at || at;
+	const get = (n, a = at) => (n && !store.param(a, n).absent ? store.get(a, n) : 0);
+	const gesture = rangeGesture(store);
+	return picture({ w: W, h: H, cls: 'env ranges', watch: [...[...new Set(waves.map(atOf))].map((a) => watchStore(store, a)), o.watch], draw: (g) => {
+		for (const v of [0, 32, 64, 96, 127]) {
+			g.line(X(v), T, X(v), H - B, { stroke: 'line' });
+			g.text(X(v), H - 6, v ? String(v) : 'VEL 0', { size: 9, fill: 'faint', font: 'mono', anchor: v === 127 ? 'end' : v ? 'middle' : 'start' });
+		}
+		waves.forEach((q, i) => {
+			const on = i === cur, lit = q.on(), v = q.vel, c = q.color, a = atOf(q);
+			const y0 = T + i * lane, y1 = y0 + 6, y2 = y0 + lane - 6;
+			g.text(L - 8, (y1 + y2) / 2 + 3, String(i + 1), { size: 9.5, fill: on ? 'text' : 'dim', anchor: 'end', weight: on ? 'bold' : null });
+			if (!lit && !on)
+				return;
+			const lo = get(v.lower, a), hi = get(v.upper, a), x1 = X(lo - 1), x2 = X(hi);
+			const xa = X(lo - 1 - get(v.fadeLower, a)), xb = X(hi + get(v.fadeUpper, a));
+			const op = on ? 1 : 0.6;
+			g.path(`M${xa},${y2} L${x1},${y1} L${x1},${y2} Z`, { fill: c, opacity: on ? 0.22 : 0.08, stroke: 'none' });
+			g.path(`M${xb},${y2} L${x2},${y1} L${x2},${y2} Z`, { fill: c, opacity: on ? 0.22 : 0.08, stroke: 'none' });
+			g.rect(x1, y1, Math.max(1, x2 - x1), y2 - y1, { rx: 2, fill: c + (on ? '40' : '14'), stroke: c, width: on ? 1.8 : 1, opacity: lit ? op : 0.35,
+				cursor: on ? null : 'pointer' }).on = on || !o.pick ? null : { click: () => o.pick(i) };
+			const name = q.name();
+			if (name && x2 - x1 > 40)
+				g.text(x1 + 8, (y1 + y2) / 2 + 3.5, name, { size: 10, fill: 'text', weight: on ? 'bold' : null, opacity: lit ? op : 0.35 });
+			if (!on)
+				return;
+			const ym = (y1 + y2) / 2;
+			g.rect(x1 - 2, ym - 9, 4, 18, { rx: 1.5, fill: 'white' });
+			g.rect(x2 - 2, ym - 9, 4, 18, { rx: 1.5, fill: 'white' });
+			g.rect(x1 - 7, ym - 13, 14, 26, { fill: 'white', opacity: 0, cursor: 'ew-resize' }).on = gesture(() => { const f = endDrag(store, a, v, true); return (e) => f(velOf(e.x) + 1); });
+			g.rect(x2 - 7, ym - 13, 14, 26, { fill: 'white', opacity: 0, cursor: 'ew-resize' }).on = gesture(() => { const f = endDrag(store, a, v, false); return (e) => f(velOf(e.x) + 1); });
+			// the fades: a handle at each slope's foot, at the bar's own end while it has none
+			const dot = (x, n, val) => {
+				if (n && !store.param(a, n).absent)
+					g.circle(x, y2, 4.5, { fill: c, stroke: 'well', width: 1.2, cursor: 'grab' }).on = gesture(() => (e) => store.set(a, n, Math.max(0, val(e))));
+			};
+			dot(xa, v.fadeLower, (e) => lo - 1 - Math.round(velOf(e.x)));
+			dot(xb, v.fadeUpper, (e) => Math.round(velOf(e.x)) - hi);
+		});
+	} });
+}
+
+// An LFO from key on (or, in the modes that start at key off, from key off): flat or full for its delay, then fading
+// in or out over its fade time; the delay's and the fade's ends dragged sideways, one step to undo a drag.  The rate
+// sets how many cycles are drawn.  The names are the block's (prefix "LFO1 "; o.names the machine's for the XV's, as
+// lfoPlot's); o.w, o.h, o.color; o.timing where a machine keeps its delay and fade otherwise: get() { offKey (the
+// delay lasting until key off), fadeIn, delay, fade, off, noFade (none to drag) } (the times in the names' steps, the
+// offset as a percentage), set('delay' or 'fade', steps)
+export function lfoTimeline(store, at, prefix, o = {}) {
+	const W = o.w || 600, H = o.h || 200, L = 34, R = 12, T = 12, B = 16, c = o.color || 'accent';
+	const N = o.names || {}, n = (x) => prefix + (N[x] || x), tm = o.timing;
+	const unit = (W - L - R) * 0.36 / 127;
+	const gesture = (name) => {
+		let s = null;
+		const key = name === 'Delay Time' ? 'delay' : 'fade';
+		const get = () => (tm ? tm.get()[key] : store.get(at, n(name))), set = (v) => (tm ? tm.set(key, v) : store.set(at, n(name), v));
+		return { down: () => { s = get(); store.begin(); return true; }, move: (e) => { if (s != null) set(s + e.dx / unit); },
+			up: () => { s = null; store.end(); } };
+	};
+	return picture({ w: W, h: H, cls: 'env', watch: [watchStore(store, at), o.watch], draw: (g) => {
+		const form = store.text(at, n('Wave Form')).replace(/^SAW$/, 'SAW-UP').replace(/^RND\d$/, 'RND');
+		const t = tm ? tm.get() : null, mode = t ? '' : store.text(at, n('Fade Mode')), off = t ? t.off : parseFloat(store.text(at, n('Offset'))) || 0;
+		const rate = Math.min(127, store.get(at, n('Rate'))), cycles = 2 + rate / 127 * 14;
+		const mid = (T + H - B) / 2, amp = (H - B - T) / 2 - 4;
+		const offKey = t ? t.offKey : /^OFF/.test(mode), x0 = offKey ? L + (W - L - R) * 0.3 : L;
+		const xd = x0 + (t ? t.delay : store.get(at, n('Delay Time'))) * unit, xf = xd + (t ? t.fade : store.get(at, n('Fade Time'))) * unit;
+		const fadeIn = t ? t.fadeIn : /IN$/.test(mode);
+		const gain = (x) => (x < x0 ? (offKey && !fadeIn ? 1 : 0) : x < xd ? (fadeIn ? 0 : 1) : x < xf ? (fadeIn ? (x - xd) / (xf - xd) : 1 - (x - xd) / (xf - xd)) : fadeIn ? 1 : 0);
+		for (let t = 0; t <= 8; t++)
+			g.line(L + t * (W - L - R) / 8, T, L + t * (W - L - R) / 8, H - B, { stroke: 'line' });
+		g.line(L, mid, W - R, mid, { stroke: 'line2', dash: '3,3' });
+		g.text(L - 6, T + 7, '+', { size: 9, fill: 'faint', font: 'mono', anchor: 'end' });
+		g.text(L - 6, H - B, '−', { size: 9, fill: 'faint', font: 'mono', anchor: 'end' });
+		g.text(L + 2, H - 4, 'KEY ON', { size: 9, fill: 'dim' });
+		if (offKey) {
+			g.line(x0, 3, x0, H - 3, { stroke: 'dim', dash: '2,3' });
+			g.text(x0 + 5, H - 4, 'KEY OFF', { size: 9, fill: 'dim' });
+		}
+		g.line(xd, 3, xd, H - 3, { stroke: 'dim', dash: '2,3' });
+		g.line(xf, 3, xf, H - 3, { stroke: 'dim', dash: '2,3' });
+		if (xf - xd > 30)
+			g.text(xd + 5, T + 8, 'FADE', { size: 9, fill: 'dim' });
+		if (xd - x0 > 34)
+			g.text(x0 + (offKey ? 50 : 50), T + 8, 'DELAY', { size: 9, fill: 'dim' });
+		const env = (s) => `M${L},${mid - (gain(L) * amp * s)} L${x0},${mid - gain(x0) * amp * s} L${xd},${mid - gain(xd + 0.01) * amp * s} L${xf},${mid - gain(xf + 0.01) * amp * s} L${W - R},${mid - gain(W - R) * amp * s}`;
+		g.path(env(1), { fill: 'none', stroke: c, opacity: 0.35, dash: '4,3' });
+		g.path(env(-1), { fill: 'none', stroke: c, opacity: 0.35, dash: '4,3' });
+		const d = [];
+		for (let x = L; x <= W - R; x += 1) {
+			const v = gain(x) * (lfoWave(form, (x - L) / (W - L - R) * cycles) + off / 100);
+			d.push(`${x},${(mid - Math.max(-1.2, Math.min(1.2, v)) * amp).toFixed(1)}`);
+		}
+		g.path('M' + d.join(' L'), { fill: 'none', stroke: c, width: 1.8, join: 'round' });
+		g.circle(xd, mid, 4.5, { fill: c, stroke: 'well', width: 1.2, cursor: 'ew-resize' }).on = gesture('Delay Time');
+		if (!(t && t.noFade))
+			g.circle(xf, fadeIn ? mid - amp : mid, 4.5, { fill: c, stroke: 'well', width: 1.2, cursor: 'ew-resize' }).on = gesture('Fade Time');
+	} });
+}

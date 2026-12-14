@@ -3,7 +3,8 @@
 
 import { h, band, cell, stack } from './ui.js';
 import { editing, singular } from './unit.js';
-import { soundBrowser, copyInto, hasInit, initSound } from './library.js';
+import { copyInto, hasInit, initSound } from './library.js';
+import { soundPicker } from './soundbrowser.js';
 import { platform } from './platform.js';
 
 const WHOLE = ['PERFORMANCES', 'MULTITIMBRES'];
@@ -19,24 +20,38 @@ function partOf(ctx, kind) {
 // the edits dropped, asked first where there are any
 const mayDrop = async (ctx, what) => !ctx.dirty() || platform.confirm(`Drop the edits to the ${what}?`);
 
-// the buttons alone, for a page whose own first strip names the sound some other way
-export function initCopy(ctx, kind, o = {}) {
+// INIT and COPY FROM… of a sound as actions: { init: { run, can, title }, copy: { run, title } or null }
+export function soundActions(ctx, kind, o = {}) {
 	const what = singular(kind), part = partOf(ctx, kind);
 	const init = o.init || (async () => {
 		if (await mayDrop(ctx, what))
 			await initSound(ctx, kind, part);
 	});
-	const copy = o.copy || (() => soundBrowser(ctx, part, kind, { copy: async (bank, k) => {
+	const copy = o.copy || (() => soundPicker(ctx, part, kind, { files: true, copy: async (bank, k) => {
 		if (await mayDrop(ctx, what))
 			await copyInto(ctx, kind, part, bank, k);
 	} }));
 	const can = o.can ?? hasInit(ctx, kind);
 	// nothing to copy from where the machine keeps no sounds of the kind (the Studio Canvases' multitimbre)
 	const copies = !!o.copy || !!(ctx.machine.kinds || {})[kind];
+	return {
+		init: { run: init, can, title: can ? `Every parameter of the ${what} as the unit’s own INIT leaves it` : `The unit’s INIT ${what} has not been captured for this model yet` },
+		copy: copies ? { run: copy, title: `Another ${what}’s parameters into this one, which stays where it came from` } : null,
+	};
+}
+
+// the two as a section's buttons (tonepage.js's tools)
+export function soundTools(ctx, kind, o = {}) {
+	const A = soundActions(ctx, kind, o);
+	return [A.copy ? { label: 'COPY FROM…', title: A.copy.title, run: A.copy.run } : null, { label: 'INIT', title: A.init.title, can: A.init.can, run: A.init.run }].filter(Boolean);
+}
+
+// the buttons alone, for a page whose own first strip names the sound some other way
+export function initCopy(ctx, kind, o = {}) {
+	const what = singular(kind), A = soundActions(ctx, kind, o);
 	return cell(' ', stack(
-		h('button', { disabled: !can, title: can ? `Every parameter of the ${what} as the unit’s own INIT leaves it` : `The unit’s INIT ${what} has not been captured for this model yet`,
-			onclick: init }, `INIT ${what.toUpperCase()}`),
-		copies ? h('button', { title: `Another ${what}’s parameters into this one, which stays where it came from`, onclick: copy }, 'COPY FROM…') : null));
+		h('button', { disabled: !A.init.can, title: A.init.title, onclick: A.init.run }, `INIT ${what.toUpperCase()}`),
+		A.copy ? h('button', { title: A.copy.title, onclick: A.copy.run }, 'COPY FROM…') : null));
 }
 
 // the strip: its title, the name's cell (and a category's, where the kind has one), the buttons
