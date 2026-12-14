@@ -134,8 +134,8 @@ const uint8_t *WaveSet::take(const scemu_roms_t *roms, uint8_t **owned) const
 	const WaveDump *d = find_dump(this, roms, &descrambled);
 	if (!d)
 		return nullptr;
-	if (descrambled && !select)
-		return static_cast<const uint8_t *>(roms->wave_rom);
+	// always a copy: the caller may free roms once the machine is made (scemu_open_files does), and the Sound
+	// Canvas boards keep this image for the machine's life
 	if (!(*owned = static_cast<uint8_t *>(malloc(size))))
 		return nullptr;
 	size_t at = 0, from = 0;
