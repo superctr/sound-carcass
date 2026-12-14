@@ -16,6 +16,7 @@ namespace scemu::board
 /* PREVIEW and the encoder's push on the gate array's port 1, active low */
 constexpr uint8_t GA_PREVIEW = 0x01;
 constexpr uint8_t GA_VALUE = 0x02;
+constexpr uint32_t XV_SYSTEM_TX_EDIT = 0x21u;
 
 using namespace scemu::analog;
 using namespace scemu::core;
@@ -744,6 +745,22 @@ bool Xv3080::nvram_set(const void *buffer, size_t size)
 	memcpy(sram.get(), buffer, XV3080_SRAM_SIZE);
 	cpu.jit_written(0x00800000, XV3080_SRAM_SIZE);
 	return true;
+}
+
+int Xv3080::unit_setting(const char *key) const
+{
+	return !strcmp(key, "tx_edit") ? (sram[XV_SYSTEM_TX_EDIT] & 0x80) != 0 : -1;
+}
+
+const char *Xv3080::set_unit_setting(const char *key, int value)
+{
+	if (strcmp(key, "tx_edit"))
+		return "the machine keeps no such setting";
+	if (value < 0 || value > 1)
+		return "the value is out of the setting's range";
+	sram[XV_SYSTEM_TX_EDIT] = (uint8_t)(value ? sram[XV_SYSTEM_TX_EDIT] | 0x80 : sram[XV_SYSTEM_TX_EDIT] & ~0x80);
+	cpu.jit_written(0x00800000 + XV_SYSTEM_TX_EDIT, 1);
+	return nullptr;
 }
 
 /* ---------------------------------------------------------------- the state */

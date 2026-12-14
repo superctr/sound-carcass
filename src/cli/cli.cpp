@@ -306,7 +306,7 @@ static char *editor_machine(void *user, const char *request)
 			           i == 1 ? "\"another\"" : "");
 		sctext_put(&t, "]}");
 	}
-	else if (!strcmp(word, "controller") || !strcmp(word, "wanted"))
+	else if (!strcmp(word, "controller") || !strcmp(word, "unit-setting") || !strcmp(word, "wanted"))
 		return scmachine_wanted_request(&e->wanted, e->m, request);
 	else if (!strcmp(word, "restart") || (!strcmp(word, "power") && page[0] == '1'))
 	{

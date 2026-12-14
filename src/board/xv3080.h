@@ -99,6 +99,8 @@ public:
 	size_t nvram_size() const override;
 	size_t nvram_get(void *buffer, size_t size) const override;
 	bool nvram_set(const void *buffer, size_t size) override;
+	int unit_setting(const char *key) const override;
+	const char *set_unit_setting(const char *key, int value) override;
 	void read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t count, int width) override;
 	Slots *slots() override { return this; }
 	DataCard *data_card() override { return this; }

@@ -112,6 +112,8 @@ public:
 	size_t nvram_size() const override;
 	size_t nvram_get(void *buffer, size_t size) const override;
 	bool nvram_set(const void *buffer, size_t size) override;
+	int unit_setting(const char *key) const override;
+	const char *set_unit_setting(const char *key, int value) override;
 	void read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t count, int width) override;
 
 	/* for the tests */
@@ -169,6 +171,7 @@ protected:
 	int decode(uint32_t address, uint32_t *offset) const;
 	void flash_bus_write(uint32_t offset, uint16_t data);
 	const uint8_t *newest_record() const;
+	uint8_t *own_record() const;
 	bool usb_start_mode() const;
 	bool usb_take(int cable, uint8_t byte);
 	bool display_changed();

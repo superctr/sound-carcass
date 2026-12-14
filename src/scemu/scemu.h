@@ -506,6 +506,16 @@ bool scemu_option_board(const scemu_t *m);
 int scemu_controller(const scemu_t *m);
 bool scemu_set_controller(scemu_t *m, int controller);
 
+/* A setting the unit's battery memory keeps that no message reaches, by key: "tx_edit" (0 or 1), the switch that has the
+ * unit send its panel's edits as data sets: the XV-5080's and XV-3080's in their battery SRAM, the JV-1080's likewise,
+ * the SD-80's and SD-90's Control Output in their flash's newest settings record (the SD-90's factory record written
+ * where it has none yet, the SD-80's refused), the Fantom's in its system record (the factory record written where it
+ * has none yet; read as the factory's until then).  The firmware reads it as it starts, so a change takes effect at
+ * scemu_reset.  -1 from scemu_unit_setting, and false with scemu_error from scemu_set_unit_setting, where the model
+ * keeps no such setting or the value is out of its range. */
+int scemu_unit_setting(const scemu_t *m, const char *key);
+bool scemu_set_unit_setting(scemu_t *m, const char *key, int value);
+
 /* What is plugged into the model's port for a mouse or a remote (its sockets' ext_port: the S-770's and S-750's EXT
  * CTRL, the S-760's on its OP-760-1, which reads as nothing without the board): nothing, a mouse (the MU-1), the
  * RC-100 remote, or the RC-100 with the mouse in its own jack.  The machine starts with the mouse, as MAME's do.  The

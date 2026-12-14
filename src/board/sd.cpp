@@ -39,6 +39,8 @@ constexpr int USB_STATE_CONFIGURED = 6;
 
 constexpr int SD90_SETTINGS_OFFSET = 0x10;
 constexpr int SD90_START_UP_MIDI = 0x40;
+constexpr int SD_TX_EDIT = 0x08;
+constexpr uint32_t SD80_RECORD_SIZE = 0x26u;
 
 using namespace scemu::analog;
 using namespace scemu::core;
@@ -732,6 +734,50 @@ const uint8_t *Sd80::newest_record() const
 		newest = record;
 	}
 	return newest;
+}
+
+/* the newest settings record of the model's own tag, the SD-80's or the SD-90's, nullptr with none */
+uint8_t *Sd80::own_record() const
+{
+	static const uint8_t SD80_TAG[0x10] = { 'R', 'o', 'l', 'a', 'n', 'd', ' ', 'D', 'M', 'Z', '0', '8', 0x44, 0xbb, 0x50, 0xaf };
+	const uint8_t *tag = sd90_ ? SD90_FACTORY_RECORD : SD80_TAG;
+	const uint32_t size = sd90_ ? SD90_RECORD_SIZE : SD80_RECORD_SIZE;
+	uint8_t *newest = nullptr;
+	for (uint32_t at = 0; at + size <= SD90_SETTINGS_SIZE; at += size)
+	{
+		uint8_t *record = flash.get() + SD90_SETTINGS + at;
+		if (memcmp(record, tag, 0x10) || memcmp(record + size - 0x10, tag, 0x10))
+			break;
+		newest = record;
+	}
+	return newest;
+}
+
+int Sd80::unit_setting(const char *key) const
+{
+	if (strcmp(key, "tx_edit"))
+		return -1;
+	const uint8_t *record = own_record();
+	return record ? (record[SD90_SETTINGS_OFFSET] & SD_TX_EDIT) != 0 : sd90_ ? (SD90_FACTORY_RECORD[SD90_SETTINGS_OFFSET] & SD_TX_EDIT) != 0 : -1;
+}
+
+const char *Sd80::set_unit_setting(const char *key, int value)
+{
+	if (strcmp(key, "tx_edit"))
+		return "the machine keeps no such setting";
+	if (value < 0 || value > 1)
+		return "the value is out of the setting's range";
+	uint8_t *record = own_record();
+	if (!record && sd90_)
+	{
+		record = flash.get() + SD90_SETTINGS;
+		memcpy(record, SD90_FACTORY_RECORD, SD90_RECORD_SIZE);
+	}
+	if (!record)
+		return "the flash holds no settings record";
+	record[SD90_SETTINGS_OFFSET] = (uint8_t)(value ? record[SD90_SETTINGS_OFFSET] | SD_TX_EDIT : record[SD90_SETTINGS_OFFSET] & ~SD_TX_EDIT);
+	cpu.jit_flush();
+	return nullptr;
 }
 
 /* the MIDI Start Up of the newest settings record, USB with none */

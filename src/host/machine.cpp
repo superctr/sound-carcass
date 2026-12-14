@@ -2249,15 +2249,29 @@ static char *cd_in_answer(scmachine_t *mc)
 	return t.s;
 }
 
-/* the settings wanted for the next start by key, and the highest value each takes */
+/* the settings wanted for the next start by key, the Controller's first, and the highest value each takes */
 static const struct { const char *key; int max; } WANTED[SCMACHINE_WANTED] = {
-	{ "controller", 2 },
+	{ "controller", 2 }, { "tx_edit", 1 },
 };
+
+static int wanted_index(const char *key)
+{
+	for (int k = 0; k < SCMACHINE_WANTED; k++)
+		if (!strcmp(WANTED[k].key, key))
+			return k;
+	return -1;
+}
+
+/* the unit's own value of setting k, -1 where it keeps none */
+static int wanted_now(scemu_t *m, int k)
+{
+	return k ? scemu_unit_setting(m, WANTED[k].key) : scemu_controller(m);
+}
 
 char *scmachine_wanted_request(scmachine_wanted_t *w, scemu_t *m, const char *request)
 {
-	char word[16] = "", key[32] = "";
-	sscanf(request, "%15s %31s", word, key);
+	char word[16] = "", key[32] = "", value[16] = "";
+	sscanf(request, "%15s %31s %15s", word, key, value);
 	sctext_t t = { 0 };
 	if (!strcmp(word, "wanted"))
 	{
@@ -2270,24 +2284,30 @@ char *scmachine_wanted_request(scmachine_wanted_t *w, scemu_t *m, const char *re
 		sctext_put(&t, "}}");
 		return t.s;
 	}
-	if (strcmp(word, "controller"))
+	const bool controller = !strcmp(word, "controller");
+	if (!controller && strcmp(word, "unit-setting"))
 		return NULL;
-	const int k = 0, now = scemu_controller(m);
-	if (key[0])
+	if (controller)
 	{
-		const int v = atoi(key);
+		snprintf(value, sizeof(value), "%s", key);
+		snprintf(key, sizeof(key), "controller");
+	}
+	const int k = wanted_index(key), now = k < 0 ? -1 : wanted_now(m, k);
+	if (value[0])
+	{
+		const int v = atoi(value);
 		if (now < 0)
-			return sctext_answer("the machine keeps no controller setting");
+			return sctext_answer(controller ? "the machine keeps no controller setting" : "the machine keeps no such setting");
 		if (v < 0 || v > WANTED[k].max)
-			return sctext_answer("a controller is 0, 1 or 2");
+			return sctext_answer(controller ? "a controller is 0, 1 or 2" : "the value is out of the setting's range");
 		w->value[k] = v == now ? 0 : v + 1;
 	}
 	if (now < 0)
-		sctext_put(&t, "{\"controller\":null,\"wanted\":null}");
+		sctext_put(&t, "{\"%s\":null,\"wanted\":null}", controller ? "controller" : "value");
 	else if (w->value[k])
-		sctext_put(&t, "{\"controller\":%d,\"wanted\":%d}", now, w->value[k] - 1);
+		sctext_put(&t, "{\"%s\":%d,\"wanted\":%d}", controller ? "controller" : "value", now, w->value[k] - 1);
 	else
-		sctext_put(&t, "{\"controller\":%d,\"wanted\":null}", now);
+		sctext_put(&t, "{\"%s\":%d,\"wanted\":null}", controller ? "controller" : "value", now);
 	return t.s;
 }
 
@@ -2298,7 +2318,7 @@ bool scmachine_wanted_write(scmachine_wanted_t *w, scemu_t *m)
 		if (w->value[k])
 		{
 			any = true;
-			if (!scemu_set_controller(m, w->value[k] - 1))
+			if (k ? !scemu_set_unit_setting(m, WANTED[k].key, w->value[k] - 1) : !scemu_set_controller(m, w->value[k] - 1))
 				fprintf(stderr, "%s not written: %s\n", WANTED[k].key, scemu_error(m));
 		}
 	memset(w, 0, sizeof(*w));
@@ -2314,7 +2334,7 @@ void scmachine_apply_wanted(scmachine_t *mc)
 	pthread_mutex_unlock(&mc->lock);
 }
 
-/* "controller" and "wanted" (scmachine_wanted_request) on the running machine */
+/* "controller", "unit-setting" and "wanted" (scmachine_wanted_request) on the running machine */
 static char *wanted_request(scmachine_t *mc, const char *request)
 {
 	if (!scmachine_ready(mc))
@@ -2763,7 +2783,7 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 		return panel_request(mc, request, word, arg, arg2);
 	if (!strcmp(word, "video") || !strcmp(word, "video-hash") || !strcmp(word, "pointer") || !strcmp(word, "mouse") || !strcmp(word, "remote") || !strcmp(word, "remote-dial"))
 		return ext_request(mc, request, word);
-	if (!strcmp(word, "controller") || !strcmp(word, "wanted"))
+	if (!strcmp(word, "controller") || !strcmp(word, "unit-setting") || !strcmp(word, "wanted"))
 		return wanted_request(mc, request);
 	if (!strcmp(word, "floppy"))
 		return floppy_request(mc, request_rest(request, 1));

@@ -102,10 +102,10 @@ struct scmachine_timed { uint64_t at; scemu_button_t button; bool down; };
 
 struct scmachine_card_file { bool there; int64_t mtime, nsec; uint64_t size, ino; };
 
-/* The settings a unit's battery memory keeps that its firmware reads as it starts (the samplers' Controller): one
- * changed is only wanted until the machine starts again, by a restart or the power switch, which writes it into the
- * memory; each the value wanted plus one, zero where none is */
-#define SCMACHINE_WANTED 1
+/* The settings a unit's battery memory keeps that its firmware reads as it starts (the samplers' Controller, the transmit
+ * switch): one changed is only wanted until the machine starts again, by a restart or the power switch, which writes it
+ * into the memory; each the value wanted plus one, zero where none is */
+#define SCMACHINE_WANTED 2
 typedef struct scmachine_wanted
 {
 	int value[SCMACHINE_WANTED];
@@ -316,9 +316,9 @@ void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole);
  * scmachine_put_profile has them differ, the reset and the map (taken at once) aside */
 bool scmachine_profile_changed(const scgui_profile_t *running, const scgui_profile_t *now);
 /* the requests of the settings wanted for the next start (scmachine_wanted_t), on machine m: "controller [N]" the
- * sampler's Controller ({ controller, wanted }, the unit's and the one wanted, null where none), "wanted" every one
- * wanted ({ wanted: { KEY: N } }) and "wanted drop" none; a value the unit holds already drops the one wanted.  NULL
- * for another request.  The caller holds m. */
+ * sampler's Controller ({ controller, wanted }, the unit's and the one wanted, null where none), "unit-setting KEY [N]"
+ * ({ value, wanted }, scemu_unit_setting's keys), "wanted" every one wanted ({ wanted: { KEY: N } }) and "wanted drop"
+ * none; a value the unit holds already drops the one wanted.  NULL for another request.  The caller holds m. */
 char *scmachine_wanted_request(scmachine_wanted_t *w, scemu_t *m, const char *request);
 /* the settings wanted written into m's battery memory, none wanted after: whether any was */
 bool scmachine_wanted_write(scmachine_wanted_t *w, scemu_t *m);

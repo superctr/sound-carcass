@@ -359,6 +359,17 @@ bool scemu_set_controller(scemu_t *m, int controller)
 	return m->error == nullptr;
 }
 
+int scemu_unit_setting(const scemu_t *m, const char *key)
+{
+	return key ? m->board->unit_setting(key) : -1;
+}
+
+bool scemu_set_unit_setting(scemu_t *m, const char *key, int value)
+{
+	m->error = key ? m->board->set_unit_setting(key, value) : "no setting named";
+	return m->error == nullptr;
+}
+
 static const char *drive_fits(const scemu_t *m, int drive, scemu_medium_kind_t kind)
 {
 	const scemu_model_sockets_t k = info_of(m->model).sockets;

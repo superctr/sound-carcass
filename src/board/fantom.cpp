@@ -53,6 +53,19 @@ static const uint16_t ANALOG_REST[FANTOM_ANALOG] = { 0x200, 0, 0, 0, 0, 0x3ff, 0
  * ends of the KEYBOARD port's reading (CC20 127 at the lower position, 0 at the upper): halfwords, the bender's ends
  * and dead band, the modulation's zero point and top, the D-Beam's two readings.  The rest of the memory is blank. */
 constexpr uint32_t CALIBRATION_AT = 0x3e0u;
+constexpr uint32_t SYSTEM_RECORD = 0xe000u;
+constexpr uint32_t SYSTEM_RECORD_SIZE = 0x56u;
+constexpr uint32_t SYSTEM_TX_EDIT = 0x33u;
+
+static const uint8_t SYSTEM_FACTORY_RECORD[SYSTEM_RECORD_SIZE] =
+{
+	'R', 'o', 'l', 'a', 'n', 'd', ' ', 'M', 'I', 'G', 'T', '4', 0x44, 0xbb, 0x50, 0xaf,
+	0x01, 0x00, 0x00, 0x00, 0x54, 0xe0, 0x04, 0x00, 0x83, 0xfd, 0x7c, 0x02, 0x04, 0x08, 0x10, 0x20,
+	0x40, 0x81, 0x02, 0x04, 0x08, 0x10, 0x00, 0xe1, 0x04, 0x13, 0x58, 0x98, 0x7f, 0x79, 0xfe, 0x47,
+	0xfa, 0x9f, 0xc0, 0x7a, 0x10, 0x00, 0x9e, 0x3c, 0xf1, 0xe7, 0x8f, 0x3c, 0x78, 0x00, 0xc0, 0x39,
+	0x20, 0xa0, 0x1c, 0x0b, 0x14, 0x00,
+	'R', 'o', 'l', 'a', 'n', 'd', ' ', 'M', 'I', 'G', 'T', '4', 0x44, 0xbb, 0x50, 0xaf
+};
 static const uint8_t CALIBRATION[16] =
 {
 	0x00, 0x0c, 0x01, 0xa4, 0x02, 0x5c, 0x03, 0xf3, 0x00, 0x66, 0x03, 0x00, 0x00, 0x00, 0x03, 0xff,
@@ -1081,6 +1094,33 @@ bool Fantom::nvram_set(const void *buffer, size_t size)
 		memset(flash.get() + FANTOM_SETTINGS_BASE, 0xff, FANTOM_SETTINGS_SIZE);
 	cpu.jit_flush();
 	return true;
+}
+
+static bool system_record(const uint8_t *record)
+{
+	return !memcmp(record, SYSTEM_FACTORY_RECORD, 0x10) && !memcmp(record + SYSTEM_RECORD_SIZE - 0x10, SYSTEM_FACTORY_RECORD, 0x10);
+}
+
+int Fantom::unit_setting(const char *key) const
+{
+	if (strcmp(key, "tx_edit"))
+		return -1;
+	const uint8_t *record = flash.get() + SYSTEM_RECORD;
+	return ((system_record(record) ? record : SYSTEM_FACTORY_RECORD)[SYSTEM_TX_EDIT] & 0x80) != 0;
+}
+
+const char *Fantom::set_unit_setting(const char *key, int value)
+{
+	if (strcmp(key, "tx_edit"))
+		return "the machine keeps no such setting";
+	if (value < 0 || value > 1)
+		return "the value is out of the setting's range";
+	uint8_t *record = flash.get() + SYSTEM_RECORD;
+	if (!system_record(record))
+		memcpy(record, SYSTEM_FACTORY_RECORD, SYSTEM_RECORD_SIZE);
+	record[SYSTEM_TX_EDIT] = (uint8_t)(value ? record[SYSTEM_TX_EDIT] | 0x80 : record[SYSTEM_TX_EDIT] & ~0x80);
+	cpu.jit_flush();
+	return nullptr;
 }
 
 /* ---------------------------------------------------------------- the state */

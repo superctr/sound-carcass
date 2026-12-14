@@ -222,6 +222,10 @@ public:
 	virtual int controller() const { return -1; }
 	virtual bool has_controller() const { return false; }
 	virtual void set_controller(int controller) { (void)controller; }
+	//! A setting its battery memory keeps by key (scemu_unit_setting); -1 where it keeps none of that key.
+	virtual int unit_setting(const char *key) const { (void)key; return -1; }
+	//! Writes one; nullptr, or why it cannot.
+	virtual const char *set_unit_setting(const char *key, int value) { (void)key, (void)value; return "the machine keeps no such setting"; }
 
 	virtual analog::Stage *analog() { return nullptr; }
 

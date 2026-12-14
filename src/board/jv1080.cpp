@@ -33,6 +33,7 @@ constexpr int PORT_B_PCM = 1;
 constexpr int PORT_B_EXP = 2;
 
 constexpr int ADC_HEALTHY_CELL = 620;
+constexpr uint32_t JV1080_SYSTEM_TX_EDIT = 0x12u;
 
 using namespace scemu::analog;
 using namespace scemu::core;
@@ -694,6 +695,22 @@ bool Jv1080::nvram_set(const void *buffer, size_t size)
 	cpu.jit_written(0x02380000, JV1080_SRAM_SIZE);
 	blank_sram_ = sram_blank();
 	return true;
+}
+
+int Jv1080::unit_setting(const char *key) const
+{
+	return !strcmp(key, "tx_edit") ? (sram[JV1080_SYSTEM_TX_EDIT] & 0x04) != 0 : -1;
+}
+
+const char *Jv1080::set_unit_setting(const char *key, int value)
+{
+	if (strcmp(key, "tx_edit"))
+		return "the machine keeps no such setting";
+	if (value < 0 || value > 1)
+		return "the value is out of the setting's range";
+	sram[JV1080_SYSTEM_TX_EDIT] = (uint8_t)(value ? sram[JV1080_SYSTEM_TX_EDIT] | 0x04 : sram[JV1080_SYSTEM_TX_EDIT] & ~0x04);
+	cpu.jit_written(0x02380000 + JV1080_SYSTEM_TX_EDIT, 1);
+	return nullptr;
 }
 
 /* ---------------------------------------------------------------- the state */
