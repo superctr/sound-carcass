@@ -164,7 +164,7 @@ export async function makeContext() {
 	// the tabs that edit an area of parts, each by the map's word for it
 	const multis = machine.multis || {};
 	const state = {
-		mode: 'PATCH', sub: {}, soundMode: 1, part: 0, partBank: 0, tones: [0, 1, 2, 3], linked: [], key: 36,
+		mode: 'PATCH', sub: {}, soundMode: 1, part: 0, partBank: 0, tones: [0, 1, 2, 3], linked: [], wavesLinked: [], key: 36,
 		fxSel: 'mfx1', libKind: 'PATCHES', libSel: [], libFilter: '', libCat: null, libBank: null, libFav: false, gsPart: 0,
 		lastPatch: null, lastRhythm: null, writeFrom: null,
 	};
@@ -245,10 +245,11 @@ export async function makeContext() {
 			const F = machine.family, tab = F.soundMode && Object.keys(multis).find((t) => F.soundMode[t] === state.soundMode || (F.keeps && F.keeps(t, state.soundMode)));
 			return multis[tab] || Object.values(multis)[0] || 'Performance';
 		},
-		multiAt: () => map.top(`Temporary ${ctx.multi}`),
-		partAt: (p) => map.child(ctx.multiAt(), `${ctx.multi} Part (Part ${p + 1})`),
-		tempPatch: (p) => map.tempPatch(p, ctx.multi),
-		tempRhythm: (p) => map.tempRhythm(p, ctx.multi),
+		// (area: another area of parts than the one the editor is on)
+		multiAt: (area = ctx.multi) => map.top(`Temporary ${area}`),
+		partAt: (p, area = ctx.multi) => map.child(ctx.multiAt(area), `${area} Part (Part ${p + 1})`),
+		tempPatch: (p, area = ctx.multi) => map.tempPatch(p, area),
+		tempRhythm: (p, area = ctx.multi) => map.tempRhythm(p, area),
 	};
 	if (map)
 		wireChannels(ctx);

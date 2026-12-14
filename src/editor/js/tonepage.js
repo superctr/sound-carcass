@@ -25,11 +25,12 @@
 //   picture    { title, tools, env (an envelope: its place kept from block to block), min, low (its least height under
 //              the groups: none, min), tall, wrap (its tools may go under its title where both do not fit), draw(w, h)
 //              -> node, under() -> node, underH }
+//   foot       { node() -> node, h }: under the groups, at the foot of their column beside a picture
 
 import { h, picture, live, addClass, watchSignal } from './ui.js';
 import { lift, take, carried, carryChanged } from './carry.js';
 import { metrics } from './theme.js';
-import { pack, orth, roomOf, trackRoom, chosenAnew, redrawer, groupBoxes, groupCells, linesHeight, CELL_GAP, tabShown, showTab, offerTabs, tabRow, namesIn,
+import { pack, orth, roomOf, trackRoom, chosenAnew, redrawer, groupBoxes, groupCells, linesHeight, CELL_GAP, tabShown, showTab, offerTabs, tabRow, tabsWidth, namesIn,
 	pageNames } from './fxpage.js';
 
 const COLUMN = metrics.column;
@@ -161,11 +162,11 @@ function groupsOf(d, b, w, side) {
 // the pane's width.  The sections with an envelope are one size on a page, whichever is chosen: the same height of
 // groups, so the picture stays where it is from block to block.
 function sectionOf(d, b, w, room) {
-	const p = b.picture;
+	const p = b.picture, fh = b.foot ? b.foot.h : 0;
 	if (!p) {
 		w = naturalW(b, w);
 		const G = groupsOf(d, b, w - 2, false);
-		return { b, w, side: false, G, gw: w - 2, body: G.gh, h: BAR + G.gh + 2 };
+		return { b, w, side: false, G, gw: w - 2, body: G.gh + fh, h: BAR + G.gh + fh + 2 };
 	}
 	const GW = gwOf(colsOf(b)), side = w - 2 - GW >= PIC_MIN;
 	const under = p.under ? (p.underH || 84) + 7 : 0, least = PIC_CHROME + under + (p.min || 150);
@@ -173,14 +174,14 @@ function sectionOf(d, b, w, room) {
 	const gw = side ? GW : w - 2;
 	const Gs = envs.map((x) => groupsOf(d, x, gw, side)), gh = Math.max(...Gs.map((G) => G.gh)), G = Gs[envs.indexOf(b)];
 	if (side) {
-		const nat = Math.max(least, gh);
+		const nat = Math.max(least, gh + fh);
 		const body = Math.max(nat, Math.min(p.env ? TALL : p.tall || TALL, room) - BAR - 2);
 		return { b, w, side, G, gw, gh, body, ph: body - PIC_CHROME - under, pw: w - 2 - gw, h: BAR + body + 2, nat: BAR + nat + 2 };
 	}
 	const low = p.low || p.min || 150;
-	const ph = Math.max(low, Math.min(PIC_UNDER, room - BAR - 2 - gh - PIC_CHROME - under));
-	const body = gh + PIC_CHROME + under + ph;
-	return { b, w, side, G, gw, gh, body, ph, pw: w - 2, h: BAR + body + 2, nat: BAR + gh + least - (p.min || 150) + low + 2 };
+	const ph = Math.max(low, Math.min(PIC_UNDER, room - BAR - 2 - gh - fh - PIC_CHROME - under));
+	const body = gh + fh + PIC_CHROME + under + ph;
+	return { b, w, side, G, gw, gh, body, ph, pw: w - 2, h: BAR + body + 2, nat: BAR + gh + fh + least - (p.min || 150) + low + 2 };
 }
 
 // a section with no picture as wide as its placed lines (and a group beside them), or its groups on one line, at most w
@@ -192,7 +193,7 @@ function naturalW(b, w) {
 export function groupsW(x, slack = COLUMN) {
 	const L = linesOf(x), l = L.length ? null : pack(flatOf(x), 1e5)[0] || [], s = sideOf(x);
 	const lw = L.length ? Math.max(...L.map((y) => lineW(y) + y.length * slack)) : lineW(l) + l.length * slack;
-	return lw + (s ? CELL_GAP + s.n * COLUMN + 2 + slack : 0) + 2;
+	return lw + (s ? sideW(s) + slack : 0) + 2;
 }
 
 function section(d, S, sel, redo) {
@@ -209,7 +210,8 @@ function section(d, S, sel, redo) {
 		redo();
 	};
 	const boxes = S.G.node(measure);
-	const groups = boxes ? h('div', { class: 'tgroups', style: { width: `${S.gw}px`, ...(S.gh && !S.side ? { minHeight: `${S.gh}px` } : {}) } }, boxes) : null;
+	const foot = b.foot ? h('div', { class: 'tfoot' }, b.foot.node()) : null;
+	const groups = boxes || foot ? h('div', { class: 'tgroups', style: { width: `${S.gw}px`, ...(S.gh && !S.side ? { minHeight: `${S.gh + (foot ? b.foot.h : 0)}px` } : {}) } }, boxes, foot) : null;
 	const pic = p ? h('div', { class: 'tpic', style: { width: `${S.pw}px` } },
 		h('div', { class: p.wrap ? 't wrap' : 't' }, h('span', {}, p.title || ''), p.tools ? h('div', { class: 'tl' }, p.tools) : null),
 		h('div', { class: 'pbox', style: { height: `${S.ph}px` } }, p.draw(S.pw - PIC_PAD, S.ph - 2)),
@@ -220,48 +222,53 @@ function section(d, S, sel, redo) {
 
 // ------------------------------------------------------------------ groups filling a width
 
-// a description's groups as its lines place them (its group beside them after), or all of them in a row
-const flatOf = (x) => [...(x.lines ? x.lines.flat() : x.groups || []), x.side].filter(Boolean);
+// a description's groups as its lines place them (its groups beside them after), or all of them in a row
+const sidesOf = (x) => [x.side].flat().filter(Boolean);
+const flatOf = (x) => [...(x.lines ? x.lines.flat() : x.groups || []), ...sidesOf(x)].filter(Boolean);
 // a placed line's cells, each group whole; a line's width in pixels, its boxes' borders and gaps and the groups'
 // padding with it
 const placed = (l) => pack(l.filter(Boolean), 1e5)[0] || [];
 const lineW = (l) => l.reduce((a, x) => a + x.n * COLUMN + 2, 0) + CELL_GAP * Math.max(0, l.length - 1) + 20;
 const linesOf = (x) => (x.lines || []).map(placed).filter((l) => l.length);
-const sideOf = (x) => (x.side ? placed([x.side])[0] : null);
+// the groups beside the lines, one under another, placed (none: null), and the width they take with the gap before them
+const sideOf = (x) => { const ss = sidesOf(x).map((g) => placed([g])[0]).filter(Boolean); return ss.length ? ss : null; };
+const sideW = (ss) => CELL_GAP + Math.max(...ss.map((c) => c.n)) * COLUMN + 2;
 // a packed last line less full than this keeps its own width
 const FULL = 0.6;
 
 // Groups filling w pixels, each line of boxes ending flush at the right: the boxes share what a line leaves by their
 // columns, their controls kept where the grid puts them.  desc { lines: [[group...]...], side } as placed by hand
-// (side: a group at their right, as tall as they are; a group's `wide`, the same in another form, packed in its
+// (side: a group at their right, as tall as they are, or several one under another, the last taking what the others
+// leave; a group's `wide`, the same in another form, packed in its
 // place where there is no picture beside), or { groups: [group...] } to be packed; o.cols the columns
 // placed lines must keep within, o.pack: packed whatever the lines.  Placed lines are kept where every one fits (with
 // the group beside them), else the groups are packed on the width, a last line less than FULL of it not stretched.
 // -> { lines, h (reckoned), node(onbox) }
 export function fillGroups(desc, w, o = {}) {
 	const L = linesOf(desc), S = sideOf(desc), cols = (l) => l.reduce((a, x) => a + x.n, 0);
-	const sw = S ? CELL_GAP + S.n * COLUMN + 2 : 0;
+	const sw = S ? sideW(S) : 0;
 	const keep = L.length && !o.pack && L.every((l) => lineW(l) + sw <= w && (!o.cols || cols(l) <= o.cols));
 	// (packed under a picture, a group's wide form where it has one)
 	const g = keep ? null : flatOf(desc).map((x) => (x.wide && !o.cols ? x.wide : x));
 	const lines = keep ? L : g.length ? pack(g, w - 20) : [];
 	const grow = (l, i) => keep || i < lines.length - 1 || lineW(l) >= FULL * w;
-	return { lines, h: Math.max(linesHeight(lines), keep && S ? linesHeight([[S]]) : 0), node: (onbox) => {
+	return { lines, h: Math.max(linesHeight(lines), keep && S ? linesHeight(S.map((c) => [c])) : 0), node: (onbox) => {
 		const n = keep && S ? besideBoxes(lines, S) : groupBoxes(lines, undefined, grow);
 		if (n && onbox)
 			n.attrs.onbox = onbox;
 		return n;
 	} };
 }
-// lines of boxes ending flush with a box beside them all, as tall as they are
+// lines of boxes ending flush with boxes beside them all, as tall as they are (the last beside them takes what the
+// others leave)
 function besideBoxes(lines, side) {
-	const row = (l) => {
+	const row = (l, fix) => {
 		const cells = groupCells(l);
 		cells.forEach((c, k) => addClass(c, `g${Math.max(1, Math.min(12, l[k].n))}`));
-		return h('div', { class: 'line' }, cells);
+		return h('div', { class: fix ? 'line fix' : 'line' }, cells);
 	};
-	return h('div', { class: 'groups' }, h('div', { class: 'band beside' }, h('div', { class: 'lines' }, lines.map(row)),
-		h('div', { class: 'lines side' }, row([side]))));
+	return h('div', { class: 'groups' }, h('div', { class: 'band beside' }, h('div', { class: 'lines' }, lines.map((l) => row(l))),
+		h('div', { class: 'lines side' }, side.map((c, i) => row([c], i < side.length - 1)))));
 }
 
 // the order the blocks are reached in from the chosen one: nearest first, the one after before the one before
@@ -339,8 +346,11 @@ export function tonePage(d) {
 //   rows       [[section...]...]: the sections side by side as a wide pane has them
 //   narrow     [[section...]...]: the same in the order a narrower pane stacks them (none: rows'), a row whose sections
 //              do not fit side by side, or would leave more than SMALL empty under one, standing as a row a section
+//   flush      a row of one section is as wide as the others (none: as wide as its groups)
 // A section:
 //   id, title, tag, tools (as a block's)
+//   tabs       { names, at, show(i) }: tabs of its own in its bar (which of like items it shows), where no groups are
+//              behind tabs; on rows of about the same length where one does not hold them, the bar as much taller
 //   forms      the ways its groups may be placed, each { lines, side } as fillGroups takes them: in a row with others
 //              those leaving least room empty (ownRow), alone the lowest; beside a picture the one as tall as the
 //              picture's frame can be (grown)
@@ -358,11 +368,12 @@ const rankOf = (g) => (g && g.rank) || 0;
 // a form without the groups of rank cut and above; those groups, by rank
 function cutForm(f, cut) {
 	const keep = (g) => rankOf(g) < cut;
-	return { lines: (f.lines || []).map((l) => l.filter(keep)).filter((l) => l.length), side: f.side && keep(f.side) ? f.side : null };
+	const side = sidesOf(f).filter(keep);
+	return { lines: (f.lines || []).map((l) => l.filter(keep)).filter((l) => l.length), side: side.length ? side : null };
 }
 function hiddenOf(s, cut) {
 	const f = s.forms[0];
-	return [...(f.lines || []).flat(), f.side].filter((g) => g && rankOf(g) >= cut).sort((a, b) => rankOf(a) - rankOf(b));
+	return [...(f.lines || []).flat(), ...sidesOf(f)].filter((g) => g && rankOf(g) >= cut).sort((a, b) => rankOf(a) - rankOf(b));
 }
 // groups as pages on w pixels, a page a line of whole groups
 function pagesOf(groups, w) {
@@ -380,10 +391,24 @@ function pagesOf(groups, w) {
 // under it, a switch lower than it reckons itself
 const drawnH = (x) => (x.h === 84 ? 94 : x.h === 70 ? 60 : x.h);
 const boxesH = (lines) => (lines.length ? 20 + lines.reduce((a, l) => a + 34 + Math.max(...l.map(drawnH)), 0) + 8 * (lines.length - 1) : 0);
-const reckoned = (P, gw) => Math.max(boxesH(fillGroups(P, gw).lines), P.side ? boxesH([placed([P.side])]) : 0);
+const reckoned = (P, gw) => Math.max(boxesH(fillGroups(P, gw).lines), boxesH(sidesOf(P).map((g) => placed([g]))));
 const lowest = (ws) => ws.reduce((a, x) => (x.h < a.h ? x : a));
 // the width a section's bar takes: its title, its few words and its buttons, as the bar draws them
-const barW = (s) => 24 + s.title.length * 8 + (typeof s.tag === 'string' ? 10 + s.tag.length * 6.5 : 0) + (s.tools || []).reduce((a, t) => a + t.label.length * 7 + 28, 0);
+const barW = (s) => 24 + s.title.length * 8 + (typeof s.tag === 'string' ? 10 + s.tag.length * 6.5 : 0) + (s.tools || []).reduce((a, t) => a + t.label.length * 7 + 28, 0)
+	+ (s.tabs ? 10 + Math.ceil(tabsWidth(s.tabs.names) / 2) + 24 : 0);
+// a section's own tabs (s.tabs) on w pixels: their rows, each the names on it, and what they add to the bar's height
+const TAB_ROW = 24;
+function tabRowsOf(s, w) {
+	if (!s.tabs)
+		return { rows: [], extra: 0 };
+	const names = s.tabs.names, room = w - 24 - s.title.length * 8 - 10 - (typeof s.tag === 'string' && s.tag ? 10 + s.tag.length * 6.5 : 0)
+		- (s.tools || []).reduce((a, t) => a + t.label.length * 7 + 28, 0) - 10;
+	const n = Math.max(1, Math.ceil(tabsWidth(names) / Math.max(1, room))), per = Math.ceil(names.length / n), rows = [];
+	for (let i = 0; i < names.length; i += per)
+		rows.push({ at: i, names: names.slice(i, i + per) });
+	return { rows, extra: (rows.length - 1) * TAB_ROW };
+}
+export { barW };
 
 // a section's ways at most W wide (beside others in a row: shared): each form, beside its picture or over it, as wide
 // as it is placed (else packed on W), its pages (the first its form, then the hidden groups'), its height (the groups'
@@ -394,15 +419,16 @@ function ownWays(d, s, cut, W, shared = false) {
 	const way = (f, i, w, side) => {
 		const gw = side ? w - pw - 2 : w - 2, pages = [f, ...pagesOf(hid, gw + 2)];
 		// (a page's height kept by the groups on it and how they are placed)
-		const ks = pages.map((P) => `${d.key}|${s.id}|${i}|${i < 0 ? Math.round(w) : ''}|${(P.lines || []).map((l) => l.map((g) => g.title).join()).join('/')}|${P.side ? P.side.title : ''}`);
+		const ks = pages.map((P) => `${d.key}|${s.id}|${i}|${i < 0 ? Math.round(w) : ''}|${(P.lines || []).map((l) => l.map((g) => g.title).join()).join('/')}|${sidesOf(P).map((g) => g.title).join()}`);
 		const ghs = pages.map((P, n) => (ownHeights.has(ks[n]) ? ownHeights.get(ks[n]) : reckoned(P, gw))), gh = Math.max(...ghs);
 		const body = side ? Math.max(gh, ph) : gh + (pic ? ph + 1 : 0);
-		return { s, f, i, w, gw, side, pages, ghs, gh, ks, ph: pic ? pic.h : 0, h: BAR + body + 2 };
+		const tb = pages.length > 1 ? 0 : tabRowsOf(s, w).extra;
+		return { s, f, i, w, gw, side, pages, ghs, gh, ks, tb, ph: pic ? pic.h : 0, h: BAR + tb + body + 2 };
 	};
 	const out = [];
 	s.forms.forEach((f0, i) => {
 		const f = cutForm(f0, cut);
-		if (!f.lines.length && !f.side)
+		if (!f.lines.length && !sidesOf(f).length)
 			return;
 		const gw = Math.max(groupsW(f, 0), hw, barW(s));
 		for (const side of pic ? [true, false] : [false]) {
@@ -413,7 +439,7 @@ function ownWays(d, s, cut, W, shared = false) {
 	});
 	if (!out.length) {
 		const f = cutForm(s.forms[0], cut);
-		out.push(way({ groups: [...f.lines.flat(), f.side].filter(Boolean) }, -1, W, false));
+		out.push(way({ groups: [...f.lines.flat(), ...sidesOf(f)] }, -1, W, false));
 	}
 	return out;
 }
@@ -455,7 +481,7 @@ function ownLayout(d, W, cut, wide) {
 	for (const r of wide ? d.rows : d.narrow || d.rows) {
 		const R = ownRow(d, r, cut, W);
 		if (R)
-			out.push(Object.assign(R, { alone: wide && r.length === 1 && !r[0].picture }));
+			out.push(Object.assign(R, { alone: wide && r.length === 1 && !r[0].picture && !d.flush }));
 		else if (wide)
 			return null;
 		else
@@ -513,7 +539,7 @@ function grown(L, room) {
 // they do, and further until the page fits the pane's height where that makes it lower; else the narrow rows, the
 // highest ranks behind tabs until the page fits the pane; where nothing fits, the lowest (the fewest tabs of those)
 function ownArrange(d, room) {
-	const groups = d.rows.flat().flatMap((s) => [...(s.forms[0].lines || []).flat(), s.forms[0].side]);
+	const groups = d.rows.flat().flatMap((s) => [...(s.forms[0].lines || []).flat(), ...sidesOf(s.forms[0])]);
 	const cuts = [Infinity, ...[...new Set(groups.map(rankOf).filter((r) => r > 0))].sort((a, b) => b - a)];
 	const choose = (tries) => tries.find((L) => L.total <= room.h) || tries.reduce((a, L) => (L.total < a.total ? L : a));
 	const wide = cuts.map((cut) => ownLayout(d, room.w, cut, true)).filter(Boolean);
@@ -527,8 +553,12 @@ function ownSection(d, x, w, R, redo, offer) {
 	const F = fillGroups(x.pages[at], gw);
 	// (the groups hidden behind tabs; one group alone, a button that shows it in place of the rest)
 	let tabs = null, one = null;
+	if (n <= 1 && s.tabs) {
+		const T = tabRowsOf(s, w), row = (r) => tabRow(r.names, r.names, s.tabs.at - r.at, (i) => s.tabs.show(r.at + i));
+		tabs = T.rows.length > 1 ? h('div', { class: 'tabrows' }, T.rows.map(row)) : row(T.rows[0]);
+	}
 	if (n > 1) {
-		const names = pageNames(x.pages.map((P) => [...(P.lines || []), ...(P.side ? [[P.side]] : [])]));
+		const names = pageNames(x.pages.map((P) => [...(P.lines || []), ...sidesOf(P).map((g) => [g])]));
 		const show = (i) => { showTab(tk, i); d.again(); };
 		offer({ names, shown: at, show });
 		if (n === 2 && x.pages[1].lines.flat().length === 1)
@@ -540,7 +570,7 @@ function ownSection(d, x, w, R, redo, offer) {
 	}
 	const tools = (s.tools || []).map((t) => h('button', { title: t.title || null, disabled: t.can === false,
 		onclick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); t.run(); } }, t.label));
-	const bar = h('div', { class: 'tbar' }, h('b', {}, s.title), tagOf(s, 'ty'), tabs,
+	const bar = h('div', { class: 'tbar', style: x.tb ? { height: `${28 + x.tb}px` } : null }, h('b', {}, s.title), tagOf(s, 'ty'), tabs,
 		one || tools.length ? h('div', { class: 'tools' }, one, tools) : null);
 	const measure = (box) => {
 		const hh = Math.round(box.height);
@@ -550,7 +580,7 @@ function ownSection(d, x, w, R, redo, offer) {
 		redo();
 	};
 	const groups = h('div', { class: 'tgroups', style: { width: `${gw}px` } }, F.node(measure));
-	const pw = x.side ? w - gw - 2 : w - 2, ph = x.side ? R.h - BAR - 2 - PIC_CHROME : R.ph;
+	const pw = x.side ? w - gw - 2 : w - 2, ph = x.side ? R.h - BAR - (x.tb || 0) - 2 - PIC_CHROME : R.ph;
 	const pic = p ? h('div', { class: 'tpic', style: { width: `${pw}px` } },
 		h('div', { class: 't' }, h('span', {}, p.title || ''), p.tools ? h('div', { class: 'tl' }, p.tools) : null),
 		h('div', { class: 'pbox', style: { height: `${ph}px` } }, p.draw(pw - PIC_PAD, ph - 2))) : null;

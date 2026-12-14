@@ -232,7 +232,7 @@ const homeSource = (ctx, kind, all) => {
 // A copy of part of a sound adds: o.title, o.lead(kind) banks before the unit's (PARTS: { id, label, count, names(),
 // num(k), sel() -> null, area(k) }), o.off(bank, k) why a sound cannot be read (greyed, not marked), o.pick(bank, k,
 // update, alive) a sound marked (alive() while the picker is open), o.side(update) a node beside the list (what of the
-// sound is copied), o.foot() a line of what the copy does, o.ready() whether COPY may, o.load(kind, alive, update)
+// sound is copied), o.foot() a line of what the copy does, o.ready() whether COPY may (o.ok its word; o.more [{ label, ready(), copy(bank, k) }] other copies beside it), o.load(kind, alive, update)
 // what is read while it is open.  It opens on the source the sound being edited is in, else USER; a copy with lead
 // banks on the first of them.  The dialog is returned.
 //   o.noFiles the machine's own sounds alone; o.restore() as it opens gives what Put back runs in place of choosing
@@ -538,7 +538,8 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 			h('div', { class: 'sbfoot' }, busy ? h('span', { class: 'sfoot' }, busy) : o.foot ? h('span', { class: 'sfoot' }, o.foot()) : quiet ? null : previewPick(isKit(kind) ? 'drum' : 'tone'),
 				h('span', { style: { flex: 1 } }),
 				o.copy ? [h('button', { disabled: !!busy, onclick: () => d.close() }, 'Cancel'),
-					h('button', { class: 'cool', disabled: !!busy || !chosen || (o.ready && !o.ready()), onclick: copy }, 'COPY')]
+					(o.more || []).map((m) => h('button', { disabled: !!busy || !chosen || !m.ready(), onclick: () => { if (chosen && m.ready()) { d.close(); m.copy(chosen.bank, chosen.k); } } }, m.label)),
+					h('button', { class: 'cool', disabled: !!busy || !chosen || (o.ready && !o.ready()), onclick: copy }, o.ok || 'COPY')]
 					: [h('button', { title: 'Esc', onclick: putBack }, 'Put back'), h('button', { class: 'on', onclick: () => d.close() }, 'Done')]))];
 	};
 	// USER's names are read from the unit the first time, and the reading stops when the picker closes

@@ -8,11 +8,8 @@ import { metrics } from './theme.js';
 import { view } from './view.js';
 import { noteName } from './map.js';
 import { platform } from './platform.js';
-import { lift, take, area, ghost, carried, carryChanged } from './carry.js';
 
 export const COLUMN = metrics.column;
-// a picture's width across a strip of n columns
-export const across = (n = 4) => n * COLUMN - 4;
 
 // ------------------------------------------------------------------ controls
 
@@ -25,7 +22,8 @@ export function listOf(labels, index, pick, o = {}) {
 }
 
 // A value as a bar in its box, dragged sideways and double-clicked to type (a part's level, pan and sends): o.rnd(v)
-// the value drawn as stripes (a random pan), o.text(v) its text
+// the value drawn as stripes (a random pan), o.text(v) its text; o.upright: standing, dragged up and down, o.tag a
+// short name under it (the palette's envelopes); o.nowheel: the wheel is left to what scrolls under it
 export function slider(store, at, name, o = {}) {
 	const p = typeof name === 'object' ? name : store.param(at, name);
 	if (p.absent)
@@ -113,74 +111,23 @@ export function curvePick(store, at, name, curves, o = {}) {
 export const vc = (k, n = 1, left = false) => h('div', { class: `vc${left ? ' l' : ''}`, style: { width: `${n * COLUMN}px` } }, k || null);
 
 // A set of like items as vertical strips: an item a column four columns wide, a group a row across them.
-//   items: [{ label, sw (its on switch, a node), on (false dims it), linked (edited with the others), pick() (its
-//            LINK button), here (outlined) }]
+//   items: [{ label, sw (its on switch, a node), on (false dims it) }]
 //   rows:  [[heading, tools, (i) => [[control, columns, left]...]]]; a row no item has a control for is left out
-// o.cols: the strips' width in columns (4), o.head: the corner's node.  With o.store and o.copy, an item's head dragged
-// onto another's copies it: o.copy(from, to, shown), shown[i] the [leaf, parameter name] pairs item i's controls on
-// this tab were built from, in order.  Once the pointer leaves the head it pressed, its label follows the pointer and
-// the others read "COPY TO ..."; a release anywhere but on another head, or the pointer leaving the strips, lets the
-// drag go.
+// o.cols: the strips' width in columns (4), o.head: the corner's node
 export function strips(items, rows, o = {}) {
 	const n = o.cols || 4, SW = n * COLUMN + 16;
 	const last = (i) => (i === items.length - 1 ? ' lastcol' : '');
-	const cls = (t) => `${t.linked ? ' sel' : ''}${t.on === false ? ' off' : ''}${t.here ? ' here' : ''}`;
-	// the parameters each item's controls ask the store for as they are built
-	const shown = items.map(() => []);
-	const S = o.copy ? o.store : null;
-	const built = rows.filter(Boolean).map(([head, tools, f]) => [head, tools, items.map((_, i) => {
-		if (!S)
-			return (f(i) || []).filter(Boolean);
-		const param = S.param;
-		S.param = function (at, name) {
-			const q = param.call(this, at, name);
-			if (q && !q.absent && !shown[i].some(([a, x]) => a.base === at.base && x === q.name))
-				shown[i].push([at, q.name]);
-			return q;
-		};
-		try {
-			return (f(i) || []).filter(Boolean);
-		} finally {
-			S.param = param;
-		}
-	})]).filter(([, , cells]) => cells.some((c) => c.some(([k]) => k)));
-	// a head lifted and let go on another's: that one copied onto it (every other head reads so: which one the pointer
-	// is over matters not)
-	const drag = (t, i) => (o.copy ? { ...lift(shown, i, t.label, i), onpointerup: take(shown, i, (from) => { if (from !== i) o.copy(from, i, shown); }).onpointerup } : {});
-	// a head's name, or what a drop on it does while another is carried
-	const nameOf = (t, i) => (o.copy ? live(watchSignal(carryChanged), () => {
-		const c = carried(shown);
-		return c && c.what !== i ? `COPY TO ${t.label}` : t.label;
-	}) : t.label);
-	return h('div', { class: 'vgrid', style: { gridTemplateColumns: `136px repeat(${items.length}, ${SW}px)` },
-		...(o.copy ? area(shown) : {}) },
+	const cls = (t) => (t.on === false ? ' off' : '');
+	const built = rows.filter(Boolean).map(([head, tools, f]) => [head, tools, items.map((_, i) => (f(i) || []).filter(Boolean))])
+		.filter(([, , cells]) => cells.some((c) => c.some(([k]) => k)));
+	return h('div', { class: 'vgrid', style: { gridTemplateColumns: `136px repeat(${items.length}, ${SW}px)` } },
 		h('div', { class: 'vcorner' }, o.head || null),
-		items.map((t, i) => h('div', { class: `shead${cls(t)}${last(i)}${o.copy ? ' drag' : ''}`,
-			title: o.copy ? `Drag onto another ${o.word || 'strip'} to copy this one into it` : null, ...drag(t, i) }, t.sw || null,
-			h('span', { class: 'name' }, nameOf(t, i)),
-			t.pick ? h('button', { class: `link${t.linked ? ' on' : ''}`, title: 'Edit together with the other linked ones: an edit to one goes to all',
-				onclick: t.pick }, 'LINK') : null)),
+		items.map((t, i) => h('div', { class: `shead${cls(t)}${last(i)}` }, t.sw || null, h('span', { class: 'name' }, t.label))),
 		built.map(([head, tools, cells], r) => {
 			const lr = r === built.length - 1 ? ' lastrow' : '';
 			return [h('div', { class: `vhead${lr}` }, h('span', {}, head), tools || null),
 				items.map((t, i) => h('div', { class: `vcell${cls(t)}${last(i)}${lr}` }, cells[i].map(([k, w, l]) => vc(k, w || 1, l))))];
-		}),
-		// last, so it is drawn over the heads
-		o.copy ? ghost(shown) : null);
-}
-
-// The copy a dragged strip asks for: the parameters this tab shows (shown[from], each matched to shown[to] in order),
-// or all of them (all(from, to): [[leaf, name], [leaf, name]] pairs), chosen in a dialog, and set as one step to undo
-// with linking off.  label(i) names an item.
-export function copyStrip(store, from, to, shown, all, label) {
-	const tab = shown[from].map((x, k) => [x, shown[to][k]]).filter(([, y]) => y);
-	const run = (pairs) => copyPairs(store, pairs);
-	const d = view.dialog(() => [h('h3', {}, `Copy ${label(from)} into ${label(to)}`),
-		h('p', {}, `The parameters on this tab (${tab.length}), or all of ${label(from)}’s?`),
-		h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }),
-			h('button', { class: 'cool', disabled: !tab.length, onclick: () => { d.close(); run(tab); } }, 'THIS TAB'),
-			h('button', { class: 'cool', onclick: () => { d.close(); run(all(from, to)); } }, 'ALL PARAMETERS'),
-			h('button', { onclick: () => d.close() }, 'Cancel'))]);
+		}));
 }
 
 // [[leaf, parameter], [leaf, parameter]] pairs, each the first's value set into the second, as one step to undo with
@@ -206,20 +153,14 @@ export async function copyPairs(store, pairs) {
 	return true;
 }
 
-// A copy confirmed after a drop: the question, a line of what goes, COPY (ok another word) and Cancel; run() on it
-export function confirmCopy(question, what, run, ok = 'COPY') {
+// A copy confirmed after a drop: the question, a line of what goes, COPY (ok another word) and Cancel; run() on it;
+// more [{ label, run }] other copies offered before it
+export function confirmCopy(question, what, run, ok = 'COPY', more = []) {
 	const d = view.dialog(() => [h('h3', {}, question), what ? h('p', {}, what) : null,
 		h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }),
+			more.map((m) => h('button', { onclick: () => { d.close(); m.run(); } }, m.label)),
 			h('button', { class: 'cool', onclick: () => { d.close(); run(); } }, ok),
 			h('button', { onclick: () => d.close() }, 'Cancel'))]);
-}
-
-// a graph named in its row's heading: its picture alone, and the view switch its heading takes ([picture, tools])
-export function bare(graph) {
-	if (!graph)
-		return [null, null];
-	const pic = graph.attrs && graph.attrs.class === 'ctl' ? graph.kids[graph.kids.length - 1] : graph;
-	return [pic, graph.tools || null];
 }
 
 // ------------------------------------------------------------------ the head's rows

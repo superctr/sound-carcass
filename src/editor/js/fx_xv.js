@@ -13,6 +13,7 @@ import { diagramFor } from './fx_diagrams.js';
 import { fxPage, assignGroup } from './fxpage.js';
 import { typeBrowser } from './typebrowser.js';
 import { partsCard } from './fx_parts.js';
+import { togetherCards, linkTones } from './tonekit.js';
 
 // ------------------------------------------------------------------ what a type does
 
@@ -205,13 +206,15 @@ export function xvEffects(ctx, mode, H) {
 			wires.push(['keys', a === 'MFX' ? 'm1' : `o${a}`, a === 'MFX' ? 'ins' : 'out']);
 	} else if (mode === 'PATCH') {
 		const P = H.patchAt(ctx), assign = S.text(P.common, 'Patch Output Assign');
+		// (the tones chosen together, as on PALETTE)
+		const card = togetherCards(ctx, (t) => `t${t}`, sel, (id) => { st.fxSel = id; ctx.render(false); });
 		for (let t = 0; t < 4; t++) {
 			const at = P.tones[t], id = `t${t}`;
 			const a = assign === 'TONE' ? S.text(at, 'Tone Output Assign') : assign;
 			const via = a === 'MFX', k = via ? '(MFX)' : '(non MFX)';
 			sources.push(id);
 			blocks.push({ id, title: `TONE ${t + 1}`, kind: 'source', tag: `→ ${via ? 'MFX' : a}`, on: on(P.tmt, `TMT${t + 1} Tone Switch`),
-				off: !S.get(P.tmt, `TMT${t + 1} Tone Switch`),
+				off: !S.get(P.tmt, `TMT${t + 1} Tone Switch`), ...card(t),
 				minis: [mini(at, 'Tone Dry Send Level', 'Dry'), mini(at, `Tone Chorus Send Level ${k}`, 'Cho'), mini(at, `Tone Reverb Send Level ${k}`, 'Rev')],
 				description: `Tone ${t + 1}’s output, and its sends to the chorus and the reverb.`,
 				groups: [{ title: 'Output', items: [pick(P.common, 'Patch Output Assign', 'Patch'), pick(at, 'Tone Output Assign', 'Tone')] },
@@ -449,6 +452,9 @@ export function xvEffectsPage(ctx, mode, H) {
 		const P = H.patchAt(ctx);
 		for (const at of [P.common, P.tmt, ...P.tones])
 			S.bind(at, routes(at));
+		// (an edit to one of the tones chosen together goes to the others; a Multi-Partial Patch has none)
+		if (!H.isMulti(ctx, P))
+			linkTones(ctx, P.tones);
 	} else
 		S.bind(H.rhythmAt(ctx).common, routes(H.rhythmAt(ctx).common));
 	const d = xvEffects(ctx, mode, H);

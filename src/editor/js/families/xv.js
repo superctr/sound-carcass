@@ -55,8 +55,8 @@ export const xv = {
 	// the part the RHYTHM tab edits: none, the patch mode's rhythm set
 	rhythmPart: () => null,
 	// whether a performance part plays a rhythm set
-	playsRhythm(ctx, part) {
-		const at = ctx.partAt(part);
+	playsRhythm(ctx, part, area) {
+		const at = ctx.partAt(part, area);
 		return this.isRhythm(ctx.store.get(at, 'Patch Bank Select MSB (CC# 0)'));
 	},
 	// the unit reports the patch mode's sound by its bank select, which the library finds again

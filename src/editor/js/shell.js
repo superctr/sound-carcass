@@ -32,10 +32,16 @@ export async function startShell(ctx) {
 	const MODES = Object.fromEntries(machine.modes.map((m) => [m, (machine.sounds || {})[m] || SHARED[m]])
 		.filter(([, page]) => !(page.absent && page.absent(ctx))));
 	ctx.modes = MODES;
-	// the tab at the start, the same on every machine: the one the host names (MACHINE or LIBRARY, where the editor
-	// was on it when the machine was switched or started again: opt.mode, below), else the machine's first sound tab,
-	// which the unit's mode then takes the editor from (followRam, or the unit asked as it connects)
+	// the tab at the start: the one the host names (MACHINE or LIBRARY, where the editor was on it when the machine was
+	// switched or started again: opt.mode, below), else the page the machine starts on (machine.start: [mode, sub]),
+	// else its first sound tab, which the unit's mode then takes the editor from (followRam, or the unit asked as it
+	// connects)
 	state.mode = Object.keys(MODES).find((m) => m !== 'LIBRARY' && m !== 'MACHINE') || (MODES.MACHINE ? 'MACHINE' : Object.keys(MODES)[0]);
+	if (machine.start && MODES[machine.start[0]]) {
+		state.mode = machine.start[0];
+		if (machine.start[1])
+			state.sub[state.mode] = machine.start[1];
+	}
 	// a link can open a page: ?mode=PERFORMANCE&sub=Mixer&panel=full
 	if (opt.mode && MODES[opt.mode])
 		state.mode = opt.mode;
@@ -357,9 +363,10 @@ export async function startShell(ctx) {
 	}
 	// whether a page is drawn in the frame: one that has a frame, on this machine (page.framed)
 	const isFramed = (page) => !!page.frame && (!page.framed || page.framed(ctx));
-	// whether the sidebar is shown: as ☰ left it, else by itself where it lists more than a row and the window is wide;
-	// rows() the frame's tree, worked out once for all who ask while the window is drawn
-	const sideShown = (F, rows = () => F.tree()) => !!F.tree && (state.side != null ? state.side : rows().length > 1 && window.innerWidth >= 1600);
+	// whether the sidebar is shown: never where the frame leaves it out, as ☰ left it, else by itself where it lists
+	// more than a row and the window is wide; rows() the frame's tree, worked out once for all who ask while the window
+	// is drawn
+	const sideShown = (F, rows = () => F.tree()) => !!F.tree && F.side !== false && (state.side != null ? state.side : rows().length > 1 && window.innerWidth >= 1600);
 	const treeOnce = (F) => { let rows = null; return () => rows || (rows = F.tree()); };
 	let sideWas = null;
 	view.onResize = () => {
@@ -562,8 +569,11 @@ export async function startShell(ctx) {
 				const all = navOf(page).flatMap(([, items]) => items), s = state.sub[state.mode];
 				// (a sub-page of the other kind of page, from the history: the page's own mapping first)
 				const m = s && !all.includes(s) && page.mapSub ? page.mapSub(ctx, s) : null;
-				if (s && !all.includes(s))
-					state.sub[state.mode] = m && all.includes(m) ? m : s.startsWith('Part › ') && all.includes('Part › Common') ? 'Part › Common' : firstOf(page, navOf(page));
+				// (the pages named as the place mapped to has them: a tone's at its block)
+				if (m)
+					state.sub[state.mode] = m;
+				if (s && !all.includes(s) && !(m && navOf(page).flatMap(([, items]) => items).includes(m)))
+					state.sub[state.mode] = s.startsWith('Part › ') && all.includes('Part › Common') ? 'Part › Common' : firstOf(page, navOf(page));
 			}
 			nodes = [page.build(ctx)].flat(2).filter(Boolean);
 			if (isFramed(page)) {
@@ -707,7 +717,7 @@ export async function startShell(ctx) {
 			pages: () => mediaPages(ctx) } : null,
 		monitor: () => state.mode === 'MONITOR' && ui.editor, switchingOn: () => switchingOn(ctx),
 		// switched off and on, the same machine booted again: the unit found and read as at the start
-		switchedOn: () => { switchedOn(); return ports ? ports.reconnect() : null; } }) : null;
+		switchedOn: () => { switchedOn(); if (machine.switchedOn) machine.switchedOn(ctx); return ports ? ports.reconnect() : null; } }) : null;
 	// MONITOR's view of the panel: its CRT, the view it shows and when that changes
 	Object.assign(ctx, { panel, panelChanged, panelShown: () => (ctx.noMachine || !panel ? 'none' : ui.panel) });
 	// the view asked for or kept, where the machine has it; else the full panel, or the compact one without

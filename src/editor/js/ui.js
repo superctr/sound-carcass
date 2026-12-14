@@ -266,7 +266,7 @@ export function num(store, at, name, o = {}) {
 	const p = store.param(at, name);
 	if (p.absent)
 		return null;
-	return h('div', { class: 'ctl' }, labelOf(name, o), value(store, at, p, { cls: 'val', w: o.w || 64, step: o.step,
+	return h('div', { class: 'ctl' }, labelOf(name, o), value(store, at, p, { cls: 'val', w: o.w || 64, step: o.step, nowheel: o.nowheel,
 		title: `${p.name}  (${p.min}–${p.max}); double-click to type` }));
 }
 
@@ -429,7 +429,7 @@ export function choice(store, at, name, o = {}) {
 	const p = store.param(at, name);
 	if (p.absent)
 		return null;
-	const labels = p.fmt.labels;
+	const labels = o.labels || p.fmt.labels;
 	const cols = o.cols || (labels.length <= 4 ? 1 : 2);
 	return h('div', { class: 'ctl' }, labelOf(name, o), ctl('choice', store, at, p, o, { labels, cols, rows: Math.ceil(labels.length / cols) }));
 }
@@ -1229,8 +1229,9 @@ const rangeGesture = (store) => (make) => {
 // from key on runs T1, T2, T3, then the key held until key off (the longest T1-T3 of them all and a little), then T4;
 // the scale is kept while a point is dragged.  o.w, o.h; o.small: the chosen one alone, nothing to drag (a card's);
 // o.seg() the chosen segment (0 the start, 1-4 T1-T4), o.pick(i) chooses one; o.hidden(id) whether one behind is
-// hidden; o.watch more to follow.
-let envScale = null;
+// hidden; o.watch more to follow.  The right button's menu chooses among nodes on one place and turns snap on (kept).
+let envScale = null, envGuide = null, envSnap = platform.storage.get('xv-editor-env-snap') === '1';
+const SNAP = 5;
 export function envelopeSet(store, envs, which, o = {}) {
 	const W = o.w || 380, H = o.h || 110, small = !!o.small, E = envs[which];
 	const pOf = (e) => ({ t: e.times.map((n) => (n ? store.param(e.at, n) : null)), l: e.levels.map((n) => (n ? store.param(e.at, n) : null)) });
@@ -1257,38 +1258,113 @@ export function envelopeSet(store, envs, which, o = {}) {
 		return { p, P, base: bip ? (top + bot) / 2 : bot, bip };
 	};
 	const path = (p) => 'M' + p.map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' L');
-	// a point's drag: node k of points (0, 1, 2, 3, 5), its time T(k) and level L(k)
-	const drag = (k) => {
-		const ti = k === 5 ? 3 : k - 1, li = k === 5 ? 4 : k;
-		let start = null;
+	// the nodes drawn (0, 1, 2, 3, 5 of points): the start where it has a level, the third where it is not the second held
+	const heldOf = (P) => (!P.t[2] && E.levels[3] && E.levels[3] === E.levels[2] ? 2 : 3);
+	const drawn = (P) => [0, 1, 2, 3, 5].filter((k) => !((k === 0 && !P.l[0]) || (k === 3 && heldOf(P) === 2)));
+	const segOf = (k) => (k === 5 ? 4 : k), nodeOf = (s) => (s === 4 ? 5 : s);
+	const geom = () => { const { ko, span } = scale(), u = (W - box.L - box.R) / span; return { u, ko, me: points(E, u, ko) }; };
+	// the nodes drawn on node k's place, in the order they run
+	const stackAt = (k) => {
+		const { me } = geom();
+		return drawn(me.P).filter((j) => Math.abs(me.p[j][0] - me.p[k][0]) < 1.5 && Math.abs(me.p[j][1] - me.p[k][1]) < 1.5);
+	};
+	const gkey = `${E.at.base}:${E.at.id}:${E.id}`;
+	const choose = (k) => { if (o.pick) o.pick(segOf(k)); envChanged.emit(); };
+	// the right button's menu: the nodes on one place to choose among (stack), and whether a dragged node snaps
+	const menu = (e, stack) => {
+		const names = E.names || ['START', 'T1 · L1', 'T2 · L2', 'T3 · L3', 'T4 · L4'];
+		const item = (label, on, run) => h('div', { class: 'combo', onclick: () => { d.close(); run(); } }, h('span', { class: 'tick' }, on ? '✓' : ''), label);
+		const d = view.dialog(() => [
+			...(stack.length > 1 ? stack.map((k) => item(names[segOf(k)] || `T${segOf(k)}`, !!o.seg && o.seg() === segOf(k), () => choose(k))) : []),
+			item('Snap', envSnap, () => { envSnap = !envSnap; platform.storage.set('xv-editor-env-snap', envSnap ? '1' : '0'); }),
+		], { cls: 'ctxmenu', at: { x: e.clientX, y: e.clientY } });
+	};
+	// A node's drag (k0 the one pressed; of several on one place the chosen one moves, else the first): sideways its time, up and down its level.  A click on several on one place chooses the next.
+	// With snap it is held within SNAP pixels of where it began, of no time and of the levels' ends and middle, of its
+	// neighbours' levels, and of the other curves' nodes (their times; their levels too where they are of its kind),
+	// those that follow its edits apart; Alt lets it go
+	const drag = (k0) => {
+		let start = null, k = k0, ti = -1, li = 0;
 		return {
-			down: () => {
-				const P = pOf(E);
+			down: (e) => {
+				if (e.button === 2)
+					menu(e, stackAt(k0));
+				if (e.button !== 0)
+					return false;
+				const stack = stackAt(k0), cur = o.seg ? nodeOf(o.seg()) : -1, was = stack.includes(cur);
+				k = was ? cur : stack.length ? stack[0] : k0;
+				ti = k === 5 ? 3 : k - 1;
+				li = k === 5 ? 4 : k;
 				envScale = scale();
-				start = { t: ti >= 0 && P.t[ti] ? store.get(E.at, P.t[ti]) : 0, l: P.l[li] ? store.get(E.at, P.l[li]) : 0, u: (W - box.L - box.R) / envScale.span };
+				const u = (W - box.L - box.R) / envScale.span, me = points(E, u, envScale.ko), P = me.P, p = me.p, top = box.T, bot = H - box.B;
+				const p0 = P.l[li] || (ti >= 0 ? P.t[ti] : null), fol = store.linked && p0 ? store.linked(E.at, p0) || [] : [];
+				const others = envs.filter((x, i) => i !== which && !(o.hidden && o.hidden(x.id)) && !fol.some((a) => (Array.isArray(a) ? a[0] : a).base === x.at.base))
+					.map((x) => ({ p: points(x, u, envScale.ko).p, alike: x.levels[1] === E.levels[1] }));
+				const prev = k === 5 ? p[4] : k ? p[k - 1] : p[0], next = k === 5 ? null : k === 3 ? p[5] : p[k + 1];
+				start = { t: ti >= 0 && P.t[ti] ? store.get(E.at, P.t[ti]) : 0, l: P.l[li] ? store.get(E.at, P.l[li]) : 0, u, x: p[k][0], y: p[k][1], stack, was, moved: false,
+					tx: [p[k][0], prev[0], ...others.flatMap((x) => x.p.map((q) => q[0]))],
+					ty: [p[k][1], top, bot, ...(me.bip ? [(top + bot) / 2] : []), prev[1], ...(next ? [next[1]] : []), ...others.filter((x) => x.alike).flatMap((x) => x.p.map((q) => q[1]))] };
 				if (o.pick)
-					o.pick(k === 5 ? 4 : k);
+					o.pick(segOf(k));
 				store.begin();
 				return true;
 			},
 			move: (e) => {
 				const P = pOf(E);
-				if (!start)
+				if (!start || (!start.moved && Math.abs(e.dx) < 3 && Math.abs(e.dy) < 3))
 					return;
-				if (ti >= 0 && P.t[ti])
-					store.set(E.at, P.t[ti], start.t + e.dx / start.u);
-				if (P.l[li])
-					store.set(E.at, P.l[li], start.l - e.dy / (H - box.T - box.B) * (P.l[li].max - P.l[li].min));
+				start.moved = true;
+				const hasT = ti >= 0 && P.t[ti], hasL = P.l[li], snap = envSnap && !e.altKey;
+				const near = (v, list) => list.reduce((b, c) => (Math.abs(c - v) < SNAP && (b == null || Math.abs(c - v) < Math.abs(b - v)) ? c : b), null);
+				const gx = snap && hasT ? near(start.x + e.dx, start.tx) : null, gy = snap && hasL ? near(start.y + e.dy, start.ty) : null;
+				const was = envGuide, now = gx != null || gy != null ? { key: gkey, x: gx, y: gy } : null;
+				envGuide = now;
+				if (hasT)
+					store.set(E.at, P.t[ti], start.t + ((gx != null ? gx : start.x + e.dx) - start.x) / start.u);
+				if (hasL)
+					store.set(E.at, P.l[li], start.l - ((gy != null ? gy : start.y + e.dy) - start.y) / (H - box.T - box.B) * (P.l[li].max - P.l[li].min));
+				if ((was && was.x) !== (now && now.x) || (was && was.y) !== (now && now.y))
+					envChanged.emit();
 			},
 			up: () => {
+				const s = start;
 				start = null;
 				envScale = null;
+				envGuide = null;
 				store.end();
+				if (s && !s.moved && s.was && s.stack.length > 1 && o.pick)
+					o.pick(segOf(s.stack[(s.stack.indexOf(k) + 1) % s.stack.length]));
 				envChanged.emit();
 			},
 		};
 	};
-	return picture({ w: W, h: H, cls: small ? 'env thumb' : 'env', watch: [...ats.map((a) => watchStore(store, a)), watchSignal(envChanged), o.watch],
+	// the picture's own: the right button's menu, and a double-click on an empty place, which brings the chosen node there
+	const own = {
+		down: (e) => {
+			if (e.button === 2)
+				menu(e, []);
+			return false;
+		},
+		dblclick: (e) => {
+			const seg = o.seg ? o.seg() : -1, k = nodeOf(seg), { me } = geom(), P = me.P, p = me.p, top = box.T, bot = H - box.B;
+			if (seg < 0 || !drawn(P).includes(k) || drawn(P).some((j) => Math.hypot(p[j][0] - e.x, p[j][1] - e.y) < 9))
+				return;
+			const ti = k === 5 ? 3 : k - 1, li = k === 5 ? 4 : k;
+			store.begin();
+			// (the scale follows the time set: a few steps bring the node under the pointer)
+			for (let i = 0; i < 8 && ti >= 0 && P.t[ti]; i++) {
+				const g = geom(), d = (e.x - g.me.p[k][0]) / g.u;
+				if (Math.abs(d) < 0.5)
+					break;
+				store.set(E.at, P.t[ti], Math.max(P.t[ti].min, store.get(E.at, P.t[ti]) + d));
+			}
+			if (P.l[li])
+				store.set(E.at, P.l[li], P.l[li].min + (bot - e.y) / (bot - top) * (P.l[li].max - P.l[li].min));
+			store.end();
+			envChanged.emit();
+		},
+	};
+	return picture({ w: W, h: H, cls: small ? 'env thumb' : 'env', on: small ? null : own, watch: [...ats.map((a) => watchStore(store, a)), watchSignal(envChanged), o.watch],
 		draw: (g) => {
 			const { ko, span } = scale(), u = (W - box.L - box.R) / span, top = box.T, bot = H - box.B, xko = box.L + ko * u;
 			const me = points(E, u, ko), c = E.color || 'orange';
@@ -1306,6 +1382,12 @@ export function envelopeSet(store, envs, which, o = {}) {
 				g.line(xko, 3, xko, H - 3, { stroke: 'dim', dash: '2,3' });
 				g.text(xko + 5, H - 4, 'KEY OFF', { size: 9, fill: 'dim' });
 				g.text(box.L + 2, H - 4, 'KEY ON', { size: 9, fill: 'dim' });
+				if (envGuide && envGuide.key === gkey) {
+					if (envGuide.x != null)
+						g.line(envGuide.x, top, envGuide.x, bot, { stroke: 'white', opacity: 0.45, dash: '2,2' });
+					if (envGuide.y != null)
+						g.line(box.L, envGuide.y, W - box.R, envGuide.y, { stroke: 'white', opacity: 0.45, dash: '2,2' });
+				}
 				envs.forEach((e, i) => {
 					if (i === which || (o.hidden && o.hidden(e.id)))
 						return;
@@ -1329,10 +1411,8 @@ export function envelopeSet(store, envs, which, o = {}) {
 					g.text((p[a][0] + p[b][0]) / 2, top + 10, t, { size: 9, fill: 'faint', anchor: 'middle' });
 			});
 			// the nodes, the held one hollow; the start where it has a level
-			const held = !me.P.t[2] && E.levels[3] && E.levels[3] === E.levels[2] ? 2 : 3;
-			[0, 1, 2, 3, 5].forEach((k) => {
-				if ((k === 0 && !me.P.l[0]) || (k === 3 && held === 2))
-					return;
+			const held = heldOf(me.P);
+			drawn(me.P).forEach((k) => {
 				const on = si && si[1] === k || (seg === 0 && k === 0);
 				g.circle(p[k][0], p[k][1], on ? 6 : 4.5, { fill: k === held ? 'well' : c, stroke: on ? 'white' : k === held ? c : 'well', width: k === held || on ? 2 : 1.2, cursor: 'grab' }).on = drag(k);
 			});

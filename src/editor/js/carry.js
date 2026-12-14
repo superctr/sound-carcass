@@ -1,7 +1,7 @@
 // A thing carried by the pointer from what was pressed onto what takes it: a strip's head onto another's (strips.js),
 // a tone's chip onto a block's card (the tone page).  One at a time.  It is lifted once the pointer leaves what it
 // pressed, so a plain click stays a click; its label follows the pointer; a release on what takes it hands it over,
-// and a release anywhere else, or the pointer leaving the area it is carried in, lets it go.
+// and a release anywhere else, or the pointer leaving the area it is carried in for none, lets it go.
 //
 // A set is whose the thing is (a token compared by identity): only its own takers take it.
 //   lift(set, key, label, what)  a pressed element's handlers: it lifts `what`, `label` beside the pointer
@@ -16,6 +16,8 @@ import { h, live, signal, watchSignal } from './ui.js';
 import { platform } from './platform.js';
 
 let held = null;
+// how long the pointer may be out of every area before what it carries is let go
+const CROSS_MS = 150;
 export const carryChanged = signal();
 const moved = signal();
 const ownGhost = new WeakSet();
@@ -85,9 +87,19 @@ export function area(set) {
 	const mine = () => held && (set == null || held.set === set);
 	return {
 		onpointerup: () => { if (mine()) letGo(); },
-		onpointerleave: () => { if (mine()) letGo(); },
+		// (into another area, or across the gap to one, it goes on)
+		onpointerleave: () => {
+			if (!mine())
+				return;
+			const was = held;
+			was.out = true;
+			platform.timer(() => { if (held === was && was.out) letGo(); }, CROSS_MS);
+		},
 		onpointermove: (e) => {
-			if (!mine() || !held.moving)
+			if (!mine())
+				return;
+			held.out = false;
+			if (!held.moving)
 				return;
 			held.x = e.clientX;
 			held.y = e.clientY;

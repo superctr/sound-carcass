@@ -11,7 +11,8 @@
 // settings.
 
 import { h, section, listSection, signal, live, watchSignal } from './ui.js';
-import { systemPage, systemReads } from './system.js';
+import { systemPage, systemReads, sysSection, sysGroup, sized } from './system.js';
+import { listOf } from './strips.js';
 import { platform } from './platform.js';
 import { view } from './view.js';
 import { MACHINES } from './machines.js';
@@ -881,6 +882,28 @@ function samplerPage(ctx) {
 		hw.option_board ? (d.option_board ? hw.option_board : null) : null].filter(Boolean).join(' · ');
 	return section('SYSTEM AND OPTIONS', what, disk, board, port, control,
 		hw.ext_port ? h('div', { class: 'hint' }, 'The Controller and the port change when the machine starts again.') : null);
+}
+
+// The unit's switch that has it send its panel's edits as data sets, which the editor takes as the unit's own: kept in
+// its memory and read as it starts, so only wanted until the machine starts again (APPLY, or the panel's POWER); the
+// unit's own name for it where its manual gives one
+const TX_EDIT_NAMES = { xv5080: 'MIDI Tx EditData (SYSTEM › MIDI)', xv3080: 'Tx Edit (SYSTEM › MIDI)', fantom: 'Tx Edit Data (System Edit › MIDI)',
+	sd80: 'Control Output (SYSTEM)', sd90: 'Control Output (SYSTEM)' };
+function txEdit(ctx) {
+	const d = M.draft, info = M.info;
+	if (!info.running || info.profile.model !== d.model)
+		return null;
+	const now = ask('unit-setting tx_edit');
+	if (!now || now.error || now.value == null)
+		return null;
+	const on = (now.wanted ?? now.value) === 1, name = TX_EDIT_NAMES[d.model];
+	return section('PANEL EDITS', on ? 'sent' : 'not sent',
+		h('div', { class: 'ctl' }, h('label', {}, 'Send panel edits'),
+			h('select', { title: `Whether the unit sends each edit made on its panel as a data set, so that the editor follows it${name ? `: its ${name}` : ''}; a change takes effect when the machine starts again`,
+				onchange: (e) => want(ctx, `unit-setting tx_edit ${e.value}`) },
+			h('option', { value: 1, selected: on }, 'On'),
+			h('option', { value: 0, selected: !on }, 'Off'))),
+		h('div', { class: 'hint' }, `The editor follows what is changed on the unit’s panel. ${name ? `The unit’s own ${name}, kept` : 'Kept'} in its memory; a change takes effect when the machine starts again.`));
 }
 
 // The floppy drive's disk: an image of 720 KB or 1.44 MB, written in place
@@ -1754,7 +1777,7 @@ export const machinePage = {
 				'The unit is in a GM mode, where it answers no requests: what is shown was read before. A sound tab other than GM takes it out.') : null,
 				systemPage(ctx)];
 		return [problem(ctx), banner(ctx), note(),
-			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), firmware(ctx), profileRoms(ctx)),
+			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), txEdit(ctx), firmware(ctx), profileRoms(ctx)),
 			(MACHINES[M.draft.model] || {}).toCome ? h('div', { class: 'hint' }, MACHINES[M.draft.model].toCome) : null];
 	},
 	reads(ctx) { return hasSystem(ctx) && (!M.info || (!ctx.noMachine && sub(ctx) === 'System')) ? systemReads(ctx) : []; },

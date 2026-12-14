@@ -14,7 +14,7 @@ export class Store {
 		this.pending = new Map();       // address -> bytes, flushed as DT1
 		this.flushTimer = null;
 		this.onEdit = () => {};
-		this.linked = null;             // (at, param) -> more leaves an edit goes to as well
+		this.linked = null;             // (at, param) -> more leaves an edit goes to as well, or [leaf, name]s
 		this.follows = null;            // (at, param, value) -> [[param, value], ...] an edit's consequences in its leaf
 		this.undoStack = [];
 		this.redoStack = [];
@@ -143,27 +143,28 @@ export class Store {
 	set(at, name, v, history = true, force = false) {
 		const p = this.param(at, name);
 		v = Math.max(p.min, Math.min(p.max, Math.round(v)));
-		const ats = [at, ...((history && this.linked && this.linked(at, p)) || [])];
+		// (a linked one a leaf, the same parameter there, or [leaf, name] another parameter of the same form)
+		const ats = [[at, p], ...((history && this.linked && this.linked(at, p)) || []).map((x) => (Array.isArray(x) ? [x[0], this.param(x[0], x[1])] : [x, p]))];
 		const step = [];
-		for (const a of ats) {
+		for (const [a, pp] of ats) {
 			const l = this.leaf(a);
-			const old = this.decode(l.bytes, p);
+			const old = this.decode(l.bytes, pp);
 			if (old === v) {
 				if (force)
-					this.queue(l.base + p.offset, [...l.bytes.slice(p.offset, p.offset + p.size)]);
+					this.queue(l.base + pp.offset, [...l.bytes.slice(pp.offset, pp.offset + pp.size)]);
 				continue;
 			}
-			this.encode(l.bytes, p, v);
-			if (p.offset < (this.nameLen || 12))
+			this.encode(l.bytes, pp, v);
+			if (pp.offset < (this.nameLen || 12))
 				l.shown = null;
 			// what the edit brings with it that the unit does not do itself, in the same step and sent with it
-			const more = (history && a === at && this.follows && this.follows(a, p, v)) || [];
+			const more = (history && pp === p && a === at && this.follows && this.follows(a, pp, v)) || [];
 			const was = more.map(([q]) => this.decode(l.bytes, q));
 			for (const [q, w] of more)
 				this.encode(l.bytes, q, w);
-			this.notify(l.base, p);
-			this.queue(l.base + p.offset, [...l.bytes.slice(p.offset, p.offset + p.size)]);
-			step.push({ at: a, p, old, v });
+			this.notify(l.base, pp);
+			this.queue(l.base + pp.offset, [...l.bytes.slice(pp.offset, pp.offset + pp.size)]);
+			step.push({ at: a, p: pp, old, v });
 			more.forEach(([q, w], i) => {
 				this.notify(l.base, q);
 				this.queue(l.base + q.offset, [...l.bytes.slice(q.offset, q.offset + q.size)]);

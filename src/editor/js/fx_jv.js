@@ -14,6 +14,7 @@ import { diagramFor } from './fx_diagrams.js';
 import { fxPage, assignGroup } from './fxpage.js';
 import { item, group, ref, viewsOf } from './fx_synth.js';
 import { partsCard } from './fx_parts.js';
+import { togetherCards, linkTones } from './tonekit.js';
 
 // an output assign's text as the end it reaches
 const OUTS = { MIX: 'oMIX', OUTPUT1: 'oOUT1', OUTPUT2: 'oOUT2', DIR1: 'oOUT1', DIR2: 'oOUT2', MAIN: 'oMAIN', SUB: 'oSUB', PATCH: 'oPATCH' };
@@ -39,11 +40,11 @@ export function jvEffects(ctx, mode, H) {
 	const it = (at, n, label, o) => item(S, at, n, label, o);
 
 	// ---------------------------------------------------------------- the sources
-	const source = (at, id, title, tag, description, on) => {
+	const source = (at, id, title, tag, description, on, more = {}) => {
 		const a = S.text(at, 'Output assign');
 		const efxSel = ctx.map.has(at.id, 'EFX select');
 		sources.push(id);
-		blocks.push({ id, title, kind: 'source', slim: !P, tag: P ? `→ ${a}` : tag, on, off: on ? !S.get(on.at, on.p) : false,
+		blocks.push({ id, title, kind: 'source', slim: !P, tag: P ? `→ ${a}` : tag, on, off: on ? !S.get(on.at, on.p) : false, ...more,
 			minis: [ref(S, at, 'Output level', 'Out'), ref(S, at, 'Chorus send level', 'Cho'), ref(S, at, 'Reverb send level', 'Rev')],
 			description,
 			groups: [group('Output', [it(at, 'Output assign', 'Assign'), efxSel ? it(at, 'EFX select', 'EFX') : null]),
@@ -61,9 +62,12 @@ export function jvEffects(ctx, mode, H) {
 				wires.push([id, 'rev', 'send']);
 		}
 	};
-	if (P)
+	if (P) {
+		// (the tones chosen together, as on PALETTE)
+		const card = togetherCards(ctx, (t) => `tone${t}`, sel, (id) => { st.fxSel = id; ctx.render(false); });
 		P.tones.forEach((at, t) => source(at, `tone${t}`, `TONE ${t + 1}`, '', `Tone ${t + 1}’s output, its level and its sends to the chorus and the reverb.`,
-			ref(S, at, 'Tone switch')));
+			ref(S, at, 'Tone switch'), card(t)));
+	}
 	else {
 		// the parts as one card: where each goes; their levels, pans, sends and outputs are MIXER's
 		const efxSel = ctx.map.has(X.parts[0].id, 'EFX select');
@@ -198,6 +202,9 @@ export function jvEffectsPage(ctx, mode, H) {
 	const S = ctx.store;
 	const lent = X ? H.efxSlots(ctx, X).map(([, , n]) => H.efxFrom(S.get(X.common, n))).filter((p) => p != null).map((p) => ctx.map.child(ctx.map.tempPatch(p), 'Patch Common')) : [];
 	watch(ctx, P ? [P.common, ...P.tones] : [X.common, ...X.parts, ...lent]);
+	// (an edit to one of the tones chosen together goes to the others)
+	if (P)
+		linkTones(ctx, P.tones);
 	return [fxPage(d)];
 }
 export const jvEffectsViews = (ctx, mode, H) => viewsOf(ctx, jvEffects(ctx, mode, H));
@@ -224,11 +231,13 @@ export function jv880Effects(ctx, fxAt, o) {
 		sources.push('parts');
 		blocks.push(C.block);
 		wires.push(...C.wires);
-	} else
+	} else {
+		// (the tones chosen together, as on PALETTE)
+		const card = togetherCards(ctx, (t) => `${word}${t}`, sel, (id) => { st.fxSel = id; ctx.render(false); });
 		o.list.forEach((at, t) => {
 			const id = `${word}${t}`, out = OUTS[S.text(at, 'Output select')] || 'oMAIN';
 			sources.push(id);
-			blocks.push({ id, title: `${word.toUpperCase()} ${t + 1}`, kind: 'source', tag: `→ ${S.text(at, 'Output select')}`,
+			blocks.push({ id, title: `${word.toUpperCase()} ${t + 1}`, kind: 'source', tag: `→ ${S.text(at, 'Output select')}`, ...card(t),
 				minis: [ref(S, at, 'Dry level', 'Dry'), ref(S, at, 'Chorus send level', 'Cho'), ref(S, at, 'Reverb send level', 'Rev')],
 				description: `Tone ${t + 1}’s dry level to MAIN or SUB, and its sends to the chorus and the reverb.`,
 				groups: [group('Output', [it(at, 'Output select', 'Output'), it(at, 'Dry level', 'Dry', { knob: true })]),
@@ -242,6 +251,7 @@ export function jv880Effects(ctx, fxAt, o) {
 					wires.push([id, 'rev', 'send']);
 			}
 		});
+	}
 	const unit = (n) => group('Whole unit', [it(sys, n, 'On')]);
 	blocks.push({ id: 'cho', title: 'CHORUS', kind: 'send', tag: perf ? 'PERFORM' : '', type: ref(S, C, 'Chorus type'), levels: [ref(S, C, 'Chorus level', 'Level')],
 		output: ref(S, C, 'Chorus output'), off: !S.get(sys, 'Chorus switch'), primary: [ref(S, C, 'Chorus rate', 'Rate'), ref(S, C, 'Chorus depth', 'Depth')],
@@ -277,6 +287,9 @@ export function jv880Effects(ctx, fxAt, o) {
 }
 export function jv880EffectsPage(ctx, fxAt, o) {
 	watch(ctx, [fxAt, ...o.list, ctx.sys]);
+	// (an edit to one of the tones chosen together goes to the others)
+	if (!o.perf)
+		linkTones(ctx, o.list);
 	return [fxPage(jv880Effects(ctx, fxAt, o))];
 }
 export const jv880EffectsViews = (ctx, fxAt, o) => viewsOf(ctx, jv880Effects(ctx, fxAt, o));

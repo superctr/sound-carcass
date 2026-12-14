@@ -14,6 +14,7 @@ import { platform } from './platform.js';
 import { soundTools } from './head.js';
 import { initData, hasInit } from './library.js';
 import { keyTakers } from './tonepage.js';
+import { blockCrumb } from './tonekit.js';
 import { S7_BLOCKS, s7Partial, s7PatchOwn, partialCarry, runLifter } from './tone_s7.js';
 
 const range = (n) => Array.from({ length: n }, (_, i) => i);
@@ -430,7 +431,8 @@ function patchFrame(ctx, sub, pre, crumbs, n, o = {}) {
 	})() : {};
 	return {
 		crumbs: [...crumbs, { pos: num0('patch', n), name: nameOf(S, P), sub: pre + 'Patch', list: o.list },
-			...(here ? [{ pos: runPos(here), name: partial(here), sub: keySub(), list: () => keys(0) }] : [])],
+			...(here ? [{ pos: runPos(here), name: partial(here), sub: keySub(), list: () => keys(0) },
+				blockCrumb(blockOf(ctx), S7_BLOCKS, keySub(), (b) => ctx.goto(st.mode, pre + KEY + b))] : [])],
 		strip: P ? runStrip(ctx, P, onKey ? st.key : null, goKey, at, !onKey, carry) : null,
 		tabs: null, keys, all: false,
 		heard: (note, ch, port) => { if (onKey && here && (note < here.lo || note > here.hi) && channelOf(ctx) === port * 16 + ch) goKey(note, false); },
@@ -699,7 +701,8 @@ export const s7PartialPage = {
 	frame(ctx, sub) {
 		const n = sel(ctx).partial, list = () => listOf(ctx, 'partial', n, choosePartial(ctx));
 		tabOf(ctx).s7key = blockOf(ctx, sub);
-		return { crumbs: [{ pos: num0('partial', n), name: nameOf(ctx.store, rec(ctx, 'partial', n)), sub: blockOf(ctx, sub), list }], strip: null, tabs: null,
+		return { crumbs: [{ pos: num0('partial', n), name: nameOf(ctx.store, rec(ctx, 'partial', n)), sub: blockOf(ctx, sub), list },
+			blockCrumb(blockOf(ctx, sub), S7_BLOCKS, blockOf(ctx, sub), (b) => ctx.goto('PARTIAL', b))], strip: null, tabs: null,
 			tree: () => list().map((r) => ({ d: 0, pos: r.pos, name: r.name, sel: r.sel, go: r.go })), all: false };
 	},
 	build(ctx) {

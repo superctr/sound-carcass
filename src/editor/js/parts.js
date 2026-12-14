@@ -307,7 +307,7 @@ export function splitsTable(ctx, D) {
 //        [[tail, label]...], keyTabs [[tail, label]...] (tails after KEY; null: a key's pages have none), first (the
 //        set's first tail), list }
 //   and where a key's pages are not its tabs: keyTails (every tail a key's page may have, the first gone to where the
-//   key's last is not among them), keyOwn (the tail the key's crumb goes to), crumb (one after the key's), chips() (a
+//   key's last is not among them), keyOwn (the tail the key's crumb goes to), crumb (one, or several, after the key's), chips() (a
 //   row under the keys on a key's pages), takers(at) (on a key's pages, the keys as takers of what row 2 and the
 //   pipeline carry: tonepage.js keyTakers); setChips() (a row under the keys on the set's own pages, in place of its
 //   tabs)
@@ -334,7 +334,7 @@ export function keysFrame(ctx, sub, pre, crumbs, R) {
 	return {
 		crumbs: [...crumbs, { pos: R.pos, name: R.name, sub: pre + R.setTabs[0][0], list: R.list },
 			...(onKey ? [{ pos: noteName(st.key), name: R.keyName(st.key), sub: R.keyOwn ? pre + KEY + R.keyOwn : keySub(), list: () => keys(0) }] : []),
-			...(onKey && R.crumb ? [R.crumb] : [])],
+			...(onKey && R.crumb ? [R.crumb].flat() : [])],
 		strip: ((strip) => (onKey && R.chips ? [strip, R.chips()] : !onKey && R.setChips ? [strip, R.setChips()] : strip))(drumStrip({ lo: R.lo, hi: R.hi, name: R.keyName, cur: onKey ? st.key : null, pick: goKey,
 			at, ...takers, watch: R.watch ? all.map((n) => R.watch(n)).filter(Boolean) : [] })),
 		tabs: onKey ? R.keyTabs && R.keyTabs.map(([k, l]) => [pre + KEY + k, l]) : R.setChips ? null : R.setTabs.map(([k, l]) => [pre + k, l]),

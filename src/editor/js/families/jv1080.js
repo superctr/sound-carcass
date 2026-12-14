@@ -20,7 +20,8 @@ export const jv1080 = {
 	},
 	select: () => false,
 	// RHYTHM and PERFORM are one Panel mode, which the firmware's play screens tell apart: where the emulator reads
-	// them (platform.panel.mode), the mode key the tab asks for pressed once the Panel mode is sent
+	// them (platform.panel.mode), the mode key the tab asks for pressed once the Panel mode is sent, and again while
+	// the firmware has not taken it (a JV-1080 drops keys while its glass says it transmits)
 	async entered(ctx, tab) {
 		const P = platform.panel;
 		if (!P || !P.mode || !P.keys || !['RHYTHM', 'PERFORMANCE'].includes(tab))
@@ -33,8 +34,12 @@ export const jv1080 = {
 		const key = tab === 'RHYTHM' && ram === 'performance' ? 'rhythm' : tab === 'PERFORMANCE' && ram === 'rhythm' ? 'perform' : null;
 		if (!key)
 			return;
-		P.keys([[0, key, 1], [80, key, 0]]);
-		await platform.sleep(250);
+		const want = tab === 'RHYTHM' ? 'rhythm' : 'performance';
+		for (let tries = 0; tries < 8 && P.mode() !== want; tries++) {
+			P.keys([[0, key, 1], [80, key, 0]]);
+			for (let t = 0; t < 4 && P.mode() !== want; t++)
+				await platform.sleep(125);
+		}
 	},
 	tabFor: (ctx, v) => (v === 0 ? (ctx.state.mode === 'RHYTHM' ? 'RHYTHM' : 'PERFORMANCE') : 'PATCH'),
 	rhythmPart: (ctx) => ctx.map.rhythmPart,
@@ -69,10 +74,10 @@ export const jv1080 = {
 				out.push({ id: `PR-${'AB'[b]}`, label: `PR-${'AB'[b]}`, count: 32, sel: (k) => [81, b, k] });
 		return out;
 	},
-	// a patch that is not USER's, by the group, ID and number the unit reports: a preset group is group 0 with the IDs
-	// from 3, a board group 2 with its number as the ID
+	// a patch or the rhythm part's set that is not USER's, by the group, ID and number the unit reports: a preset group
+	// is group 0 with the IDs from 3, a board group 2 with its number as the ID
 	currentSound(ctx, kind, part, list) {
-		if (kind !== 'PATCHES')
+		if (kind !== 'PATCHES' && !(kind === 'RHYTHM SETS' && part != null))
 			return null;
 		const S = ctx.store;
 		const at = part == null ? ctx.sys : ctx.map.child(ctx.map.tempPerformance(), `Performance Part (Part ${part + 1})`);

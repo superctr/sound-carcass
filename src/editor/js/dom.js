@@ -142,9 +142,9 @@ function watchBox(e) {
 	setTimeout(look, 0);
 }
 
-// an element centred in the region that scrolls about it, the nearest alone: scrollIntoView would move every
-// region around it too, the page with a list inside it.  across: the region that scrolls from side to side (a strip
-// of the mixer's)
+// an element centred in the region that scrolls about it, the nearest alone (one taller than the region from its
+// top): scrollIntoView would move every region around it too, the page with a list inside it.  across: the region
+// that scrolls from side to side (a strip of the mixer's)
 function reveal(e, across = false) {
 	for (let p = e.parentElement; p; p = p.parentElement) {
 		const s = getComputedStyle(p), o = across ? s.overflowX : s.overflowY;
@@ -153,7 +153,7 @@ function reveal(e, across = false) {
 			if (across)
 				p.scrollLeft += (r.left + r.right) / 2 - (q.left + q.right) / 2;
 			else
-				p.scrollTop += (r.top + r.bottom) / 2 - (q.top + q.bottom) / 2;
+				p.scrollTop += r.bottom - r.top > q.bottom - q.top ? r.top - q.top : (r.top + r.bottom) / 2 - (q.top + q.bottom) / 2;
 			return;
 		}
 	}
@@ -614,7 +614,8 @@ function control(n) {
 		if (o.cls === 'val') {
 			if (o.step)
 				keyed(e, store, at, p, (d) => store.set(at, p, store.get(at, p) + d * o.step));
-			pointer(e, () => null, valueDrag(store, at, p, 4, o.step));
+			// (o.nowheel: the wheel over it scrolls what holds it)
+			pointer(e, () => null, { ...valueDrag(store, at, p, 4, o.step), ...(o.nowheel ? { wheel: () => false } : {}) });
 			e.addEventListener('dblclick', () => typeIn(e, store, at, p));
 		} else
 			e.addEventListener('click', () => typeIn(e, store, at, p));
@@ -688,7 +689,7 @@ function control(n) {
 			},
 			wheel: (ev) => {
 				const dy = Math.abs(ev.deltaY || 0);
-				if (off() || !dy || Math.abs(ev.deltaX || 0) >= dy)
+				if (o.nowheel || off() || !dy || Math.abs(ev.deltaX || 0) >= dy)
 					return false;
 				pick(Math.max(0, Math.min(n.labels.length - 1, Math.max(0, index()) + (ev.deltaY < 0 ? -1 : 1))));
 			},
@@ -698,13 +699,67 @@ function control(n) {
 	case 'slider': {
 		// a value as a bar in its box (a part's level, pan and sends): dragged sideways, double-clicked to type; one
 		// about a middle fills from the middle, and is dimmed at it (as one at o.def is); o.rnd(value) the value that is no place on it (a random pan), striped
-		e = el('div', 'lv', { title: o.title || p.name });
 		const mid = p.fmt.center != null ? (p.fmt.center - p.min) / Math.max(1, p.max - p.min) : null;
+		if (o.upright) {
+			// the same standing (an envelope's time or level): its figures over it, o.tag its short name under it, dragged up
+			// and down; o.ondown() as it is pressed
+			e = el('div', 'fdr', { title: o.title || p.name });
+			const text = el('span'), box = el('div', mid != null ? 'fv bi' : 'fv'), fill = el('i');
+			box.append(fill);
+			if (mid != null) {
+				const mark = el('b');
+				mark.style.top = `${(1 - mid) * 100}%`;
+				box.append(mark);
+			}
+			e.append(text, box);
+			if (o.tag)
+				e.append(el('label', '', { textContent: o.tag }));
+			const upd = () => {
+				if (e.querySelector('input'))
+					return;
+				const v = store.get(at, p), f = (v - p.min) / Math.max(1, p.max - p.min), a = Math.min(f, mid ?? 0), z = Math.max(f, mid ?? 0);
+				e.classList.toggle('dflt', mid != null && v === p.fmt.center);
+				fill.style.bottom = `${a * 100}%`;
+				fill.style.height = `${(z - a) * 100}%`;
+				text.textContent = p.fmt.text(v);
+			};
+			store.bind(at, upd);
+			upd();
+			let v0 = null;
+			pointer(e, () => null, {
+				down: (ev) => {
+					if (ev.button !== 0)
+						return false;
+					ev.take(store, at, p);
+					if (o.ondown)
+						o.ondown();
+					if (ev.ctrlKey || ev.metaKey) {
+						store.set(at, p, p.fmt.center != null ? p.fmt.center : p.min);
+						return false;
+					}
+					v0 = store.get(at, p);
+					return true;
+				},
+				move: (ev) => { if (v0 != null) store.set(at, p, v0 - ev.dy / (ev.shiftKey ? 8 : Math.max(0.5, 50 / Math.max(1, p.max - p.min)))); },
+				up: () => { v0 = null; },
+				wheel: (ev) => {
+					const dy = Math.abs(ev.deltaY || 0);
+					if (o.nowheel || !dy || Math.abs(ev.deltaX || 0) >= dy)
+						return false;
+					store.set(at, p, store.get(at, p) + (ev.deltaY < 0 ? 1 : -1));
+				},
+			});
+			e.addEventListener('dblclick', () => typeIn(text, store, at, p));
+			break;
+		}
+		e = el('div', 'lv', { title: o.title || p.name });
 		const fill = el('i'), text = el('span');
 		e.append(fill);
 		if (mid != null) {
 			e.classList.add('bi');
-			e.append(el('b'));
+			const mark = el('b');
+			mark.style.left = `${mid * 100}%`;
+			e.append(mark);
 		}
 		e.append(text);
 		const upd = () => {
@@ -739,7 +794,7 @@ function control(n) {
 			up: () => { v0 = null; },
 			wheel: (ev) => {
 				const dy = Math.abs(ev.deltaY || 0);
-				if (!dy || Math.abs(ev.deltaX || 0) >= dy)
+				if (o.nowheel || !dy || Math.abs(ev.deltaX || 0) >= dy)
 					return false;
 				store.set(at, p, store.get(at, p) + (ev.deltaY < 0 ? 1 : -1));
 			},

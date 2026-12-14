@@ -39,8 +39,8 @@ export const sd = {
 	isRhythm: (msb) => RHYTHM_MSB.includes(msb),
 	// every set keeps an edit buffer for the part that plays it, GM2's too (the part's GM2 Instrument Set's sound)
 	partEdits: (msb) => SETS[msb] != null,
-	playsRhythm(ctx, part) {
-		const at = ctx.partAt(part);
+	playsRhythm(ctx, part, area) {
+		const at = ctx.partAt(part, area);
 		return this.isRhythm(ctx.store.get(at, 'Patch Bank Select MSB (CC# 0)'));
 	},
 	bankName(msb, lsb, pc) {

@@ -214,6 +214,26 @@ function place() {
 	const sub = (c.state.sub && c.state.sub[mode]) || (items.includes(first) ? first : items[0]);
 	return sub ? `${mode}/${sub}` : mode;
 }
+// a page's name of before, or of the other kind of page, that the tab's own mapping knows (the shell maps it): the page
+// it maps to is among the tab's pages as they stand with it shown on its tab, and is not what the mapping gives a name
+// it does not know (the name with a character no page has after it)
+function mapsTo(c, mode, sub) {
+	const page = c.modes[mode], st = c.state;
+	if (!page.mapSub)
+		return false;
+	const none = page.mapSub(c, `${sub}\u0001`), mapped = page.mapSub(c, sub);
+	if (!mapped || mapped === none)
+		return false;
+	const was = st.sub[mode], wasMode = st.mode;
+	st.sub[mode] = mapped;
+	st.mode = mode;
+	try {
+		return navItems(c, mode).includes(mapped);
+	} finally {
+		st.sub[mode] = was;
+		st.mode = wasMode;
+	}
+}
 async function go(where) {
 	const c = ctx();
 	const [mode, ...rest] = String(where).split('/');
@@ -222,7 +242,7 @@ async function go(where) {
 	if (!c.modes[mode])
 		throw new Error(`no tab ${mode}: the tabs are ${Object.keys(c.modes).join(', ')}`);
 	const items = navItems(c, mode);
-	if (sub && !items.includes(sub))
+	if (sub && !items.includes(sub) && !mapsTo(c, mode, sub))
 		throw new Error(`no page ${sub} on ${mode}: its pages are ${items.join(', ')}`);
 	await c.goto(mode, sub || undefined);
 	await idle();

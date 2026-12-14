@@ -45,6 +45,7 @@
 //              aimed the same not shown (a badge in the head brings the page that holds it)
 //   description, drawing (a node, or a function giving one), dtitle and dtag (the panel's head, if not the card's)
 //   movable, locked
+//   linked, pick(e)   chosen with the chosen one (outlined as it is); a click on the card, in place of choosing it
 
 import { h, picture, live, watchStore, watchSignal, signal, knob, choice, select, toggle, cell, line, band, stack, addClass } from './ui.js';
 import { platform } from './platform.js';
@@ -316,13 +317,13 @@ function summary(prim) {
 
 function card(b, dens, sel, box, choose, row, key) {
 	const chip = dens === 'chip' || b.kind === 'end';
-	const cls = ['fxc', b.kind || 'insert', chip ? 'chip' : dens, b.id === sel ? 'sel' : null, b.off ? 'off' : null, b.movable ? 'move' : null, b.slim && chip ? 'slim' : null]
+	const cls = ['fxc', b.kind || 'insert', chip ? 'chip' : dens, b.id === sel ? 'sel' : null, b.linked ? 'linked' : null, b.off ? 'off' : null, b.movable ? 'move' : null, b.slim && chip ? 'slim' : null]
 		.filter(Boolean).join(' ');
 	const head = h('div', { class: 'bh' }, b.movable ? (row ? gripLabel(row, b.id, '', 10, 16) : grip()) : b.locked ? lock() : null, h('span', { class: 'bn' }, b.title),
 		b.kind !== 'end' && b.tag ? h('span', { class: chip ? 'ty' : 'tag' }, b.tag) : null,
 		h('span', { class: 'sp' }), badges(b), b.on ? toggle(b.on.store, b.on.at, b.on.p, { label: '' }) : null);
 	const style = { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` };
-	const go = () => { if (b.id !== sel) choose(b.id); };
+	const go = (e) => { if (b.pick) b.pick(e); else if (b.id !== sel) choose(b.id); };
 	if (chip)
 		return h('div', { class: cls, style, key: b.id, title: b.description || null, onclick: go }, head);
 	const body = [];
@@ -904,7 +905,7 @@ function headText(b, w) {
 	const beside = pic && w - 24 - pic.w - 18 >= 260;
 	return Math.min(520, Math.max(160, w - 24 - (beside ? pic.w + 18 : 0)));
 }
-const tabsWidth = (names) => names.reduce((a, n) => a + Math.ceil(n.length * 6.6) + 22, 0) + 2 * (names.length - 1);
+export const tabsWidth = (names) => names.reduce((a, n) => a + Math.ceil(n.length * 6.6) + 22, 0) + 2 * (names.length - 1);
 function fitTabs(b, w, names) {
 	const room = headText(b, w), picker = b.type && !isSwitch(b.type);
 	const beside = picker && tabsWidth(names) <= room - 260 - 18;

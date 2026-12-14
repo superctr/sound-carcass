@@ -69,8 +69,8 @@ export const fantom = {
 	tabFor(ctx, v) {
 		return v === 0 ? 'PERFORMANCE' : v >= 2 && v <= 5 ? 'MULTITIMBRE' : RHYTHM_MSB.includes(ctx.store.get(ctx.sys, SEL('Patch')[0])) ? 'RHYTHM' : 'PATCH';
 	},
-	playsRhythm(ctx, part) {
-		const at = ctx.partAt(part), msb = ctx.store.get(at, 'Patch Bank Select MSB (CC# 0)');
+	playsRhythm(ctx, part, area) {
+		const at = ctx.partAt(part, area), msb = ctx.store.get(at, 'Patch Bank Select MSB (CC# 0)');
 		return msb < 64 ? part === 9 : this.isRhythm(msb);
 	},
 	// a part on a GS bank select (MSB 0-63, in GS mode), which has no edit buffer: the GM2 sound it plays, the one of

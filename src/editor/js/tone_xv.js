@@ -5,14 +5,15 @@
 // xvTone(ctx, P, t, block, H) -> node: tone t (0-3) of the patch P (pages_xv.js patchAt) with `block` chosen.
 // H: what pages_xv.js knows (groupType, filterOf, curve, go(t, block): a tone's block shown, P.at the patch's area)
 
-import { h, stack, nameField, knob, toggle, choice, select, num, tri, waveField, biasPlot, lfoPlot, rangesPicture, velocityRanges, lfoTimeline, live, watchStore, picture } from './ui.js';
+import { h, stack, nameField, knob, toggle, choice, select, num, tri, waveField, biasPlot, lfoPlot, rangesPicture, velocityRanges, lfoTimeline, live, watchStore, picture, envelopeSet } from './ui.js';
 import { slider, copyPairs, confirmCopy } from './strips.js';
 import { word } from './words.js';
 import { noteName } from './map.js';
 import { tonePage, ownPage, itemChips, keyTakers } from './tonepage.js';
+import { palettePage } from './palette.js';
 import { assignGroup } from './fxpage.js';
-import { KEY_BLOCKS, TONE_COLORS, LFO_COLOR, initTool, keyTools, toneTools, keyOntoKey, kit, envKit, structurePicture, STRUCT_SIZE, STRUCT_LEAST, chipRange, sysControls, paired, keyOf, toneCarry as carryTones, blockFrom as fromBlock,
-	keyFrom as fromKey, said, soundTools, fewOwn } from './tonekit.js';
+import { KEY_BLOCKS, TONE_COLORS, LFO_COLOR, initTool, keyTools, toneTools, keyOntoKey, kit, envKit, structurePicture, STRUCT_SIZE, STRUCT_LEAST, chipRange, sysControls, paired, keyOf, envHeld, legend, toneCarry as carryTones, blockFrom as fromBlock,
+	keyFrom as fromKey, said, soundTools, fewOwn, tonesSaid, palCell, palFaders, palRows, palEnvelope, together, linkTones, sectionsOf } from './tonekit.js';
 
 export { TONE_BLOCKS, toneSub, toneOf } from './tonekit.js';
 
@@ -35,6 +36,10 @@ const OWN = {
 	'LFO 1': /^LFO1 /, 'LFO 2': /^LFO2 /,
 	CONTROL: /^Tone Control \d Switch/,
 };
+
+// the patch's switch whether its tone mix table follows the matrix control (its common's), where the map has it: on
+// the tone page's CONTROL and PALETTE's
+const TMT_CONTROL = { label: 'Tone mix control', x: 'TMT Control Switch' };
 
 // a block of a tone or a rhythm key (at) in a few words: its card's line, and the line a browser shows of another
 // sound's; THUMB its small picture, where it has one
@@ -89,11 +94,16 @@ function wavesText(ctx, at, pre, H) {
 	return !l && !r ? 'no wave' : !r || r === l ? l || r : `${l || 'OFF'} / ${r}`;
 }
 
+// A block's envelope's times and levels on a tone or a rhythm key (at): { times: [T1-T4], levels: [L0-L4, null where
+// it has none] }
+const ENV_LEAD = { PITCH: 'Pitch', TVF: 'TVF', TVA: 'TVA' };
+function envNames(ctx, at, id) {
+	const k = ENV_LEAD[id], has = (x) => ctx.map.has(at.id, x) && !ctx.store.param(at, x).absent;
+	return { times: [1, 2, 3, 4].map((i) => `${k} Env Time ${i}`), levels: [0, 1, 2, 3, 4].map((i) => (has(`${k} Env Level ${i}`) ? `${k} Env Level ${i}` : null)) };
+}
 // The envelopes of a tone or a rhythm key (at), on one time scale (tonekit.js envKit), the pictures at least min high
 function envs(ctx, at, min = 150) {
-	const lv = (k, i) => (ctx.map.block(at.id).byName[`${k} Env Level ${i}`] ? `${k} Env Level ${i}` : null);
-	return envKit(ctx, [['PITCH', 'Pitch', 'accent'], ['TVF', 'TVF', 'orange'], ['TVA', 'TVA', 'green']].map(([id, k, color]) => ({ id, name: id, color, at,
-		times: [1, 2, 3, 4].map((i) => `${k} Env Time ${i}`), levels: [0, 1, 2, 3, 4].map((i) => lv(k, i)) })), min);
+	return envKit(ctx, [['PITCH', 'accent'], ['TVF', 'orange'], ['TVA', 'green']].map(([id, color]) => ({ id, name: id, color, at, ...envNames(ctx, at, id) })), min);
 }
 
 export function xvTone(ctx, P, t, block, H) {
@@ -161,8 +171,7 @@ export function xvTone(ctx, P, t, block, H) {
 					T(at, 'Tone Redamper Switch', 'Redamper')))],
 			[ranges(), G('Modes', W(at, 'Tone Env Mode', 'Envelopes'), W(at, 'Tone Receive Pan Mode', 'Pan received'))]),
 			picture: { title: 'Ranges', min: 200, tall: TALL_RANGES,
-				tools: h('div', { class: 'lg' }, tones.map((q, i) => h('span', { class: i === t ? 'on' : q.on() ? null : 'hid', onclick: i === t ? null : () => H.go(i, 'WG') },
-					h('i', { style: { background: `var(--${q.color})` } }), q.label))),
+				tools: legend(tones.map((q, i) => ({ id: i, name: q.label, color: q.color })), t, (i) => !tones[i].on(), (i) => H.go(i, 'WG')),
 				draw: (w, hh) => rangesPicture(S, M, tones, t, { w, h: hh, pick: (i) => H.go(i, 'WG') }) },
 			tools: tools('WG') },
 		{ id: 'PITCH', title: 'PITCH', kind: 'path', color: 'accent', watch: watchTone, tag: () => GLANCE.PITCH(ctx, at),
@@ -202,9 +211,9 @@ export function xvTone(ctx, P, t, block, H) {
 				const src = text(C, `Matrix Control ${c} Source`);
 				return [String(c), !sourceOn(c) || !ms.length ? 'off' : mine.length ? `${word(src)} → ${mine.map((m) => m.dest).join(' · ')}` : `${word(src)}: not this tone`, !sourceOn(c) || !mine.length];
 			}) },
-			// (a control a group, two by two with the system controls beside them, packed where the width does not
-			// hold them; wider than a picture's groups, as CONTROL has no picture)
-			side: sysControls(ctx),
+			// (a control a group, two by two with the system controls and the tone mix control beside them, packed
+			// where the width does not hold them; wider than a picture's groups, as CONTROL has no picture)
+			side: [sysControls(ctx), G(TMT_CONTROL.label, T(C, TMT_CONTROL.x, 'Switch'))].filter(Boolean),
 			lines: ((m) => lines([m[0], m[1]], [m[2], m[3]]))([1, 2, 3, 4].map((c) => assignGroup(`Matrix control ${c}`, [1, 2, 3, 4].map((d) => ({
 				n: d === 1 ? c : '', off: !sourceOn(c) || text(C, `Matrix Control ${c} Destination ${d}`) === 'OFF',
 				source: d === 1 ? select(S, C, `Matrix Control ${c} Source`, { label: '' }) : h('span'),
@@ -213,7 +222,101 @@ export function xvTone(ctx, P, t, block, H) {
 			['Source', 'Moves', 'Sens', 'This tone'], { sourceW: 116, targetW: 90, rangeW: 124 }))),
 			tools: init('CONTROL') },
 	];
-	return tonePage({ key: `tone:${ctx.machine.id}`, blocks, selected: block, choose: (id) => H.go(t, id), again: () => ctx.render(false), carry: toneCarry(ctx, P, t) });
+	return tonePage({ key: `tone:${ctx.machine.id}`, blocks, selected: block, choose: (id) => H.go(t, id), again: () => ctx.render(false), carry: toneCarry(ctx, P, t, block) });
+}
+
+// ------------------------------------------------------------------ PALETTE
+
+// an envelope's faders on a tone or a rhythm key (at), the point held lit where `hot`
+const envFaders = (ctx, at, id, hot) => palFaders(ctx, at, envNames(ctx, at, id), id, hot);
+
+// PALETTE (palette.js): the patch's four tones at once, a tone a column, the tone page's blocks its sections in the
+// same order, every parameter of them a row in the order the unit's own pages list it; an envelope's times and levels
+// a row of faders in the order it runs.  The chosen block's picture holds every tone's, the chosen tone's dragged.
+// xvPalette(ctx, P, t, block, H) -> nodes: tone t (0-3) and `block` chosen; H as xvTone's
+export function xvPalette(ctx, P, t, block, H) {
+	const S = ctx.store, C = P.common, M = P.tmt, ats = P.tones, N = [0, 1, 2, 3];
+	const on = (i) => !!S.get(M, `TMT${i + 1} Tone Switch`);
+	// (a switch thrown dims or lights its column)
+	S.bind(M, (q) => { if (q && /Tone Switch$/.test(q.name)) ctx.render(false); });
+	const { R, of, one: RA, sub, span: pair, flags } = palRows(ctx, ats);
+	// (a tone's row of the tone mix table; one of the patch's, across the columns: whether the tone mix table follows
+	// the matrix control)
+	const RM = (label, x, kind) => of(label, (i) => [M, `TMT${i + 1} ${x}`], kind);
+	const span = (label, k) => pair(label, (i) => [M, `TMT${i + 1} ${k} Range Lower`, `TMT${i + 1} ${k} Range Upper`]);
+	const wave = (label, x) => ({ label, cells: ats.map((a) => waveField(S, a, H.groupType(ctx, a, ''), 'Wave Group ID', x, ctx, { label: '', box: true })) });
+	// an envelope's faders in the order it runs: a time, then the level it reaches
+	const faders = (id) => ({ label: 'Envelope', tall: true, cells: ats.map((a, i) => envFaders(ctx, a, id, i === t && id === block)) });
+
+	// (COPY FROM… and INIT act on every tone chosen together)
+	const { picked, linked, link, alone } = together(ctx, 'linked', t, (i) => H.go(i, block));
+	// (an edit to one of them goes to the others, the tone mix table's rows for each tone too)
+	linkTones(ctx, ats, [M, (x) => { const m = /^TMT(\d) (.+)$/.exec(x); return m && m[2] !== 'Tone Switch' ? [m[1] - 1, (i) => `TMT${i + 1} ${m[2]}`] : null; }]);
+	const { init, tools } = toneTools(ctx, P, t, (id) => picked.flatMap((i) => toneParams(ctx, P, i, id)), (id) => blockFrom(ctx, P, t, id, H, picked),
+		picked.length > 1 ? tonesSaid(picked) : undefined);
+	const lfo = (k) => { const p = `LFO${k} `;
+		return [R('Wave form', p + 'Wave Form'), R('Offset', p + 'Offset'), R('Rate', p + 'Rate'), R('Rate detune', p + 'Rate Detune'), R('Delay time', p + 'Delay Time'),
+			R('Delay keyfollow', p + 'Delay Time Keyfollow'), R('Fade mode', p + 'Fade Mode'), R('Fade time', p + 'Fade Time'), R('Key trigger', p + 'Key Trigger'),
+			sub('Depth'), R('Pitch', p + 'Pitch Depth'), R('TVF', p + 'TVF Depth'), R('TVA', p + 'TVA Depth'), R('Pan', p + 'Pan Depth')]; };
+	const source = (c) => select(S, C, `Matrix Control ${c} Source`, { label: '', nowheel: true });
+	const matrix = [1, 2, 3, 4].flatMap((c) => [sub(''), { label: `Source ${c}`, all: source(c) },
+		...[1, 2, 3, 4].map((d) => ({ lead: [select(S, C, `Matrix Control ${c} Destination ${d}`, { label: '', nowheel: true }), slider(S, C, `Matrix Control ${c} Sens ${d}`, { nowheel: true })],
+			cells: ats.map((a) => palCell(ctx, a, `Tone Control ${c} Switch ${d}`)) }))]);
+	const sec = (id, color, rows, tl = tools(id), fold = null) => ({ id, title: id, color, rows: rows.filter(Boolean), tools: tl, fold });
+	const sections = [
+		sec('WG', null, [wave('Wave', 'Wave Number L (Mono)'), wave('Wave, right', 'Wave Number R'), R('Gain', 'Wave Gain'), R('Tempo sync', 'Wave Tempo Sync'),
+			R('FXM', 'Wave FXM Switch'), R('FXM color', 'Wave FXM Color'), R('FXM depth', 'Wave FXM Depth'), R('Delay mode', 'Tone Delay Mode'), R('Delay time', 'Tone Delay Time'),
+			flags('Receives', [['Bender', 'Tone Receive Bender'], ['Expr', 'Tone Receive Expression'], ['Hold-1', 'Tone Receive Hold-1'], ['Redamp', 'Tone Redamper Switch']]),
+			R('Pan received', 'Tone Receive Pan Mode'), R('Envelope mode', 'Tone Env Mode'),
+			sub('Key range'), span('Keys', 'Keyboard'), RM('Fade lower', 'Keyboard Fade Width Lower'), RM('Fade upper', 'Keyboard Fade Width Upper'),
+			sub('Velocity range'), span('Velocity', 'Velocity'), RM('Fade lower', 'Velocity Fade Width Lower'), RM('Fade upper', 'Velocity Fade Width Upper')]),
+		sec('PITCH', 'accent', [R('Coarse', 'Tone Coarse Tune'), R('Fine', 'Tone Fine Tune'), R('Random', 'Tone Random Pitch Depth'), R('Keyfollow', 'Wave Pitch Keyfollow'),
+			sub('Envelope'), R('Depth', 'Pitch Env Depth'), R('Time keyfollow', 'Pitch Env Time Keyfollow'), R('Velocity sens', 'Pitch Env Velocity Sens'),
+			R('T1 velocity sens', 'Pitch Env Time 1 Velocity Sens'), R('T4 velocity sens', 'Pitch Env Time 4 Velocity Sens'), faders('PITCH')]),
+		sec('TVF', 'orange', [R('Filter type', 'TVF Filter Type'), R('Cutoff', 'TVF Cutoff Frequency'), R('Resonance', 'TVF Resonance'), R('Resonance velocity', 'TVF Resonance Velocity Sens'),
+			R('Cutoff keyfollow', 'TVF Cutoff Keyfollow'), R('Cutoff velocity curve', 'TVF Cutoff Velocity Curve'), R('Cutoff velocity sens', 'TVF Cutoff Velocity Sens'),
+			sub('Envelope'), R('Depth', 'TVF Env Depth'), R('Time keyfollow', 'TVF Env Time Keyfollow'), R('Velocity sens', 'TVF Env Velocity Sens'),
+			R('T1 velocity sens', 'TVF Env Time 1 Velocity Sens'), R('T4 velocity sens', 'TVF Env Time 4 Velocity Sens'), R('Velocity curve', 'TVF Env Velocity Curve'), faders('TVF')]),
+		sec('TVA', 'green', [R('Level', 'Tone Level'), R('Velocity curve', 'TVA Level Velocity Curve'), R('Velocity sens', 'TVA Level Velocity Sens'),
+			R('Bias level', 'Bias Level'), R('Bias point', 'Bias Position', 'num'), R('Bias direction', 'Bias Direction'),
+			R('Pan', 'Tone Pan'), R('Pan keyfollow', 'Tone Pan Keyfollow'), R('Random pan', 'Tone Random Pan Depth'), R('Alternate pan', 'Tone Alternate Pan Depth'),
+			sub('Envelope'), R('Time keyfollow', 'TVA Env Time Keyfollow'), R('T1 velocity sens', 'TVA Env Time 1 Velocity Sens'), R('T4 velocity sens', 'TVA Env Time 4 Velocity Sens'),
+			faders('TVA')]),
+		sec('OUTPUT', null, [R('Output', 'Tone Output Assign'), R('Dry', 'Tone Dry Send Level'), sub('Sends through the MFX'), R('Chorus', 'Tone Chorus Send Level (MFX)'),
+			R('Reverb', 'Tone Reverb Send Level (MFX)'), sub('Sends past the MFX'), R('Chorus', 'Tone Chorus Send Level (non MFX)'), R('Reverb', 'Tone Reverb Send Level (non MFX)')]),
+		sec('LFO 1', LFO_COLOR['LFO 1'], lfo(1)), sec('LFO 2', LFO_COLOR['LFO 2'], lfo(2)),
+		sec('CONTROL', null, [...matrix, ...((r) => (r ? [sub(''), r] : []))(RA(TMT_CONTROL.label, C, TMT_CONTROL.x))], init('CONTROL'), { label: 'Sources', all: [1, 2, 3, 4].map(source) }),
+	];
+
+	// the chosen block's pictures: an envelope every tone's on one time scale, the chosen tone's dragged; the tones'
+	// ranges; an LFO from key on
+	const lg = () => legend(N.map((i) => ({ id: i, name: String(i + 1), color: TONE_COLORS[i] })), t, (i) => !on(i), alone);
+	const tag = `Tone ${t + 1}`;
+	const envOf = (id) => palEnvelope(ctx, N.map((i) => ({ id: i, name: String(i + 1), color: TONE_COLORS[i], at: ats[i], ...envNames(ctx, ats[i], id) })), t, id, tag,
+		(i) => !on(i), alone, watchStore(S, M));
+	const rangesOf = () => {
+		const tones = N.map((i) => ({ label: `TONE ${i + 1}`, color: TONE_COLORS[i], on: () => on(i),
+			key: { lower: `TMT${i + 1} Keyboard Range Lower`, upper: `TMT${i + 1} Keyboard Range Upper`, fadeLower: `TMT${i + 1} Keyboard Fade Width Lower`, fadeUpper: `TMT${i + 1} Keyboard Fade Width Upper` },
+			vel: { lower: `TMT${i + 1} Velocity Range Lower`, upper: `TMT${i + 1} Velocity Range Upper`, fadeLower: `TMT${i + 1} Velocity Fade Width Lower`, fadeUpper: `TMT${i + 1} Velocity Fade Width Upper` } }));
+		return { title: 'Ranges', tag, tools: lg(), draw: (w, hh) => rangesPicture(S, M, tones, t, { w, h: hh, pick: alone }) };
+	};
+	const pictures = (w) => {
+		if (block === 'PITCH')
+			return [envOf('PITCH')];
+		if (block === 'TVF')
+			return [{ title: 'Frequency response', tag, h: 96, draw: (ww, hh) => H.filterOf(ctx, ats[t], { w: ww, h: hh }) }, envOf('TVF')];
+		if (block === 'TVA')
+			return [envOf('TVA')];
+		if (/^LFO/.test(block))
+			return [{ title: `${block} from key on`, tag, draw: (ww, hh) => lfoTimeline(S, ats[t], `${block.replace(' ', '')} `, { w: ww, h: hh, color: LFO_COLOR[block] }) }];
+		return [rangesOf()];
+	};
+	const { open, pick } = sectionsOf(ctx, block, (id) => H.go(t, id));
+	return palettePage({ key: `palette:${ctx.machine.id}`, own: { label: 'PATCH', name: S.name(C), go: () => H.goCommon() },
+		items: N.map((i) => ({ label: `TONE ${i + 1}`, color: TONE_COLORS[i], on: on(i), sw: toggle(S, M, `TMT${i + 1} Tone Switch`, { label: '' }),
+			text: live(watchStore(S, ats[i], (q) => !q || /^Wave (Group|Number)/.test(q.name)), () => h('span', {}, nameOfWave(ctx, ats[i], '', 'Wave Number L (Mono)', H, !on(i)) || 'no wave')),
+			go: () => alone(i), linked: linked(i) })),
+		link, cur: t, sections, selected: block, open, pick, pictures, carry: toneCarry(ctx, P, t, block), again: () => ctx.render(false) });
 }
 
 // ------------------------------------------------------------------ the patch's own page
@@ -410,8 +513,7 @@ export function xvRhythmWave(ctx, R, K, w, block, H) {
 					{ node: tri(S, K, p + 'Wave Alternate Pan Switch', { label: 'Alternate' }), cols: 1, h: 70 }),
 				velRange()]),
 			picture: { title: 'Velocity: the key’s four waves', min: 200, tall: 420,
-				tools: h('div', { class: 'lg' }, waves.map((q, i) => h('span', { class: i === w ? 'on' : q.on() ? null : 'hid', onclick: i === w ? null : () => H.go(i, 'WG') },
-					h('i', { style: { background: `var(--${q.color})` } }), q.label))),
+				tools: legend(waves.map((q, i) => ({ id: i, name: q.label, color: q.color })), w, (i) => !waves[i].on(), (i) => H.go(i, 'WG')),
 				draw: (ww, hh) => velocityRanges(S, K, waves, w, { w: ww, h: hh, pick: (i) => H.go(i, 'WG') }) },
 			tools: tools('WG') },
 		{ id: 'PITCH', title: 'PITCH', kind: 'path', color: 'accent', shared: SHARED, watch: watchKey,
@@ -444,6 +546,69 @@ export function xvRhythmWave(ctx, R, K, w, block, H) {
 			tools: tools('OUTPUT') },
 	];
 	return tonePage({ key: `key:${ctx.machine.id}`, blocks, selected: block, choose: (id) => H.go(w, id), again: () => ctx.render(false), carry: keyCarry(ctx, R, K, w) });
+}
+
+// PALETTE on a rhythm key (palette.js): its four waves at once, a wave a column, the key's tone page's blocks its
+// sections in the same order.  WG is each wave's; PITCH, TVF, TVA and OUTPUT are the key's, shared by its waves, a
+// row one control across the columns and an envelope's faders once.  The chosen block's picture: the waves' velocity
+// ranges, or the key's envelope.
+// xvKeyPalette(ctx, R, K, w, block, H) -> nodes: wave w (0-3) of the rhythm set R's key K and `block` chosen; H as
+// xvRhythmWave's
+export function xvKeyPalette(ctx, R, K, w, block, H) {
+	const S = ctx.store, N = [0, 1, 2, 3];
+	const on = (i) => !!S.get(K, `${WMT(i)}Wave Switch`);
+	// (a switch thrown dims or lights its column)
+	S.bind(K, (q) => { if (q && /Wave Switch$/.test(q.name)) ctx.render(false); });
+	// a row a wave's, a row the key's (across the columns)
+	const { of, one, sub, span: pair } = palRows(ctx, N.map(() => K));
+	const RW = (label, x, kind) => of(label, (i) => [K, WMT(i) + x], kind);
+	const RK = (label, x) => one(label, K, x);
+	const wave = (label, x) => ({ label, cells: N.map((i) => waveField(S, K, H.groupType(ctx, K, WMT(i)), WMT(i) + 'Wave Group ID', WMT(i) + x, ctx, { label: '', box: true })) });
+	const span = pair('Velocity', (i) => [K, velNames(i).lower, velNames(i).upper]);
+	const faders = (id) => ({ label: 'Envelope', tall: true, all: envFaders(ctx, K, id, id === block) });
+
+	// (COPY FROM… and INIT of WG act on every wave chosen together; the shared blocks' on the key's)
+	const { picked, linked, link, alone } = together(ctx, 'wavesLinked', w, (i) => H.go(i, block));
+	const whose = picked.length > 1 ? tonesSaid(picked, (i) => String(i + 1), 'Waves') : `Wave ${w + 1}`;
+	const tools = (id) => (id !== 'WG' ? keyTools(ctx, R, id, (x) => keyFrom(ctx, K, w, x, H), (x) => keyParams(ctx, K, x))
+		: [{ label: 'COPY FROM…', title: 'A wave of another rhythm set’s key', run: () => keyFrom(ctx, K, w, id, H, picked) },
+			...initTool(ctx, 'RHYTHM SETS', R.at.base, () => picked.flatMap((i) => waveParams(ctx, K, i)), `${whose} as the INIT rhythm set has it`, `${whose} initialised.`)]);
+	const sec = (id, color, rows) => ({ id, title: id, color, rows: rows.filter(Boolean), tools: tools(id) });
+	const sections = [
+		sec('WG', null, [wave('Wave', 'Wave Number L (Mono)'), wave('Wave, right', 'Wave Number R'), RW('Gain', 'Wave Gain'), RW('Tempo sync', 'Wave Tempo Sync'),
+			RW('FXM', 'Wave FXM Switch'), RW('FXM color', 'Wave FXM Color'), RW('FXM depth', 'Wave FXM Depth'), RW('Coarse', 'Wave Coarse Tune'), RW('Fine', 'Wave Fine Tune'),
+			RW('Level', 'Wave Level'), RW('Pan', 'Wave Pan'), RW('Random pan', 'Wave Random Pan Switch'), RW('Alternate pan', 'Wave Alternate Pan Switch'),
+			sub('Velocity range'), span, RW('Fade lower', 'Velocity Fade Width Lower'), RW('Fade upper', 'Velocity Fade Width Upper')]),
+		sec('PITCH', 'accent', [RK('Note', 'Tone Coarse Tune'), RK('Fine', 'Tone Fine Tune'), RK('Random', 'Tone Random Pitch Depth'),
+			sub('Envelope'), RK('Depth', 'Pitch Env Depth'), RK('Velocity sens', 'Pitch Env Velocity Sens'), RK('T1 velocity sens', 'Pitch Env Time 1 Velocity Sens'),
+			RK('T4 velocity sens', 'Pitch Env Time 4 Velocity Sens'), faders('PITCH')]),
+		sec('TVF', 'orange', [RK('Filter type', 'TVF Filter Type'), RK('Cutoff', 'TVF Cutoff Frequency'), RK('Resonance', 'TVF Resonance'), RK('Resonance velocity', 'TVF Resonance Velocity Sens'),
+			RK('Cutoff velocity curve', 'TVF Cutoff Velocity Curve'), RK('Cutoff velocity sens', 'TVF Cutoff Velocity Sens'),
+			sub('Envelope'), RK('Depth', 'TVF Env Depth'), RK('Velocity sens', 'TVF Env Velocity Sens'), RK('T1 velocity sens', 'TVF Env Time 1 Velocity Sens'),
+			RK('T4 velocity sens', 'TVF Env Time 4 Velocity Sens'), RK('Velocity curve', 'TVF Env Velocity Curve Type'), faders('TVF')]),
+		sec('TVA', 'green', [RK('Level', 'Tone Level'), RK('Velocity curve', 'TVA Level Velocity Curve'), RK('Velocity sens', 'TVA Level Velocity Sens'),
+			RK('Pan', 'Tone Pan'), RK('Random pan', 'Tone Random Pan Depth'), RK('Alternate pan', 'Tone Alternate Pan Depth'),
+			sub('Envelope'), RK('T1 velocity sens', 'TVA Env Time 1 Velocity Sens'), RK('T4 velocity sens', 'TVA Env Time 4 Velocity Sens'), faders('TVA')]),
+		sec('OUTPUT', null, [RK('Output', 'Tone Output Assign'), RK('Dry', 'Tone Dry Send Level'), sub('Sends through the MFX'), RK('Chorus', 'Tone Chorus Send Level'),
+			RK('Reverb', 'Tone Reverb Send Level'), sub('Sends past the MFX'), RK('Chorus', 'Tone Chorus Send Level (non MFX)'), RK('Reverb', 'Tone Reverb Send Level (non MFX)')]),
+	];
+
+	// the chosen block's pictures: the waves' velocity ranges, the chosen one's dragged; a shared block's envelope
+	const tag = `Key ${noteName(ctx.state.key)}`;
+	const waves = N.map((i) => ({ label: `WAVE ${i + 1}`, color: TONE_COLORS[i], on: () => on(i), name: () => nameOfWave(ctx, K, WMT(i), 'Wave Number L (Mono)', H) || '', vel: velNames(i) }));
+	const ranges = () => ({ title: 'Velocity', tag: `Wave ${w + 1}`, tools: legend(waves.map((q, i) => ({ id: i, name: String(i + 1), color: q.color })), w, (i) => !on(i), alone),
+		draw: (ww, hh) => velocityRanges(S, K, waves, w, { w: ww, h: hh, pick: alone }) });
+	const envOf = (id, color) => ({ title: `${id} envelope`, tag,
+		draw: (ww, hh) => envelopeSet(S, [{ id, name: id, color, at: K, ...envNames(ctx, K, id) }], 0, { w: ww, h: hh, ...envHeld(id) }) });
+	const pictures = () => (block === 'PITCH' ? [envOf('PITCH', 'accent')]
+		: block === 'TVF' ? [{ title: 'Frequency response', tag, h: 96, draw: (ww, hh) => H.filterOf(ctx, K, { w: ww, h: hh }) }, envOf('TVF', 'orange')]
+			: block === 'TVA' ? [envOf('TVA', 'green')] : [ranges()]);
+	const { open, pick } = sectionsOf(ctx, block, (id) => H.go(w, id));
+	return palettePage({ key: `keypalette:${ctx.machine.id}`, own: { label: `KEY ${noteName(ctx.state.key)}`, name: S.name(K), go: () => H.goKey() },
+		items: N.map((i) => ({ label: `WAVE ${i + 1}`, color: TONE_COLORS[i], on: on(i), sw: toggle(S, K, `${WMT(i)}Wave Switch`, { label: '' }),
+			text: live(watchStore(S, K, (q) => !q || q.name.startsWith(WMT(i))), () => h('span', {}, nameOfWave(ctx, K, WMT(i), 'Wave Number L (Mono)', H) || 'off')),
+			go: () => alone(i), linked: linked(i) })),
+		link, cur: w, sections, selected: block, open, pick, pictures, carry: keyCarry(ctx, R, K, w), again: () => ctx.render(false) });
 }
 
 // The key's own values: KEY (its name, how its waves follow velocity; INIT of the whole key in its bar), PLAYING (how
@@ -544,7 +709,7 @@ export function keyChips(ctx, R, K, w, H) {
 // Row 2's chips and the pipeline's cards carried to each other (tonekit.js toneCarry): CONTROL is the patch's, and takes
 // nothing
 const KEYS = {};
-export const toneCarry = (ctx, P, t) => carryTones(ctx, t, { params: (i, id) => toneParams(ctx, P, i, id), refuse: ['CONTROL'],
+export const toneCarry = (ctx, P, t, block = null) => carryTones(ctx, t, { block, params: (i, id) => toneParams(ctx, P, i, id), refuse: ['CONTROL'],
 	wg: 'the key and velocity ranges with them', whole: (n) => `Every parameter of the tone and its key and velocity ranges (${n}); its switch stays.` });
 
 // A rhythm key's: a wave's chip onto WG, or onto another wave's chip, that wave into the other (its WG); WG's card
@@ -599,10 +764,10 @@ export const keyStripTakers = (ctx, R, K, w, at) => keyTakers(keyCarry(ctx, R, K
 
 // COPY FROM… of tone t's block `id` (tonekit.js blockFrom), of a rhythm key's block (keyFrom: WG wave w's; id null the
 // whole key)
-const blockFrom = (ctx, P, t, id, H) => fromBlock(ctx, P, t, id, { parts: H.parts ? H.parts('PATCHES') : null, patchIn: H.patchIn,
+const blockFrom = (ctx, P, t, id, H, into = null) => fromBlock(ctx, P, t, id, { into, parts: H.parts ? H.parts('PATCHES') : null, patchIn: H.patchIn,
 	leaves: (Q) => [Q.common, Q.tmt, ...Q.tones], params: (Q, i, x) => toneParams(ctx, Q, i, x), on: (Q, i) => !!ctx.store.get(Q.tmt, `TMT${i + 1} Tone Switch`),
 	waves: (at) => wavesText(ctx, at, '', H), glance: (at) => GLANCE[id](ctx, at), thumb: THUMB[id] ? (at) => THUMB[id](ctx, at) : null });
-const keyFrom = (ctx, K, w, id, H) => fromKey(ctx, K, w, id, { parts: H.parts ? H.parts('RHYTHM SETS') : null, rhythmIn: H.rhythmIn, lo: 21, hi: 108,
+const keyFrom = (ctx, K, w, id, H, into = null) => fromKey(ctx, K, w, id, { into, parts: H.parts ? H.parts('RHYTHM SETS') : null, rhythmIn: H.rhythmIn, lo: 21, hi: 108,
 	names: (R) => [[R.common, ctx.machine.nameBytes['RHYTHM SETS']], ...Array.from({ length: 88 }, (_, i) => [R.key(i + 21), ctx.store.nameLen || 12])],
 	keyName: (R, n) => ctx.store.name(R.key(n)), waves: true, waveOn: (KK, i) => !!ctx.store.get(KK, `${WMT(i)}Wave Switch`),
 	waveName: (KK, i) => nameOfWave(ctx, KK, WMT(i), 'Wave Number L (Mono)', H),

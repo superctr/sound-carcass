@@ -4,24 +4,17 @@
 // A performance is eight parts, part 8 the rhythm set's; its own reverb and chorus take the place of the patches',
 // each part switching its sends to them on or off.  A rhythm set is a tone on each key from C2 to C7, without a name.
 
-import { h, knob, select, nameField, cell, band, line, stack, lfoPlot, live, watchStore, rangeBar, toggle, waveSource, waveField, filterGraph, filterPlot } from './ui.js';
-import { noteName } from './map.js';
+import { h, knob, select, nameField, cell, live, watchStore, toggle, filterGraph, filterPlot } from './ui.js';
 import { soundPicker } from './soundbrowser.js';
-import { soundHead, soundTools } from './head.js';
+import { soundTools } from './head.js';
 import { kit as tkit } from './tonekit.js';
 import { range, levels } from './pages_xv.js';
 import { jv880EffectsPage, jv880EffectsViews } from './fx_jv.js';
-import { kit, env, jvKeysFrame, tonesOf, pics, tonePatchFrameOf, patchIn, rhythmIn, patchNames, rhythmNames, jvPaletteSub, jvViews, buildPatchOf, buildKeyOf, jvRhythmSet } from './pages_jv1080.js';
-import { across, curvePick, mixerBox } from './strips.js';
+import { jvKeysFrame, tonePatchFrameOf, patchIn, rhythmIn, patchNames, rhythmNames, jvPaletteSub, jvViews, buildPatchOf, buildKeyOf, jvRhythmSet } from './pages_jv1080.js';
+import { curvePick, mixerBox } from './strips.js';
 import { PART, KEY, tabOf, openPart, partsFrame, partList, midiTable, muteSolo, toneTable, setTab, partBoxes, partsViews } from './parts.js';
 
 const patchAt = (ctx) => patchIn(ctx, ctx.map.tempPatch(ctx.part));
-
-// the wave a tone plays: its group (the internal waves, the expansion board, the PCM card) and its number, named
-// where the machine's tables name the group's waves
-const waveOf = (ctx, at) => stack(waveSource(ctx.store, at, 'Wave group', null, ctx.waveGroups()),
-	waveField(ctx.store, at, 'Wave group', null, 'Wave number', ctx, { label: 'Wave' }));
-const wave = (ctx, at) => cell('Wave', waveOf(ctx, at));
 
 // The filter as the GP-4 runs it, from the firmware's tables (maps/curves_jv880.json): the cutoff a coefficient, the resonance a
 // damping by SOFT's table or HARD's (HARD's falls twice as fast), and the coefficient held under what that damping
@@ -38,78 +31,13 @@ const TVF = { type: 'Filter mode', cutoff: 'Cutoff frequency', resonance: 'Reson
 const tvfGraph = (ctx, at, o = {}) => (ctx.curves.gp ? filterGraph(ctx.store, at, TVF, { rate: 32000, coefficients: () => gpFilter(ctx.curves.gp, ctx.store, at), ...o }) : null);
 const curve = (ctx, at, name, label = 'Vel curve', o = {}) => curvePick(ctx.store, at, name, ctx.curves.velocity, { fixed: false, label, ...o });
 
-// the tones' velocity ranges: the values, and the range as a bar to drag
-function ranges(ctx, P) {
-	const S = ctx.store;
-	return tonesOf(ctx, P, [
-		['Velocity', null, ({ n }) => [[n('Velocity range lower', 'Lower', { w: 44 })], [n('Velocity range upper', 'Upper', { w: 44 })]]],
-		['Velocity range', null, (K, at) => [[rangeBar(S, at, { lower: 'Velocity range lower', upper: 'Velocity range upper' }, { color: 'green88' }), 4]]],
-	]);
-}
-
 // the effects (fx_jv.js): a patch's tones or a performance's parts, through its chorus and reverb
 const patchFx = (P) => ({ list: P.tones, label: (t) => `Tone ${t + 1}` });
 const perfFx = (ctx, X) => ({ perf: true, list: X.parts, label: (p) => partName(ctx, p).name() || '',
 	open: (p) => { if (p != null) ctx.state.part = ctx.state.revealPart = p; ctx.goto('PERFORMANCE', 'Mixer'); } });
 
+// the patch's pages besides the tone page's: its effects
 const PATCH_PAGES = {
-	Common: (ctx, P) => {
-		const S = ctx.store, C = P.common, { k, a, t } = kit(ctx, C);
-		return [
-			soundHead(ctx, 'PATCHES', 'PATCH', nameField(S, C, 'Name')),
-			band('MASTER',
-				cell('Output', k('Patch level', 'LEVEL'), k('Patch pan', 'PAN')),
-				cell('Bend range', k('Bend range up', 'UP'), k('Bend range down', 'DOWN')),
-				cell('Voice', k('Analog feel', 'ANALOG FEEL'))),
-			band('PLAY',
-				cell('Solo', a('Key assign', 'Mono / poly'), t('Solo legato', 'Legato')),
-				cell('Portamento', t('Portamento switch', 'On'), a('Portamento mode', 'Mode'), a('Portamento type', 'Type'), k('Portamento time', 'TIME')),
-				cell('Velocity range', t('Velocity switch', 'Ranges'))),
-		];
-	},
-	Ranges: (ctx, P) => [h('div', { class: 'hint' }, 'The velocity ranges count while the patch’s velocity range switch (PATCH) is on.'), ...ranges(ctx, P)],
-	// an envelope's on-time sense moves T1 by the note-on velocity, its off-time sense T4 by the note-off velocity
-	'WG · Pitch': (ctx, P) => tonesOf(ctx, P, [
-		['Wave', null, (K, at) => [[waveOf(ctx, at), 3, true]]],
-		['FXM', null, ({ k, t }) => [[t('FXM switch', 'FXM')], [k('FXM depth', 'Depth')]]],
-		['Delay', null, ({ k, s }) => [[s('Tone delay mode', 'Mode'), 3, true], [k('Tone delay time', 'Time')]]],
-		['Tune', null, ({ k }) => [[k('Pitch coarse', 'Coarse')], [k('Pitch fine', 'Fine')], [k('Random pitch depth', 'Random')], [k('Pitch key follow', 'Keyfollow')]]],
-		['Pitch envelope', null, ({ k }) => [[k('P-ENV depth', 'Depth')], [k('P-ENV velocity level sense', 'Velocity')], [k('P-ENV time key follow', 'Time KF')]]],
-		['Time velocity', null, ({ k }) => [[k('P-ENV velocity on time sense', 'T1 vel')], [k('P-ENV velocity off time sense', 'T4 vel')]]],
-		pics('Envelope curve', P, (at) => env(ctx, at, 'P-ENV', 4, { color: 'accent', w: across() })),
-	]),
-	TVF: (ctx, P) => tonesOf(ctx, P, [
-		['Filter', null, ({ k, a }) => [[a('Filter mode', 'Type')], [k('Cutoff frequency', 'Cutoff')], [k('Resonance', 'Resonance')], [a('Resonance mode', 'Res mode')]]],
-		ctx.curves.gp ? pics('Frequency response', P, (at) => tvfGraph(ctx, at, { w: across() })) : null,
-		['Cutoff', null, ({ k }) => [[k('Cutoff key follow', 'Keyfollow')]]],
-		['Envelope', null, ({ k }, at) => [[k('TVF-ENV depth', 'Depth')], [curve(ctx, at, 'TVF-ENV velocity curve')], [k('TVF-ENV velocity level sense', 'Vel depth')],
-			[k('TVF-ENV time key follow', 'Time KF')]]],
-		['Time velocity', null, ({ k }) => [[k('TVF-ENV velocity on time sense', 'T1 vel')], [k('TVF-ENV velocity off time sense', 'T4 vel')]]],
-		pics('Envelope curve', P, (at) => env(ctx, at, 'TVF-ENV', 4, { w: across() })),
-	].filter(Boolean)),
-	TVA: (ctx, P) => tonesOf(ctx, P, [
-		['Level', null, ({ k }, at) => [[k('Level', 'Level')], [curve(ctx, at, 'TVA-ENV velocity curve')], [k('TVA-ENV velocity level sense', 'Velocity')], [k('Level key follow', 'Keyfollow')]]],
-		['Pan', null, ({ k }) => [[k('Pan', 'Pan')], [k('Panning key follow', 'Keyfollow')]]],
-		['Envelope', null, ({ k }) => [[k('TVA-ENV velocity on time sense', 'T1 vel')], [k('TVA-ENV velocity off time sense', 'T4 vel')], [k('TVA-ENV time key follow', 'Time KF')]]],
-		pics('Envelope curve', P, (at) => env(ctx, at, 'TVA-ENV', 3, { color: 'green', w: across() })),
-	]),
-	LFO: (ctx, P) => tonesOf(ctx, P, [1, 2].flatMap((n) => {
-		const L = `LFO ${n} `;
-		return [
-			[`LFO ${n}`, null, ({ k, t, s }) => [[s(L + 'form', 'Form', { w: 60 })], [t(L + 'synchro', 'Key sync')], [k(L + 'rate', 'Rate')]]],
-			[`LFO ${n} offset`, null, ({ a }) => [[a(L + 'offset', '', { cols: 5 }), 4]]],
-			pics(`LFO ${n} waveform`, P, (at) => lfoPlot(ctx.store, at, L, { w: across(), h: 96, color: n === 1 ? 'accent' : 'orange',
-				names: { 'Wave Form': 'form', Offset: 'offset', 'Delay Time': 'delay', 'Fade Time': 'fade time', 'Fade Mode': 'fade polarity' } })),
-			[`LFO ${n} delay \u00b7 fade`, null, ({ k, a }) => [[k(L + 'delay', 'Delay')], [a(L + 'fade polarity', 'Fade'), 2], [k(L + 'fade time', 'Fade time')]]],
-			[`LFO ${n} depth`, null, ({ k }) => [[k(L + 'pitch depth', 'Pitch')], [k(L + 'TVF depth', 'TVF')], [k(L + 'TVA depth', 'TVA')]]],
-		];
-	})),
-	'Control Switch': (ctx, P) => tonesOf(ctx, P, [
-		['Receive', null, ({ t }) => [[t('Volume switch', 'Volume')], [t('Hold-1 switch', 'Hold-1')]]],
-	]),
-	// each tone's three controllers, four destinations each with how far each goes
-	Controllers: (ctx, P) => tonesOf(ctx, P, ['Modulation', 'Aftertouch', 'Expression'].flatMap((c) => [1, 2, 3, 4].map((d) =>
-		[`${c} \u00b7 ${d}`, null, ({ k, s }) => [[s(`${c} destination ${d}`, 'To'), 3, true], [k(`${c} sense ${d}`, 'Depth')]]]))),
 	Effects: (ctx, P) => jv880EffectsPage(ctx, P.common, patchFx(P)),
 };
 
@@ -121,14 +49,14 @@ function buildPatch(ctx, sub, pre = '') {
 const readsPatch = (ctx) => { const P = patchAt(ctx); return [P.common, ...P.tones, ...(/Effects$/.test(ctx.state.sub[ctx.state.mode] || '') ? [ctx.sys] : [])]; };
 
 // what the tone pages (tone_jv.js) take of this file: its pages, the filters' graphs, what a part plays
-const JV880 = { pages: PATCH_PAGES, patchAt, keyPage: (ctx, K) => keyPage(ctx, K), curve, filterOf: tvfGraph,
+const JV880 = { pages: PATCH_PAGES, patchAt, curve, filterOf: tvfGraph,
 	keyFilterOf: (ctx, at, o = {}) => (ctx.curves.gp ? filterPlot(ctx.store, at, RTVF, { rate: 32000, coefficients: () => gpFilter(ctx.curves.gp, ctx.store, at, RTVF), ...o }) : null),
 	plays: (ctx, p) => soundOf(ctx, p) };
 const patchFrame = tonePatchFrameOf(JV880);
 
 export const jv880PatchPage = {
 	get nav() { return null; },
-	navOf(ctx) { return [['PATCH', patchNames(ctx, PATCH_PAGES)]]; },
+	navOf(ctx) { return [['PATCH', patchNames(ctx)]]; },
 	mapSub: jvPaletteSub,
 	over: () => [['Effects', 'EFFECTS']],
 	frame(ctx, sub) {
@@ -199,7 +127,7 @@ const PERF_PAGES = {
 };
 
 const PERF_SUBS = ['Common', 'Parts', 'Tone', 'MIDI', 'Mixer', 'Effects'];
-const partSubs = (ctx) => (ctx.state.part === ctx.map.rhythmPart ? rhythmNames(ctx) : patchNames(ctx, PATCH_PAGES).filter((n) => n !== 'Effects'));
+const partSubs = (ctx) => (ctx.state.part === ctx.map.rhythmPart ? rhythmNames(ctx) : patchNames(ctx).filter((n) => n !== 'Effects'));
 
 // the performance's parts as parts.js lays them out
 function partsOf(ctx, X) {
@@ -279,7 +207,7 @@ const KEYS = [36, 96];
 const keyAt = (ctx, n) => ctx.map.child(ctx.map.tempRhythm(ctx.map.rhythmPart), `Rhythm Note (Key # ${n})`);
 const RTVF = { type: 'Filter mode', cutoff: 'Cutoff', resonance: 'Resonance' };
 
-// the rhythm set in the frame, its keys named by their waves; a key is one page, as the JV-1080's
+// the rhythm set in the frame, its keys named by their waves, as the JV-1080's
 function rhythmFrame(ctx, sub, pre, crumbs, o) {
 	if (ctx.state.key < KEYS[0] || ctx.state.key > KEYS[1])
 		ctx.state.key = KEYS[0];
@@ -296,26 +224,6 @@ function buildRhythm(ctx, sub, pre = '') {
 		return [jvRhythmSet(ctx, ctx.map.tempRhythm(ctx.map.rhythmPart), [G('Edit key', A(ctx.sys, 'Rhythm edit key', 'Chosen by'))], [], 'part 8 of the performance')];
 	}
 	return buildKeyOf(ctx, sub, pre, JV880, rhythmIn(ctx, ctx.map.tempRhythm(ctx.map.rhythmPart)), keyAt(ctx, st.key));
-}
-
-// a rhythm key as one page (PALETTE)
-function keyPage(ctx, K) {
-	const S = ctx.store, st = ctx.state, { k, a, t, s } = kit(ctx, K);
-	const tvf = ctx.curves.gp ? filterPlot(S, K, RTVF, { rate: 32000, coefficients: () => gpFilter(ctx.curves.gp, S, K, RTVF) }) : null;
-	return [
-		band(`KEY ${noteName(st.key)}`, cell('Tone', t('Tone switch', 'On')), wave(ctx, K),
-			cell('Play', k('Pitch bend range', 'Bend'), s('Mute group', 'Mute group', { w: 70 }), a('Envelope mode', 'Envelope'))),
-		band('PITCH', cell('Tune', k('Coarse tune', 'Note'), k('Pitch fine', 'Fine'), k('Random pitch depth', 'Random')),
-			cell('Envelope', k('P-ENV depth', 'Depth'), k('P-ENV velocity level sense', 'Velocity'), k('P-ENV velocity time sense', 'T1 vel')),
-			cell(null, env(ctx, K, 'P-ENV', 4, { color: 'accent' }))),
-		band('TVF', line(cell('Filter', a('Filter mode', 'Type'), k('Cutoff', 'Cutoff'), k('Resonance', 'Resonance'), a('Resonance mode', 'Res mode')),
-			cell(null, tvf)),
-		line(cell('Envelope', k('TVF-ENV depth', 'Depth'), k('TVF-ENV velocity level sense', 'Velocity'), k('TVF-ENV velocity time sense', 'T1 vel')),
-			cell(null, env(ctx, K, 'TVF-ENV', 4)))),
-		band('TVA', cell('Level', k('Level', 'Level'), k('TVA-ENV velocity level sense', 'Velocity'), k('TVA-ENV velocity time sense', 'T1 vel')),
-			cell('Pan', k('Pan', 'Pan')),
-			cell(null, env(ctx, K, 'TVA-ENV', 3, { color: 'green' }))),
-		band('OUTPUT', cell('Output', s('Output select', 'Output'), k('Dry level', 'Level'), k('Chorus send level', 'Chorus'), k('Reverb send level', 'Reverb')))];
 }
 
 function readsRhythm(ctx) {
@@ -335,7 +243,7 @@ export const jv880RhythmPage = {
 		const F = rhythmFrame(ctx, sub, '', [], { pos: '' });
 		return { ...F, tree: () => [{ d: 0, pos: '', name: F.crumbs[0].name, sel: F.crumbs.length === 1, open: true, go: () => ctx.goto('RHYTHM', 'Common') }, ...F.keys(1)] };
 	},
-	build(ctx) { return buildRhythm(ctx, ctx.state.sub.RHYTHM || KEY + 'Key'); },
+	build(ctx) { return buildRhythm(ctx, ctx.state.sub.RHYTHM || rhythmNames(ctx)[1]); },
 	reads: readsRhythm,
 	title(ctx) { return partName(ctx, ctx.map.rhythmPart).name(); },
 };
