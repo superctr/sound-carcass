@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 ian karlsson
 # SPDX-License-Identifier: BSD-3-Clause
-"""Builds a machine's program ROM images from its system update, as scemu and MAME take them.
+"""Builds a machine's program ROM images from its system update, as scemu takes them.
 
     python3 tools/roms_from_update.py [-o DIR] UPDATE...
 
 UPDATE is the update as you have it, packed or unpacked: an archive, a folder, or the files themselves.  Archives
 inside archives are opened too.  Each update found is written as DIR/SET/NAME (DIR defaults to the current folder),
-under the names MAME's sets use, so DIR may be scemu's ROM folder or ~/.mame/roms.  An update is recognised by its
+SET named for the machine, so DIR may be scemu's ROM folder or ~/.mame/roms.  An update is recognised by its
 contents, never by its file names.  The machines: the XV-3080, XV-5080, JV-2080, SD-90 and Fantom.
 
 An update holds only what the machine rewrites in the field: what else a set needs is printed after it.  An image
