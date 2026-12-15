@@ -55,9 +55,8 @@ Where both a machine's own chips and a descrambled file are there, the chips are
 | XV-3080, XV-5080, Fantom | 32 MiB | `34e32c1a` |
 | SD-80, SD-90 | 32 MiB | `69b9d8fd` |
 
-The SC-55 and SC-55mkII files are their chips back to back, without the mirrors the boards make of them.  The XV
-file is also what Roland Cloud's XV plugins carry, and is MAME's `xv3080rom_ver001.bin`; the SC-8850 file is usually
-`sc8850_wave_unscrambled.bin` and the SD file `sd80wave.bin`.
+The SC-55 and SC-55mkII files are their chips back to back, without the mirrors the boards make of them.  The Roland
+Cloud XV plugins contain an exact copy of the XV-5080's waveforms, the XV file above.
 
 ## Files of your own
 
@@ -71,6 +70,18 @@ message, rather than falling back on the images found.
 
 scgui and the plugin take them from the MACHINE page's ROM SETS, kept as `file_MODEL_ROLE` in `settings.conf`
 (`file_sc88vl_program = "/home/me/roms/sc88vl.bin"`) or as a profile's `file_ROLE`.
+
+## Images from a system update
+
+Some machines rewrite their program flash from a system update, and their program images can be built from that
+update rather than read off the chips: the XV-3080, XV-5080, JV-2080, SD-90 and Fantom.
+
+    python3 tools/roms_from_update.py -o ~/.mame/roms UPDATE...
+
+UPDATE is the update as you have it: an archive, a folder or its files, packed or not.  It is recognised by its
+contents, and each image is written under its set's folder with MAME's name for it, where scemu finds it as any other.
+The tool needs Python 3 and nothing else, and says what the set still lacks: the XVs' CPU ROMs, the wave ROMs.  An
+update of a version scemu does not list still makes an image, which scemu takes as a file of your own.
 
 ## SC-55
 
@@ -196,7 +207,7 @@ sub-CPU — its panel and display hang on the main CPU's own bus.
 | wave ROM IC29 (the Fantom's IC51), the three machines' | 16 MiB | `17163f60` |
 
 These are MAME's `xv3080`, `xv5080` and `fantom` sets.  The three machines carry the same two wave ROM parts, wired as
-an SRX board is; the descrambled file above is the same set, as Roland Cloud's XV plugins carry it.
+an SRX board is; the descrambled file above is the same set.
 
 ## The JV-880 and JV-1080
 
