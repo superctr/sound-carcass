@@ -1451,7 +1451,7 @@ static const struct { const char *model; resets_mask_t resets; } RESETS_OF[] = {
 	{ "sc8820", R(GM) | R(GS) | R(GM2) | R(XG) | R(SC88_SINGLE) | R(SC88_DOUBLE) },
 	{ "sc8850", R(GM) | R(GS) | R(GM2) | R(XG) | R(SC88_SINGLE) | R(SC88_DOUBLE) },
 	{ "sd80", R(GM) | R(GS) | R(GM2) | R(XG) | R(SD_NATIVE) }, { "sd90", R(GM) | R(GS) | R(GM2) | R(XG) | R(SD_NATIVE) },
-	{ "jv1080", R(GM) }, { "xv3080", R(GM) | R(GS) | R(GM2) }, { "xv5080", R(GM) | R(GS) | R(GM2) },
+	{ "jv1080", R(GM) }, { "jv2080", R(GM) }, { "xv3080", R(GM) | R(GS) | R(GM2) }, { "xv5080", R(GM) | R(GS) | R(GM2) },
 	{ "fantom", R(GM) | R(GS) | R(GM2) },
 };
 #undef R
