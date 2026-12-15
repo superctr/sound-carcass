@@ -2251,7 +2251,7 @@ static char *cd_in_answer(scmachine_t *mc)
 
 /* the settings wanted for the next start by key, the Controller's first, and the highest value each takes */
 static const struct { const char *key; int max; } WANTED[SCMACHINE_WANTED] = {
-	{ "controller", 2 }, { "tx_edit", 1 },
+	{ "controller", 2 }, { "tx_edit", 1 }, { "inst_startup", 2 },
 };
 
 static int wanted_index(const char *key)

@@ -103,9 +103,9 @@ struct scmachine_timed { uint64_t at; scemu_button_t button; bool down; };
 struct scmachine_card_file { bool there; int64_t mtime, nsec; uint64_t size, ino; };
 
 /* The settings a unit's battery memory keeps that its firmware reads as it starts (the samplers' Controller, the transmit
- * switch): one changed is only wanted until the machine starts again, by a restart or the power switch, which writes it
- * into the memory; each the value wanted plus one, zero where none is */
-#define SCMACHINE_WANTED 2
+ * switch, the SDs' INST StartUp): one changed is only wanted until the machine starts again, by a restart or the power
+ * switch, which writes it into the memory; each the value wanted plus one, zero where none is */
+#define SCMACHINE_WANTED 3
 typedef struct scmachine_wanted
 {
 	int value[SCMACHINE_WANTED];

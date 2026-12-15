@@ -39,7 +39,16 @@ constexpr int USB_STATE_CONFIGURED = 6;
 
 constexpr int SD90_SETTINGS_OFFSET = 0x10;
 constexpr int SD90_START_UP_MIDI = 0x40;
-constexpr int SD_TX_EDIT = 0x08;
+
+struct SdSetting
+{
+	const char *key;
+	int bit;
+	int width;
+	int max;
+};
+
+constexpr SdSetting SD_SETTINGS[] = { { "tx_edit", 4, 1, 1 }, { "inst_startup", 15, 2, 2 } };
 constexpr uint32_t SD80_RECORD_SIZE = 0x26u;
 
 using namespace scemu::analog;
@@ -753,19 +762,48 @@ uint8_t *Sd80::own_record() const
 	return newest;
 }
 
+static const SdSetting *sd_setting(const char *key)
+{
+	for (const SdSetting &s : SD_SETTINGS)
+		if (!strcmp(s.key, key))
+			return &s;
+	return nullptr;
+}
+
+static int settings_get(const uint8_t *settings, const SdSetting &s)
+{
+	int value = 0;
+	for (int k = s.bit; k < s.bit + s.width; k++)
+		value = value << 1 | (settings[k >> 3] >> (7 - (k & 7)) & 1);
+	return value;
+}
+
+static void settings_put(uint8_t *settings, const SdSetting &s, int value)
+{
+	for (int k = s.bit + s.width - 1; k >= s.bit; k--, value >>= 1)
+	{
+		const uint8_t bit = (uint8_t)(0x80 >> (k & 7));
+		settings[k >> 3] = (uint8_t)(value & 1 ? settings[k >> 3] | bit : settings[k >> 3] & ~bit);
+	}
+}
+
 int Sd80::unit_setting(const char *key) const
 {
-	if (strcmp(key, "tx_edit"))
+	const SdSetting *s = sd_setting(key);
+	if (!s)
 		return -1;
 	const uint8_t *record = own_record();
-	return record ? (record[SD90_SETTINGS_OFFSET] & SD_TX_EDIT) != 0 : sd90_ ? (SD90_FACTORY_RECORD[SD90_SETTINGS_OFFSET] & SD_TX_EDIT) != 0 : -1;
+	if (!record && sd90_)
+		record = SD90_FACTORY_RECORD;
+	return record ? settings_get(record + SD90_SETTINGS_OFFSET, *s) : -1;
 }
 
 const char *Sd80::set_unit_setting(const char *key, int value)
 {
-	if (strcmp(key, "tx_edit"))
+	const SdSetting *s = sd_setting(key);
+	if (!s)
 		return "the machine keeps no such setting";
-	if (value < 0 || value > 1)
+	if (value < 0 || value > s->max)
 		return "the value is out of the setting's range";
 	uint8_t *record = own_record();
 	if (!record && sd90_)
@@ -775,7 +813,7 @@ const char *Sd80::set_unit_setting(const char *key, int value)
 	}
 	if (!record)
 		return "the flash holds no settings record";
-	record[SD90_SETTINGS_OFFSET] = (uint8_t)(value ? record[SD90_SETTINGS_OFFSET] | SD_TX_EDIT : record[SD90_SETTINGS_OFFSET] & ~SD_TX_EDIT);
+	settings_put(record + SD90_SETTINGS_OFFSET, *s, value);
 	cpu.jit_flush();
 	return nullptr;
 }

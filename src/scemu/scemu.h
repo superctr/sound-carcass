@@ -507,10 +507,11 @@ int scemu_controller(const scemu_t *m);
 bool scemu_set_controller(scemu_t *m, int controller);
 
 /* A setting the unit's battery memory keeps that no message reaches, by key: "tx_edit" (0 or 1), the switch that has the
- * unit send its panel's edits as data sets: the XV-5080's and XV-3080's in their battery SRAM, the JV-1080's likewise,
- * the SD-80's and SD-90's Control Output in their flash's newest settings record (the SD-90's factory record written
+ * unit send its panel's edits as data sets: the XV-5080's and XV-3080's in their battery SRAM, the JV-1080's and
+ * JV-2080's likewise, the SD-80's and SD-90's Control Output in their flash's newest settings record (the SD-90's factory record written
  * where it has none yet, the SD-80's refused), the Fantom's in its system record (the factory record written where it
- * has none yet; read as the factory's until then).  The firmware reads it as it starts, so a change takes effect at
+ * has none yet; read as the factory's until then); the SD-80's and SD-90's "inst_startup" (0 GM2, 1 native, 2 GS),
+ * the sound mode they start in, in the same record.  The firmware reads them as it starts, so a change takes effect at
  * scemu_reset.  -1 from scemu_unit_setting, and false with scemu_error from scemu_set_unit_setting, where the model
  * keeps no such setting or the value is out of its range. */
 int scemu_unit_setting(const scemu_t *m, const char *key);

@@ -37,6 +37,8 @@ constexpr int DIRECT_VALUE = 0x08;
 constexpr int ADC_HEALTHY_CELL = 620;
 
 constexpr uint32_t SRAM_BASE = 0x02000000u;
+constexpr uint32_t SYSTEM_TX_EDIT = 0x3eu;
+constexpr uint8_t SYSTEM_TX_EDIT_BIT = 0x20;
 constexpr uint32_t TEXT_BASE = 0x1800u;
 constexpr uint32_t TEXT_SIZE = 540u;
 
@@ -732,6 +734,22 @@ bool Jv2080::nvram_set(const void *buffer, size_t size)
 	cpu.jit_written(SRAM_BASE, JV2080_SRAM_SIZE);
 	blank_sram_ = sram_blank();
 	return true;
+}
+
+int Jv2080::unit_setting(const char *key) const
+{
+	return !strcmp(key, "tx_edit") ? (sram[SYSTEM_TX_EDIT] & SYSTEM_TX_EDIT_BIT) != 0 : -1;
+}
+
+const char *Jv2080::set_unit_setting(const char *key, int value)
+{
+	if (strcmp(key, "tx_edit"))
+		return "the machine keeps no such setting";
+	if (value < 0 || value > 1)
+		return "the value is out of the setting's range";
+	sram[SYSTEM_TX_EDIT] = (uint8_t)(value ? sram[SYSTEM_TX_EDIT] | SYSTEM_TX_EDIT_BIT : sram[SYSTEM_TX_EDIT] & ~SYSTEM_TX_EDIT_BIT);
+	cpu.jit_written(SRAM_BASE + SYSTEM_TX_EDIT, 1);
+	return nullptr;
 }
 
 /* ---------------------------------------------------------------- the state */

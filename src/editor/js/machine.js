@@ -888,7 +888,7 @@ function samplerPage(ctx) {
 // its memory and read as it starts, so only wanted until the machine starts again (APPLY, or the panel's POWER); the
 // unit's own name for it where its manual gives one
 const TX_EDIT_NAMES = { xv5080: 'MIDI Tx EditData (SYSTEM › MIDI)', xv3080: 'Tx Edit (SYSTEM › MIDI)', fantom: 'Tx Edit Data (System Edit › MIDI)',
-	sd80: 'Control Output (SYSTEM)', sd90: 'Control Output (SYSTEM)' };
+	sd80: 'Control Output (SYSTEM)', sd90: 'Control Output (SYSTEM)', jv2080: 'Tx Edit Data (SYSTEM)' };
 function txEdit(ctx) {
 	const d = M.draft, info = M.info;
 	if (!info.running || info.profile.model !== d.model)
@@ -904,6 +904,25 @@ function txEdit(ctx) {
 			h('option', { value: 1, selected: on }, 'On'),
 			h('option', { value: 0, selected: !on }, 'Off'))),
 		h('div', { class: 'hint' }, `The editor follows what is changed on the unit’s panel. ${name ? `The unit’s own ${name}, kept` : 'Kept'} in its memory; a change takes effect when the machine starts again.`));
+}
+
+// The SDs' INST StartUp: the sound mode the unit starts in, kept in its memory and read as it starts, so only wanted until
+// the machine starts again, as the panel edits' switch
+const INST_STARTUP = ['GM2', 'Native', 'GS'];
+function instStartup(ctx) {
+	const d = M.draft, info = M.info;
+	if (!info.running || info.profile.model !== d.model)
+		return null;
+	const now = ask('unit-setting inst_startup');
+	if (!now || now.error || now.value == null)
+		return null;
+	const mode = now.wanted ?? now.value;
+	return section('START-UP MODE', INST_STARTUP[mode] || '',
+		h('div', { class: 'ctl' }, h('label', {}, 'INST StartUp'),
+			h('select', { title: 'The sound mode the unit starts in: its own INST StartUp (SYSTEM); a change takes effect when the machine starts again',
+				onchange: (e) => want(ctx, `unit-setting inst_startup ${e.value}`) },
+			INST_STARTUP.map((t, i) => h('option', { value: i, selected: mode === i }, t)))),
+		h('div', { class: 'hint' }, 'The unit’s own INST StartUp (SYSTEM), kept in its memory; a change takes effect when the machine starts again.'));
 }
 
 // The floppy drive's disk: an image of 720 KB or 1.44 MB, written in place
@@ -1777,7 +1796,7 @@ export const machinePage = {
 				'The unit is in a GM mode, where it answers no requests: what is shown was read before. A sound tab other than GM takes it out.') : null,
 				systemPage(ctx)];
 		return [problem(ctx), banner(ctx), note(),
-			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), txEdit(ctx), firmware(ctx), profileRoms(ctx)),
+			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), txEdit(ctx), instStartup(ctx), firmware(ctx), profileRoms(ctx)),
 			(MACHINES[M.draft.model] || {}).toCome ? h('div', { class: 'hint' }, MACHINES[M.draft.model].toCome) : null];
 	},
 	reads(ctx) { return hasSystem(ctx) && (!M.info || (!ctx.noMachine && sub(ctx) === 'System')) ? systemReads(ctx) : []; },
