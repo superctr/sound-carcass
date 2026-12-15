@@ -6,7 +6,7 @@ where it has them, its CPU's own ROM and the SC-8850's tone flash.  You need you
 ## How they are found
 
 Images are recognised by their contents — the CRC32 and the size of the dump — so **names do not
-matter**, neither the file's nor a zip entry's.  A MAME ROM collection is found as it stands, and so is
+matter**, neither the file's nor a zip entry's.  A collection of zipped sets is found as it stands, and so is
 a folder of files called anything at all.  The places looked at, in order:
 
 1. the ROM sets' folder in the settings (the MACHINE page's ROM SETS, `roms` in `settings.conf`), or a profile's
@@ -76,10 +76,11 @@ scgui and the plugin take them from the MACHINE page's ROM SETS, kept as `file_M
 Some machines rewrite their program flash from a system update, and their program images can be built from that
 update rather than read off the chips: the XV-3080, XV-5080, JV-2080, SD-90 and Fantom.
 
-    python3 tools/roms_from_update.py -o ~/.mame/roms UPDATE...
+    python3 tools/roms_from_update.py -o ROMDIR UPDATE...
 
 UPDATE is the update as you have it: an archive, a folder or its files, packed or not.  It is recognised by its
-contents, and each image is written under its set's folder with MAME's name for it, where scemu finds it as any other.
+contents, and each image is written under ROMDIR in a folder named for its machine (`xv5080/`, `sd90/`, ...), where
+scemu finds it as any other.
 The tool needs Python 3 and nothing else, and says what the set still lacks: the XVs' CPU ROMs, the wave ROMs.  An
 update of a version scemu does not list still makes an image, which scemu takes as a file of your own.
 
@@ -96,7 +97,7 @@ ROM and the CPU ROM belong together, a version of one needing the same version o
 | wave ROM GSS B, IC27 | 1 MiB | `8dcc592a` |
 | wave ROM GSS C, IC26 | 1 MiB | `e21ebc04` |
 
-These are MAME's `sc55` set.  A blank battery SRAM needs nothing: the firmware notices its signature is
+A blank battery SRAM needs nothing: the firmware notices its signature is
 missing and writes the settings itself.
 
 ## SC-55mkII
@@ -206,7 +207,7 @@ sub-CPU — its panel and display hang on the main CPU's own bus.
 | wave ROM IC26 (the Fantom's IC48), the three machines' | 16 MiB | `528aad5b` |
 | wave ROM IC29 (the Fantom's IC51), the three machines' | 16 MiB | `17163f60` |
 
-These are MAME's `xv3080`, `xv5080` and `fantom` sets.  The three machines carry the same two wave ROM parts, wired as
+The three machines carry the same two wave ROM parts, wired as
 an SRX board is; the descrambled file above is the same set.
 
 ## The JV-880 and JV-1080
@@ -222,8 +223,6 @@ an SRX board is; the descrambled file above is the same set.
 | JV-1080 CPU ROM, IC15 | 64 KiB | `609c8b8d` |
 | JV-1080 wave ROMs 1 to 4 | 2 MiB each | `f965d95f`, `78c3b1d8`, `edb5f1aa`, `4a877d28` |
 
-These are MAME's `jv880` and `jv1080` sets.
-
 ## The JD-990
 
 | image | size | CRC32 |
@@ -233,7 +232,7 @@ These are MAME's `jv880` and `jv1080` sets.
 | wave ROM B, IC14 | 2 MiB | `63a2f96e` |
 | wave ROM C, IC13 | 2 MiB | `2b5e790c` |
 
-This is MAME's `jd990` set.  The program ROM is the dump as MAME takes it, each 16-bit word with its low byte first.
+The program ROM is taken as it is usually dumped, each 16-bit word with its low byte first.
 
 The JD-990 takes one SR-JV80 board, a PCM card and a DATA card.  The PCM card is an SO-PCM1 (the JV-80's, 1 or 2 MiB)
 or an SO-JD80 (the JD-800's, 1 MiB), each as dumped.  The DATA card is an M-256E, 32 KiB: a file that is not there
@@ -250,7 +249,7 @@ while it runs.  A board's patches are not chosen but loaded, one at a time, from
 | wave ROM IC28, the two machines' | 16 MiB | `bb778083` |
 | wave ROM IC29, the two machines' | 16 MiB | `dbbdc726` |
 
-These are MAME's `sd80` and `sd90` sets.  The wave ROMs are wired as an SRX board's, as the XVs' are; these two are
+The wave ROMs are wired as an SRX board's, as the XVs' are; these two are
 the descrambled set put back through that wiring.
 
 ## The SP-700
@@ -260,7 +259,7 @@ the descrambled set put back through that wiring.
 | EPROM IC55 1.12 (the `program` role) | 128 KiB | `476eac70` |
 | EPROM IC54 1.12, with the boot block (the `cpu` role) | 256 KiB | `0b25f092` |
 
-These are MAME's `sp700` set.  The sampler has no wave ROM: it plays volumes loaded into its wave memory, 8 MB on the
+The sampler has no wave ROM: it plays volumes loaded into its wave memory, 8 MB on the
 board and up to three 8 MB SIM-8 boards (`--simm A=8`, `B`, `C`; `simm_a` to `simm_c` in a profile), from an S-7xx
 CD-ROM at a SCSI ID (`--scsi 4=cd:IMAGE`).  Its 128 KiB flash is the system backup memory, its NVRAM.
 
@@ -270,14 +269,14 @@ CD-ROM at a SCSI ID (`--scsi 4=cd:IMAGE`).  Its 128 KiB flash is the system back
 |---|---|---|
 | boot ROM IC15 1.0.1 (the `program` role) | 32 KiB | `ac9d8be1` |
 
-This is MAME's `s760` set.  The boot ROM loads the system from a floppy (or SCSI): system disk 2.24 as a 1.44 MB image
+The boot ROM loads the system from a floppy (or SCSI): system disk 2.24 as a 1.44 MB image
 in the floppy drive (`--floppy IMAGE`, `floppy` in a profile) boots as the machine does, in about 50 s.  Given as the
 system disk instead (`--system-disk IMAGE`, `system_disk` in a profile), it is taken at once when the boot ROM comes
 to its floppy loader, and the drive stays free for sound disks.  Wave memory is 2 MB on the board and two SIMM sockets
 of 8 or 16 MB (`--simm A=16`, `B`; `simm_a`, `simm_b`).  The OP-760-1 option board (`--option-board` on the command line; in a profile fitted
 unless `option_board = no`) brings the CRT, a second picture beside the LCD (`--video-every SECONDS --video-png PREFIX` saves it), and the
-EXT CTRL port for the mouse and the RC-100 remote (below); its digital input is not emulated yet.  The EEPROM is the NVRAM, 128 bytes as MAME keeps it; a
-fresh one has the setup menu's Controller set to Mouse+CRT with the board, as MAME's `s760` has it, and to Panel+LCD
+EXT CTRL port for the mouse and the RC-100 remote (below); its digital input is not emulated yet.  The EEPROM is the NVRAM, 128 bytes; a
+fresh one has the setup menu's Controller set to Mouse+CRT with the board and to Panel+LCD
 without.  With Mouse+CRT the system draws its pages on the CRT and the LCD only asks you to look there; MODE held at
 power-on opens the setup menu, where Panel+LCD puts the pages back on the LCD.
 
@@ -290,7 +289,7 @@ power-on opens the setup menu, where Panel+LCD puts the pages back on the LCD.
 | S-750 monitor ROM 1.02 (two identical halves) | 32 KiB | `29d9ed2d` |
 | S-750 Turbo Kit ROM 1.50 | 16 KiB | `4f4dcaec` |
 
-These are MAME's `s770` (both BIOSes), `s750` and `s750turbo` sets.  The S-770 takes the newest monitor ROM found
+The S-770 takes the newest monitor ROM found
 and the S-750 its stock 1.02; `program_version = 1.00` in a profile picks another.  The Turbo Kit ROM is the S-750's
 1.50, taken only by `program_version = 1.50`, and brings the kit's 16 MHz clock with it: the S-750 then runs as one
 with the kit fitted.  Both
@@ -299,12 +298,12 @@ disk (`--system-disk IMAGE`, `system_disk`), as the S-760 does.  Wave memory is 
 up to 14 MB on the S-770, 16 MB on the S-750, in steps of 2 (`--simm A=14`, `simm_a`).  The S-770 has a stereo pair,
 three pairs of individual outputs and a digital output, an analog and a digital input; the S-750 has no digital ones.
 Both draw their pages on the CRT (`--video-every SECONDS --video-png PREFIX` saves it) as well as on the LCD.  The
-EEPROM is the NVRAM, 128 bytes as MAME keeps it; a fresh one has the controller set to the mouse, as MAME's has it (F1,
+EEPROM is the NVRAM, 128 bytes; a fresh one has the controller set to the mouse (F1,
 F2 or F3 held at power-on sets the panel, the mouse or the mouse and the RC-100); the panel works with every setting.
 
 ## The mouse and the RC-100 (S-760, S-770, S-750)
 
-The EXT CTRL port (the S-760's on its OP-760-1) holds the MU-1 mouse at first, as MAME's does; `--ext-port
+The EXT CTRL port (the S-760's on its OP-760-1) holds the MU-1 mouse at first; `--ext-port
 none|mouse|rc100|rc100+mouse` (`ext_port` in a profile) unplugs it or puts the RC-100 remote there, alone or with the
 mouse in its own jack.  The firmware uses what its controller setting says: the S-760's Mouse+CRT or RC100+CRT, the
 S-770's mouse (F2) or mouse and RC-100 (F3).  `scemu-cli` drives them by time, beside `--press`: `--mouse SECONDS DX DY`
