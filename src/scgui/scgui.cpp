@@ -593,6 +593,7 @@ static void *machine_thread(void *user)
 	uint64_t rendered = 0, mark_us = atomic_load(&a->clock_us);
 	struct timespec mark;
 	clock_gettime(CLOCK_MONOTONIC, &mark);
+	struct timespec burst = mark;
 	atomic_store(&a->actual, 0);
 	while (atomic_load(&a->running))
 	{
@@ -614,10 +615,18 @@ static void *machine_thread(void *user)
 		const bool on = atomic_load(&a->mc.power) == SCMACHINE_ON;
 		if (frames == 0)
 		{
-			/* unthrottled, the machine runs on unheard while the queue is full */
+			/* unthrottled, the machine runs on unheard while the queue is full; every few milliseconds it lets the lock
+			 * go for a moment, or the window's looks at the machine, which wait on it, would hardly ever get it */
 			if (speed == 0 && on)
 			{
 				render_block(a, wanted, no_ins, a->block, true);
+				clock_gettime(CLOCK_MONOTONIC, &now);
+				if ((now.tv_sec - burst.tv_sec) * 1000000000L + (now.tv_nsec - burst.tv_nsec) >= 8000000L)
+				{
+					struct timespec pause = { 0, 500000 };
+					nanosleep(&pause, NULL);
+					clock_gettime(CLOCK_MONOTONIC, &burst);
+				}
 				continue;
 			}
 			struct timespec ts = { 0, 1000000 };
