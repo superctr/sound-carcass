@@ -143,7 +143,7 @@ export function softwarePage(ctx, MM, sizeText) {
 	return [MM.banner(ctx), h('div', { class: 'mediabar' }, scan),
 		h('div', { class: 'section mediabox' }, h('h3', {}, h('span', {}, 'SYSTEM DISKS'), h('small', {}, `${count} ${what[count === 1 ? 0 : 1]}`)),
 			h('div', { class: 'mediasplit' }, h('div', { class: 'mediascroll', onbox: box }, rows.length ? table
-				: h('p', { class: 'hint mempty' }, state.scanning ? 'Reading the folders…' : `No ${what[1]} found yet: the library reads the sample folders (MACHINE › Library Paths), the ROM sets’ and the profile’s; ADD… takes one from elsewhere.`)))),
+				: h('p', { class: 'hint mempty' }, state.scanning ? 'Reading the folders…' : `No ${what[1]} found yet: the library reads the sample folders (${(MM.state().info || {}).plugin ? 'scgui’s ' : ''}MACHINE › Library Paths), the ROM sets’ and the profile’s; ADD… takes one from elsewhere.`)))),
 		foot];
 }
 
@@ -182,7 +182,7 @@ function runOf(ctx, MM, x) {
 	return { label: 'RUN', title: 'Restarts the machine with this disk in the drive, for this start', run: () => runDisk(ctx, MM, x) };
 }
 
-// an S-700 series sampler started again with the disk in its drive, its instant boot left out for that start
+// a sampler started again with the disk in its drive, its instant boot left out for that start
 function runDisk(ctx, MM, x) {
 	const title = MM.state().info.romsets.sets.find((s) => s.name === MM.state().draft.model)?.title || 'machine';
 	const dlg = view.dialog(() => [h('h3', {}, `Run ${x.name} ${x.version}`),

@@ -38,6 +38,8 @@ const SYSEX_COLUMNS = [['name', 'NAME'], ['type', 'MODEL'], ['info', 'CONTENTS']
 const ask = (request) => MM.ask(request);
 // a row's file: a profile's memory is listed as "memory:MODEL:FILE"
 const fileOfRow = (x) => x.path.replace(/^memory:[^:]*:/, '');
+// where the library's folders are chosen: the plugin reads scgui's
+const pathsPlace = () => ((MM.state().info || {}).plugin ? 'scgui’s MACHINE › Library Paths' : 'MACHINE › Library Paths');
 const hasLibrary = () => {
 	const s = platform.machine && MM ? ask('library-state') : null;
 	return !!(s && s.generation != null);
@@ -881,8 +883,8 @@ function mediaPage(ctx, page) {
 			h('div', { class: 'mediasplit' },
 				h('div', { class: 'mediascroll', onbox: box, scrollto: rewind ? 0 : st.top || null }, shown.length ? table
 					: h('p', { class: 'hint mempty' }, items.length ? `No ${P.one} matches.` : state.scanning ? 'Reading the folders…'
-						: sysex ? 'No system exclusive files found yet: the library reads its folders (MACHINE › Library Paths) and the profile’s.'
-							: `No ${P.what} found yet: the library reads the sample folders (MACHINE › Library Paths), the ROM sets’ and the profile’s.`)),
+						: sysex ? `No system exclusive files found yet: the library reads its folders (${pathsPlace()}) and the profile’s.`
+							: `No ${P.what} found yet: the library reads the sample folders (${pathsPlace()}), the ROM sets’ and the profile’s.`)),
 				pane)),
 		foot];
 }

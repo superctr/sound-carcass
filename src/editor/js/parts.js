@@ -219,19 +219,22 @@ export function partList(ctx, tab, D) {
 		body: D.body ? () => body(p) : null })), stripOf(`rows:${tab}`))];
 }
 
+// VOICE RESERVE's bars, taller by the title row their box does without
+export const RESERVE_H = 58 + 21;
+
 // A set's own tab (D.listTab): its own values as sections in one row (tonepage.js's own page), over its parts' rows
 // as PARTS has them.  o:
 //   key, shown   the page's name and what it shows (tonepage.js ownPage)
 //   title        the first section's (PERFORMANCE), name its name's item { node, cols, h }, tools its bar's buttons
 //   sections     the sections after it (MASTER), each as ownPage takes them
 //   reserve      { S, at, names (a part's parameter each), of (the unit's voices, where the sum is told against them) }:
-//                VOICE RESERVE, a bar a part, last in the row and the first to go under it
+//                VOICE RESERVE, a bar a part in a box with no title, last in the row and the first to go under it
 export function setTab(ctx, tab, D, o) {
 	const R = o.reserve && o.reserve.names.length ? o.reserve : null;
 	const own = { id: 'OWN', title: o.title, tools: o.tools || [], forms: [{ lines: [[{ title: o.title[0] + o.title.slice(1).toLowerCase(), items: [o.name] }]] }] };
 	const reserve = R ? { id: 'RESERVE', title: 'VOICE RESERVE', watch: watchStore(R.S, R.at, (q) => !q || R.names.includes(q.name)),
 		tag: () => { const n = R.names.reduce((a, x) => a + R.S.get(R.at, x), 0); return R.of ? `${n} of ${R.of} voices kept` : `${n} voices kept`; },
-		forms: [{ lines: [[{ title: 'A bar a part', node: h('div', { class: 'ctl tgrow' }, reserveBars(R.S, R.at, R.names)),
+		forms: [{ lines: [[{ title: false, node: h('div', { class: 'ctl tgrow' }, reserveBars(R.S, R.at, R.names, { h: RESERVE_H })),
 			cols: Math.max(R.names.length > 8 ? 6 : 3, Math.ceil(R.names.length * 14 / 68)), h: 58 }]] }] } : null;
 	const top = [own, ...(o.sections || [])].filter(Boolean);
 	return [ownPage({ key: o.key, shown: o.shown, top: true, rows: [[...top, reserve].filter(Boolean)], narrow: [top, ...(reserve ? [[reserve]] : [])],

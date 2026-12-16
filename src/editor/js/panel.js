@@ -816,6 +816,8 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 		platform.timer(tick, 0);
 	}
 	let buttons = 0, captured = false, last = null;
+	// the note on a capture, shown for a moment only: it lies over the picture's top, where the pages have their bars
+	let captureNote = false, captureNoteTimer = null;
 	const BUTTON = [1, 0, 2];
 	// the mouse's buttons as the event says they are held (a second button while one is held comes as a move):
 	// left 1, right 2
@@ -837,6 +839,13 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			return;
 		captured = on;
 		last = null;
+		clearTimeout(captureNoteTimer);
+		captureNote = on;
+		if (on)
+			captureNoteTimer = setTimeout(() => {
+				captureNote = false;
+				changed.capture.emit();
+			}, 3000);
 		changed.capture.emit();
 	}
 	function crtMove(e) {
@@ -858,9 +867,11 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			return;
 		}
 		const d = dotsAt(e);
+		// the press that captures the mouse only captures it: the machine's cursor may be on something it would choose
 		if (!captured && d && !P.pointer(0, d[0], d[1])) {
 			capture(true);
 			last = [e.clientX, e.clientY];
+			return;
 		}
 		buttons |= BUTTON[e.button] || 0;
 		P.mouse(0, 0, buttons);
@@ -899,7 +910,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 					else if (frame && frame.rgba)
 						g.image(0, 0, fw, fh, { width: fw, height: fh, rgba: frame.rgba });
 				} }),
-			live(watchSignal(changed.capture), () => (captured
+			live(watchSignal(changed.capture), () => (captured && captureNote
 				? h('div', { style: { position: 'absolute', left: '8px', top: '6px', color: '#ecebe6', background: '#000000a0', padding: '2px 6px', pointerEvents: 'none' } },
 					'The mouse is captured: the middle button or Escape lets it go')
 				: h('div'))))

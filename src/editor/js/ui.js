@@ -74,13 +74,13 @@ export function listSection(title, right, list, tip) {
 // Every cell has its title row, and its controls and graphs stand centred in the strip below it, so across a
 // line a graph's middle is a knob's.
 // A graph names itself (node.heading) and may bring its own tools for the title row (node.tools), which a cell
-// without a title takes.
+// without a title takes.  A cell titled false has no title row.
 export function cell(title, ...kids) {
 	kids = kids.flat().filter(Boolean);
 	if (!kids.length)
 		return null;
 	const g = !title && kids.find((k) => k.heading);
-	const t = g ? h('div', { class: 't' }, h('span', {}, g.heading), g.tools || null) : h('div', { class: 't' }, title || ' ');
+	const t = title === false ? null : g ? h('div', { class: 't' }, h('span', {}, g.heading), g.tools || null) : h('div', { class: 't' }, title || ' ');
 	return h('div', { class: 'cell' }, t, h('div', { class: 'cg' }, kids));
 }
 const titled = (n, heading, tools) => Object.assign(n, { heading, tools });

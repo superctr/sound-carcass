@@ -616,7 +616,7 @@ function wiresPicture(M, sel, arr) {
 
 // ------------------------------------------------------------------ the panels
 
-const titleCols = (t) => Math.max(1, Math.ceil((String(t).length * 7.4 + 18) / COLUMN));
+const titleCols = (t) => Math.max(1, Math.ceil((String(t || '').length * 7.4 + 18) / COLUMN));
 
 // what a chip's card leaves out, at the head of its panel: its levels and where it goes
 function essentials(b) {

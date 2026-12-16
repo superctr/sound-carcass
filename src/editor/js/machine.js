@@ -866,8 +866,12 @@ function samplerPage(ctx) {
 		h('option', { value: 'no', selected: !d.option_board }, 'Not fitted'),
 		h('option', { value: 'yes', selected: !!d.option_board }, 'Fitted'))) : null;
 	const port = hw.ext_port ? h('div', { class: 'ctl' }, h('label', {}, hw.ext_port),
-		h('select', { disabled: !!hw.option_board && !d.option_board, title: hw.option_board && !d.option_board ? `On the ${hw.option_board}, which is not fitted` : 'What is plugged into the port',
-			onchange: (e) => edit(null, () => { d.ext_port = e.value; }) },
+		h('select', { disabled: !!hw.option_board && !d.option_board, title: hw.option_board && !d.option_board ? `On the ${hw.option_board}, which is not fitted` : 'What is plugged into the port; the machine playing takes it at once, as a hand plugs it in',
+			onchange: (e) => {
+				edit(null, () => { d.ext_port = e.value; });
+				if (M.info.running && M.info.profile.model === d.model)
+					act(ctx.render, `ext-port ${e.value}`, () => ctx.render());
+			} },
 		EXT_PORTS.map(([v, t]) => h('option', { value: v, selected: (d.ext_port || '') === v }, t)))) : null;
 	const now = M.info.machine ? ask('controller') : null, c = now && now.controller != null ? now.wanted ?? now.controller : null;
 	const names = CONTROLLERS[d.model] || CONTROLLERS.s770;
