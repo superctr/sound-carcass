@@ -142,7 +142,7 @@ static uint8_t fifo_pop(Mb89352 *m)
 static void disconnect(Mb89352 *m)
 {
 	m->connected = -1;
-	m->ack = false;
+	m->ack = m->message_ack = false;
 	m->hold = false;
 	m->transfer = false;
 }
@@ -263,6 +263,11 @@ static void release_hold(Mb89352 *m, uint64_t now)
 		return;
 	m->hold = false;
 	transfer_end(m, INT_COMPLETE);
+	if (m->held_phase == ScsiTarget::Phase::MESSAGE_IN)
+	{
+		m->ack = m->message_ack = true;
+		return;
+	}
 	if (bus_phase(m) == ScsiTarget::Phase::BUS_FREE)
 	{
 		disconnect(m);
@@ -301,13 +306,7 @@ static bool transfer_step(Mb89352 *m, uint64_t now)
 			m->tc--;
 			if (!m->tc && !m->padding)
 			{
-				if (phase == ScsiTarget::Phase::MESSAGE_IN)
-				{
-					m->ack = true;
-					transfer_end(m, INT_COMPLETE);
-				}
-				else
-					m->hold = true;
+				m->hold = true;
 				return true;
 			}
 		}
@@ -363,7 +362,7 @@ static void reset_ack(Mb89352 *m, uint64_t now)
 {
 	if (!m->ack)
 		return;
-	m->ack = false;
+	m->ack = m->message_ack = false;
 	if (selected_target(m) && bus_phase(m) == ScsiTarget::Phase::BUS_FREE)
 	{
 		disconnect(m);
@@ -581,6 +580,8 @@ void Mb89352::write(unsigned reg, uint8_t data, uint64_t now)
 		break;
 	case REG_INTS:
 		ints &= ~data;
+		if (message_ack)
+			ints |= INT_COMPLETE;
 		if ((data & INT_TIME_OUT) && select == SEL_TIMED_OUT)
 		{
 			if (tc)
@@ -667,5 +668,6 @@ void Mb89352::state(StateRegistry *reg)
 	reg->flag(28, dreq);
 	reg->var(29, last);
 	reg->var(30, ns_rest);
+	reg->flag(31, message_ack);
 }
 }

@@ -68,11 +68,13 @@ public:
 	uint8_t select;
 	uint64_t select_at;
 	/* the target connected (or -1), the phase the bus shows while ACK is held, ACK asserted by a manual transfer or
-	 * held on the last byte of a transfer, and when the target asks for its next byte */
+	 * held on the last byte of a transfer (a MESSAGE IN's keeping the command complete), and when the target asks for
+	 * its next byte */
 	int8_t connected;
 	uint8_t held_phase;
 	bool ack;
 	bool hold;
+	bool message_ack;
 	uint64_t req_at;
 	/* a Transfer command running: its phase, program transfer or DMA, padding */
 	bool transfer;
