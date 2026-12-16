@@ -91,7 +91,7 @@ static const uint16_t EEPROM_DEFAULT[64] =
 	0x2020, 0x2020, 0x2020, 0x2020, 0x2020, 0x2020, 0x2020, 0x2020,
 };
 
-static_assert(S770_SCSI_UNITS == S7_SCSI_UNITS && S770_EEPROM_BYTES == 2 * EE93C46_WORDS, "the kit's sizes");
+static_assert(S770_SCSI_UNITS == S7_SCSI_UNITS && S770_EEPROM_BYTES == 2 * EE93C46_WORDS, "s7_shared.h's sizes");
 
 void S770::eeprom_default(uint16_t words[64])
 {

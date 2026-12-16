@@ -3,9 +3,9 @@
 
 #include <cstdint>
 #include <cstddef>
-#include "board/sc.h"
+#include "board/sc_shared.h"
 #include "board/board.h"
-#include "board/kit.h"
+#include "board/board_shared.h"
 #include "cpu/sh2.h"
 #include "dsp/xp.h"
 #include "core/bus.h"

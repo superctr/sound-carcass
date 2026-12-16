@@ -62,7 +62,7 @@ using namespace scemu::dsp;
 using namespace scemu::periph;
 
 
-static_assert(S760_SCSI_UNITS == S7_SCSI_UNITS && S760_EEPROM_BYTES == 2 * EE93C46_WORDS, "the kit's sizes");
+static_assert(S760_SCSI_UNITS == S7_SCSI_UNITS && S760_EEPROM_BYTES == 2 * EE93C46_WORDS, "s7_shared.h's sizes");
 
 static const uint32_t RATES[4] = { 44100, 44100, 48000, 32000 };
 

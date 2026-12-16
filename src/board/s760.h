@@ -21,7 +21,7 @@
 #include "analog/xv_out.h"
 #include "analog/s7_in.h"
 #include "board/board.h"
-#include "board/s7_kit.h"
+#include "board/s7_shared.h"
 
 namespace scemu::board
 {

@@ -35,7 +35,7 @@ using namespace scemu::periph;
 
 static const uint16_t LATCH_STEPS[MEQ_LATCHES] = { 0x01d, 0x03d, 0x05d, 0x07d, 0x09d, 0x0bd, 0x0dd, 0x0ff };
 
-static_assert(SP700_SCSI_UNITS == S7_SCSI_UNITS, "the kit's units");
+static_assert(SP700_SCSI_UNITS == S7_SCSI_UNITS, "s7_shared.h's units");
 
 const char *Sp700::validate_roms(const scemu_roms_t *roms)
 {

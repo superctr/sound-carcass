@@ -7,8 +7,8 @@
  * Copyright (c) 2026 ian karlsson
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef BOARD_SC_H
-#define BOARD_SC_H
+#ifndef SCEMU_BOARD_SC_SHARED_H
+#define SCEMU_BOARD_SC_SHARED_H
 
 #include <cstddef>
 #include <cstdint>

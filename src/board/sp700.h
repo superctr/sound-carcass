@@ -17,7 +17,7 @@
 #include "periph/s7_ga.h"
 #include "analog/jd800_out.h"
 #include "board/board.h"
-#include "board/s7_kit.h"
+#include "board/s7_shared.h"
 
 namespace scemu::board
 {

@@ -6,7 +6,7 @@
 #include <memory>
 #include "scemu/scemu.h"
 #include "board/board.h"
-#include "board/kit.h"
+#include "board/board_shared.h"
 #include "cpu/h8500.h"
 #include "dsp/ep.h"
 #include "dsp/tvf.h"

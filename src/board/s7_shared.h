@@ -1,5 +1,5 @@
-#ifndef SCEMU_BOARD_S7_KIT_H
-#define SCEMU_BOARD_S7_KIT_H
+#ifndef SCEMU_BOARD_S7_SHARED_H
+#define SCEMU_BOARD_S7_SHARED_H
 
 #include <cstdint>
 #include <cstddef>
@@ -230,6 +230,14 @@ public:
 			reg->chunk("SCS", id);
 			unit[id].state(reg);
 		}
+		reg->after_load(restored, this);
+	}
+
+	static bool restored(void *user)
+	{
+		for (periph::ScsiTarget &t : static_cast<S7Scsi *>(user)->unit)
+			t.restored();
+		return true;
 	}
 
 	periph::ScsiTarget unit[S7_SCSI_UNITS]{};

@@ -2,7 +2,7 @@
 #include <cstring>
 #include <new>
 #include "board/sc8820.h"
-#include "board/kit.h"
+#include "board/board_shared.h"
 #include "scemu/scemu_internal.h"
 #include "board/model.h"
 #include "periph/wave_rom.h"

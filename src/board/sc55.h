@@ -6,8 +6,8 @@
 #include <cstddef>
 #include <memory>
 #include "board/board.h"
-#include "board/kit.h"
-#include "board/sc.h"
+#include "board/board_shared.h"
+#include "board/sc_shared.h"
 #include "board/matrix.h"
 #include "cpu/h8500.h"
 #include "dsp/gp.h"

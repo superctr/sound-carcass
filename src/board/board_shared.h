@@ -1,5 +1,5 @@
-#ifndef SCEMU_BOARD_KIT_H
-#define SCEMU_BOARD_KIT_H
+#ifndef SCEMU_BOARD_BOARD_SHARED_H
+#define SCEMU_BOARD_BOARD_SHARED_H
 
 #include <algorithm>
 #include <cstdint>

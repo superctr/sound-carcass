@@ -1068,6 +1068,8 @@ bool Xv5080::state_restored(void *user)
 	b->cpu.jit_flush();
 	b->chip[0].set_clock((b->ga.lp & GA_LP_CLOCK_48K) ? XV5080_CLOCK_48K : XV5080_CLOCK_44K);
 	b->sed_seen_ = b->sed.generation;
+	for (ScsiTarget &t : b->scsi)
+		t.restored();
 	return true;
 }
 

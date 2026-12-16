@@ -5,7 +5,7 @@
 #include "scemu/scemu_internal.h"
 #include "board/jv1080.h"
 #include "board/model.h"
-#include "board/kit.h"
+#include "board/board_shared.h"
 #include "periph/wave_rom.h"
 #include "board/matrix.h"
 

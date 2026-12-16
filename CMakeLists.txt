@@ -172,7 +172,8 @@ add_library(scemu STATIC src/scemu/scemu.cpp src/scemu/midi_map.cpp src/scemu/mo
 	src/board/xv5080.cpp
 	src/board/jv880.cpp
 	src/board/jd990.cpp
-	src/board/sd.cpp
+	src/board/sd80.cpp
+	src/board/sd90.cpp
 	src/periph/s7_ga.cpp
 	src/periph/s7_ext.cpp
 	src/board/sp700.cpp
