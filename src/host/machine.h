@@ -22,6 +22,9 @@
 #define SCMACHINE_QUEUE (1 << 16)
 #define SCMACHINE_PORTS 4               /* MIDI IN A to D, and the outputs the editor hears (editor/host.h's EDITOR_PORTS) */
 #define SCMACHINE_TIMED 256
+/* a card's time out of the slot when another goes in for it (scmachine_card_insert), the machine's: long enough for
+ * every card detect to see the slot empty (the JV-1080's polls at 30 Hz, the JV-880's every 4 ms) */
+#define SCMACHINE_CARD_OUT_MS 250
 
 namespace scemu::host
 {
@@ -115,7 +118,8 @@ typedef struct scmachine
 {
 	scemu_t *m;
 	scmachine_given_t given;
-	bool keeps_memory;               /* the player keeps the battery SRAM and the card (a plugin's state): no files for them */
+	bool keeps_memory;               /* the player keeps the battery SRAM and the DATA card (a plugin's state): no files for them;
+	                                  * a card the slot reads as a drive stays a file */
 	bool from_state;                 /* the load took the given state */
 	bool slow_boot;                  /* the firmware boots as it plays, heard and seen: no state taken, no fast boot
 	                                  * and no factory reset after it */
@@ -204,6 +208,15 @@ typedef struct scmachine
 	pthread_cond_t card_wake;        /* the keeper woken from its wait to stop */
 	uint32_t card_saved, card_seen;  /* the card's count of writes when it was last saved or read, and at the last look */
 	struct scmachine_card_file card_file;
+	/* a card swapped for another while the machine plays: the slot left empty for SCMACHINE_CARD_OUT_MS of the machine's
+	 * time, so that the firmware's card detect sees the first go, and the new one put in at frame card_back_at (a copy's
+	 * image, or a drive's disk); under the lock */
+	bool card_back;
+	uint64_t card_back_at;
+	void *card_back_image;
+	size_t card_back_size;
+	bool card_back_protect;
+	scemu_disk_t *card_back_disk;
 	/* what a test listens to ("listen"): the main pair summed to one channel as it is rendered, listen_want frames of it
 	 * at listen_rate into listen_buf; listen_unheard where the machine ran meanwhile without the main pair rendered;
 	 * once whole, what it found (listen_done: its peak and fundamental) in place of the buffer; under the lock */
@@ -236,7 +249,9 @@ void scmachine_join(scmachine_t *mc);
 void scmachine_save(scmachine_t *mc);
 /* its card alone kept, where it is not write protected and is a copy (a card that is a drive is written as it goes) */
 void scmachine_save_card(scmachine_t *mc);
-/* The card in the slot changed to the file at path ("" none): a SmartMedia a drive, read and written in its file; another a copy kept in memory, the card it replaces saved first; a blank card where there is no file.
+/* The card in the slot changed to the file at path ("" none): a SmartMedia a drive, read and written in its file;
+ * another a copy kept in memory, the card it replaces saved first; a blank card where there is no file.  A card put in
+ * where one is already, the machine playing, goes in SCMACHINE_CARD_OUT_MS of its time after the other comes out.
  * With the machine's lock held; NULL, or why not. */
 const char *scmachine_card_insert(scmachine_t *mc, const char *path, bool write_protected);
 /* the card and its file taken as alike from here: after the machine is given a card, the lock held */
@@ -313,7 +328,7 @@ char *sctext_answer(const char *ok_or_error);
  * deep, known by their contents (`first` whether none is written yet) */
 void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole);
 /* whether a profile as written (`now`) asks for another machine than the one `running` was made of: its keys as
- * scmachine_put_profile has them differ, the reset and the map (taken at once) aside */
+ * scmachine_put_profile has them differ, the reset, the map and the port's device (taken at once) aside */
 bool scmachine_profile_changed(const scgui_profile_t *running, const scgui_profile_t *now);
 /* the requests of the settings wanted for the next start (scmachine_wanted_t), on machine m: "controller [N]" the
  * sampler's Controller ({ controller, wanted }, the unit's and the one wanted, null where none), "unit-setting KEY [N]"

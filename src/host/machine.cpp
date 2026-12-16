@@ -346,6 +346,7 @@ bool scmachine_profile_changed(const scgui_profile_t *running, const scgui_profi
 	*p = *now;
 	memcpy(p->reset, running->reset, sizeof(p->reset));
 	memcpy(p->map, running->map, sizeof(p->map));
+	memcpy(p->ext_port, running->ext_port, sizeof(p->ext_port));
 	sctext_t a = { 0 }, b = { 0 };
 	scmachine_put_profile(&a, running, false);
 	scmachine_put_profile(&b, p, false);
@@ -629,6 +630,25 @@ static bool look_begin(scmachine_t *mc, bool running)
 	return true;
 }
 
+/* the firmware boots as it plays: asked so, or a sampler whose boot waits for the user, a system disk put in the
+ * drive, having neither a system disk for the instant boot nor a hard disk on SCSI to boot from; so that it is
+ * neither run ahead nor taken from a state */
+static bool boots_live(const scmachine_t *mc)
+{
+	if (mc->slow_boot)
+		return true;
+	static const char *const SAMPLERS[] = { "s760", "s770", "s750" };
+	bool sampler = false;
+	for (const char *model : SAMPLERS)
+		sampler = sampler || !strcmp(mc->profile.model, model);
+	if (!sampler || mc->profile.system_disk[0])
+		return false;
+	for (int id = 0; id < SCGUI_SCSI_IDS; id++)
+		if (!strncmp(mc->profile.scsi[id], "hd:", 3))
+			return false;
+	return true;
+}
+
 bool scmachine_plan(scmachine_t *mc, char *err, size_t err_size)
 {
 	const scgui_profile_t *p = &mc->profile;
@@ -658,7 +678,14 @@ bool scmachine_plan(scmachine_t *mc, char *err, size_t err_size)
 		b->path = mc->board_paths[n];
 	}
 	if (mc->keeps_memory)
-		mc->card[0] = mc->nvram[0] = 0;
+	{
+		/* (a card the slot reads as a drive is a file still, written in place as a disk is) */
+		mc->nvram[0] = 0;
+		if (scemu_card_drive_kind(p->model) != SCEMU_MEDIUM_NONE)
+			scgui_profile_place(p, p->data_card, mc->card, sizeof(mc->card));
+		else
+			mc->card[0] = 0;
+	}
 	else
 	{
 		scgui_profile_place(p, p->data_card, mc->card, sizeof(mc->card));
@@ -900,9 +927,9 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 			fprintf(stderr, "no disc in the CD player: %s\n", why);
 	}
 	drive_sound_apply(mc);
-	if (!g->state || reset || mc->slow_boot)
+	if (!g->state || reset || boots_live(mc))
 		fprintf(stderr, "booting the %s (%s)...\n", p->model, p->name);
-	if (mc->slow_boot)
+	if (boots_live(mc))
 	{
 		built.from_state = false;
 		atomic_store(&mc->settling, true);
@@ -917,7 +944,7 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 		pthread_mutex_unlock(&mc->lock);
 	}
 	mc->from_state = built.from_state;
-	if (g->state && !reset && !mc->slow_boot && !built.from_state)
+	if (g->state && !reset && !boots_live(mc) && !built.from_state)
 		fprintf(stderr, "the %s's state is another machine's or another version's: booted instead\n", p->model);
 	if (mc->from_state)
 		let_go(mc->m);
@@ -943,8 +970,12 @@ bool scmachine_open(scmachine_t *mc, bool reset, char *err, size_t err_size)
 	return true;
 }
 
+static void card_back_drop(scmachine_t *mc);
+static void card_back_now(scmachine_t *mc);
+
 static void disks_close(scmachine_t *mc)
 {
+	card_back_drop(mc);
 	scemu_disk_close(mc->player.disc);
 	mc->player.disc = NULL;
 	mc->player.path[0] = 0;
@@ -998,6 +1029,7 @@ void scmachine_join(scmachine_t *mc)
 
 void scmachine_save(scmachine_t *mc)
 {
+	card_back_now(mc);
 	if (mc->nvram[0] && scemu_nvram_size(mc->m))
 	{
 		const size_t size = scemu_nvram_size(mc->m);
@@ -1040,7 +1072,7 @@ void scmachine_card_kept(scmachine_t *mc)
 
 void scmachine_save_card(scmachine_t *mc)
 {
-	if (mc->card[0] && !mc->disks[SCEMU_DRIVE_CARD] && scemu_has_data_card(mc->m) && !scemu_data_card_protected(mc->m))
+	if (mc->card[0] && !mc->keeps_memory && !mc->disks[SCEMU_DRIVE_CARD] && scemu_has_data_card(mc->m) && !scemu_data_card_protected(mc->m))
 	{
 		const size_t want = scemu_data_card_size(mc->m);
 		uint8_t *card = (uint8_t *)malloc(want);
@@ -1060,43 +1092,103 @@ static bool card_there(const char *path)
 	return f != NULL;
 }
 
-const char *scmachine_card_insert(scmachine_t *mc, const char *path, bool write_protected)
+/* the card waiting to go back into the slot let go */
+static void card_back_drop(scmachine_t *mc)
+{
+	free(mc->card_back_image);
+	scemu_disk_close(mc->card_back_disk);
+	mc->card_back_image = NULL;
+	mc->card_back_disk = NULL;
+	mc->card_back_size = 0;
+	mc->card_back = false;
+}
+
+/* a card into the slot: a drive's disk, or a copy's image; NULL, or why not */
+static const char *card_put(scmachine_t *mc, const char *path, scemu_disk_t *disk, const void *image, size_t size, bool write_protected)
 {
 	static char err[1200];
 	const scemu_medium_kind_t kind = scemu_card_drive_kind(mc->profile.model);
 	if (kind != SCEMU_MEDIUM_NONE)
 	{
-		scemu_disk_t *disk = NULL;
-		if (path[0] && !(disk = scemu_card_open(mc->profile.model, path, true, err, sizeof(err))))
-			return err;
 		if (!scemu_set_medium(mc->m, SCEMU_DRIVE_CARD, disk ? kind : SCEMU_MEDIUM_NONE, disk))
 		{
 			snprintf(err, sizeof(err), "%s", scemu_error(mc->m));
-			scemu_disk_close(disk);
 			return err;
 		}
 		scemu_disk_close(mc->disks[SCEMU_DRIVE_CARD]);
 		mc->disks[SCEMU_DRIVE_CARD] = disk;
-		snprintf(mc->media_in[SCEMU_DRIVE_CARD], sizeof(mc->media_in[0]), "%s", path);
+		snprintf(mc->media_in[SCEMU_DRIVE_CARD], sizeof(mc->media_in[0]), "%s", disk ? path : "");
 		if (disk)
 			scemu_set_data_card_protect(mc->m, write_protected);
 	}
+	else if (!scemu_set_data_card(mc->m, image, size, write_protected))
+	{
+		snprintf(err, sizeof(err), "%s", scemu_error(mc->m));
+		return err;
+	}
+	return NULL;
+}
+
+/* the card waiting out of the slot put in now; the lock held */
+static void card_back_now(scmachine_t *mc)
+{
+	if (!mc->card_back)
+		return;
+	scemu_disk_t *disk = mc->card_back_disk;
+	mc->card_back_disk = NULL;
+	const char *why = card_put(mc, mc->card, disk, mc->card_back_image, mc->card_back_size, mc->card_back_protect);
+	if (why)
+	{
+		scemu_disk_close(disk);
+		fprintf(stderr, "%s: %s\n", mc->card, why);
+	}
+	card_back_drop(mc);
+	scmachine_card_kept(mc);
+}
+
+const char *scmachine_card_insert(scmachine_t *mc, const char *path, bool write_protected)
+{
+	static char err[1200];
+	const scemu_medium_kind_t kind = scemu_card_drive_kind(mc->profile.model);
+	scemu_disk_t *disk = NULL;
+	void *image = NULL;
+	size_t size = 0;
+	if (kind != SCEMU_MEDIUM_NONE)
+	{
+		if (path[0] && !(disk = scemu_card_open(mc->profile.model, path, true, err, sizeof(err))))
+			return err;
+	}
 	else
 	{
-		size_t size = 0;
-		void *image = !path[0] ? NULL : card_there(path) ? scemu_card_load(path, &size) : scemu_data_card_blank(mc->profile.model, &size);
+		image = !path[0] ? NULL : card_there(path) ? scemu_card_load(path, &size) : scemu_data_card_blank(mc->profile.model, &size);
 		if (path[0] && !image)
 			return "the card's image cannot be read";
 		scmachine_save_card(mc);
-		const bool ok = scemu_set_data_card(mc->m, image, size, write_protected);
+	}
+	/* one card for another while the machine plays: the slot is seen empty first, which the firmware's card detect
+	 * needs to take the second as a card put in (a SmartMedia's board keeps its slot empty a while itself) */
+	const bool swap = path[0] && kind != SCEMU_MEDIUM_SMARTMEDIA && scemu_has_data_card(mc->m) && atomic_load(&mc->power) == SCMACHINE_ON
+	                  && !atomic_load(&mc->booting);
+	card_back_drop(mc);
+	const char *why = card_put(mc, path, swap ? NULL : disk, swap ? NULL : image, swap ? 0 : size, write_protected);
+	if (why)
+	{
+		scemu_disk_close(disk);
 		free(image);
-		if (!ok)
-		{
-			snprintf(err, sizeof(err), "%s", scemu_error(mc->m));
-			return err;
-		}
+		return why;
 	}
 	snprintf(mc->card, sizeof(mc->card), "%s", path);
+	if (swap)
+	{
+		mc->card_back = true;
+		mc->card_back_at = mc->pos + (uint64_t)SCMACHINE_CARD_OUT_MS * mc->rate / 1000;
+		mc->card_back_image = image;
+		mc->card_back_size = size;
+		mc->card_back_disk = disk;
+		mc->card_back_protect = write_protected;
+	}
+	else
+		free(image);
 	scmachine_card_kept(mc);
 	return NULL;
 }
@@ -1112,7 +1204,7 @@ static void card_keep(scmachine_t *mc)
 	bool save = false, load = false;
 	uint32_t writes = 0;
 	pthread_mutex_lock(&mc->lock);
-	if (scmachine_ready(mc) && mc->m && mc->card[0] && !mc->disks[SCEMU_DRIVE_CARD] && scemu_has_data_card(mc->m))
+	if (scmachine_ready(mc) && mc->m && mc->card[0] && !mc->keeps_memory && !mc->disks[SCEMU_DRIVE_CARD] && scemu_has_data_card(mc->m))
 	{
 		struct scmachine_card_file now;
 		writes = scemu_data_card_writes(mc->m);
@@ -1236,9 +1328,14 @@ uint8_t *scmachine_card(scmachine_t *mc, size_t *size)
 	if (!scmachine_ready(mc))
 		return NULL;
 	pthread_mutex_lock(&mc->lock);
-	const size_t want = scemu_has_data_card(mc->m) && !mc->disks[SCEMU_DRIVE_CARD] ? scemu_data_card_size(mc->m) : 0;
+	/* (a card on its way into the slot, the one taken) */
+	const size_t want = mc->card_back_image ? mc->card_back_size
+	                  : scemu_has_data_card(mc->m) && !mc->disks[SCEMU_DRIVE_CARD] ? scemu_data_card_size(mc->m) : 0;
 	uint8_t *data = want ? (uint8_t *)malloc(want) : NULL;
-	*size = data ? scemu_data_card_get(mc->m, data, want) : 0;
+	if (data && mc->card_back_image)
+		memcpy(data, mc->card_back_image, *size = want);
+	else
+		*size = data ? scemu_data_card_get(mc->m, data, want) : 0;
 	pthread_mutex_unlock(&mc->lock);
 	if (!*size)
 	{
@@ -1477,11 +1574,15 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 			scemu_button(mc->m, mc->timed[0].button, mc->timed[0].down);
 			memmove(mc->timed, mc->timed + 1, (size_t)--mc->timed_count * sizeof(mc->timed[0]));
 		}
+		if (mc->card_back && mc->card_back_at <= mc->pos)
+			card_back_now(mc);
 		size_t part = frames - done;
 		if (part > SCMACHINE_PART)
 			part = SCMACHINE_PART;
 		if (mc->timed_count && mc->timed[0].at - mc->pos < part)
 			part = (size_t)(mc->timed[0].at - mc->pos);
+		if (mc->card_back && mc->card_back_at - mc->pos < part)
+			part = (size_t)(mc->card_back_at - mc->pos);
 		const size_t lamp_step = mc->rate / 200 ? mc->rate / 200 : 1;
 		if (part > lamp_step)
 			part = lamp_step;
@@ -1713,11 +1814,12 @@ static void *booter_thread(void *user)
 {
 	scmachine_t *mc = (scmachine_t *)user;
 	pthread_mutex_lock(&mc->lock);
+	card_back_now(mc);
 	scmachine_wanted_write(&mc->wanted, mc->m);
 	scemu_reset(mc->m);
 	for (int n = 0; n < mc->boot_hold_count; n++)
 		scemu_button(mc->m, mc->boot_hold[n], true);
-	if (!mc->slow_boot)
+	if (!boots_live(mc))
 	{
 		atomic_store(&mc->booting, true);
 		scemu_boot(mc->m);
@@ -1739,6 +1841,7 @@ static char *power_request(scmachine_t *mc, const char *request, const char *arg
 	{
 		pthread_mutex_lock(&mc->lock);
 		mc->timed_count = 0;
+		card_back_now(mc);
 		pthread_mutex_unlock(&mc->lock);
 		atomic_store(&mc->power, SCMACHINE_OFF);
 		if (mc->hooks.power_off)
@@ -1774,9 +1877,50 @@ static char *power_request(scmachine_t *mc, const char *request, const char *arg
 	return t.s;
 }
 
+/* the panel's lamps, glass and slots as the machine shows them, `power` as said; the machine's lock held, and let go */
+static char *lamps_answer(scmachine_t *mc, const char *power)
+{
+	bool display_on, marks;
+	uint8_t digits[32];
+	const uint32_t lamps = scemu_leds(mc->m) | mc->lamps_seen;
+	mc->lamps_seen = 0;
+	scemu_glass_state(mc->m, mc->profile.model, &display_on, &marks);
+	const int n = scemu_segments(mc->m, digits, (int)sizeof(digits));
+	const scemu_model_info_t *info = scemu_model_info(mc->profile.model);
+	const bool port = info && info->sockets.ext_port;
+	const uint32_t remote = port ? scemu_remote_leds(mc->m) : 0;
+	const bool floppy = info && info->sockets.floppy_drives && scemu_medium(mc->m, SCEMU_DRIVE_FLOPPY(0)) == SCEMU_MEDIUM_FLOPPY;
+	const bool pcm = info && info->sockets.pcm_card && scemu_has_board(mc->m, SCEMU_SLOT_PCM, 0);
+	const bool slot = info && info->sockets.data_card_kind;
+	const bool card = slot && scemu_has_data_card(mc->m), protect = card && scemu_data_card_protected(mc->m);
+	pthread_mutex_unlock(&mc->lock);
+	sctext_t t = { 0 };
+	sctext_put(&t, "{\"lamps\":%u,\"display\":%s,\"marks\":%s,\"power\":\"%s\"", (unsigned)lamps,
+	           display_on ? "true" : "false", marks ? "true" : "false", power);
+	if (port)
+		sctext_put(&t, ",\"remote\":%u", (unsigned)remote);
+	if (info && info->sockets.floppy_drives)
+		sctext_put(&t, ",\"floppy\":%s", floppy ? "true" : "false");
+	if (slot)
+		sctext_put(&t, ",\"card\":%s,\"protect\":%s", card ? "true" : "false", protect ? "true" : "false");
+	if (info && info->sockets.pcm_card)
+		sctext_put(&t, ",\"pcm\":%s", pcm ? "true" : "false");
+	if (n > 0)
+	{
+		sctext_put(&t, ",\"segments\":[");
+		for (int i = 0; i < n && i < (int)sizeof(digits); i++)
+			sctext_put(&t, "%s%u", i ? "," : "", digits[i]);
+		sctext_put(&t, "]");
+	}
+	sctext_put(&t, "}");
+	return t.s;
+}
+
 /* "key", "timeline", "dial", "knob", "lamps" */
 static char *panel_request(scmachine_t *mc, const char *request, const char *word, const char *arg, const char *arg2)
 {
+	if (word[0] == 'l' && (!scmachine_ready(mc) || atomic_load(&mc->power) != SCMACHINE_ON) && look_begin(mc, false))
+		return lamps_answer(mc, "booting");
 	if (!scmachine_ready(mc))
 		return sctext_answer("the machine is not running");
 	if (atomic_load(&mc->power) != SCMACHINE_ON)
@@ -1798,41 +1942,8 @@ static char *panel_request(scmachine_t *mc, const char *request, const char *wor
 	}
 	if (word[0] == 'l')
 	{
-		bool display_on, marks;
-		uint8_t digits[32];
 		pthread_mutex_lock(&mc->lock);
-		const uint32_t lamps = scemu_leds(mc->m) | mc->lamps_seen;
-		mc->lamps_seen = 0;
-		scemu_glass_state(mc->m, mc->profile.model, &display_on, &marks);
-		const int n = scemu_segments(mc->m, digits, (int)sizeof(digits));
-		const scemu_model_info_t *info = scemu_model_info(mc->profile.model);
-		const bool port = info && info->sockets.ext_port;
-		const uint32_t remote = port ? scemu_remote_leds(mc->m) : 0;
-		const bool floppy = info && info->sockets.floppy_drives && scemu_medium(mc->m, SCEMU_DRIVE_FLOPPY(0)) == SCEMU_MEDIUM_FLOPPY;
-		const bool pcm = info && info->sockets.pcm_card && scemu_has_board(mc->m, SCEMU_SLOT_PCM, 0);
-		const bool slot = info && info->sockets.data_card_kind;
-		const bool card = slot && scemu_has_data_card(mc->m), protect = card && scemu_data_card_protected(mc->m);
-		pthread_mutex_unlock(&mc->lock);
-		sctext_t t = { 0 };
-		sctext_put(&t, "{\"lamps\":%u,\"display\":%s,\"marks\":%s,\"power\":\"on\"", (unsigned)lamps,
-		           display_on ? "true" : "false", marks ? "true" : "false");
-		if (port)
-			sctext_put(&t, ",\"remote\":%u", (unsigned)remote);
-		if (info && info->sockets.floppy_drives)
-			sctext_put(&t, ",\"floppy\":%s", floppy ? "true" : "false");
-		if (slot)
-			sctext_put(&t, ",\"card\":%s,\"protect\":%s", card ? "true" : "false", protect ? "true" : "false");
-		if (info && info->sockets.pcm_card)
-			sctext_put(&t, ",\"pcm\":%s", pcm ? "true" : "false");
-		if (n > 0)
-		{
-			sctext_put(&t, ",\"segments\":[");
-			for (int i = 0; i < n && i < (int)sizeof(digits); i++)
-				sctext_put(&t, "%s%u", i ? "," : "", digits[i]);
-			sctext_put(&t, "]");
-		}
-		sctext_put(&t, "}");
-		return t.s;
+		return lamps_answer(mc, "on");
 	}
 	if (word[0] == 'd')
 	{
@@ -2204,6 +2315,35 @@ static char *cd_player_request(scmachine_t *mc, const char *request)
 	}
 	pthread_mutex_unlock(&mc->lock);
 	return why ? sctext_answer(why) : t.s;
+}
+
+/* "ext-port [NAME]": the device plugged into the running machine's port for a mouse or a remote at once (none, mouse,
+ * rc100, rc100+mouse; none named the model's own, the mouse), as a hand plugs it in while the unit is on.
+ * Kept in the profile played and in its file. */
+static char *ext_port_request(scmachine_t *mc, const char *request)
+{
+	if (!scmachine_ready(mc))
+		return sctext_answer("the machine is not running");
+	char word[16] = "", name[16] = "";
+	sscanf(request, "%15s %15s", word, name);
+	const int device = name[0] ? scemu_ext_port_named(name) : SCEMU_EXT_PORT_MOUSE;
+	if (device < 0)
+		return sctext_answer("ext-port takes none, mouse, rc100 or rc100+mouse");
+	pthread_mutex_lock(&mc->lock);
+	const bool plugged = scemu_set_ext_port(mc->m, (scemu_ext_port_t)device);
+	char said[256] = "";
+	if (!plugged)
+		snprintf(said, sizeof(said), "%s", scemu_error(mc->m));
+	else
+		snprintf(mc->profile.ext_port, sizeof(mc->profile.ext_port), "%s", name);
+	pthread_mutex_unlock(&mc->lock);
+	if (!plugged)
+		return sctext_answer(said);
+	char why[256];
+	scgui_profile_t file = mc->profile;
+	const bool filed = mc->profile.path[0] && scgui_profile_load(&file, mc->profile.path, why, sizeof(why));
+	snprintf(file.ext_port, sizeof(file.ext_port), "%s", name);
+	return sctext_answer(filed && !scgui_profile_save(&file) ? "the profile could not be written" : NULL);
 }
 
 /* "gain output|input KEY N": a pair's gain (0 silent, 100 as it comes, to 127); "gain cd N": a CD-ROM drive's sound in
@@ -2795,6 +2935,8 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 		return cd_player_request(mc, request);
 	if (!strcmp(word, "gain"))
 		return gain_request(mc, request);
+	if (!strcmp(word, "ext-port"))
+		return ext_port_request(mc, request);
 	if (!strcmp(word, "floppy-in"))
 	{
 		if (!scmachine_ready(mc))
