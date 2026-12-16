@@ -47,6 +47,7 @@
 #include "scgui/song.h"
 #include "scgui/playlist.h"
 #include "scgui/control.h"
+#include "host/media.h"
 
 /* the sound card's block, the settings' time in frames up to this */
 #define BLOCK_MAX 2048u
@@ -151,8 +152,9 @@ typedef struct app
 	uint64_t take_frames;
 	uint8_t *take;
 	size_t take_size;
-	/* the media library's index, for the LIBRARY tab's MEDIA pages */
+	/* the media library's index, for the LIBRARY tab's MEDIA pages, and its requests */
 	sclib_t *library;
+	scmedia_t *media;
 	/* the image whose contents LIBRARY shows */
 	sccont_t *contents;
 } app_t;
@@ -753,25 +755,12 @@ static void control_quit(void *user)
 static bool control_busy(void *user, char *why, size_t why_size)
 {
 	app_t *a = (app_t *)user;
-	sclib_state_t st;
-	sclib_state(a->library, &st);
-	if (st.scanning)
-	{
-		snprintf(why, why_size, "the library is being walked");
-		return true;
-	}
 	if (atomic_load(&a->look) == LOOK_LOOKING)
 	{
 		snprintf(why, why_size, "the ROM sets are being looked for");
 		return true;
 	}
-	sctext_t t = { 0 };
-	sccont_put_state(a->contents, &t);
-	const bool reading = t.s && strstr(t.s, "\"state\":\"reading\"");
-	free(t.s);
-	if (reading)
-		snprintf(why, why_size, "an image's contents are being read");
-	return reading;
+	return scmedia_busy(a->media, why, why_size);
 }
 
 /* --shots DIR: every page (js/pageshots.js) drawn into DIR/<page>.ppm, the machine run as fast as it goes */
@@ -1267,27 +1256,8 @@ static char *answer_get(app_t *a, bool look)
 	sctext_str(&t, a->problem);
 	sctext_put(&t, ",\"romsets\":");
 	scmachine_put_romsets(&t, &a->settings, look);
-	sctext_put(&t, ",\"samples\":[");
-	for (int n = 0; n < a->settings.sample_count; n++)
-	{
-		if (n)
-			sctext_put(&t, ",");
-		sctext_str(&t, a->settings.samples[n]);
-	}
-	sctext_put(&t, "]");
-	/* the sound library's folders of system exclusive files, as they are walked (the settings' own, else the default) */
-	{
-		static char sysex[SCGUI_SYSEX_DIRS][1024];
-		const int n_sysex = scgui_sysex_dirs(&a->settings, sysex, SCGUI_SYSEX_DIRS);
-		sctext_put(&t, ",\"sysex\":[");
-		for (int n = 0; n < n_sysex; n++)
-		{
-			if (n)
-				sctext_put(&t, ",");
-			sctext_str(&t, sysex[n]);
-		}
-		sctext_put(&t, "],\"sysex_own\":%s", a->settings.sysex_count ? "true" : "false");
-	}
+	/* the library's folders, and where NEW… starts */
+	scmedia_put_folders(&t, &a->settings);
 	sctext_put(&t, ",\"mame_samples\":");
 	sctext_str(&t, a->settings.mame_samples);
 	char dir[1024], err[2048];
@@ -1335,11 +1305,6 @@ static char *answer_get(app_t *a, bool look)
 	scgui_profiles_dir(dir, sizeof(dir));
 	sctext_put(&t, ",\"dir\":");
 	sctext_str(&t, dir);
-	/* where NEW… starts: the player's folders for the cards and the disks it makes */
-	sctext_put(&t, ",\"cards\":");
-	sctext_str(&t, scgui_cards_dir(dir, sizeof(dir)) ? dir : "");
-	sctext_put(&t, ",\"disks\":");
-	sctext_str(&t, scgui_disks_dir(dir, sizeof(dir)) ? dir : "");
 	scgui_profile_list(names, sizeof(names));
 	sctext_put(&t, ",\"profiles\":[");
 	bool first = true;
@@ -1541,343 +1506,62 @@ static const char *keep_in_profile(app_t *a, const char *key, const char *value)
 /* the media library's folders: the settings', the profile playing's */
 static void library_roots(app_t *a)
 {
-	if (!a->library)
-		return;
-	static char roots[SCLIB_ROOTS][1024];
-	const char *list[SCLIB_ROOTS];
-	const int n = sclib_roots_of(&a->settings, a->has_machine ? &a->mc.profile : NULL, roots, SCLIB_ROOTS);
-	for (int i = 0; i < n; i++)
-		list[i] = roots[i];
-	char sets[1024];
-	scgui_settings_roms(&a->settings, sets, sizeof(sets));
-	sclib_set_sets(a->library, sets);
-	sclib_set_roots(a->library, list, n);
+	scmedia_roots(a->media);
 }
 
-/* the disc a CD-ROM drive took kept at its SCSI ID in the profile's file and the profile playing: "cd:PATH", or "cd"
- * for the drive empty */
-static void keep_disc(app_t *a, int id, const char *path)
+/* the profile playing, for LIBRARY's requests */
+static const scgui_profile_t *media_profile(void *user)
 {
-	char why[256], spec[sizeof(a->mc.profile.scsi[0])];
-	if ((size_t)snprintf(spec, sizeof(spec), "%s%.1018s", path[0] ? "cd:" : "cd", path) >= sizeof(spec))
-		return;
+	app_t *a = (app_t *)user;
+	return a->has_machine ? &a->mc.profile : NULL;
+}
+
+/* A medium the running machine took from LIBRARY or MACHINE kept in the profile's file as it is: the disc a CD-ROM
+ * drive took at its SCSI ID ("cd:PATH", or "cd" for the drive empty), the card in the slot and the PCM card */
+static void media_kept(void *user, const char *slot, int id, const char *value)
+{
+	app_t *a = (app_t *)user;
+	char why[256];
 	scgui_profile_t *file = (scgui_profile_t *)malloc(sizeof(*file));
 	if (!file)
 		return;
 	if (!scgui_profile_load(file, a->mc.profile.path, why, sizeof(why)))
 		*file = a->mc.profile;
-	if (strcmp(file->scsi[id], spec))
+	if (!strcmp(slot, "cd"))
 	{
-		memcpy(file->scsi[id], spec, sizeof(spec));
+		if (strcmp(file->scsi[id], value))
+		{
+			snprintf(file->scsi[id], sizeof(file->scsi[id]), "%s", value);
+			scgui_profile_save(file);
+		}
+	}
+	else
+	{
+		char *field = !strcmp(slot, "card") ? file->data_card : file->pcm_card;
+		snprintf(field, sizeof(file->data_card), "%s", value);
 		scgui_profile_save(file);
 	}
-	memcpy(a->mc.profile.scsi[id], spec, sizeof(spec));
 	free(file);
-}
-
-/* "card PATH": the card in the slot of the running machine changed (an XV's SmartMedia card, a JV's DATA card), the one there written back first
- * (unless protected), PATH's put in (a blank card where there is no such file yet) and kept in the profile; "card"
- * alone takes it out.  "card-in": { path }, "" an empty slot */
-static char *card_request(app_t *a, const char *word, const char *path)
-{
-	if (!scmachine_ready(&a->mc))
-		return sctext_answer("the machine is not running");
-	const scemu_model_info_t *info = scemu_model_info(a->mc.profile.model);
-	if (!info || !info->sockets.data_card_kind)
-		return sctext_answer("the machine has no card slot");
-	if (!strcmp(word, "card-in"))
-	{
-		sctext_t t = { 0 };
-		pthread_mutex_lock(&a->mc.lock);
-		const bool in = scemu_has_data_card(a->mc.m);
-		pthread_mutex_unlock(&a->mc.lock);
-		sctext_put(&t, "{\"path\":");
-		sctext_str(&t, in ? a->mc.card : "");
-		sctext_put(&t, "}");
-		return t.s;
-	}
-	pthread_mutex_lock(&a->mc.lock);
-	const char *why_not = scmachine_card_insert(&a->mc, path, a->mc.profile.data_card_protect);
-	char err[1200] = "";
-	if (why_not)
-		snprintf(err, sizeof(err), "%s", why_not);
-	pthread_mutex_unlock(&a->mc.lock);
-	if (err[0])
-		return sctext_answer(err);
-	char why[256];
-	scgui_profile_t *file = (scgui_profile_t *)malloc(sizeof(*file));
-	if (file)
-	{
-		if (!scgui_profile_load(file, a->mc.profile.path, why, sizeof(why)))
-			*file = a->mc.profile;
-		snprintf(file->data_card, sizeof(file->data_card), "%s", path);
-		scgui_profile_save(file);
-		free(file);
-	}
-	snprintf(a->mc.profile.data_card, sizeof(a->mc.profile.data_card), "%s", path);
 	/* the card a start took for itself alone is out: the slot is the profile's again */
-	if (!strcmp(a->run_key, "card"))
+	if (!strcmp(slot, "card") && !strcmp(a->run_key, "card"))
 	{
-		snprintf(a->run_file.data_card, sizeof(a->run_file.data_card), "%s", path);
+		snprintf(a->run_file.data_card, sizeof(a->run_file.data_card), "%s", value);
 		if (!scmachine_profile_changed(&a->run_file, &a->mc.profile))
 			a->run_key[0] = 0;
 	}
-	return sctext_answer(NULL);
-}
-
-/* "pcm PATH": the PCM card in the slot of the running machine changed (the JVs' SO-PCM1 cards, whose sense line the firmware watches), PATH's
- * put in and kept in the profile; "pcm" alone takes it out.  "pcm-in": { path }, "" an empty slot */
-static char *pcm_request(app_t *a, const char *word, const char *path)
-{
-	if (!scmachine_ready(&a->mc))
-		return sctext_answer("the machine is not running");
-	const scemu_model_info_t *info = scemu_model_info(a->mc.profile.model);
-	if (!info || !info->sockets.pcm_card)
-		return sctext_answer("the machine has no PCM card slot");
-	if (!strcmp(word, "pcm-in"))
-	{
-		char now[1100] = "";
-		pthread_mutex_lock(&a->mc.lock);
-		const bool in = scemu_has_board(a->mc.m, SCEMU_SLOT_PCM, 0);
-		pthread_mutex_unlock(&a->mc.lock);
-		if (in && a->mc.profile.pcm_card[0])
-			scgui_profile_place(&a->mc.profile, a->mc.profile.pcm_card, now, sizeof(now));
-		sctext_t t = { 0 };
-		sctext_put(&t, "{\"path\":");
-		sctext_str(&t, now);
-		sctext_put(&t, "}");
-		return t.s;
-	}
-	if (strlen(path) >= sizeof(a->mc.profile.pcm_card))
-		return sctext_answer("the path is too long");
-	size_t size = 0;
-	void *image = path[0] ? scemu_file_load(path, &size) : NULL;
-	if (path[0] && !image)
-		return sctext_answer("the card's image cannot be read");
-	pthread_mutex_lock(&a->mc.lock);
-	const bool ok = scemu_set_board(a->mc.m, SCEMU_SLOT_PCM, 0, image, size);
-	char err[300] = "";
-	if (!ok)
-		snprintf(err, sizeof(err), "%s", scemu_error(a->mc.m));
-	pthread_mutex_unlock(&a->mc.lock);
-	free(image);
-	if (!ok)
-		return sctext_answer(err);
-	char why[256];
-	scgui_profile_t *file = (scgui_profile_t *)malloc(sizeof(*file));
-	if (file)
-	{
-		if (!scgui_profile_load(file, a->mc.profile.path, why, sizeof(why)))
-			*file = a->mc.profile;
-		snprintf(file->pcm_card, sizeof(file->pcm_card), "%s", path);
-		scgui_profile_save(file);
-		free(file);
-	}
-	snprintf(a->mc.profile.pcm_card, sizeof(a->mc.profile.pcm_card), "%s", path);
-	return sctext_answer(NULL);
-}
-
-/* the playing profile's battery memory handed to the library as it is now, in the CPU's order */
-static void library_live_memory(app_t *a)
-{
-	size_t size = 0;
-	uint8_t *bytes = a->has_machine && a->mc.nvram[0] ? scmachine_nvram(&a->mc, &size) : NULL;
-	sclib_live_memory(bytes ? a->mc.nvram : NULL, bytes, size);
-}
-
-/* the media library's requests: "library-state", "library PAGE", "library-scan", "library-show PATH", "library-view"; NULL for
- * another */
-static char *library_request(app_t *a, const char *request, const char *word, const char *arg)
-{
-	if (strcmp(word, "library") && strncmp(word, "library-", 8))
-		return NULL;
-	if (!a->library)
-		return sctext_answer("no library");
-	sctext_t t = { 0 };
-	if (!strcmp(word, "library-state"))
-		sclib_put_state(a->library, &t);
-	else if (!strcmp(word, "library"))
-	{
-		/* the Profiles page lists the playing profile's memory as it is now */
-		if (!strcmp(arg, "profiles"))
-			library_live_memory(a);
-		sclib_put_items(a->library, &t, a->mc.profile.model, arg, a->has_machine ? a->mc.profile.name : NULL);
-	}
-	else if (!strcmp(word, "library-memory"))
-	{
-		/* "library-memory": the running machine's battery memory taken as it is now, for its profile's contents;
-		 * "library-memory save": written to its file at once, as it is when the machine stops */
-		if (!strcmp(arg, "save"))
-		{
-			size_t size = 0;
-			uint8_t *bytes = a->has_machine && a->mc.nvram[0] ? scmachine_nvram(&a->mc, &size) : NULL;
-			if (bytes && a->mc.profile.nvram_mame)
-				scemu_nvram_mame_order(a->mc.m, bytes, size);
-			const bool ok = bytes && scgui_write_file(a->mc.nvram, bytes, size);
-			free(bytes);
-			if (!ok)
-				return sctext_answer(a->has_machine && a->mc.nvram[0] ? "the memory's file cannot be written" : "no machine with a memory is running");
-		}
-		library_live_memory(a);
-		return sctext_answer(NULL);
-	}
-	else if (!strcmp(word, "library-scan"))
-	{
-		library_roots(a);
-		sclib_scan(a->library);
-		return sctext_answer(NULL);
-	}
-	else if (!strcmp(word, "library-copy"))
-	{
-		/* "library-copy PATH\nTO" */
-		const char *from = request + strlen("library-copy"), *nl = strchr(request, '\n');
-		while (*from == ' ')
-			from++;
-		if (!nl || nl < from)
-			return sctext_answer("library-copy PATH, and on the next line where to");
-		char src[1024], err[1100];
-		snprintf(src, sizeof(src), "%.*s", (int)(nl - from), from);
-		return sctext_answer(sclib_copy(a->library, src, nl + 1, err, sizeof(err)) ? NULL : err);
-	}
-	else if (!strcmp(word, "library-new"))
-	{
-		/* "library-new FORMAT BYTES\nPATH", and on a third line the volume's name where it is given one */
-		char format[16] = "", path[1024];
-		unsigned long long bytes = 0;
-		const char *nl = strchr(request, '\n'), *nl2 = nl ? strchr(nl + 1, '\n') : NULL;
-		const size_t n = nl ? (nl2 ? (size_t)(nl2 - nl - 1) : strlen(nl + 1)) : 0;
-		if (!nl || n >= sizeof(path) || sscanf(request, "%*s %15s %llu", format, &bytes) < 1)
-			return sctext_answer("library-new FORMAT BYTES, and on the next line where");
-		memcpy(path, nl + 1, n);
-		path[n] = 0;
-		char err[1100];
-		return sctext_answer(sclib_make(a->library, path, format, bytes, a->mc.profile.model, nl2 ? nl2 + 1 : NULL, err, sizeof(err)) ? NULL : err);
-	}
-	else if (!strcmp(word, "library-export"))
-	{
-		/* "library-export wav|raw INDEX\nIMAGE\nTO" */
-		char as[8] = "", from[1024], err[1100];
-		long index = -1;
-		const char *nl = strchr(request, '\n'), *nl2 = nl ? strchr(nl + 1, '\n') : NULL;
-		if (!nl2 || sscanf(request, "%*s %7s %ld", as, &index) < 1 || (size_t)(nl2 - nl - 1) >= sizeof(from))
-			return sctext_answer("a conversion and an entry, then on two lines the image and where");
-		memcpy(from, nl + 1, (size_t)(nl2 - nl - 1));
-		from[nl2 - nl - 1] = 0;
-		const bool ok = sclib_export(a->library, from, index, as, nl2 + 1, err, sizeof(err));
-		return sctext_answer(ok ? NULL : err);
-	}
-	else if (!strcmp(word, "library-syx"))
-	{
-		/* "library-syx INDEX\nIMAGE": the entry's system exclusive messages, in hex */
-		char err[300] = "";
-		const char *nl = strchr(request, '\n');
-		if (!nl || !nl[1])
-			return sctext_answer("an entry, then on the next line the image");
-		if (!sclib_put_syx(nl + 1, atol(arg), &t, err, sizeof(err)))
-			return sctext_answer(err);
-	}
-	else if (!strcmp(word, "library-view") || !strcmp(word, "library-reread") || !strcmp(word, "library-tree")
-	         || !strcmp(word, "library-play") || !strcmp(word, "library-stop"))
-	{
-		/* "library-view PATH" the image whose contents are listed (no path: none), "library-reread" read anew,
-		 * "library-tree" its entries, "library-play INDEX" one of them heard until "library-stop" */
-		if (!a->contents)
-			return sctext_answer("no contents");
-		const char *path = request + strlen(word);
-		while (*path == ' ')
-			path++;
-		if (!strcmp(word, "library-tree"))
-		{
-			sccont_put_entries(a->contents, &t);
-			return t.s;
-		}
-		if (!strcmp(word, "library-play") || !strcmp(word, "library-stop"))
-		{
-			sccont_play(a->contents, word[8] == 'p' && *path ? atol(path) : -1);
-			return sctext_answer(NULL);
-		}
-		if (!strcmp(word, "library-view"))
-			sccont_view(a->contents, path, false);
-		else
-			sccont_view(a->contents, NULL, true);
-		sccont_put_state(a->contents, &t);
-	}
-	else if (!strcmp(word, "library-show"))
-	{
-		const char *path = request + strlen("library-show");
-		while (*path == ' ')
-			path++;
-		if (!*path)
-			return sctext_answer("no path");
-		scemu_show_folder(path);
-		return sctext_answer(NULL);
-	}
-	else
-		return sctext_answer("no such request");
-	return t.s;
 }
 
 static void keep_page(app_t *a, const char *page);
 
-/* The Software page's requests: "software-file\nPATH" (a file from elsewhere as the page lists it: a system disk the
- * model boots); "run card|floppy [TAB]\nPATH"
- * (the machine started again with that card in the slot, an empty line none, or that disk in the floppy drive and no
- * instant boot, for that start alone: the profile's file is not changed).  NULL for another */
-static char *software_request(app_t *a, const char *request, const char *word, const char *arg)
+/* "run card|floppy [TAB]\nPATH": the machine started again with that card in the slot, an empty line none, or that
+ * disk in the floppy drive and no instant boot, for that start alone: the profile's file is not changed */
+static const char *media_run(void *user, const char *slot, const char *path, const char *tab)
 {
-	const char *nl = strchr(request, '\n');
-	if (!strcmp(word, "software-file"))
-	{
-		/* "software-file\nPATH": a file from elsewhere as the Software page lists it, for the model playing */
-		const char *path = nl ? nl + 1 : "";
-		const char *model = a->has_machine ? a->mc.profile.model : "";
-		sctext_t t = { 0 };
-		struct stat st;
-		if (!path[0] || stat(path, &st))
-			return sctext_answer("no such file");
-		const char *slash = strrchr(path, '/');
-		uint8_t s0[512] = { 0 };
-		FILE *f = fopen(path, "rb");
-		const size_t n = f ? fread(s0, 1, sizeof(s0), f) : 0;
-		if (f)
-			fclose(f);
-		sclib_system_t sys;
-		if (!sclib_system_disk(s0, n, &sys) || !sclib_system_takes(model, sys.type))
-			return sctext_answer("not a system disk this machine boots");
-		sctext_put(&t, "{\"path\":");
-		sctext_str(&t, path);
-		sctext_put(&t, ",\"system\":");
-		sctext_str(&t, sys.name);
-		sctext_put(&t, ",\"version\":");
-		sctext_str(&t, sys.version);
-		sctext_put(&t, ",\"for\":\"%s\",\"size\":%llu,\"folder\":", sys.type == 'P' ? "S-760" : "S-770, S-750", (unsigned long long)st.st_size);
-		char folder[1024];
-		snprintf(folder, sizeof(folder), "%.*s", slash ? (int)(slash - path) : 0, path);
-		sctext_str(&t, folder);
-		sctext_put(&t, "}");
-		return t.s;
-	}
-	if (!strcmp(word, "run"))
-	{
-		char first[64] = "", tab[16] = "";
-		snprintf(first, sizeof(first), "%.*s", (int)strcspn(request, "\n"), request);
-		sscanf(first, "%*s %*s %15s", tab);
-		if (!a->has_machine)
-			return sctext_answer("no profile is playing");
-		if (strcmp(arg, "card") && strcmp(arg, "floppy"))
-			return sctext_answer("run card|floppy [TAB], and on the next line the image");
-		const scemu_model_info_t *info = scemu_model_info(a->mc.profile.model);
-		if (!info || (!strcmp(arg, "card") ? !info->sockets.data_card_kind : !info->sockets.floppy_drives))
-			return sctext_answer(!strcmp(arg, "card") ? "the machine has no card slot" : "the machine has no floppy drive");
-		const char *path = nl ? nl + 1 : "";
-		if (strlen(path) >= sizeof(a->next_run_path) || (path[0] && !exists(path)))
-			return sctext_answer("no such image");
-		snprintf(a->next_run, sizeof(a->next_run), "%s", arg);
-		snprintf(a->next_run_path, sizeof(a->next_run_path), "%s", path);
-		snprintf(a->pending, sizeof(a->pending), "restart");
-		keep_page(a, tab);
-		return sctext_answer(NULL);
-	}
+	app_t *a = (app_t *)user;
+	snprintf(a->next_run, sizeof(a->next_run), "%s", slot);
+	snprintf(a->next_run_path, sizeof(a->next_run_path), "%s", path);
+	snprintf(a->pending, sizeof(a->pending), "restart");
+	keep_page(a, tab);
 	return NULL;
 }
 
@@ -2129,13 +1813,10 @@ static char *playlist_request(app_t *a, const char *request)
  * [panel full|compact|none | editor 0|1]" (the panel shown, compact a sampler's CRT beside its RC-100, and the editor shown below it, kept in the settings:
  * { panel, editor }); "keys" (the key bindings' file: { path, text }, text null when there is none); "keys-write" and the file's whole text on the lines after (written); "playlist ..." (the
  * playlist and its song: playlist_request).  "midi-tie" also takes song-a and song-b, the devices the playlist's song
- * goes to as well; "brush ..." and "brush-key ..." the Sound Brush's (brush_request).  The media library's
- * (host/library.h): "library-state" ({ generation, scanning, done, total, read_at }), "library PAGE" (expansions,
- * disks, cds, floppies or cards: { generation, items }, the files the playing model takes, each with its path, name, type,
- * contents, size, folder, read, blank, kind and card, and the other profiles naming it), "library-scan" (a pass of the
- * folders), "library-copy PATH\nTO" (a copy made on a thread of its own, its progress in library-state), "library-new FORMAT BYTES\nPATH" (a new
- * image, blank or formatted, made on that thread: sclib_make) and "library-show PATH" (the file's folder in the desktop's file manager).  "cd ID [PATH]" keeps the disc
- * the drive took in the profile (keep_disc); "card [PATH]" and "card-in" are the SmartMedia slot's (card_request).  "pcm [PATH]" and "pcm-in" are the PCM card slot's (pcm_request).  The answer is JSON: "get"'s state, else { ok } or { error }. */
+ * goes to as well; "brush ..." and "brush-key ..." the Sound Brush's (brush_request).  LIBRARY's (host/media.h): the
+ * media library's, the contents', the Software page's, the card slot's and the PCM card slot's, and
+ * "cd ID [PATH]", whose disc the drive took is kept in the profile (media_kept).  The answer is JSON: "get"'s state,
+ * else { ok } or { error }. */
 /* the tab a switch, restart or reset asks the editor to start on again: MACHINE or LIBRARY, else none (the
  * machine's own mode's) */
 static void keep_page(app_t *a, const char *page)
@@ -2199,37 +1880,11 @@ static char *op_machine(void *user, const char *request)
 	char *got = power_rebuild(a, request);
 	if (got)
 		return got;
-	got = library_request(a, request, word, arg);
+	/* LIBRARY's (host/media.h), the slots' and the drives' a disc is kept from among them */
+	got = scmedia_request(a->media, request);
 	if (got)
 		return got;
-	got = scmachine_folder_request(request);
-	if (got)
-		return got;
-	got = software_request(a, request, word, arg);
-	if (got)
-		return got;
-	if (!strcmp(word, "card") || !strcmp(word, "card-in"))
-	{
-		const char *path = request + strlen(word);
-		while (*path == ' ')
-			path++;
-		return card_request(a, word, path);
-	}
-	if (!strcmp(word, "pcm") || !strcmp(word, "pcm-in"))
-	{
-		const char *path = request + strlen(word);
-		while (*path == ' ')
-			path++;
-		return pcm_request(a, word, path);
-	}
 	got = scmachine_request(&a->mc, request);
-	/* a disc the drive took is kept in the profile */
-	if (got && !strcmp(word, "cd") && a->has_machine && !strstr(got, "\"error\""))
-	{
-		int id = -1, at = 0;
-		if (sscanf(request, "%*s %d %n", &id, &at) >= 1 && id >= 0 && id < SCGUI_SCSI_IDS)
-			keep_disc(a, id, at ? request + at : "");
-	}
 	/* an input's knob turned: kept in the profile's file as it is, as the volume is */
 	if (got && !strcmp(word, "level") && arg2[0] && !strstr(got, "\"error\"") && a->has_machine)
 	{
@@ -2934,7 +2589,10 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	a.library = sclib_create(NULL);
-	a.contents = sccont_create();
+	const scmedia_ops_t media_ops = { &a, media_profile, media_kept, media_run };
+	a.media = scmedia_create(&a.mc, &a.settings, &media_ops);
+	scmedia_set_library(a.media, a.library);
+	a.contents = scmedia_contents(a.media);
 	const scmachine_hooks_t hooks = { .user = &a, .midi_out = machine_out, .feed = song_feeding, .loaded = machine_loaded,
 	                                  .power_off = machine_power_off, .audition = machine_audition };
 	scmachine_init(&a.mc, &a.settings, &hooks);
@@ -2986,7 +2644,7 @@ int main(int argc, char **argv)
 		}
 	{
 		const int rc = snapshot(&a, a.mc.profile.model, a.mc.boards, a.mc.board_count, options, shot, after, a.settings.width, a.settings.height, shot_dir);
-		sccont_destroy(a.contents);
+		scmedia_destroy(a.media);
 		sclib_destroy(a.library);
 		return rc;
 	}
@@ -3205,7 +2863,7 @@ int main(int argc, char **argv)
 	free(a.take_bytes);
 	free(a.take);
 	look_join(&a);
-	sccont_destroy(a.contents);
+	scmedia_destroy(a.media);
 	sclib_destroy(a.library);
 	if (a.midi)
 		midi_io_close(a.midi);

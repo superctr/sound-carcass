@@ -355,7 +355,7 @@ function(scemu_front_ends lib gui)
 	endif()
 	add_library(${lib}_host STATIC src/host/roms.cpp src/host/keys.cpp src/host/build.cpp src/host/volume.cpp src/host/resample.cpp
 		src/host/files.cpp src/host/glass.cpp src/host/lcd_font.cpp src/host/combos.cpp src/host/conf.cpp src/host/machine.cpp
-		src/host/states.cpp src/host/auxmix.cpp src/host/drive_sound.cpp src/host/library.cpp src/host/contents.cpp)
+		src/host/states.cpp src/host/auxmix.cpp src/host/drive_sound.cpp src/host/library.cpp src/host/media.cpp src/host/contents.cpp)
 	target_include_directories(${lib}_host PUBLIC src)
 	scemu_library_options(${lib}_host)
 	target_link_libraries(${lib}_host PUBLIC ${lib} scemu_smf ZLIB::ZLIB samplerate)
