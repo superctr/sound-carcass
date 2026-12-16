@@ -614,9 +614,9 @@ static void cam_load(I80c196kb *c, uint64_t b)
 	for (i = 0; i < 8; i++)
 		if (!(c->cam_used & (1u << i)))
 			break;
-	c->cam[i].command = c->hso_command;
-	c->cam[i].time = c->hso_time;
-	c->cam[i].due = (c->hso_command & 0x40) ? NEVER : t1_reach(c, b, c->hso_time);
+	c->cam[i].command = c->hso_hold_command;
+	c->cam[i].time = c->hso_hold_time;
+	c->cam[i].due = (c->hso_hold_command & 0x40) ? NEVER : t1_reach(c, b, c->hso_hold_time);
 	c->cam_used |= 1u << i;
 	c->hso_held = false;
 	c->hso_load = NEVER;
@@ -1025,9 +1025,9 @@ static uint8_t sfr_get(I80c196kb *c, uint8_t a)
 		{
 		case 0x02: return c->ad_command;
 		case 0x03: return c->hsi_mode;
-		case 0x04: return c->hso_time;
-		case 0x05: return c->hso_time >> 8;
-		case 0x06: return c->hso_command;
+		case 0x04: return c->hso_hold_time;
+		case 0x05: return c->hso_hold_time >> 8;
+		case 0x06: return c->hso_hold_command;
 		case 0x07: return c->sbuf_tx;
 		case 0x0a: return c->wdt_armed ? (uint8_t)((c->states - c->wdt_clear) >> 8) : 0;
 		case 0x0b: return c->ioc2 | 0x80;
@@ -1152,6 +1152,8 @@ static void ioc2_write(I80c196kb *c, uint8_t v)
 
 static void hso_commit(I80c196kb *c)
 {
+	c->hso_hold_command = c->hso_command;
+	c->hso_hold_time = c->hso_time;
 	c->hso_held = true;
 	c->hso_load = NEVER;
 	hso_schedule_load(c);
@@ -1546,6 +1548,8 @@ static void chip_reset(I80c196kb *c)
 
 	c->hso_command = 0;
 	c->hso_time = 0;
+	c->hso_hold_command = 0;
+	c->hso_hold_time = 0;
 	c->hso_held = false;
 	c->hso_load = NEVER;
 	c->cam = {};
@@ -2375,6 +2379,8 @@ void I80c196kb::state(StateRegistry *registry)
 	registry->var(63, port1);
 	registry->var(64, port2);
 	registry->var(65, states);
+	registry->var(66, hso_hold_command);
+	registry->var(67, hso_hold_time);
 	registry->after_load(state_restored, this);
 }
 }

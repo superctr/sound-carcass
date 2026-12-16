@@ -213,6 +213,8 @@ public:
 	/* HSO: the holding register and the CAM */
 	uint8_t hso_command;
 	uint16_t hso_time;
+	uint8_t hso_hold_command;
+	uint16_t hso_hold_time;
 	bool hso_held;
 	uint64_t hso_load;      /* the state the holding register enters the CAM */
 	std::array<Cam, 8> cam;
