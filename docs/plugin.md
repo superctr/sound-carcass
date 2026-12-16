@@ -16,8 +16,8 @@ player and the plugin alike.  An instrument whose set is not there says so in it
 
 ## What the host sees
 
-- **The unit's outputs** as stereo ports, as many as its rear panel has, and the SD-90's audio inputs as input
-  ports.
+- **The unit's outputs** as stereo ports, as many as its rear panel has, and the audio inputs of the SD-90 and the
+  samplers as input ports: a sampler samples what the host gives its INPUT.
 - **Its MIDI INs** as note ports taking MIDI (channel messages and sysex alike; CLAP note events become note on and
   off), and **its MIDI OUT** as a note port out: the answer to a data request, for instance, comes back as events.
   The input is paced at the cable's speed, as on the unit.
@@ -30,9 +30,20 @@ player and the plugin alike.  An instrument whose set is not there says so in it
   whole machine.  A project reopens with the machine as it was saved; notes that were held are let go.  A state
   from another model is refused, and one that a later version cannot load boots from the saved memory instead.
   Expansion boards that have moved are found again by their contents.
+- **Category**: the samplers (the S-7xx) as samplers, the rest as synthesizers.
 
 The host may run at any rate; the plugin converts from the machine's own.  The machine loads when the host activates
 the instrument or opens its window, and an offline render waits for it.
+
+## Disks
+
+On a sampler with a floppy drive, MACHINE's FLOPPY DISK sets the startup disk, the one in the drive as the machine
+loads.  INSERT… there, and the drive on the panel (a click, or the right button for its menu), put a disk in the
+running machine or take it out, as on the unit.  The images are files of the user's, which the machine writes in
+place as the unit writes its disks: the project keeps their paths, not their contents.
+It keeps the disk in the drive as well, so a project saved in the middle of a load reopens with that disk in the drive
+and the load goes on.  What a sampler has loaded is in its memory, which the project keeps: a reopened sampler plays
+without its disks.  A disk or CD whose file is gone leaves its drive empty, with a line in the host's log.
 
 ## The window
 

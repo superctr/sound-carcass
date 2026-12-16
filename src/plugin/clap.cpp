@@ -28,6 +28,7 @@
 #include "host/volume.h"
 #include "host/conf.h"
 #include "host/machine.h"
+#include "host/media.h"
 #include "host/roms.h"
 #include "editor/window.h"
 #include "host/resample.h"
@@ -73,6 +74,8 @@ typedef struct model_entry
 
 static const char *const features[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER,
                                         CLAP_PLUGIN_FEATURE_STEREO, NULL };
+static const char *const sampler_features[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SAMPLER,
+                                                CLAP_PLUGIN_FEATURE_STEREO, NULL };
 static model_entry_t *models;
 static clap_plugin_descriptor_t *descriptors;
 static uint32_t model_count;
@@ -133,6 +136,10 @@ typedef struct instance
 	uint8_t *given_state, *given_nvram, *given_card;
 	size_t given_state_size, given_nvram_size, given_card_size;
 	bool card_wanted;
+	/* the floppy drive's disk as a project saved it, put there for the load of its state alone (the profile's startup
+	 * disk given back once the load is done) */
+	bool drive_given;
+	char drive_disk[1024], startup_disk[1024];
 	/* the view and what the editor keeps between sessions, the project's */
 	char panel[8];
 	bool editor_shown;
@@ -140,6 +147,14 @@ typedef struct instance
 	char pending[16];              /* what the MACHINE page asked for that waits for its call to end: restart, reset, or power
 	                                * (a restart the power switch asked for) */
 	char power_boot[4200];         /* switched on with the settings changed: "power 1"'s body, for the machine made again */
+	/* a start with another medium, for that start alone (LIBRARY's Software): asked for (next_run "card" or "floppy",
+	 * the editor then on next_tab), and the one the machine runs with (run_key, "" none) */
+	char next_run[8], next_run_path[1024], next_tab[16];
+	char run_key[8];
+	/* LIBRARY's requests, made with the first window; the contents' player heard from the audio thread */
+	scmedia_t *media;
+	SCEMU_ATOMIC(sccont_t *) contents;
+	int32_t *heard;
 	/* the sound: the resampler, made and freed against the process under the lock */
 	pthread_mutex_t lock;
 	SCEMU_ATOMIC(bool) live;
@@ -401,6 +416,28 @@ static void profile_found(instance_t *in, scgui_profile_t *p, const board_ids_t 
 		else
 			p->file[f] = p->file[--p->file_count];
 	}
+	/* a floppy, a CD or a card the slot reads as a drive that is gone leaves its drive empty, and a system disk that is
+	 * gone the drive to boot from */
+	char *disks[] = { p->floppy, p->system_disk, p->data_card };
+	for (int n = 0; n < (scemu_card_drive_kind(p->model) != SCEMU_MEDIUM_NONE ? 3 : 2); n++)
+	{
+		scgui_profile_place(p, disks[n], path, sizeof(path));
+		if (disks[n][0] && !is_file(path))
+		{
+			logf_(in, CLAP_LOG_WARNING, "%s: %s is gone: left out", in->info->title, path);
+			disks[n][0] = 0;
+		}
+	}
+	for (int id = 0; id < SCGUI_SCSI_IDS; id++)
+		if (!strncmp(p->scsi[id], "cd:", 3))
+		{
+			scgui_profile_place(p, p->scsi[id] + 3, path, sizeof(path));
+			if (!is_file(path))
+			{
+				logf_(in, CLAP_LOG_WARNING, "%s: %s is gone: the CD-ROM drive left empty", in->info->title, path);
+				snprintf(p->scsi[id], sizeof(p->scsi[id]), "cd");
+			}
+		}
 	char own[1024], settings[1024];
 	scgui_profile_board_dir(p, &in->settings, own, sizeof(own));
 	scgui_settings_board_dir(&in->settings, settings, sizeof(settings));
@@ -424,6 +461,24 @@ static void profile_found(instance_t *in, scgui_profile_t *p, const board_ids_t 
 
 /* ---------------------------------------------------------------- the machine */
 
+/* the load joined: the profile's startup disk in place of the disk the project's drive held */
+static void drive_taken(instance_t *in)
+{
+	if (!in->drive_given)
+		return;
+	snprintf(in->mc->profile.floppy, sizeof(in->mc->profile.floppy), "%s", in->startup_disk);
+	in->drive_given = false;
+}
+
+/* the profile the machine is, its startup disk the profile's while a load holds the project's drive's */
+static scgui_profile_t running_profile(const instance_t *in)
+{
+	scgui_profile_t p = in->mc->profile;
+	if (in->drive_given)
+		snprintf(p.floppy, sizeof(p.floppy), "%s", in->startup_disk);
+	return p;
+}
+
 static void given_free(instance_t *in)
 {
 	free(in->given_state);
@@ -439,6 +494,132 @@ static void machine_finished(void *user)
 	instance_t *in = (instance_t *)user;
 	atomic_store(&in->finished, true);
 	in->host->request_callback(in->host);
+}
+
+/* a sample played from LIBRARY's contents, where the host's own player feeds the machine: into it, as it renders */
+static bool machine_audition(void *user, int32_t *pair, size_t frames, uint32_t rate)
+{
+	sccont_t *c = atomic_load(&((instance_t *)user)->contents);
+	if (!sccont_sounding(c))
+		return false;
+	memset(pair, 0, frames * 2 * sizeof(*pair));
+	sccont_mix(c, pair, frames, rate);
+	return true;
+}
+
+/* ---------------------------------------------------------------- LIBRARY */
+
+/* The media library's index, one for every instance in the process as scgui has one, made with the first window open
+ * and gone with the last: an instance without a window walks no folder.  On the hosts' main thread */
+static pthread_mutex_t index_lock = PTHREAD_MUTEX_INITIALIZER;
+static sclib_t *index_shared;
+static int index_users;
+
+static sclib_t *index_take(void)
+{
+	pthread_mutex_lock(&index_lock);
+	if (!index_shared)
+		index_shared = sclib_create(NULL);
+	if (index_shared)
+		index_users++;
+	sclib_t *lib = index_shared;
+	pthread_mutex_unlock(&index_lock);
+	return lib;
+}
+
+static void index_give(void)
+{
+	pthread_mutex_lock(&index_lock);
+	sclib_t *gone = --index_users == 0 ? index_shared : NULL;
+	if (gone)
+		index_shared = NULL;
+	pthread_mutex_unlock(&index_lock);
+	sclib_destroy(gone);
+}
+
+static const scgui_profile_t *media_profile(void *user)
+{
+	return &((instance_t *)user)->mc->profile;
+}
+
+/* A medium the running machine took from LIBRARY, kept in the project as its settings are: a disc and a PCM card by
+ * their paths, a card the slot reads as a drive (SmartMedia) by its path, written in place; a DATA card's
+ * contents are the project's own, its file only read */
+static void media_kept(void *user, const char *slot, int id, const char *value)
+{
+	instance_t *in = (instance_t *)user;
+	if (!strcmp(slot, "cd"))
+		snprintf(in->kept.scsi[id], sizeof(in->kept.scsi[id]), "%s", value);
+	else if (!strcmp(slot, "pcm"))
+		snprintf(in->kept.pcm_card, sizeof(in->kept.pcm_card), "%s", value);
+	else if (scemu_card_drive_kind(in->info->name) != SCEMU_MEDIUM_NONE)
+		snprintf(in->kept.data_card, sizeof(in->kept.data_card), "%s", value);
+	else
+		/* (the running profile without the file too, as the settings are: no change waits for APPLY) */
+		in->mc->profile.data_card[0] = 0;
+	dirty(in);
+}
+
+/* "run card|floppy": the machine started again with that card in the slot or that disk in the floppy drive (and so
+ * no instant boot), for that start alone; the project's settings unchanged */
+static const char *media_run(void *user, const char *slot, const char *path, const char *tab)
+{
+	instance_t *in = (instance_t *)user;
+	snprintf(in->next_run, sizeof(in->next_run), "%s", slot);
+	snprintf(in->next_run_path, sizeof(in->next_run_path), "%s", path);
+	snprintf(in->next_tab, sizeof(in->next_tab), "%s", tab);
+	snprintf(in->pending, sizeof(in->pending), "run");
+	return NULL;
+}
+
+/* LIBRARY's state made for the window: the requests' threads (once), the shared index and its folders */
+static void media_open(instance_t *in)
+{
+	if (!in->media)
+	{
+		const scmedia_ops_t ops = { in, media_profile, media_kept, media_run };
+		in->media = scmedia_create(in->mc, &in->settings, &ops);
+		if (!in->media)
+			return;
+		atomic_store(&in->contents, scmedia_contents(in->media));
+	}
+	if (!scmedia_library(in->media))
+	{
+		scmedia_set_library(in->media, index_take());
+		scmedia_roots(in->media);
+	}
+}
+
+/* the window gone: the index given back, the contents' image closed and its sample let go */
+static void media_close(instance_t *in)
+{
+	if (!in->media || !scmedia_library(in->media))
+		return;
+	sccont_play(scmedia_contents(in->media), -1);
+	sccont_view(scmedia_contents(in->media), NULL, false);
+	scmedia_set_library(in->media, NULL);
+	index_give();
+}
+
+/* the first pair's share of a sample played from LIBRARY's contents, at the host's rate: while the machine is off or
+ * booting, and while it runs where the host's own player does not feed it (into which the machine took it) */
+static void audition(instance_t *in, const clap_process_t *p, bool on)
+{
+	sccont_t *c = atomic_load(&in->contents);
+	if (!in->heard || !sccont_sounding(c) || (on && in->mc->player.external) || !p->audio_outputs_count)
+		return;
+	clap_audio_buffer_t *b = &p->audio_outputs[0];
+	if (!b->data32 || b->channel_count < 2 || !b->data32[0] || !b->data32[1])
+		return;
+	const uint32_t frames = p->frames_count < in->max_frames ? p->frames_count : in->max_frames;
+	memset(in->heard, 0, (size_t)frames * 2 * sizeof(*in->heard));
+	sccont_mix(c, in->heard, frames, (uint32_t)(in->host_rate + 0.5));
+	const float scale = atomic_load(&in->gain) * (1.0f / 8388608);
+	for (uint32_t k = 0; k < frames; k++)
+	{
+		b->data32[0][k] += (float)in->heard[2 * k] * scale;
+		b->data32[1][k] += (float)in->heard[2 * k + 1] * scale;
+	}
 }
 
 static void midi_out(void *user, int port, const uint8_t *bytes, size_t count);
@@ -529,6 +710,7 @@ static void machine_take(instance_t *in)
 		return;
 	scmachine_join(in->mc);
 	in->loading = false;
+	drive_taken(in);
 	given_free(in);
 	if (!scmachine_ready(in->mc))
 	{
@@ -583,6 +765,7 @@ static void machine_stop(instance_t *in)
 		atomic_store(&in->finished, false);
 		in->loading = false;
 	}
+	drive_taken(in);
 	scmachine_close(in->mc);
 	in->started = false;
 }
@@ -600,6 +783,20 @@ static void machine_restart(instance_t *in, bool reset)
 	}
 	machine_stop(in);
 	in->mc->profile = in->kept;
+	/* a start with another medium, for this start alone */
+	in->run_key[0] = 0;
+	if (in->next_run[0])
+	{
+		if (!strcmp(in->next_run, "card"))
+			snprintf(in->mc->profile.data_card, sizeof(in->mc->profile.data_card), "%s", in->next_run_path);
+		else
+		{
+			snprintf(in->mc->profile.floppy, sizeof(in->mc->profile.floppy), "%s", in->next_run_path);
+			in->mc->profile.system_disk[0] = 0;
+		}
+		snprintf(in->run_key, sizeof(in->run_key), "%s", in->next_run);
+		in->next_run[0] = 0;
+	}
 	machine_start(in, reset);
 	dirty(in);
 }
@@ -981,12 +1178,14 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
 	/* switched off or booting from the panel, or the load not done: silence, and what comes on MIDI is lost */
 	if (!atomic_load(&in->live) || atomic_load(&in->mc->power) != SCMACHINE_ON || pthread_mutex_trylock(&in->lock) != 0)
 	{
+		audition(in, p, false);
 		params_only(in, p);
 		return CLAP_PROCESS_CONTINUE;
 	}
 	if (!in->rs || !in->out)
 	{
 		pthread_mutex_unlock(&in->lock);
+		audition(in, p, false);
 		params_only(in, p);
 		return CLAP_PROCESS_CONTINUE;
 	}
@@ -1020,6 +1219,7 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
 	in->hframes += frames;
 	rate_follow(in);
 	pthread_mutex_unlock(&in->lock);
+	audition(in, p, true);
 	return CLAP_PROCESS_CONTINUE;
 }
 
@@ -1041,7 +1241,7 @@ static bool plugin_init(const clap_plugin_t *plugin)
 	in->mc = (scmachine_t *)calloc(1, sizeof(*in->mc));
 	if (!in->mc)
 		return false;
-	const scmachine_hooks_t hooks = { .user = in, .midi_out = midi_out, .finished = machine_finished };
+	const scmachine_hooks_t hooks = { .user = in, .midi_out = midi_out, .finished = machine_finished, .audition = machine_audition };
 	scmachine_init(in->mc, &in->settings, &hooks);
 	in->mc->keeps_memory = true;
 	profile_defaults(in, &in->kept);
@@ -1057,12 +1257,16 @@ static void plugin_destroy(const clap_plugin_t *plugin)
 	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (in->gui)
 		gui_destroy(plugin);
+	media_close(in);
 	if (in->mc)
 	{
 		machine_stop(in);
+		atomic_store(&in->contents, (sccont_t *)NULL);
+		scmedia_destroy(in->media);
 		scmachine_free(in->mc);
 		free(in->mc);
 	}
+	free(in->heard);
 	given_free(in);
 	free(in->kept_text);
 	pthread_mutex_destroy(&in->lock);
@@ -1078,6 +1282,10 @@ static bool plugin_activate(const clap_plugin_t *plugin, double sample_rate, uin
 	in->host_rate = sample_rate;
 	in->max_frames = max_frames;
 	in->active = true;
+	int32_t *heard = (int32_t *)realloc(in->heard, (size_t)max_frames * 2 * sizeof(*heard));
+	if (!heard)
+		free(in->heard);
+	in->heard = heard;
 	if (!in->started)
 		machine_start(in, false);
 	machine_take(in);
@@ -1326,10 +1534,10 @@ static const char *editor_kept(instance_t *in)
 
 /* The magic, then chunks: RUNP the profile the machine is and PROF the profile as kept (texts as a file holds them),
  * PARM the parameters, VIEW the panel and the editor shown, BRDS the boards' identities, EDIT what the editor keeps,
- * ROMS where the machine's ROM set was found (host/roms.h's roms_found_text), for the project's next load,
- * and ZMEM the machine as it stands, compressed (zlib; its size before, then the stream): chunks of their own, NVRM its
- * battery SRAM, CARD its DATA card and STAT its whole state, those that have not been taken by a load yet where it is
- * still loading. */
+ * ROMS where the machine's ROM set was found (host/roms.h's roms_found_text), for the project's next load, DRIV
+ * the disk in the floppy drive ("" none), which the state is loaded with, and ZMEM the machine as it stands,
+ * compressed (zlib; its size before, then the stream): chunks of their own, NVRM its battery SRAM, CARD its DATA card
+ * and STAT its whole state, those that have not been taken by a load yet where it is still loading. */
 static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream)
 {
 	instance_t *in = (instance_t *)plugin->plugin_data;
@@ -1337,7 +1545,7 @@ static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream
 	if (!text)
 		return false;
 	bool ok = write_all(stream, STATE_MAGIC, 8);
-	scgui_profile_t running = in->mc->profile, kept = in->kept;
+	scgui_profile_t running = running_profile(in), kept = in->kept;
 	profile_from_params(in, &running);
 	profile_from_params(in, &kept);
 	scgui_profile_text(&running, text, PROFILE_TEXT);
@@ -1368,6 +1576,19 @@ static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream
 	const char *edit = editor_kept(in);
 	if (edit)
 		ok = ok && put_chunk(stream, "EDIT", edit, strlen(edit));
+	/* the floppy drive's disk, which the machine's state was taken with */
+	if (in->info->sockets.floppy_drives && (scmachine_ready(in->mc) || in->drive_given))
+	{
+		if (in->drive_given)
+			snprintf(text, PROFILE_TEXT, "%s", in->drive_disk);
+		else
+		{
+			pthread_mutex_lock(&in->mc->lock);
+			snprintf(text, PROFILE_TEXT, "%s", in->mc->media_in[SCEMU_DRIVE_FLOPPY(0)]);
+			pthread_mutex_unlock(&in->mc->lock);
+		}
+		ok = ok && put_chunk(stream, "DRIV", text, strlen(text));
+	}
 	free(text);
 	membuf_t mem = { NULL, 0, 0, true };
 	if (scmachine_ready(in->mc))
@@ -1475,7 +1696,8 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 		return false;
 	}
 	scgui_profile_t running, kept;
-	bool has_running = false, has_kept = false;
+	bool has_running = false, has_kept = false, has_drive = false;
+	char drive[1024] = "";
 	board_ids_t ids = { 0 };
 	char err[2048];
 	/* a state of another model's is refused, the instrument left as it is */
@@ -1541,6 +1763,11 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 		}
 		else if (!memcmp(tag, "ROMS", 4) && text)
 			roms_found_take(text);
+		else if (!memcmp(tag, "DRIV", 4) && text)
+		{
+			has_drive = true;
+			snprintf(drive, sizeof(drive), "%s", text);
+		}
 		else if (!memcmp(tag, "EDIT", 4) && text)
 		{
 			free(in->kept_text);
@@ -1574,6 +1801,19 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 		profile_found(in, &kept, &ids);
 	in->kept = has_kept ? kept : running;
 	in->mc->profile = running;
+	/* the machine's state loaded with the disk its drive held, where that is still there */
+	if (has_drive && in->given_state && in->info->sockets.floppy_drives)
+	{
+		if (drive[0] && !is_file(drive))
+		{
+			logf_(in, CLAP_LOG_WARNING, "%s: %s is gone: the floppy drive left empty", in->info->title, drive);
+			drive[0] = 0;
+		}
+		in->drive_given = true;
+		snprintf(in->drive_disk, sizeof(in->drive_disk), "%s", drive);
+		snprintf(in->startup_disk, sizeof(in->startup_disk), "%s", running.floppy);
+		snprintf(in->mc->profile.floppy, sizeof(in->mc->profile.floppy), "%s", drive);
+	}
 	if (in->window)
 	{
 		/* the editor started again on the new machine, with what the project keeps */
@@ -1612,7 +1852,7 @@ static void set_param(instance_t *in, int id, double value)
 static char *answer_get(instance_t *in, bool look)
 {
 	scmachine_t *mc = in->mc;
-	scgui_profile_t now = mc->profile, kept = in->kept;
+	scgui_profile_t now = running_profile(in), kept = in->kept;
 	profile_from_params(in, &now);
 	profile_from_params(in, &kept);
 	const scgui_profile_t *p = &now;
@@ -1649,6 +1889,15 @@ static char *answer_get(instance_t *in, bool look)
 	for (int v = 0; v < n_versions; v++)
 		sctext_put(&t, "%s\"%s\"", v ? "," : "", versions[v]);
 	sctext_put(&t, "],\"nvram_file\":\"\",\"nvram_kept\":true,\"dir\":\"\",\"profiles\":[]");
+	/* a start with another medium: the key the machine runs with in place of the project's */
+	if (in->run_key[0])
+	{
+		sctext_put(&t, ",\"run\":{\"key\":\"%s\",\"path\":", in->run_key);
+		sctext_str(&t, !strcmp(in->run_key, "card") ? mc->profile.data_card : mc->profile.floppy);
+		sctext_put(&t, "}");
+	}
+	/* the library's folders, scgui's settings', and where NEW… starts */
+	scmedia_put_folders(&t, &in->settings);
 	scgui_profile_board_dir(p, &in->settings, dir, sizeof(dir));
 	sctext_put(&t, ",\"board_dir\":");
 	sctext_str(&t, dir);
@@ -1809,6 +2058,10 @@ static char *op_machine(void *user, const char *request)
 	char word[16] = "", arg[256] = "", arg2[64] = "", err[2048];
 	sscanf(request, "%15s %255s %63s", word, arg, arg2);
 	char *got = power_rebuild(in, request);
+	if (got)
+		return got;
+	/* LIBRARY's (host/media.h), the slots' and the drives' a disc is kept from among them */
+	got = in->media ? scmedia_request(in->media, request) : NULL;
 	if (got)
 		return got;
 	got = scmachine_request(mc, request);
@@ -2033,6 +2286,7 @@ static bool window_open(instance_t *in)
 	snprintf(in->run, sizeof(in->run), "%s", in->mc->run[0] ? in->mc->run : "{}");
 	if (!in->mc->run[0])
 		scemu_editor_config(in->mc->profile.model, NULL, 0, in->run, sizeof(in->run));
+	media_open(in);
 	in->files[0] = "run/config.json";
 	in->files[1] = in->run;
 	in->files[2] = in->files[3] = NULL;
@@ -2066,6 +2320,7 @@ static void window_close(instance_t *in)
 	}
 	editor_window_destroy(in->window);
 	in->window = NULL;
+	media_close(in);
 }
 
 static void on_timer(const clap_plugin_t *plugin, clap_id timer_id)
@@ -2076,15 +2331,17 @@ static void on_timer(const clap_plugin_t *plugin, clap_id timer_id)
 	machine_take(in);
 	if (in->pending[0])
 	{
-		const bool reset = !strcmp(in->pending, "reset"), power = !strcmp(in->pending, "power");
+		const bool reset = !strcmp(in->pending, "reset"), power = !strcmp(in->pending, "power"), run = !strcmp(in->pending, "run");
 		in->pending[0] = 0;
 		machine_restart(in, reset);
 		if (in->window)
 		{
 			char err[256];
 			snprintf(in->run, sizeof(in->run), "%s", in->mc->run);
-			editor_window_restart(in->window, power ? "{\"run\":\"1\"}" : "{\"run\":\"1\",\"mode\":\"MACHINE\",\"sub\":\"Hardware\"}",
-			                      in->files, in->info->title, err, sizeof(err));
+			const char *options = power || (run && strcmp(in->next_tab, "LIBRARY") && strcmp(in->next_tab, "MACHINE")) ? "{\"run\":\"1\"}"
+			                      : run && !strcmp(in->next_tab, "LIBRARY") ? "{\"run\":\"1\",\"mode\":\"LIBRARY\"}"
+			                      : "{\"run\":\"1\",\"mode\":\"MACHINE\",\"sub\":\"Hardware\"}";
+			editor_window_restart(in->window, options, in->files, in->info->title, err, sizeof(err));
 		}
 	}
 	if (!in->window)
@@ -2379,7 +2636,7 @@ static bool entry_init(const char *plugin_path)
 		d->support_url = URL;
 		d->version = PLUGIN_VERSION;
 		d->description = m->description;
-		d->features = features;
+		d->features = list[n].category && !strcmp(list[n].category, "Samplers") ? sampler_features : features;
 		model_count++;
 	}
 	return true;
