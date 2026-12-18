@@ -172,6 +172,8 @@ void Mb89352::init(uint32_t clock_hz, uint32_t spc_hz, const Mb89352::Link *wiri
 void Mb89352::reset(uint64_t now)
 {
 	pass(this, now);
+	last = now;
+	ns_rest = 0;
 	sctl = SCTL_RESET;
 	scmd = 0;
 	chip_reset(this);
