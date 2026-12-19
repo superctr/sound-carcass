@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 #include "cli/run.h"
 #include "editor/host.h"
 #include "host/build.h"
@@ -20,6 +23,14 @@ namespace scemu::cli
 {
 using namespace scemu::editor;
 using namespace scemu::host;
+
+#ifdef _WIN32
+#define make_dir(p) _mkdir(p)
+#define set_env(name, value) _putenv_s(name, value)
+#else
+#define make_dir(p) mkdir(p, 0755)
+#define set_env(name, value) setenv(name, value, 1)
+#endif
 
 /* the exit status of a scenario skipped: its machine cannot be made here */
 #define SKIPPED 77
@@ -173,7 +184,7 @@ static int scratch(const char *dir, const char **profile)
 {
 	const std::string d = dir, cfg = d + "/cfg/scemu";
 	for (const std::string &p : { d, d + "/cfg", cfg, cfg + "/profiles", d + "/cache", d + "/files" })
-		mkdir(p.c_str(), 0755);
+		make_dir(p.c_str());
 	const std::string settings = cfg + "/settings.conf";
 	struct stat st;
 	if (stat(settings.c_str(), &st))
@@ -219,10 +230,11 @@ static int scratch(const char *dir, const char **profile)
 		}
 		*profile = "run";
 	}
-	setenv("XDG_CONFIG_HOME", (d + "/cfg").c_str(), 1);
-	setenv("XDG_CACHE_HOME", (d + "/cache").c_str(), 1);
+	set_env("XDG_CONFIG_HOME", (d + "/cfg").c_str());
+	set_env("XDG_CACHE_HOME", (d + "/cache").c_str());
 	/* a folder opened in the file browser goes to a program the run names, else to none: never the desktop's */
-	setenv("SCEMU_OPEN_FOLDER", "true", 0);
+	if (!getenv("SCEMU_OPEN_FOLDER"))
+		set_env("SCEMU_OPEN_FOLDER", "true");
 	return 0;
 }
 
