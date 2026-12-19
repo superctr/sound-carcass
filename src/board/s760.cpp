@@ -49,6 +49,7 @@ constexpr int SYSTEM_ENTRY = 0xc000;
 constexpr int BOOT_SIGNATURE_BYTES = 15;
 #define BOOT_TYPE 'P'
 constexpr int EEPROM_BOOT_WORD = 4;
+constexpr int EEPROM_VERSION_WORD = 14;
 constexpr int BOOT_FROM_FLOPPY = 0x08;
 constexpr int PSW_I = 0x0200;
 
@@ -65,12 +66,13 @@ typedef struct loader
 	uint64_t id;
 	uint16_t entry;
 	uint16_t signature;
+	uint16_t version;            /* the minor version's point and first digit in the EEPROM's "RolandVer. 1.016" */
 } loader_t;
 
 static const loader_t LOADERS[] =
 {
-	{ 0x8cc44392e96e22b4ull, 0x42f7, 0x5f5a },   /* 1.01 */
-	{ 0x4ac8775c804ae266ull, 0x433b, 0x635a },   /* 1.11 */
+	{ 0x8cc44392e96e22b4ull, 0x42f7, 0x5f5a, 0x302e },   /* 1.01 */
+	{ 0x4ac8775c804ae266ull, 0x433b, 0x635a, 0x312e },   /* 1.11 */
 };
 
 static_assert(S760_SCSI_UNITS == S7_SCSI_UNITS && S760_EEPROM_BYTES == 2 * EE93C46_WORDS, "s7_shared.h's sizes");
@@ -99,6 +101,14 @@ void S760::eeprom_default(uint16_t words[64], bool option)
 {
 	memcpy(words, EEPROM_DEFAULT, sizeof(EEPROM_DEFAULT));
 	put_controller(words, option ? CONTROLLER_MOUSE_CRT : CONTROLLER_PANEL_LCD);
+}
+
+/* the boot ROM clears an EEPROM without its own version, the Controller with it */
+void S760::eeprom_fresh()
+{
+	eeprom_default(eeprom.data.data(), option_);
+	if (loader_ >= 0)
+		eeprom.data[EEPROM_VERSION_WORD] = LOADERS[loader_].version;
 }
 
 const char *S760::set_option_board(bool fitted)
@@ -542,7 +552,7 @@ bool S760::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	sed.set_memory_size(S760_LCD_RAM);
 	vdp.init(S760_STATE_CLOCK);
 	eeprom.init(S760_STATE_CLOCK);
-	eeprom_default(eeprom.data.data(), false);
+	eeprom_fresh();
 	ext.init(S760_STATE_CLOCK);
 	return true;
 }
@@ -794,7 +804,7 @@ void S760::button(scemu_button_t button, bool down)
 
 bool S760::factory_reset()
 {
-	eeprom_default(eeprom.data.data(), option_);
+	eeprom_fresh();
 	reset();
 	const uint64_t limit = 120 * (uint64_t)S760_DEFAULT_RATE;
 	do
@@ -998,7 +1008,7 @@ bool S760::nvram_set(const void *buffer, size_t size)
 
 bool S760::clear_memory()
 {
-	eeprom_default(eeprom.data.data(), option_);
+	eeprom_fresh();
 	return true;
 }
 
