@@ -693,7 +693,7 @@ scemu_medium_kind_t scemu_medium(const scemu_t *m, int drive);
  * the EEPROM, the power-on keys, the setup menu, the boot drive's choice) up to its floppy loader, which then finds the
  * system in DRAM as a load from this disk leaves it, and the system starts at once, some 35 s of machine time sooner.
  * The floppy drive stays free for sound disks, and may hold one from the start.  A disk whose boot sector is not a
- * system disk's, or a boot ROM whose loader is not known (the S-760's 1.0.1 and 1.11, the S-770's 1.12
+ * system disk's, or a boot ROM whose loader is not known (the S-760's 1.01 and 1.11, the S-770's 1.12
  * and 1.00, the S-750's 1.02 and Turbo 1.50 are), boots from the drive as the hardware does; so does a machine given
  * none.  It takes effect at the next reset (or the first run) and is not part of a state; NULL removes it.  False with
  * scemu_error on a machine that boots from no disk, or an image too short to be one. */

@@ -268,9 +268,9 @@ CD-ROM at a SCSI ID (`--scsi 4=cd:IMAGE`).  Its 128 KiB flash is the system back
 | image | size | CRC32 |
 |---|---|---|
 | boot ROM IC15 1.11 (the `program` role) | 32 KiB | `026a8e85` |
-| boot ROM IC15 1.0.1 | 32 KiB | `ac9d8be1` |
+| boot ROM IC15 1.01 | 32 KiB | `ac9d8be1` |
 
-The newest boot ROM found is taken; `program_version = 1.0.1` in a profile picks the other.  The boot ROM loads the system from a floppy (or SCSI): system disk 2.24 as a 1.44 MB image
+The newest boot ROM found is taken; `program_version = 1.01` in a profile picks the other.  The boot ROM loads the system from a floppy (or SCSI): system disk 2.24 as a 1.44 MB image
 in the floppy drive (`--floppy IMAGE`, `floppy` in a profile) boots as the machine does, in about 50 s.  Given as the
 system disk instead (`--system-disk IMAGE`, `system_disk` in a profile), it is taken at once when the boot ROM comes
 to its floppy loader, and the drive stays free for sound disks.  Wave memory is 2 MB on the board and two SIMM sockets

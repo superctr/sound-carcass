@@ -157,7 +157,7 @@ static const rom_image_t IMAGES[] =
 	{ 0x0b25f092, 0x040000, SET_SP700_BOOT, 0, 0, NULL, false, "EPROM ic54", "sp700_1.12.ic54" },
 
 	{ 0x026a8e85, 0x008000, SET_S760_CTL,   0, 111, "1.11", false, "boot ROM ic15", "s760_1.11.ic15" },
-	{ 0xac9d8be1, 0x008000, SET_S760_CTL,   0, 101, "1.0.1", false, "boot ROM ic15", "s760_1.0.1.ic15" },
+	{ 0xac9d8be1, 0x008000, SET_S760_CTL,   0, 101, "1.01", false, "boot ROM ic15", "s760_1.0.1.ic15" },
 
 	{ 0xca5f8352, 0x004000, SET_S770_CTL,   0, 112, "1.12", false, "monitor ROM ic18", "s770_1.12.ic18" },
 	{ 0xd1ed0a5b, 0x004000, SET_S770_CTL,   0, 100, "1.00", false, "monitor ROM ic18", "s770_1.00.ic18" },

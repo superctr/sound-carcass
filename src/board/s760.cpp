@@ -69,7 +69,7 @@ typedef struct loader
 
 static const loader_t LOADERS[] =
 {
-	{ 0x8cc44392e96e22b4ull, 0x42f7, 0x5f5a },   /* 1.0.1 */
+	{ 0x8cc44392e96e22b4ull, 0x42f7, 0x5f5a },   /* 1.01 */
 	{ 0x4ac8775c804ae266ull, 0x433b, 0x635a },   /* 1.11 */
 };
 
