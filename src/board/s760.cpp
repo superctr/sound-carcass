@@ -44,16 +44,13 @@ constexpr int CONTROLLER_PANEL_LCD = 0x00;
 constexpr int CONTROLLER_MOUSE_CRT = 0x01;
 constexpr int CRT_BAR_ROWS = 8;
 
-constexpr int LOADER = 0x42f7;
 constexpr int LOADER_BANK = 0x0790;
 constexpr int SYSTEM_ENTRY = 0xc000;
-constexpr int BOOT_SIGNATURE = 0x5f5a;
 constexpr int BOOT_SIGNATURE_BYTES = 15;
 #define BOOT_TYPE 'P'
 constexpr int EEPROM_BOOT_WORD = 4;
 constexpr int BOOT_FROM_FLOPPY = 0x08;
 constexpr int PSW_I = 0x0200;
-constexpr unsigned long long ROM_1_0_1 = 0x8cc44392e96e22b4ull;
 
 using namespace scemu::analog;
 using namespace scemu::core;
@@ -61,6 +58,20 @@ using namespace scemu::cpu;
 using namespace scemu::dsp;
 using namespace scemu::periph;
 
+
+/* the boot ROMs whose floppy loader an instant boot takes the place of, by their hash */
+typedef struct loader
+{
+	uint64_t id;
+	uint16_t entry;
+	uint16_t signature;
+} loader_t;
+
+static const loader_t LOADERS[] =
+{
+	{ 0x8cc44392e96e22b4ull, 0x42f7, 0x5f5a },   /* 1.0.1 */
+	{ 0x4ac8775c804ae266ull, 0x433b, 0x635a },   /* 1.11 */
+};
 
 static_assert(S760_SCSI_UNITS == S7_SCSI_UNITS && S760_EEPROM_BYTES == 2 * EE93C46_WORDS, "s7_shared.h's sizes");
 
@@ -495,7 +506,9 @@ bool S760::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	memcpy(boot_.get(), rom, S760_BOOT_ROM_SIZE);
 
 	rom_id_ = wave_hash_add(WAVE_ID_SEED, rom, size);
-	instant_rom_ = rom_id_ == ROM_1_0_1;
+	for (int n = 0; n < std::ssize(LOADERS); n++)
+		if (LOADERS[n].id == rom_id_)
+			loader_ = n;
 
 	const S7Ga::Link link = { boot_page, boot_read, nullptr, io_read, io_write, dma_read, dma_write, wave_read,
 	                            wave_write, fdc_tc, midi_tx, this };
@@ -554,7 +567,7 @@ void S760::reset()
 	dial_.pending = 0;
 	dial_.idle = 0;
 	io_touched_ = false;
-	trap_armed_ = true;
+	trap_armed_ = loader_ >= 0;
 	std::ranges::fill(panel_, 0);
 	memset(out_, 0, sizeof(out_));
 	midi_.reset();
@@ -587,13 +600,13 @@ void S760::reset()
 bool S760::system_disk_fits() const
 {
 	const uint8_t *sector = system_.get();
-	return !memcmp(sector, boot_.get() + BOOT_SIGNATURE, BOOT_SIGNATURE_BYTES) && sector[BOOT_SIGNATURE_BYTES] == BOOT_TYPE;
+	return !memcmp(sector, boot_.get() + LOADERS[loader_].signature, BOOT_SIGNATURE_BYTES) && sector[BOOT_SIGNATURE_BYTES] == BOOT_TYPE;
 }
 
 void S760::instant_boot()
 {
 	trap_armed_ = false;
-	if (!system_ || !instant_rom_ || !system_disk_fits())
+	if (!system_ || loader_ < 0 || !system_disk_fits())
 		return;
 	memcpy(dram.get(), system_.get() + S760_SYSTEM_FIRST, S760_SYSTEM_BYTES - S760_SYSTEM_FIRST);
 	uint16_t *w = &eeprom.data[EEPROM_BOOT_WORD];
@@ -606,7 +619,7 @@ void S760::instant_boot()
 
 bool S760::at_loader() const
 {
-	return cpu.pc == LOADER && ga.regs[1] == LOADER_BANK;
+	return cpu.pc == LOADERS[loader_].entry && ga.regs[1] == LOADER_BANK;
 }
 
 /* ---------------------------------------------------------------- the frame */

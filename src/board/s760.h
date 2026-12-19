@@ -210,7 +210,7 @@ private:
 	std::unique_ptr<uint16_t[]> simm_[S760_SIMM_SOCKETS];
 	uint8_t simm_mb_[S760_SIMM_SOCKETS] = {};
 	std::unique_ptr<uint8_t[]> system_;
-	bool instant_rom_ = false;
+	int loader_ = -1;
 	bool meq_ok_ = false;
 	bool option_ = false;
 	periph::S7Pointer pointer_{};
