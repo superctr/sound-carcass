@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/stat.h>
 #include "scemu/scemu.h"
 
 namespace scemu::host
@@ -13,6 +14,15 @@ namespace scemu::host
 
 /* a whole file, malloc'd (one byte more, zero), or NULL */
 void *scemu_file_load(const char *path, size_t *size);
+
+/* which file or folder a path names, the same by any spelling or link; `st` is the path's stat */
+typedef struct scemu_file_id
+{
+	uint64_t dev, ino;
+} scemu_file_id_t;
+scemu_file_id_t scemu_file_id(const char *path, const struct stat *st);
+/* whether two paths name one file or folder that is there */
+bool scemu_same_file(const char *a, const char *b);
 
 /* a model's own name ("XV-3080") by its set's (xv3080), the set's name where the library knows no such model */
 const char *scemu_model_title(const char *model);

@@ -1060,9 +1060,13 @@ static void cache_write(sclib_t *lib)
 		fprintf(f, "]]%s\n", i + 1 < lib->count ? "," : "");
 	}
 	fputs("]}\n", f);
-	if (fclose(f) == 0)
-		rename(tmp, lib->cache);
-	else
+	const bool ok = fclose(f) == 0;
+#ifdef _WIN32
+	/* Windows renames onto no file that is there */
+	if (ok)
+		remove(lib->cache);
+#endif
+	if (!ok || rename(tmp, lib->cache))
 		remove(tmp);
 }
 
@@ -1139,7 +1143,7 @@ typedef struct seen_set
 	size_t cap, n;
 } seen_set_t;
 
-static bool seen_add(seen_set_t *s, uint64_t dev, uint64_t ino)
+static bool seen_add(seen_set_t *s, scemu_file_id_t id)
 {
 	if (s->n * 2 + 2 > s->cap)
 	{
@@ -1160,7 +1164,7 @@ static bool seen_add(seen_set_t *s, uint64_t dev, uint64_t ino)
 		s->keys = keys;
 		s->cap = cap;
 	}
-	const uint64_t a = dev + 1, b = ino;
+	const uint64_t a = id.dev + 1, b = id.ino;
 	size_t j = (a * 31 + b) & (s->cap - 1);
 	for (; s->keys[2 * j] | s->keys[2 * j + 1]; j = (j + 1) & (s->cap - 1))
 		if (s->keys[2 * j] == a && s->keys[2 * j + 1] == b)
@@ -1211,7 +1215,7 @@ static sclib_kind_t use_of(const pass_t *ps, const char *path)
 static void meet(pass_t *ps, const char *path, const struct stat *st)
 {
 	sclib_t *lib = ps->lib;
-	if (!seen_add(&ps->files, (uint64_t)st->st_dev, (uint64_t)st->st_ino))
+	if (!seen_add(&ps->files, scemu_file_id(path, st)))
 		return;
 	pthread_mutex_lock(&lib->lock);
 	entry_t *e = find(lib, path);
@@ -1253,7 +1257,7 @@ static void walk(pass_t *ps, const char *dir, int depth)
 	if (!d)
 		return;
 	struct stat st;
-	if (stat(dir, &st) || !seen_add(&ps->dirs, (uint64_t)st.st_dev, (uint64_t)st.st_ino))
+	if (stat(dir, &st) || !seen_add(&ps->dirs, scemu_file_id(dir, &st)))
 	{
 		closedir(d);
 		return;
@@ -1351,11 +1355,12 @@ static void pass_run(sclib_t *lib)
 		struct stat st;
 		if (!stat(ps.named[i].path, &st) && S_ISREG(st.st_mode))
 		{
-			if (seen_add(&ps.files, (uint64_t)st.st_dev, (uint64_t)st.st_ino))
+			const scemu_file_id_t id = scemu_file_id(ps.named[i].path, &st);
+			if (seen_add(&ps.files, id))
 			{
 				ps.files.n--;
 				for (size_t j = 0; j < ps.files.cap; j++)
-					if (ps.files.keys[2 * j] == (uint64_t)st.st_dev + 1 && ps.files.keys[2 * j + 1] == (uint64_t)st.st_ino)
+					if (ps.files.keys[2 * j] == id.dev + 1 && ps.files.keys[2 * j + 1] == id.ino)
 						ps.files.keys[2 * j] = ps.files.keys[2 * j + 1] = 0;
 				meet(&ps, ps.named[i].path, &st);
 			}
@@ -1366,9 +1371,8 @@ static void pass_run(sclib_t *lib)
 				if (!find(lib, ps.named[i].path))
 					for (size_t j = 0; j < lib->count; j++)
 					{
-						struct stat other;
 						entry_t *e = &lib->entries[j];
-						if (e->seen && !stat(e->path, &other) && other.st_dev == st.st_dev && other.st_ino == st.st_ino)
+						if (e->seen && scemu_same_file(e->path, ps.named[i].path))
 						{
 							char *path = strdup(ps.named[i].path);
 							if (path)

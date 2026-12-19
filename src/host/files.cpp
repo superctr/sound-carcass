@@ -916,6 +916,42 @@ void scemu_safe_name(const char *name, const char *none, char *out, size_t size)
 		snprintf(out, size, "%s", none);
 }
 
+scemu_file_id_t scemu_file_id(const char *path, const struct stat *st)
+{
+#ifdef _WIN32
+	/* the C library's stat tells no inode here */
+	(void)st;
+	BY_HANDLE_FILE_INFORMATION info;
+	const HANDLE h = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+	                             FILE_FLAG_BACKUP_SEMANTICS, NULL);
+	const bool told = h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, &info);
+	if (h != INVALID_HANDLE_VALUE)
+		CloseHandle(h);
+	if (told && (info.nFileIndexHigh || info.nFileIndexLow))
+		return { info.dwVolumeSerialNumber, (uint64_t)info.nFileIndexHigh << 32 | info.nFileIndexLow };
+	/* a file system without one: the full path's hash */
+	char full[4096];
+	const DWORD n = GetFullPathNameA(path, sizeof(full), full, NULL);
+	const char *s = n && n < sizeof(full) ? full : path;
+	uint64_t hash = 0xcbf29ce484222325ull;
+	for (; *s; s++)
+		hash = (hash ^ (uint8_t)(*s >= 'A' && *s <= 'Z' ? *s + 32 : *s)) * 0x100000001b3ull;
+	return { 1ull << 32, hash };
+#else
+	(void)path;
+	return { (uint64_t)st->st_dev, (uint64_t)st->st_ino };
+#endif
+}
+
+bool scemu_same_file(const char *a, const char *b)
+{
+	struct stat x, y;
+	if (stat(a, &x) || stat(b, &y))
+		return false;
+	const scemu_file_id_t i = scemu_file_id(a, &x), j = scemu_file_id(b, &y);
+	return i.dev == j.dev && i.ino == j.ino;
+}
+
 bool scemu_open_folder(const char *dir)
 {
 	const char *seam = getenv("SCEMU_OPEN_FOLDER");
