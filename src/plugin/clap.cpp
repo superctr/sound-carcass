@@ -49,6 +49,7 @@
 #define HEIGHT 800
 
 #ifdef _WIN32
+#include <windows.h>
 #define WINDOW_API CLAP_WINDOW_API_WIN32
 #else
 #define WINDOW_API CLAP_WINDOW_API_X11
@@ -192,7 +193,7 @@ typedef struct instance
 	uint8_t running;
 	/* the volume turned in the window: the host hears at the next process or flush */
 	SCEMU_ATOMIC(bool) knob_moved;
-	/* the window, pumped by the host's timer */
+	/* the window, pumped by the host's timer, or on Windows by one of the plugin's own where the host has none */
 	editor_window_t *window;
 	bool gui, floating;
 	uintptr_t parent;
@@ -200,6 +201,10 @@ typedef struct instance
 	uint32_t width, height;        /* device pixels */
 	clap_id timer;
 	bool timer_on;
+#ifdef _WIN32
+	UINT_PTR windows_timer;
+	instance *next_windows_timer;
+#endif
 	struct timespec t0;
 	double ready_at, now;
 	bool was_live;
@@ -2370,6 +2375,26 @@ static void on_timer(const clap_plugin_t *plugin, clap_id timer_id)
 
 static const clap_plugin_timer_support_t timer_ext = { on_timer };
 
+#ifdef _WIN32
+static thread_local instance_t *windows_timers;
+
+static void CALLBACK windows_timer_tick(HWND, UINT, UINT_PTR id, DWORD)
+{
+	/* Pumping the editor can dispatch another timer message on this thread. */
+	static thread_local bool pumping;
+	if (pumping)
+		return;
+	for (instance_t *in = windows_timers; in; in = in->next_windows_timer)
+		if (in->windows_timer == id)
+		{
+			pumping = true;
+			on_timer(&in->plugin, in->timer);
+			pumping = false;
+			return;
+		}
+}
+#endif
+
 static bool gui_is_api_supported(const clap_plugin_t *plugin, const char *api, bool is_floating)
 {
 	return !strcmp(api, WINDOW_API);
@@ -2387,9 +2412,24 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (strcmp(api, WINDOW_API) || in->gui)
 		return false;
-	if (!in->host_timer || !in->host_timer->register_timer)
+	in->timer_on = in->host_timer && in->host_timer->register_timer && in->host_timer->unregister_timer
+	               && in->host_timer->register_timer(in->host, TIMER_MS, &in->timer);
+#ifdef _WIN32
+	if (!in->timer_on)
 	{
-		logf_(in, CLAP_LOG_WARNING, "%s: the host has no timers, so no window", in->info->title);
+		in->windows_timer = SetTimer(NULL, 0, TIMER_MS, windows_timer_tick);
+		if (in->windows_timer)
+		{
+			in->next_windows_timer = windows_timers;
+			windows_timers = in;
+		}
+	}
+	if (!in->timer_on && !in->windows_timer)
+#else
+	if (!in->timer_on)
+#endif
+	{
+		logf_(in, CLAP_LOG_WARNING, "%s: could not start a timer for the editor", in->info->title);
 		return false;
 	}
 	in->gui = true;
@@ -2404,9 +2444,6 @@ static bool gui_create(const clap_plugin_t *plugin, const char *api, bool is_flo
 	}
 	if (!in->started)
 		machine_start(in, false);
-	in->timer_on = in->host_timer->register_timer(in->host, TIMER_MS, &in->timer);
-	if (!in->timer_on)
-		logf_(in, CLAP_LOG_WARNING, "%s: the host gave no timer: the window will not move", in->info->title);
 	return true;
 }
 
@@ -2416,6 +2453,18 @@ static void gui_destroy(const clap_plugin_t *plugin)
 	if (in->timer_on)
 		in->host_timer->unregister_timer(in->host, in->timer);
 	in->timer_on = false;
+#ifdef _WIN32
+	if (in->windows_timer)
+	{
+		KillTimer(NULL, in->windows_timer);
+		instance_t **link = &windows_timers;
+		while (*link != in)
+			link = &(*link)->next_windows_timer;
+		*link = in->next_windows_timer;
+		in->next_windows_timer = NULL;
+		in->windows_timer = 0;
+	}
+#endif
 	window_close(in);
 	in->gui = false;
 }
