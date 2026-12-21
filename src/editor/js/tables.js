@@ -4,15 +4,16 @@
 // The machine's own are maps made from its firmware (make_rom_names.py, make_fx.py): the internal waves' names
 // (maps/waves/<model>.json), the presets' (maps/names/<model>.json), the effect tables (maps/fx_<model>.json), the
 // velocity curves and the filter's tables (maps/curves_<model>.json).  A fitted board's are what the host lists of
-// its image (platform.board): its waves, and its banks of patches and rhythm sets, an SRX board's bank selects and
+// its image (direct.js, board): its waves, and its banks of patches and rhythm sets, an SRX board's bank selects and
 // short name with them.  A board the host cannot list (the web editor without run.py's board contents) has no names:
 // its waves are numbers and its sounds unnamed.
 //
-// readXV, readJV1080 and readJV880 (model, cards, say), one a family (the machine names its own), give
-// { waves, boards, boardNames, names, fx, curves }, cards the sockets' boards ({a: 'srjv8002'}), say(text) what it
-// is reading.
+// A family's reader (machine.tables, beside its family: model, cards, say) gives { waves, boards, boardNames, names,
+// fx, curves }, cards the sockets' boards ({a: 'srjv8002'}), say(text) what it is reading.  Its parts are here: the
+// machine's own files (own, load), the fitted boards (boards), a machine whose tables are files alone (readNamed).
 
 import { platform } from './platform.js';
+import { board } from './direct.js';
 
 // srjv8002 is SR-JV80-02, srx05 is SRX-05, srx33 the plugin set numbered 33
 export function cardNumber(card) {
@@ -75,7 +76,7 @@ function srxBanks(c, model) {
 	return out;
 }
 
-const load = async (path) => {
+export const load = async (path) => {
 	try {
 		return (await platform.load(path)) || {};
 	} catch {
@@ -85,12 +86,12 @@ const load = async (path) => {
 
 // the fitted boards: their waves under their wave groups (`group` of an SRX socket or not), an SRX board's banks and
 // short name, and their sounds under their sockets' tags (`tag`, none where the machine names none)
-async function boards(model, cards, out, say, group, tag) {
+export async function boards(model, cards, out, say, group, tag) {
 	for (const [sock, card] of Object.entries(cards)) {
 		const srx = sock >= 'e';
 		let c = null;
 		try {
-			c = platform.board ? await platform.board(sock) : null;
+			c = await board(sock);
 		} catch (e) {
 			say(`${card}: ${e.message}`);
 		}
@@ -112,7 +113,7 @@ async function boards(model, cards, out, say, group, tag) {
 }
 
 // the machine's own: its internal waves, its presets' names, its effect tables and their control destinations
-async function own(model, out, say) {
+export async function own(model, out, say) {
 	say('Reading the wave names…');
 	Object.assign(out.waves, await load(`maps/waves/${model}.json`));
 	say('Reading the sounds’ names…');
@@ -125,56 +126,11 @@ async function own(model, out, say) {
 		out.fx.mfx_controls = controls[model];
 }
 
-const empty = () => ({ waves: {}, boards: {}, boardNames: {}, names: {}, fx: {}, curves: {} });
-
-// the XV-5080 and XV-3080: an SR-JV80 board's waves in group 1, an SRX board's in group 2, a board's sounds under XP-A
-export async function readXV(model, cards, say = () => {}) {
-	const out = empty();
-	await own(model, out, say);
-	await boards(model, cards, out, say, (srx) => (srx ? 2 : 1), (sock) => `XP-${sock.toUpperCase()}`);
-	out.curves = await load(`maps/curves_${model}.json`);
-	return out;
-}
-
-// the JV-1080: its boards' waves in group 2, their sounds under EXP-A
-export async function readJV1080(model, cards, say = () => {}) {
-	const out = empty();
-	await own(model, out, say);
-	await boards(model, cards, out, say, () => 2, (sock) => `EXP-${sock.toUpperCase()}`);
-	out.curves = await load(`maps/curves_${model}.json`);
-	return out;
-}
-
-// the JV-2080: the JV-1080's, its internal waves, velocity curves and resonance table the JV-1080's own (the same
-// tables in its flash)
-export async function readJV2080(model, cards, say = () => {}) {
-	const out = empty();
-	await own(model, out, say);
-	Object.assign(out.waves, await load('maps/waves/jv1080.json'));
-	await boards(model, cards, out, say, () => 2, (sock) => `EXP-${sock.toUpperCase()}`);
-	out.curves = await load('maps/curves_jv1080.json');
-	return out;
-}
-
-// the JV-880: its board's waves in group 1; the board's sounds are read through its addresses, as INT's
-export async function readJV880(model, cards, say = () => {}) {
-	const out = empty();
-	await own(model, out, say);
-	await boards(model, cards, out, say, () => 1, null);
-	out.curves = await load(`maps/curves_${model}.json`);
-	return out;
-}
-
-// the Studio Canvases: their effect tables are the XV-5080's map with their own additions (maps/fx_sd.json: its base,
-// the types it adds, the initial values it changes), their control destinations the XV-5080's; their sets' sounds'
-// names their names files; their waves are named in their own maps
-export const readSD = (model) => readNamed('sd', model);
-// the Fantom's effects are the XV-5080's with GM2's chorus and reverb (make_fx.py fantom), their controls the same
-export const readFantom = (model) => readNamed('fantom', model, 'xv5080');
+export const empty = () => ({ waves: {}, boards: {}, boardNames: {}, names: {}, fx: {}, curves: {} });
 
 // a machine whose tables are files alone: its effects (maps/fx_<fx>.json, whole or as another model's with its own
 // types added and initial values changed) and its sounds' names
-async function readNamed(file, model, controlsOf = null) {
+export async function readNamed(file, model, controlsOf = null) {
 	let sd = null;
 	try {
 		sd = await platform.load(`maps/fx_${file}.json`);
