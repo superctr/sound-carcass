@@ -41,6 +41,7 @@ struct scemu_machine
 	bool blank;                       /* without the board's own factory reset: the battery memory blank */
 	std::unique_ptr<uint8_t[]> fresh; /* while it is, the machine as reset, a state */
 	size_t fresh_size;
+	int computer_switch = -1;         /* the rear switch as the host set it, or -1; a power cycle keeps it */
 };
 
 

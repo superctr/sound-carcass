@@ -155,6 +155,8 @@ static bool power_cycle(scemu_t *m)
 		b.nvram_set(nvram.get(), nvram_size);
 	else
 		b.reset();
+	if (m->computer_switch >= 0)
+		b.set_computer_switch((scemu_computer_switch_t)m->computer_switch);
 	analog_rest(m);
 	forget_fresh(m);
 	b.power_cycled();
@@ -537,13 +539,11 @@ void scemu_render(scemu_t *m, int32_t *const out[SCEMU_MAX_OUTPUTS], size_t fram
 bool scemu_midi_write(scemu_t *m, int port, const uint8_t *bytes, size_t count, uint32_t frame_offset)
 {
 	MidiQueue *q = m->board->midi();
-	if (!q->empty(port))
-	{
-		/* a mapped byte may become several */
-		const size_t room = q->room(port), slack = m->map.map ? MIDI_MAP_MAX_OUT : 0;
-		if (room < slack || room - slack < count)
-			return false;
-	}
+	static_assert(SCEMU_MIDI_WRITE_MAX == core::MIDI_QUEUE_SIZE - MIDI_MAP_MAX_OUT);
+	/* a mapped byte may become several */
+	const size_t room = q->room(port), slack = m->map.map ? MIDI_MAP_MAX_OUT : 0;
+	if (room < slack || room - slack < count)
+		return false;
 	const uint32_t frame = (uint32_t)m->board->frame() + frame_offset;
 	if (!m->map.map)
 	{
@@ -600,6 +600,7 @@ size_t scemu_map_selection(scemu_map_t map, uint8_t *out, size_t size)
 
 void scemu_set_computer_switch(scemu_t *m, scemu_computer_switch_t sw)
 {
+	m->computer_switch = sw;
 	m->board->set_computer_switch(sw);
 }
 
