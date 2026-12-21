@@ -1,33 +1,32 @@
 # The volume
 
 Every front end has the same VOLUME knob (`src/host/volume.h`): positions 0 to 127, the gain the position over 64.
-At 0 the machine is silent, at 64 it plays at its own level (0 dB), and at the top it plays at twice that
+At 0 the machine is silent, at 64 it plays at its level (0 dB), and at the top it plays at twice that
 (+5.95 dB), so the knob can lift a quiet song as well as cut a loud one.  A gain over one can clip.
 
 ## Where a machine starts
 
-The machines in a family play the same sound at different levels.  A model far under the rest of its family has a
-fixed gain after the knob, the JV-1080 6 dB and the SC-8850 3 dB, and each model starts at the knob position that
-puts it level with its family.  scgui keeps the knob in the profile (`volume`, written once it is turned); a profile
-without the key starts at its model's place.  The plugin's Volume parameter defaults to it.
+The machines in a family play the same sound at different levels, so a model has a fixed gain before the knob that puts it
+level with its family, and every knob starts in the middle, at 64.  scgui keeps the knob in the profile (`volume`, written
+once it is turned); a profile without the key, and the plugin's Volume parameter, start there.
 
 Families are not set against each other: their sounds differ too much for one to be the other's reference.
 
-| Family | Model | Sine, dBFS | Fixed gain | Position | Gain at the start |
-|---|---|---|---|---|---|
-| Sound Canvas | SC-55 | −21.67 | | 65 | +0.13 dB |
-| | SC-55mkII | −21.37 | | 63 | −0.14 dB |
-| | SC-88, SC-88VL | −21.60 | | 64 | 0 dB |
-| | SC-88Pro, VE-GS Pro, SC-880 | −21.53 | | 64 | 0 dB |
-| | SC-8820 | −22.38 | | 70 | +0.78 dB |
-| | SC-8850 | −24.35 | +3.01 dB | 62 | +2.74 dB |
-| JV-1080 and XV | XV-3080, XV-5080, Fantom | −23.21 | | 64 | 0 dB |
-| | JV-1080 | −30.48 | +6.02 dB | 74 | +7.28 dB |
-| Studio Canvas | SD-80, SD-90 | −23.35 | | 64 | 0 dB |
-| JV-880 | JV-880 | −7.17 | | 64 | 0 dB |
-| JD-990 | JD-990 | −26.28 | | 64 | 0 dB |
-| S-7xx samplers | S-760, SP-700 | −9.14 | | 64 | 0 dB |
-| | S-770, S-750 | −15.30 | +6.02 dB | 64 | +6.02 dB |
+| Family | Model | Sine, dBFS | Fixed gain |
+|---|---|---|---|
+| Sound Canvas | SC-55 | −21.67 | +0.13 dB |
+| | SC-55mkII | −21.37 | −0.14 dB |
+| | SC-88, SC-88VL | −21.60 | 0 dB |
+| | SC-88Pro, VE-GS Pro, SC-880 | −21.53 | 0 dB |
+| | SC-8820 | −22.38 | +0.78 dB |
+| | SC-8850 | −24.35 | +2.74 dB |
+| JV-1080 and XV | XV-3080, XV-5080, Fantom | −23.21 | 0 dB |
+| | JV-1080 | −30.48 | +7.28 dB |
+| Studio Canvas | SD-80, SD-90 | −23.35 | 0 dB |
+| JV-880 | JV-880 | −7.17 | 0 dB |
+| JD-990 | JD-990 | −26.28 | 0 dB |
+| S-7xx samplers | S-760, SP-700 | −9.14 | 0 dB |
+| | S-770, S-750 | −15.30 | +6.02 dB |
 
 The JV-1080's own factory patches, sent to the XVs and the Fantom as JV-1080 patches, play a median 5.5 to 6.3 dB
 louder there than on the JV-1080, so the gap holds beyond the sine.

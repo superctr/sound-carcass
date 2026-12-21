@@ -9,44 +9,27 @@
 namespace scemu::host
 {
 
-/* the model's fixed gain, and 64 times what is left of the gain that brings its sine to its family's
- * (docs/volume.md) */
+/* the gain that brings a model level with its family (docs/volume.md); 1 for one not here */
 static const struct
 {
 	const char *model;
 	double fixed;
-	int position;
 } models[] = {
-	{ "sc55", 1, 65 }, { "sc55mk2", 1, 63 }, { "sc88", 1, 64 }, { "sc88vl", 1, 64 }, { "sc88pro", 1, 64 },
-	{ "vegspro", 1, 64 }, { "sc880", 1, 64 }, { "sc8820", 1, 70 }, { "sc8850", 1.41421356237, 62 },
-	{ "jv1080", 2, 74 }, { "jv2080", 1, 64 }, { "xv3080", 1, 64 }, { "xv5080", 1, 64 }, { "fantom", 1, 64 },
-	{ "sd80", 1, 64 }, { "sd90", 1, 64 },
-	{ "jv880", 1, 64 },
-	{ "jd990", 1, 64 },
-	{ "s760", 1, 64 }, { "sp700", 1, 64 }, { "s770", 2, 64 }, { "s750", 2, 64 },
+	{ "sc55", 1.015625 }, { "sc55mk2", 0.984375 }, { "sc8820", 1.09375 }, { "sc8850", 1.37001953125 },
+	{ "jv1080", 2.3125 },
+	{ "s770", 2 }, { "s750", 2 },
 };
-
-static int place(const char *model)
-{
-	for (int n = 0; model && n < (int)(sizeof(models) / sizeof(models[0])); n++)
-		if (!strcmp(models[n].model, model))
-			return n;
-	return -1;
-}
-
-int scemu_volume_default(const char *model)
-{
-	const int n = place(model);
-	return n < 0 ? SCEMU_VOLUME_UNITY : models[n].position;
-}
 
 double scemu_volume_gain(const char *model, double position)
 {
-	const int n = place(model);
+	double fixed = 1;
+	for (const auto &m : models)
+		if (model && !strcmp(m.model, model))
+			fixed = m.fixed;
 	if (!(position > 0))
 		position = 0;
 	if (position > SCEMU_VOLUME_TOP)
 		position = SCEMU_VOLUME_TOP;
-	return (n < 0 ? 1 : models[n].fixed) * position / SCEMU_VOLUME_UNITY;
+	return fixed * position / SCEMU_VOLUME_UNITY;
 }
 }
