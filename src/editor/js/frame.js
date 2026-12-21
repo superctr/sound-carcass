@@ -1,4 +1,4 @@
-// The frame of an edit page (docs/editor/style.md): a head that never scrolls over a pane that does.  The head's
+// The frame of an edit page: a head that never scrolls over a pane that does.  The head's
 // rows: the breadcrumbs with, at the right, the switches that hold for the whole page and the pages that open over
 // any other; what is edited, on a key strip or a part strip; the item's tabs; the page's own pinned rows (class
 // pinned: the tone page's pipeline).  A row with nothing to show is left out.

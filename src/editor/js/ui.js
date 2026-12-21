@@ -176,7 +176,8 @@ export function wheelStep(e) {
 
 // vertical drag and the wheel, in raw steps (the wheel one a notch): the pointer handlers of a value box or a
 // knob.  e.take() hands the control the arrow keys.  step: where a value's raw steps are too fine to drag (a tempo in
-// ten-thousandths), the raw steps a drag's, the wheel's and a key's step make; shift keeps the raw ones.
+// ten-thousandths), the raw steps a drag's, the wheel's and a key's step make; shift keeps the raw ones.  A store that
+// sends a drag's values only once it ends is told when it starts and ends (gesture).
 export function valueDrag(store, at, p, pxPerStep, step = 0) {
 	let v0 = null;
 	const by = (d) => store.set(at, p, store.get(at, p) + d * (step || 1));
@@ -193,6 +194,8 @@ export function valueDrag(store, at, p, pxPerStep, step = 0) {
 				return false;
 			}
 			v0 = store.get(at, p);
+			if (store.gesture)
+				store.gesture(true);
 			return true;
 		},
 		move: (e) => {
@@ -206,7 +209,11 @@ export function valueDrag(store, at, p, pxPerStep, step = 0) {
 			const per = e.shiftKey ? 8 : Math.max(0.6, Math.min(pxPerStep, 300 / Math.max(range, 1)));
 			store.set(at, p, v0 - e.dy / per);
 		},
-		up: () => { v0 = null; },
+		up: () => {
+			if (v0 != null && store.gesture)
+				store.gesture(false);
+			v0 = null;
+		},
 		wheel: (e) => {
 			const d = wheelStep(e);
 			if (!d)
@@ -260,7 +267,7 @@ const ctl = (kind, store, at, p, o, extra = {}) => ({ tag: 'ctl', kind, store, a
 // A value's text, bound to it: o.cls 'val' (a box that drags, typed into on a double-click) or 'v' (a knob's or a
 // fader's, typed into on a click); o.w the box's least width.  Typing keeps the text under the field, so the box
 // keeps its size.
-const value = (store, at, p, o = {}) => ctl('value', store, at, p, o);
+export const value = (store, at, p, o = {}) => ctl('value', store, at, p, o);
 
 export function num(store, at, name, o = {}) {
 	const p = store.param(at, name);
@@ -271,8 +278,8 @@ export function num(store, at, name, o = {}) {
 }
 
 // a list of every value, a value outside the range (an effect's left from the type before, which the unit keeps)
-// shown as its number; o.w its width, o.labels(text) a value's text in the list, o.disabled; o.open() opens a list of
-// its own (a browser) in place of the one dropped under it
+// shown as its number; o.w its width, o.labels(text) a value's text in the list, o.disabled; o.open(box) opens a list
+// of its own (a browser, or one dropped under the box) in place of the one dropped under it
 // a dropdown over a store-like source of its own ({ bind, get, set }: a value that is more than one parameter), its
 // labels given
 export const dropdown = (store, at, p, o, labels) => ctl('dropdown', store, at, p, o, { labels });
@@ -1584,7 +1591,7 @@ export function velocityRanges(store, at, waves, cur, o = {}) {
 // sets how many cycles are drawn.  The names are the block's (prefix "LFO1 "; o.names the machine's for the XV's, as
 // lfoPlot's); o.w, o.h, o.color; o.timing where a machine keeps its delay and fade otherwise: get() { offKey (the
 // delay lasting until key off), fadeIn, delay, fade, off, noFade (none to drag) } (the times in the names' steps, the
-// offset as a percentage), set('delay' or 'fade', steps)
+// offset as a percentage), set('delay' or 'fade', steps); o.forms the machine's waveforms' names as lfoWave's
 export function lfoTimeline(store, at, prefix, o = {}) {
 	const W = o.w || 600, H = o.h || 200, L = 34, R = 12, T = 12, B = 16, c = o.color || 'accent';
 	const N = o.names || {}, n = (x) => prefix + (N[x] || x), tm = o.timing;
@@ -1597,7 +1604,7 @@ export function lfoTimeline(store, at, prefix, o = {}) {
 			up: () => { s = null; store.end(); } };
 	};
 	return picture({ w: W, h: H, cls: 'env', watch: [watchStore(store, at), o.watch], draw: (g) => {
-		const form = store.text(at, n('Wave Form')).replace(/^SAW$/, 'SAW-UP').replace(/^RND\d$/, 'RND');
+		const said = store.text(at, n('Wave Form')), form = (o.forms && o.forms[said]) || said.replace(/^SAW$/, 'SAW-UP').replace(/^RND\d$/, 'RND');
 		const t = tm ? tm.get() : null, mode = t ? '' : store.text(at, n('Fade Mode')), off = t ? t.off : parseFloat(store.text(at, n('Offset'))) || 0;
 		const rate = Math.min(127, store.get(at, n('Rate'))), cycles = 2 + rate / 127 * 14;
 		const mid = (T + H - B) / 2, amp = (H - B - T) / 2 - 4;

@@ -1,4 +1,4 @@
-// The tone page: one tone of a patch at a time (docs/editor/tone.md).  The pipeline, a card a block in the order the
+// The tone page: one tone of a patch at a time.  The pipeline, a card a block in the order the
 // signal runs and what moves them after it on the same row, their wires on lanes under the cards; under it the
 // chosen block's section, its groups at the left and its picture taking the room left, then its neighbours' while the
 // pane does not have to scroll.  No machine's knowledge here: a machine's page describes its blocks and hands them over.
@@ -8,6 +8,9 @@
 //   blocks     [block...] in the pipeline's order
 //   selected   the chosen block's id; choose(id) chooses another; again() draws the page again
 //   carry      what its cards carry and take (carrying below), a card's key `card:<id>`
+//   cols       the columns every block's groups take beside its picture, where the block gives none (BLOCK where
+//              neither does), or 'fit': the fewest that hold every block's placed lines; a machine's layout option
+//              (layout.tone.cols), the same for each block so that the pictures stand at the same place
 // A block:
 //   id, title, kind ('path', 'mod', or 'own': an item's own values, a card before the path, set apart)
 //   color      its dot (and an envelope's); wire the colour of a mover's wire (dim: dotted)
@@ -46,7 +49,7 @@ const BLOCK = 10, BOXES = 4, PIC_MIN = 480, PIC_PAD = 22;
 // the width columns of groups take beside a picture (their boxes' borders and gaps, the groups' padding, their rule);
 // a section's columns there
 const gwOf = (cols) => cols * COLUMN + 2 * BOXES + CELL_GAP * (BOXES - 1) + 20 + 1;
-const colsOf = (b) => b.cols || BLOCK;
+const colsOf = (d, b) => b.cols || d.cols || BLOCK;
 // a card's name in pixels, as its head draws it (bold capitals, spaced), with its dot and padding
 const nameW = (b) => Math.ceil(b.title.length * 8.2 + (b.color ? 13 : 0) + 18);
 
@@ -109,8 +112,12 @@ function card(b, dens, box, sel, choose, C) {
 	const at = { class: cls.filter(Boolean).join(' '), style, key: b.id, ...(C ? takes(C, k) : {}), onclick: () => { if (b.id !== sel) choose(b.id); } };
 	if (!open)
 		return h('div', at, head, C ? carryLook(C, k) : null);
-	const body = [...(c.waves || []).map((w) => h('div', { class: 'wrow' }, w)),
-		...(c.rows || []).map(([l, node]) => h('div', { class: 'lvrow' }, h('span', {}, l), node)),
+	// (a card's own controls are used where the card is: they do not choose its block, whose section may not fit
+	// them; a row's label, a reading and the card's empty room do)
+	const reading = (n) => { const q = n && n.tag === 'live' ? n.build() : n; return !q || (['b', 'span', 'i'].includes(q.tag) && !q.attrs.onclick); };
+	const own = (n) => (reading(n) ? n : h('div', { class: 'own', onclick: (e) => e.stopPropagation() }, n));
+	const body = [...(c.waves || []).map((w) => h('div', { class: 'wrow' }, own(w))),
+		...(c.rows || []).map(([l, node]) => h('div', { class: 'lvrow' }, h('span', {}, l), own(node))),
 		linesOfCard(c).length ? live(typeof c.lines === 'function' ? b.watch : null, () => h('div', { class: 'lines' },
 			linesOfCard(c).map(([k, t, off]) => [h('i', {}, k), h('span', { class: off ? 'off' : null }, t)]))) : null,
 		c.thumb ? h('div', { class: 'thumb' }, c.thumb(box.w - 18, ROW.thumb - 2)) : null];
@@ -152,7 +159,7 @@ function wires(R) {
 // a block's groups on w pixels, their height as measured, else as reckoned: beside a picture its lines on BLOCK
 // columns, under one packed on the width, in a section with none its lines where they fit the width
 function groupsOf(d, b, w, side) {
-	const F = fillGroups(b, w, { cols: side ? colsOf(b) : 0, pack: !side && !!b.picture });
+	const F = fillGroups(b, w, { cols: side ? colsOf(d, b) : 0, pack: !side && !!b.picture });
 	const k = `${d.key}|${b.id}|${side ? 'side' : Math.round(w)}`;
 	return { ...F, gh: heights.has(k) ? heights.get(k) : F.h, k };
 }
@@ -168,7 +175,7 @@ function sectionOf(d, b, w, room) {
 		const G = groupsOf(d, b, w - 2, false);
 		return { b, w, side: false, G, gw: w - 2, body: G.gh + fh, h: BAR + G.gh + fh + 2 };
 	}
-	const GW = gwOf(colsOf(b)), side = w - 2 - GW >= PIC_MIN;
+	const GW = gwOf(colsOf(d, b)), side = w - 2 - GW >= PIC_MIN;
 	const under = p.under ? (p.underH || 84) + 7 : 0, least = PIC_CHROME + under + (p.min || 150);
 	const envs = p.env ? d.blocks.filter((x) => x.picture && x.picture.env) : [b];
 	const gw = side ? GW : w - 2;
@@ -320,10 +327,18 @@ function arrange(d, room) {
 	return { R, S, rows, sig: `${W} ${R.dens} ${S.body} ${S.side} ${rows.map((r) => r.map((N) => `${N.b.id}:${N.w}:${N.body}`).join(',')).join('/')}` };
 }
 
+// the fewest columns beside a picture that hold every block's placed lines (and the groups beside them), at most BLOCK
+function fitCols(blocks) {
+	const need = (b) => { const S = sideOf(b), sc = S ? Math.max(...S.map((c) => c.n)) : 0; return Math.max(0, ...linesOf(b).map((l) => l.reduce((a, x) => a + x.n, 0) + sc)); };
+	return Math.min(BLOCK, Math.max(1, ...blocks.filter((b) => b.picture && !b.cols).map(need)));
+}
+
 // The page: the rail, which stands in the frame's head (it stays in view while the pane scrolls), and the sections in
 // the pane.  The room is the pane's with the rail's height and the head's gap added back, as if the rail were in it.
 const HEAD_GAP = 8;
 export function tonePage(d) {
+	if (d.cols === 'fit')
+		d = { ...d, cols: fitCols(d.blocks) };
 	chosenAnew(d.key, d.selected);
 	const room = roomOf(d.key), A = arrange(d, room);
 	const redo = redrawer(d, A.sig, (r) => arrange(d, r).sig);
@@ -337,7 +352,7 @@ export function tonePage(d) {
 
 // ------------------------------------------------------------------ the item's own page
 
-// The item's own values (docs/editor/tone.md §4): no pipeline, its groups as sections in the rows the description
+// The item's own values: no pipeline, its groups as sections in the rows the description
 // gives.  ownPage(d) -> node.  d:
 //   key        the page's name, under which the pane's size, the groups' heights and the tabs shown are kept
 //   shown      what it shows (the item: another starts the page's count of drawings again anew)

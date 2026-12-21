@@ -180,7 +180,7 @@ export class AddressMap {
 	}
 }
 
-function enumFormat(p, labels) {
+export function enumFormat(p, labels) {
 	return {
 		labels: labels.map((l, i) => (i < labels.length ? `${String(i).padStart(2, '0')} ${l}` : String(i))),
 		text: (v) => (labels[v - p.min] != null ? labels[v - p.min] : String(v)),
@@ -190,7 +190,7 @@ function enumFormat(p, labels) {
 
 // How a raw value reads, from the manual's display line: "OFF, ON", "-63 - +63", "L64 - 63R", "C-1 - G9",
 // "0 - 127, PATCH", "OFF, CC01 - CC31, CC33 - CC95, BEND, AFT", "-100.0 - 100.0 [cent]", "200, 400 [Hz]".
-function makeFormat(p) {
+export function makeFormat(p) {
 	const n = p.max - p.min + 1;
 	let disp = (p.display || '').trim();
 	let unit = '';

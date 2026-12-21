@@ -13,12 +13,16 @@
 //   cells(k, store) its controls, bound to the store given (the chosen rows' as one)
 //   render()  the page drawn again (a choice made)
 //   w         a row's width beside its check mark and number; title the group's
+//   heads     [{ t, w }]: the cells' headings over each column of rows, each cell as wide as its heading's w
+//   here      the row lit and scrolled into view (a key strip's key's), where one is
+//
+// chooseRows(id, keys) makes the rows the list's choice (a key strip's key's row alone); chosenRows(id) the choice.
 
 import { h } from './ui.js';
 import { platform } from './platform.js';
 import { COLUMN } from './strips.js';
 
-const ROW = 22, HEAD = 22, GAP = 10;
+const ROW = 22, HEAD = 22, GAP = 10, HEADS = 18;
 // (a data set's bytes at MIDI's 3125 a second)
 const PER_ROW = 4;
 
@@ -29,6 +33,13 @@ function listOf(id) {
 		lists.set(id, L = { on: new Set(), last: null, keys: [], at: null, M: null });
 	return L;
 }
+
+export function chooseRows(id, keys) {
+	const L = listOf(id);
+	L.on = new Set(keys);
+	L.last = keys.length ? keys[0] : null;
+}
+export const chosenRows = (id) => [...listOf(id).on];
 
 const keyOf = (at) => `${at.base}:${at.id}`;
 
@@ -99,17 +110,19 @@ export function pickList(o) {
 	const make = (per) => {
 		const rows = Math.ceil(keys.length / per);
 		const n = chosen().length;
-		const row = (k) => h('div', { class: `pkrow${L.on.has(k) ? ' sel' : ''}`, onclick: pick(k, false) },
+		const cell = (c, i) => h('div', { class: c.kind === 'slider' ? 'grow' : null, style: o.heads ? { width: `${o.heads[i].w}px` } : null, onclick: (e) => e.stopPropagation() }, c);
+		const row = (k) => h('div', { class: `pkrow${L.on.has(k) ? ' sel' : ''}${o.here === k ? ' here' : ''}`, reveal: o.here === k || null, onclick: pick(k, false) },
 			h('span', { class: 'ck', title: 'Select with the others', onclick: pick(k, true) }, L.on.has(k) ? '✓' : ''),
 			h('a', { title: o.tip(k), onclick: (e) => { e.stopPropagation(); o.open(k); } }, o.label(k)),
 			o.name ? h('span', { class: 'pn' }, o.name(k)) : null,
-			h('div', { class: 'pc' }, o.cells(k, M).filter(Boolean).map((c) =>
-				h('div', { class: c.kind === 'slider' ? 'grow' : null, onclick: (e) => e.stopPropagation() }, c))));
+			h('div', { class: 'pc' }, o.heads ? o.cells(k, M).slice(0, o.heads.length).map((c, i) => cell(c || h('span'), i)) : o.cells(k, M).filter(Boolean).map(cell)));
+		const heads = () => h('div', { class: 'pkrow pkh' }, h('span', { class: 'ck' }), h('a', {}, ''), o.name ? h('span', { class: 'pn' }) : null,
+			h('div', { class: 'pc' }, o.heads.map((x) => h('div', { style: { width: `${x.w}px` } }, x.t))));
 		const node = h('div', { class: 'picks' },
 			h('div', { class: 'pkhead' }, n > 1 ? [h('span', {}, `${n} selected`), h('button', { onclick: clear }, 'CLEAR')] : null),
 			h('div', { class: 'pklist' }, Array.from({ length: per }, (_, c) =>
-				h('div', { class: 'pkcol', style: { width: `${rowW}px` } }, keys.slice(c * rows, (c + 1) * rows).map(row)))));
-		return { node, cols: Math.ceil((per * (rowW + GAP) - GAP + 8) / COLUMN), h: 22 + HEAD + rows * ROW };
+				h('div', { class: 'pkcol', style: { width: `${rowW}px` } }, o.heads ? heads() : null, keys.slice(c * rows, (c + 1) * rows).map(row)))));
+		return { node, cols: Math.ceil((per * (rowW + GAP) - GAP + 8) / COLUMN), h: 22 + HEAD + rows * ROW + (o.heads ? HEADS : 0) };
 	};
 	// (as many columns as fit, the rows as even as they can be)
 	const perOf = (cols) => {

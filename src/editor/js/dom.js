@@ -677,7 +677,7 @@ function control(n) {
 					return;
 				// (a list of its own, a browser, in place of the one dropped here)
 				if (o.open) {
-					o.open();
+					o.open(ev.box);
 					return;
 				}
 				const cur = index();

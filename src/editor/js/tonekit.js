@@ -1,18 +1,21 @@
-// What the families' tone pages share (tone_xv.js, tone_jv.js, tone_jd.js): the tones' colours, the structure of a
-// pair of tones and its picture, the kit of a section's items, the envelopes on one time scale, INIT from the unit's
-// own data, the copies between a page's things and COPY FROM… another sound read where it lies, a sound's own page of
-// few values.
+// What the families' tone pages share (families/xv/tone.js, families/jv1080/tone.js): the
+// tones' colours, the structure of a pair of tones and its picture, the kit of a section's items, the envelopes on one
+// time scale, INIT from the unit's own data, the copies between a page's things and COPY FROM… another sound read where
+// it lies, a sound's own page of few values.
 
 import { h, stack, addClass, knob, toggle, choice, select, num, envelopeSet, envSegments, envChanged, live, watchStore, watchSignal, picture } from './ui.js';
 import { slider, copyPairs, confirmCopy } from './strips.js';
 import { word } from './words.js';
 import { noteName } from './map.js';
+import { singular } from './unit.js';
 import { platform } from './platform.js';
 import { orth } from './fxpage.js';
 import { slotIn, hasInit, initData, throughBuffer, readArea, soundRows, passRefused } from './library.js';
 import { soundPicker } from './soundbrowser.js';
+import { view } from './view.js';
 import { soundActions } from './head.js';
 import { ownPage } from './tonepage.js';
+import { isHeld } from './midi.js';
 
 // a patch's tone's blocks, a rhythm key's
 export const TONE_BLOCKS = ['WG', 'PITCH', 'TVF', 'TVA', 'OUTPUT', 'LFO 1', 'LFO 2', 'CONTROL'];
@@ -26,6 +29,12 @@ export const blockCrumb = (block, blocks, sub, go) => ({ pos: '', name: block, s
 export function toneOf(sub) {
 	const m = /^Tone (\d) › (.+)$/.exec(sub || '');
 	return m && TONE_BLOCKS.includes(m[2]) ? { t: Number(m[1]) - 1, block: m[2] } : null;
+}
+// a rhythm key's wave's place among the pages ("Key › Wave 2 › TVF", after the key's) and back, where a key has waves
+export const waveSub = (w, block) => `Wave ${w + 1} › ${block}`;
+export function waveOf(tail) {
+	const m = /^Wave (\d) › (.+)$/.exec(tail || '');
+	return m && KEY_BLOCKS.includes(m[2]) ? { w: Number(m[1]) - 1, block: m[2] } : null;
 }
 
 // the tones' colours, in the ranges' picture and on their chips; the LFOs', their wires' and pictures'
@@ -114,14 +123,22 @@ export function kit(ctx, H = null) {
 	// stretched
 	const CV = (a, x, label) => ({ node: H.curve(ctx, a, x, label), cols: 1, h: 84 });
 	const grows = (n, cols, hh) => ({ node: Object.assign(h('div', { class: 'ctl tgrow' }, n), { heading: n.heading, tools: n.tools }), cols, h: hh });
+	// a picture made w pixels wide for cols columns of a line (make(w) -> node, none: no item), growing as grows' does;
+	// title its group's (none: a group's own item)
+	const graph = (cols, hh, make, title) => { const n = make(cols * 68 - 20); return n ? { ...(title === undefined ? {} : { title }), ...grows(n, cols, hh) } : null; };
 	// switches one under another, each with its name beside it
 	const SW = (...ts) => { const its = ts.filter(Boolean); return its.length ? { node: addClass(stack(its.map((x) => x.node)), 'sws'), cols: 2, h: 24 * its.length } : null; };
-	return { has, K, T, W, L, V, A, G, CV, SW, grows, lines, text };
+	return { has, K, T, W, L, V, A, G, CV, SW, grows, graph, lines, text };
 }
 
 // values as sliders among a section's groups, each with its name at its left, `n` a line: list [[name, slider]...]
 export const sliderRows = (n, list) => ({ node: h('div', { class: 'hsl', style: { gridTemplateColumns: Array(n).fill('max-content 104px').join(' ') } },
 	list.map(([label, s]) => [h('label', {}, label), s])), cols: Math.ceil(n * 2.4), h: 20 + 26 * (Math.ceil(list.length / n) - 1) });
+
+// like things as rows of a group's grid (template its columns), a value a column: heads its headings ('' an empty
+// cell, null none), rows each row's cells in turn
+export const gridRows = (title, cols, hh, template, heads, rows) => ({ title, cols, h: hh, node: h('div', { class: 'assigns wrows', style: { gridTemplateColumns: template } },
+	heads.filter((x) => x !== null).map((x) => (x ? h('label', {}, x) : h('span'))), rows) });
 
 // ------------------------------------------------------------------ the envelopes
 
@@ -151,8 +168,10 @@ export const legend = (items, cur, hid, act, title = null) => h('div', { class: 
 
 // The envelopes of a tone or a rhythm key, on one time scale: the picture a block with an envelope shows, its legend
 // switching the others behind it (at least min high), and its card's small one.  envs [{ id (its block), name, color,
-// at, times: [T1-T4 names], levels: [L0-L4 names, null where it has none] }]
-export function envKit(ctx, envs, min = 150) {
+// at, times: [T1-T4 names], levels: [L0-L4 names, null where it has none] }]; kind another kind of envelope's picture
+// and cards, { set, segments } taking envelopeSet's and envSegments' arguments, and envs as it describes them
+// (envpoints.js: points of a rate and a level each)
+export function envKit(ctx, envs, min = 150, kind = { set: envelopeSet, segments: envSegments }) {
 	const S = ctx.store;
 	const envOf = (id) => envs.findIndex((e) => e.id === id);
 	const shows = (id) => live(watchSignal(envChanged), () => legend(envs, id, (x) => hidden.has(x), (x) => {
@@ -162,9 +181,9 @@ export function envKit(ctx, envs, min = 150) {
 		envChanged.emit();
 	}, 'Show or hide it behind'));
 	const envPicture = (id) => ({ env: true, title: 'Envelope', tools: shows(id), min, low: 120, underH: 88,
-		draw: (w, hh) => envelopeSet(S, envs, envOf(id), { w, h: hh, ...envHeld(id), hidden: (x) => hidden.has(x) }),
-		under: () => envSegments(S, envs[envOf(id)], envHeld(id)) });
-	const envThumb = (id) => (w, hh) => envelopeSet(S, envs, envOf(id), { w, h: hh, small: true });
+		draw: (w, hh) => kind.set(S, envs, envOf(id), { w, h: hh, ...envHeld(id), hidden: (x) => hidden.has(x) }),
+		under: () => kind.segments(S, envs[envOf(id)], envHeld(id)) });
+	const envThumb = (id) => (w, hh) => kind.set(S, envs, envOf(id), { w, h: hh, small: true });
 	return { envPicture, envThumb };
 }
 
@@ -431,10 +450,13 @@ export function fewOwn(ctx, o) {
 // two lists of [leaf, parameter] pairs as the pairs a copy sets, the first's values into the second's
 export const paired = (A, B) => A.map((x, i) => [x, B[i]]).filter(([, y]) => y);
 
-// pairs set from the unit's INIT data (rows: [[offset from base, bytes]]) as one step to undo
-export function initFrom(ctx, rows, base, list) {
-	const S = ctx.store, was = S.linked;
+// pairs set from the unit's INIT data (rows: [[offset from base, bytes]]) as one step to undo; alone: each value as
+// given, none bringing others with it (store.follows: an effect's type its initial values)
+export function initFrom(ctx, rows, base, list, alone = false) {
+	const S = ctx.store, was = S.linked, follows = S.follows;
 	S.linked = null;
+	if (alone)
+		S.follows = null;
 	try {
 		S.group(() => {
 			for (const [a, p] of list) {
@@ -445,6 +467,7 @@ export function initFrom(ctx, rows, base, list) {
 		});
 	} finally {
 		S.linked = was;
+		S.follows = follows;
 	}
 }
 
@@ -475,22 +498,37 @@ export function tonesSaid(ts, name = (i) => `TONE ${i + 1}`, word = 'Tones') {
 }
 
 // a patch's tone t's blocks' bars: init(id) the block as the INIT patch has it (params(id) its pairs; the whole tone's
-// for null), tools(id) COPY FROM… (from(id)) and INIT, WG's INIT TONE too; name the tone's (none: Tone 1-4)
-export function toneTools(ctx, P, t, params, from, name = `Tone ${t + 1}`) {
-	const init = (id) => initTool(ctx, 'PATCHES', P.at.base, () => params(id), `${id} as the INIT patch has it`, `${name}’s ${id} initialised.`);
+// for null), tools(id) COPY FROM… (from(id)) and INIT, WG's INIT TONE too; name the tone's (none: Tone 1-4).  o: kind
+// the sound's (PATCHES), first the block that holds the whole tone's (WG), word its button's (TONE), one a tone in
+// words (a tone)
+export function toneTools(ctx, P, t, params, from, name = `Tone ${t + 1}`, o = {}) {
+	const kind = o.kind || 'PATCHES', what = singular(kind), first = o.first || 'WG', button = o.word || 'TONE', one = o.one || 'a tone';
+	const init = (id) => initTool(ctx, kind, P.at.base, () => params(id), `${id} as the INIT ${what} has it`, `${name}’s ${id} initialised.`);
 	// (WG's bar holds the whole tone's too, asked first)
-	const whole = initTool(ctx, 'PATCHES', P.at.base, () => params(null), 'Every block as the INIT patch has it', `${name} initialised.`)
-		.map((x) => ({ ...x, label: 'INIT TONE', below: true, run: () => confirmCopy(`Initialise ${name}?`, 'Every block of it, as the INIT patch has it.', x.run, 'INIT') }));
-	return { init, tools: (id) => [{ label: 'COPY FROM…', title: `${id} from a tone of another patch`, run: () => from(id) }, ...init(id), ...(id === 'WG' ? whole : [])] };
+	const whole = initTool(ctx, kind, P.at.base, () => params(null), `Every block as the INIT ${what} has it`, `${name} initialised.`)
+		.map((x) => ({ ...x, label: `INIT ${button}`, below: true, run: () => confirmCopy(`Initialise ${name}?`, `Every block of it, as the INIT ${what} has it.`, x.run, 'INIT') }));
+	return { init, tools: (id) => [{ label: 'COPY FROM…', title: `${id} from ${one} of another ${what}`, run: () => from(id) },
+		...init(id), ...(id === first ? whole : [])] };
 }
 
 // leaves read from the unit (where one is there), in turn while alive() holds: 'ok', 'failed' where the unit did not
-// answer for one, null where it stopped
+// answer for one, null where it stopped.  A read the unit was held for (reach.js: switched off, its ports gone) is
+// made again once it can be reached, while it is still wanted
 export async function readLeaves(ctx, leaves, alive) {
 	for (const l of leaves) {
-		if (!alive())
-			return null;
-		if (ctx.midi.connected() && !(await ctx.store.read(l)))
+		let ok = null;
+		for (let tries = 0; ; tries++) {
+			if (!alive())
+				return null;
+			ok = ctx.midi.connected() ? await ctx.store.read(l) : true;
+			if (!isHeld(ok))
+				break;
+			if (tries >= 3)
+				return null;
+			while (alive() && ctx.reach && ctx.reach.held())
+				await platform.sleep(250);
+		}
+		if (!ok)
 			return alive() ? 'failed' : null;
 	}
 	return alive() ? 'ok' : null;
@@ -501,7 +539,7 @@ export async function readLeaves(ctx, leaves, alive) {
 // held in the store at a place no unit has (SCRATCH), the leaves they hold known, so that the copy reads them as a
 // slot's; a tone or key whose leaves the file does not hold cannot be copied from.
 const SCRATCH = 0x20000000;
-function scratchArea(ctx, area, rows) {
+export function scratchArea(ctx, area, rows) {
 	const S = ctx.store, at = { ...area, base: SCRATCH };
 	for (const [key, l] of [...S.leaves])
 		if (l.base >= SCRATCH)
@@ -529,7 +567,9 @@ function copyOff(ctx, kind, b, k) {
 	return !ctx.midi.connected() ? 'Not connected' : passRefused(ctx, kind);
 }
 // a sound's area to read the copy from -> { area, scratch (held already), why (none: what stopped it) }; busy(text)
-// says what it is doing while it passes through the edit buffer
+// says what it is doing while it passes through the edit buffer.  A sound with no address (a preset's, a board's) is
+// the same until the unit is switched on again: what it was read as is kept, by store, until then
+const passed = new WeakMap();
 async function copySource(ctx, kind, b, k, busy) {
 	if (b.area)
 		return { area: b.area(k) };
@@ -537,6 +577,10 @@ async function copySource(ctx, kind, b, k, busy) {
 		const snd = b.sound(k);
 		return { area: scratchArea(ctx, snd.area, soundRows(ctx, snd, snd.area)), scratch: true };
 	}
+	const S = ctx.store, kept = passed.get(S) || new Map(), id = `${kind}\n${b.id}\n${k}`, had = kept.get(id);
+	passed.set(S, kept);
+	if (had && had.when > S.foundAt)
+		return { area: scratchArea(ctx, had.from, had.rows), scratch: true };
 	let rows = null, from = null;
 	busy(`Reading ${slotIn(ctx, kind, b, k)}…`);
 	try {
@@ -552,8 +596,16 @@ async function copySource(ctx, kind, b, k, busy) {
 		busy(null);
 		ctx.status('');
 	}
+	kept.set(id, { from, rows, when: ++S.tick });
 	return { area: scratchArea(ctx, from, rows), scratch: true };
 }
+// the leads' reads, those of the source shown (banks: none, all of them)
+const leadsLoad = (leads) => async (kind, alive, update, banks) => {
+	for (const l of leads)
+		if ((!banks || banks.some((b) => b.id === l.bank.id)) && !(await l.load(alive, update)))
+			return false;
+	return true;
+};
 // a copy's source as its side panel names it
 const sourceLabel = (ctx, kind, b, k) => (b.said ? b.said(k) : b.file ? b.sound(k).num : slotIn(ctx, kind, b, k));
 
@@ -573,28 +625,37 @@ export function partsBank(ctx, kind, parts, label, o = {}) {
 	const names = parts.map(() => '');
 	let known = !ctx.midi.connected();
 	const area = (p) => (rhythm ? ctx.tempRhythm(p, A) : ctx.tempPatch(p, A));
+	// a part whose bank select names no patch or rhythm set has no edit buffer: the unit answers nothing for it (an
+	// XV-5080's parts 17 to 32 as it comes), so it is not listed or asked
+	const MSB = 'Patch Bank Select MSB (CC# 0)';
+	const edits = (p) => { const at = ctx.partAt(p, A), F = ctx.machine.family; return !F.partEdits || !ctx.map.has(at.id, MSB) || F.partEdits(S.get(at, MSB)); };
 	// (numbered as the parts are elsewhere: 2, not 002)
 	const bank = { id: o.id || 'PARTS', label: o.label || 'PARTS', parts: true, said: (k) => `PART ${parts[k] + 1}`, count: parts.length, names: () => names, num: (k) => parts[k] + 1, own: (k) => String(parts[k] + 1),
 		sel: () => null, area: (k) => area(parts[k]) };
 	const lead = { bank, off: () => (known ? null : 'Reading which parts play one…'), load: async (alive, update) => {
 		if (!ctx.midi.connected())
 			return true;
+		// (what the store holds as the unit has it now is not asked again, nor a name the unit left unanswered)
 		for (const p of all)
-			if (!alive() || !(await S.read(ctx.partAt(p, A))))
+			if (!alive() || !S.holds(ctx.partAt(p, A)) && !(await S.read(ctx.partAt(p, A))))
 				return alive();
-		const mine = all.filter((p) => !!ctx.machine.family.playsRhythm(ctx, p, A) === rhythm);
-		parts.splice(0, parts.length, ...mine);
-		names.splice(0, names.length, ...mine.map(() => ''));
+		const mine = all.filter((p) => !!ctx.machine.family.playsRhythm(ctx, p, A) === rhythm && edits(p));
+		if (!known || mine.join() !== parts.join()) {
+			parts.splice(0, parts.length, ...mine);
+			names.splice(0, names.length, ...mine.map(() => ''));
+		}
 		bank.count = parts.length;
 		known = true;
 		update();
+		const n = ctx.machine.nameBytes[kind];
 		for (let k = 0; k < parts.length; k++) {
 			if (!alive())
 				return false;
-			const at = ctx.map.child(area(parts[k]), common);
-			await S.read(at, ctx.machine.nameBytes[kind]);
+			const at = ctx.map.child(area(parts[k]), common), held = S.holds(at, n) || S.unheard(at);
+			if (!held)
+				await S.read(at, n);
 			names[k] = `${S.name(at) || '—'}  ${label(parts[k])}`;
-			if (k % 4 === 3)
+			if (!held && k % 4 === 3)
 				update();
 		}
 		update();
@@ -618,7 +679,7 @@ export function patchBank(ctx, kind) {
 	const at = ctx.map.child(area, common), names = [''];
 	const bank = { id: 'TEMP', label, parts: true, said: () => label, count: 1, names: () => names, num: () => 1, own: () => '', sel: () => null, area: () => area };
 	const lead = { bank, off: () => null, load: async (alive, update) => {
-		if (ctx.midi.connected())
+		if (ctx.midi.connected() && !S.holds(at, ctx.machine.nameBytes[kind]))
 			await S.read(at, ctx.machine.nameBytes[kind]);
 		names[0] = S.name(at) || '—';
 		update();
@@ -686,6 +747,59 @@ export function keyCarry(ctx, R, K, D) {
 	};
 }
 
+// A rhythm key of waves (WG each wave's, the other blocks shared by them): a wave's chip onto WG, or onto another wave's
+// chip, that wave into the other (its WG); WG's card onto a wave's chip, the chosen wave (w) into it; the KEY chip onto
+// a key of the key strip, the whole key; a shared block's card onto a key of the strip, that block into the key.  The
+// shared blocks are the key's, and take no wave.  D: params(K, id) a key's block's pairs (id null the whole key's),
+// waveParams(K, i) wave i's (its WG, its switch not), n the waves
+const WAVE_KEYS = {};
+export function waveKeyCarry(ctx, R, K, w, D) {
+	const cur = ctx.state.key, wave = (i) => `WAVE ${i + 1}`, key = (n) => `KEY ${noteName(n)}`;
+	const whole = (x) => !!x.key || (!!x.block && x.block !== 'WG');
+	return {
+		set: WAVE_KEYS,
+		lifts: (k) => {
+			const T = keyOf(k);
+			if (T.kind === 'own')
+				return { label: key(cur), what: { key: true } };
+			if (T.kind === 'chip')
+				return { label: wave(T.x), what: { wave: T.x } };
+			if (T.kind === 'card')
+				return T.x === 'WG' ? (w != null ? { label: `${wave(w)}’s WG`, what: { wave: w, block: 'WG' } } : null) : { label: `${key(cur)}’s ${T.x}`, what: { block: T.x } };
+			return null;
+		},
+		takes: (x, k) => {
+			const T = keyOf(k);
+			if (T.kind === 'keys')
+				return whole(x) ? 'keys' : null;
+			if (T.kind === 'key')
+				return whole(x) && T.x !== cur ? (x.key ? `${key(cur)} → ${key(T.x)}` : `${key(cur)}’s ${x.block} → ${key(T.x)}`) : null;
+			if (T.kind === 'chip' && x.wave != null && T.x !== x.wave)
+				return `${wave(x.wave)}${x.block ? '’s WG' : ''} → ${wave(T.x)}`;
+			if (T.kind === 'card' && T.x === 'WG' && x.wave != null && !x.block && w != null && x.wave !== w)
+				return `${wave(x.wave)}’s WG → ${wave(w)}`;
+			return null;
+		},
+		drop: (x, k) => {
+			const T = keyOf(k), S = ctx.store;
+			if (T.kind === 'key') {
+				const id = x.key ? null : x.block;
+				keyOntoKey(ctx, cur, T.x, id, D.params(K, id), D.params(R.key(T.x), id),
+					(n) => (id ? `Its ${n} parameters, shared by the key’s waves.` : `Every parameter of the key (${n}): its name, its ${NUMBERS[D.n]} waves and what they share.`));
+				return;
+			}
+			const to = T.kind === 'chip' ? T.x : w, A = D.waveParams(K, x.wave), B = D.waveParams(K, to);
+			confirmCopy(`Copy ${wave(x.wave)} into ${wave(to)}?`, `Its ${A.length} parameters (its WG); its switch stays.`, async () => {
+				if (!(await copyPairs(S, paired(A, B))))
+					return ctx.status('The unit did not answer.');
+				ctx.status(`Wave ${x.wave + 1} copied into wave ${to + 1}.`);
+			});
+		},
+	};
+}
+// a few things counted in words
+export const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+
 // a parameter's text in a leaf, empty where the machine lacks it (a block in a few words)
 export const said = (ctx, at, x) => (ctx.map.has(at.id, x) && !ctx.store.param(at, x).absent ? ctx.store.text(at, x) : '');
 
@@ -739,6 +853,32 @@ export function toneCarry(ctx, t, D) {
 	};
 }
 
+// COPY FROM… one of a few sounds listed by number and name (a sampler's records, read where they lie): o.lists() the
+// lists in turn, { head (none: no heading), short, style, items: [{ k, n, name }] }; the one picked (o.picked(), o.pick(k))
+// marked; o.foot() what the copy does; COPY, once o.ready(), closes and copies (o.copy()); o.onClose as the dialog's
+export function listCopy(o) {
+	const row = (x) => h('div', { class: 'it' + (o.picked() === x.k ? ' sel' : ''), key: String(x.k), onclick: () => o.pick(x.k) }, h('span', { class: 'n' }, x.n), h('span', {}, x.name));
+	const d = view.dialog(() => [h('h3', {}, o.title),
+		...o.lists().flatMap((l) => [...(l.head ? [h('div', { class: 'lsh' }, l.head)] : []), h('div', { class: l.short ? 'wavelist short' : 'wavelist', ...(l.style ? { style: l.style } : {}) }, l.items.map(row))]),
+		h('div', { class: 'grid', style: { marginTop: '10px' } },
+			h('span', { style: { flex: 1 } }, o.foot()),
+			h('button', { class: 'cool', disabled: !o.ready(), onclick: () => { d.close(); o.copy(); } }, 'COPY'),
+			h('button', { onclick: () => d.close() }, 'Close'))], { cls: 'wide', onClose: o.onClose });
+	return d;
+}
+
+// COPY FROM… one of a few named alike (another of the unit's drum kits), each a button: o.title; o.items [{ label }];
+// COPY, once one is picked, closes and copies it (o.copy(item))
+export function choiceCopy(o) {
+	let pick = null;
+	const d = view.dialog(() => [h('h3', {}, o.title),
+		h('div', { class: 'grid' }, o.items.map((x) => h('button', { class: pick === x ? 'on' : '', onclick: () => { pick = x; d.update(); } }, x.label))),
+		h('div', { class: 'grid', style: { marginTop: '12px' } }, h('span', { style: { flex: 1 } }),
+			h('button', { onclick: () => d.close() }, 'Cancel'),
+			h('button', { class: 'cool', disabled: !pick, onclick: () => { d.close(); o.copy(pick); } }, 'COPY'))]);
+	return d;
+}
+
 // COPY FROM… of tone t's block `id`: the sound browser (PARTS first, where the performance's parts are in reach), and
 // beside its list the picked patch's four tones, each with the block small, a tone switched off dimmed.  Nothing is
 // copied on a pick: a patch, then a tone, the foot reading what goes where; COPY sets the block from that tone, one
@@ -749,6 +889,10 @@ export function toneCarry(ctx, t, D) {
 //   waves(at)      a tone's waves in a few words; glance(at) its block in a few words; thumb(at) its block small, or null
 //   name(i)        a tone's name (none: TONE 1-4)
 //   into           the tones it is copied into, where they are more than tone t (the palette's, chosen together)
+//   catalog        the sounds listed in place of the library's (soundbrowser.js's catalog, its banks' area(k) each
+//                  sound held where it is read); off(b, k) why one cannot be copied from yet; kind the sounds' kind
+//                  (PATCHES); word the side's heading (TONES); load as soundPicker's (none: the leads'); copyAll
+//                  false where the source's whole tone is not offered (COPY ALL)
 export function blockFrom(ctx, P, t, id, D) {
 	const S = ctx.store, src = { key: null, P: null, read: null, tone: null, label: '' };
 	const leads = [D.parts || []].flat(), name = D.name || ((i) => `TONE ${i + 1}`), said = (i) => name(i).replace(/^TONE/, 'Tone');
@@ -762,19 +906,20 @@ export function blockFrom(ctx, P, t, id, D) {
 			return ctx.status('The unit did not answer.');
 		ctx.status(`${src.label} ${name(src.tone).replace(/^TONE/, 'tone')}${bid ? `’s ${bid}` : ''} copied into ${dest.replace(/^T/, 't')}.`);
 	};
-	soundPicker(ctx, null, 'PATCHES', {
+	const kind = D.kind || 'PATCHES';
+	soundPicker(ctx, null, kind, {
 		title: `Copy ${id} from…  into ${dest}’s ${id}`,
 		lead: () => leads.map((l) => l.bank),
-		load: leads.length ? async (kind, alive, update) => { for (const l of leads) if (!(await l.load(alive, update))) return false; return true; } : null,
-		off: (b, k) => (b.lead ? b.lead.off() : copyOff(ctx, 'PATCHES', b, k)),
-		files: true, busy: () => busy,
+		load: D.load || (leads.length ? leadsLoad(leads) : null), loadShown: !D.load,
+		off: D.off || ((b, k) => (b.lead ? b.lead.off() : copyOff(ctx, kind, b, k))),
+		files: true, busy: () => busy, catalog: D.catalog,
 		pick: async (b, k, update, alive) => {
 			const key = `${b.id}:${k}`;
 			if (src.key === key)
 				return;
-			Object.assign(src, { key, P: null, read: null, tone: null, label: sourceLabel(ctx, 'PATCHES', b, k) });
+			Object.assign(src, { key, P: null, read: null, tone: null, label: sourceLabel(ctx, kind, b, k) });
 			update();
-			const got = await copySource(ctx, 'PATCHES', b, k, (x) => { busy = x; update(); });
+			const got = await copySource(ctx, kind, b, k, (x) => { busy = x; update(); });
 			if (src.key !== key)
 				return;
 			if (!got.area) {
@@ -782,13 +927,14 @@ export function blockFrom(ctx, P, t, id, D) {
 				return update();
 			}
 			src.P = D.patchIn(got.area);
-			const read = got.scratch ? 'ok' : await readLeaves(ctx, D.leaves(src.P), () => alive() && src.key === key);
+			const read = got.scratch ? 'ok' : await readLeaves(ctx, D.leaves(src.P).filter((l) => !S.holds(l)), () => alive() && src.key === key);
 			if (read) {
 				src.read = read;
 				update();
 			}
 		},
-		side: (update) => h('div', { class: 'sside' }, h('div', { class: 'sh' }, 'TONES'),
+		unpick: () => Object.assign(src, { key: null, P: null, read: null, tone: null, label: '' }),
+		side: (update) => h('div', { class: 'sside' }, h('div', { class: 'sh' }, D.word || 'TONES'),
 			!src.key ? null : [h('div', { class: 'sn' }, h('small', {}, src.label), src.read === 'ok' ? S.name(src.P.common) : ''),
 				!src.read ? h('div', { class: 'hint' }, 'Reading…') : src.read !== 'ok' ? h('div', { class: 'hint' }, src.read === 'failed' ? 'The unit did not answer.' : src.read) : src.P.tones.map((at, i) => {
 					if (lacks(i))
@@ -802,7 +948,7 @@ export function blockFrom(ctx, P, t, id, D) {
 		ready, ok: `ONLY ${id}`,
 		copy: () => copy(id),
 		// (the whole tone, where the source holds all of it)
-		more: [{ label: 'COPY ALL', ready: () => ready() && !D.params(src.P, src.tone, null).some(([l]) => !S.leaf(l).known), copy: () => copy(null) }],
+		more: D.copyAll === false ? [] : [{ label: 'COPY ALL', ready: () => ready() && !D.params(src.P, src.tone, null).some(([l]) => !S.leaf(l).known), copy: () => copy(null) }],
 	});
 }
 
@@ -827,7 +973,7 @@ export function keyFrom(ctx, K, w, id, D) {
 		Object.assign(src, { n, read: null, wave: null });
 		update();
 		const key = src.key;
-		const got = src.scratch ? 'ok' : await readLeaves(ctx, [src.R.key(n)], () => open() && src.key === key && src.n === n);
+		const got = src.scratch || S.holds(src.R.key(n)) ? 'ok' : await readLeaves(ctx, [src.R.key(n)], () => open() && src.key === key && src.n === n);
 		if (got) {
 			src.read = got;
 			update();
@@ -851,7 +997,7 @@ export function keyFrom(ctx, K, w, id, D) {
 	soundPicker(ctx, null, 'RHYTHM SETS', {
 		title: `Copy ${id ? `${id} ` : 'a key '}from…  into ${what}`,
 		lead: () => leads.map((l) => l.bank),
-		load: leads.length ? async (kind, alive, update) => { for (const l of leads) if (!(await l.load(alive, update))) return false; return true; } : null,
+		load: leads.length ? leadsLoad(leads) : null, loadShown: true,
 		off: (b, k) => (b.lead ? b.lead.off() : copyOff(ctx, 'RHYTHM SETS', b, k)),
 		files: true, busy: () => busy,
 		pick: async (b, k, update, alive) => {
@@ -875,12 +1021,13 @@ export function keyFrom(ctx, K, w, id, D) {
 				for (const [at, n] of D.names(src.R)) {
 					if (!alive() || src.key !== key)
 						return;
-					if (ctx.midi.connected())
+					if (ctx.midi.connected() && !S.holds(at, n))
 						await S.read(at, n);
 				}
 			src.names = true;
 			update();
 		},
+		unpick: () => Object.assign(src, { key: null, R: null, names: false, n: null, read: null, wave: null, why: null, scratch: false, label: '' }),
 		side: (update) => h('div', { class: 'sside' }, h('div', { class: 'sh' }, 'KEYS'),
 			!src.key ? null : [h('div', { class: 'sn' }, h('small', {}, src.label), setName()),
 				src.why ? h('div', { class: 'hint' }, src.why) : !src.names ? h('div', { class: 'hint' }, 'Reading…') : keyRows(update), below(update)]),
@@ -893,4 +1040,48 @@ export function keyFrom(ctx, K, w, id, D) {
 			ctx.status(`${src.label} ${from()} copied into ${what}.`);
 		},
 	});
+}
+
+// A list of names in w by hh, as a section's picture: number and name in columns filled downwards, a page of them at
+// a time (the arrows at its foot where they are more), the chosen one lit.  A press chooses one and, held, sounds a
+// note until it is let go.
+//   o.entries() -> [[value, its number as shown, its name]] (those found already), o.cur() the chosen value (null:
+//   none of these), o.at { page } the page shown (null: the chosen one's) and o.turned() told when it changes,
+//   o.pick(value), o.held a heldNote, o.channel() and o.key() the note heard (a key of null: none), o.watch, o.cls
+const LIST_ROW = 22, LIST_COL = 150;
+export function nameList(w, hh, o) {
+	return picture({ w, h: hh, cls: o.cls || 'mslist', watch: o.watch, draw: (g) => {
+		const all = o.entries(), cur = o.cur(), L = o.at;
+		const rows = Math.max(1, Math.floor((hh - 30) / LIST_ROW)), cols = Math.max(1, Math.floor((w - 8) / LIST_COL)), per = rows * cols;
+		const pages = Math.max(1, Math.ceil(all.length / per)), at0 = all.findIndex(([v]) => v === cur);
+		const page = Math.min(pages - 1, L.page ?? Math.max(0, Math.floor(at0 / per)));
+		const cw = (w - 8) / cols;
+		all.slice(page * per, (page + 1) * per).forEach(([v, n, name], i) => {
+			const x = 4 + Math.floor(i / rows) * cw, y = 4 + (i % rows) * LIST_ROW, on = v === cur;
+			const r = g.rect(x, y, cw - 6, LIST_ROW - 2, { rx: 3, fill: on ? 'sel' : '#00000000', cursor: 'pointer', role: on ? null : 'over-row' });
+			g.text(x + 7, y + 14, n, { size: 10, font: 'mono', fill: on ? 'white' : 'accent' });
+			g.text(x + 7 + (n.length + 1) * 6.6, y + 14, name || '—', { size: 12, fill: on ? 'white' : 'text' });
+			r.on = {
+				down: (e) => {
+					if (e.button !== 0)
+						return false;
+					o.pick(v);
+					if (o.held)
+						o.held.press(o.channel, o.key(), 200);
+					return true;
+				},
+				up: () => o.held && o.held.release(),
+			};
+		});
+		if (!all.length)
+			g.text(12, 20, 'None found', { size: 12, fill: 'faint' });
+		if (pages > 1) {
+			const y = hh - 22, turn = (d) => ({ click: () => { L.page = Math.max(0, Math.min(pages - 1, page + d)); o.turned(); } });
+			g.text(w / 2, y + 14, `${page + 1} / ${pages}`, { size: 10.5, fill: 'dim', anchor: 'middle', font: 'mono' });
+			g.rect(w / 2 - 70, y, 34, 18, { rx: 3, fill: 'pane2', stroke: 'line2', cursor: 'pointer', opacity: page ? 1 : 0.35 }).on = page ? turn(-1) : null;
+			g.text(w / 2 - 53, y + 13, '◀', { size: 10, fill: 'text', anchor: 'middle' });
+			g.rect(w / 2 + 36, y, 34, 18, { rx: 3, fill: 'pane2', stroke: 'line2', cursor: 'pointer', opacity: page < pages - 1 ? 1 : 0.35 }).on = page < pages - 1 ? turn(1) : null;
+			g.text(w / 2 + 53, y + 13, '▶', { size: 10, fill: 'text', anchor: 'middle' });
+		}
+	} });
 }
