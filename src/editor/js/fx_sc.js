@@ -31,7 +31,7 @@ function partsOf(G) {
 let efxShown = null, efxRead = null;
 function efxTypes(ctx, G) {
 	const S = G.store, E = G.efx, T = G.userEfxTypes;
-	const presets = (ctx.scEfx || {}).types || [];
+	const presets = (ctx.efx || {}).types || [];
 	const users = T && S.leaf(T).seen ? range(64).map((pp) => {
 		const n = String(pp + 1).padStart(2, '0');
 		const src = presets.find((t) => t.msb === S.get(T, `User Effect ${n} Type`) && t.lsb === S.get(T, `User Effect ${n} Type LSB`));

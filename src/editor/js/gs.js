@@ -3,7 +3,7 @@
 // the Sound Canvases' PATCH are both made of it; what a map does not have is left out.
 
 import { h, live, watchStore, cell, knob, toggle, select, fader, hslider, num, activity } from './ui.js';
-import { range } from './pages_xv.js';
+import { range } from './pagekit.js';
 import { openPart, partsFrame, partList, midiTable, splitsTable, muteSolo, toneTable, partBoxes } from './parts.js';
 import { kit } from './tonekit.js';
 import { mixerBox, slider, partRows } from './strips.js';
@@ -157,7 +157,7 @@ function gmSounds(ctx, rhythm, map = null) {
 	return soundsKept.get(key);
 }
 function soundsOf(ctx, rhythm, map) {
-	const own = map && ctx.scNames && ctx.scNames.maps[String(map)];
+	const own = map && ctx.nameFile && ctx.nameFile.maps[String(map)];
 	if (own)
 		return rhythm ? [...own.drums, ...userSets(ctx, map)].sort((a, b) => a[0] - b[0]).map(([pc, name]) => ({ msb: 0, lsb: map, pc, name }))
 			: mergeTones(ownTones(own, map), userTones(ctx, map).sort(byNumber).map(([msb, pc, name]) => ({ msb, lsb: map, pc, name })));
@@ -205,7 +205,7 @@ export function userSetsFrom(G, user) {
 // A tone of a Sound Canvas's map by its name: the bank's, else its program's capital tone's; '' for none
 const tonesByNumber = new WeakMap();
 export function toneName(ctx, map, msb, pc) {
-	const own = ctx.scNames && ctx.scNames.maps[String(map)];
+	const own = ctx.nameFile && ctx.nameFile.maps[String(map)];
 	if (!own)
 		return '';
 	let by = tonesByNumber.get(own);
@@ -280,11 +280,11 @@ function gmSoundName(ctx, rhythm, msb, lsb, pc, map = null) {
 	return s ? s.name : '';
 }
 
-// The map a part's sounds come from, on a Sound Canvas with its names (ctx.scNames): the one the channel's bank LSB
+// The map a part's sounds come from, on a Sound Canvas with its names (ctx.nameFile): the one the channel's bank LSB
 // names, else the part's Tone Map Number (0 the one it was set to, Tone Map-0 Number), else the model's own (the
 // last); null elsewhere
 export function partMap(ctx, G, p, lsb = 0) {
-	const maps = ctx.scNames && Object.keys(ctx.scNames.maps);
+	const maps = ctx.nameFile && Object.keys(ctx.nameFile.maps);
 	if (!maps)
 		return null;
 	if (lsb >= 1 && lsb <= maps.length)
@@ -649,7 +649,7 @@ export function efxGroups(t) {
 // a balance, a column of the conversion table)
 export function efxParam(ctx, S, E, d) {
 	const bp = S.param(E, `EFX Parameter ${d.addr - 2}`);
-	const X = ctx.scEfx;
+	const X = ctx.efx;
 	let min, max, text, center, gap;
 	if (d.list) {
 		const names = new Map(d.list);
@@ -695,7 +695,7 @@ export function modifyGroups(G, at) {
 // Solo, where the map has the level a part plays at while another is monitored (the Sound Canvases from the SC-88 on:
 // what their Part Monitor and SOLO write): a part is soloed while some other part's level is 0 and its own is not.
 // S on a part solos it alone, or with those soloed already; S on the last soloed part ends it, every part at 7FH.
-const MONITOR = 'Part Monitor Level';
+export const MONITOR = 'Part Monitor Level';
 export const hasMonitor = (G) => !!G.ext(0) && G.has(G.ext(0), MONITOR);
 // the units that answer for it (the SC-88 and SC-88Pro): elsewhere the level is as the editor last set it
 export const monitorAnswers = (G) => /^SC-88(Pro|VL)?$/.test(G.map.model || '');

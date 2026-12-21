@@ -3,7 +3,7 @@
 // thin rows; the controls those take (a slider, a sound's name box, a list given by hand, a curve that picks itself).
 // All of them widget trees, as ui.js's.
 
-import { h, picture, live, signal, watchSignal, watchStore, valueDrag, mixedCase, toggleFade, rangeEnd } from './ui.js';
+import { h, picture, live, signal, watchSignal, watchStore, valueDrag, mixedCase, toggleFade, rangeEnd, fader, hslider, activity } from './ui.js';
 import { metrics } from './theme.js';
 import { view } from './view.js';
 import { noteName } from './map.js';
@@ -56,6 +56,21 @@ export function mixerBox(strips, o = {}) {
 	} }, strips));
 	return o.before || o.after ? h('div', { class: 'mixrow' }, o.before || null, box, o.after || null) : box;
 }
+
+// a mixer strip's level alone beside its channel's activity (C channels.js, cat the channel)
+export const levelAlone = (S, at, level, label, C, cat) => h('div', { class: 'levels' }, h('div', { class: 'grow' }, h('div', { class: 'pair' },
+	fader(S, at, level, { label, h: 80, fill: true }), activity(C, cat))));
+// A part's strip on the mixer (mixerBox): o.head its heading, then kids (the sound it plays, its controls, its
+// buttons); o.sel the part chosen, o.idle dimmed, o.reveal scrolled to (none where the page reveals no part), o.onclick
+export const mixStrip = (o, ...kids) => h('div', { class: 'strip' + (o.sel ? ' sel' : '') + (o.idle ? ' idle' : ''), ...(o.reveal !== undefined ? { reveal: o.reveal } : {}),
+	onclick: o.onclick }, h('div', { class: 'head' }, o.head), ...kids);
+// the sound a strip's part plays, its bank small over its name; a click (onclick) chooses another; rhythm: its bank in
+// the rhythm sets' colour (undefined: no colour of its own)
+export const stripSound = (title, onclick, bank, name, rhythm) => h('div', { class: 'pname', title, onclick },
+	h('small', rhythm === undefined ? {} : { class: rhythm ? 'rhy' : '' }, bank), name);
+// a strip's buttons at its foot, each { label, title, disabled, run } (null: none), a press not choosing the strip
+export const stripButtons = (...bs) => h('div', { class: 'eb' }, bs.filter(Boolean).map((b) => h('button',
+	{ title: b.title, ...('disabled' in b ? { disabled: b.disabled } : {}), onclick: (e) => { e.stopPropagation(); b.run(); } }, b.label)));
 
 // a sound's name box on one line: its bank and number in small capitals, its name, ▾; a click opens the browser
 export const soundBox = (bank, name, rhythm, onclick, title = 'Choose the sound in the sound browser') =>
@@ -248,7 +263,7 @@ export function drumStrip(o) {
 // A performance's parts as the mixer's strips cut to their heads (the part, its channel, its sound), in the key
 // strip's place: at least 96 px each, widened to fill where all fit, else ◀ ▶ move them.
 //   parts: [{ n (its number as shown), ch, bank, name, rhythm, idle, here, pick(), menu() -> [{ label, run() }] (a
-//            right click's: where the part is opened) }]
+//            right click's: where the part is opened), word (what the menu's head calls it: PART) }]
 //   at: an object that keeps where the strip is ({ from, fit })
 export function partStrip(parts, at = {}) {
 	const moved = signal();
@@ -276,7 +291,7 @@ export function partStrip(parts, at = {}) {
 				title: 'A click chooses the part; a right click for where to open it', onclick: p.pick,
 				oncontextmenu: p.menu ? (e) => {
 					e.preventDefault();
-					const d = view.dialog(() => [h('div', { class: 'menu-head' }, `PART ${p.n}${p.name ? `  ${p.name}` : ''}`),
+					const d = view.dialog(() => [h('div', { class: 'menu-head' }, `${p.word || 'PART'} ${p.n}${p.name ? `  ${p.name}` : ''}`),
 						...p.menu().map((m) => h('div', { class: 'combo', onclick: () => { d.close(); m.run(); } }, m.label))],
 					{ cls: 'ctxmenu', at: { x: e.clientX, y: e.clientY } });
 				} : null },
@@ -398,8 +413,8 @@ function spreadRows(cols, parts, o) {
 export const GAP = { t: '', w: 'gap', cell: () => null };
 
 // a part's key range drawn small in its row (span() its ends as shares of all the keys, fade() its fades'), drawn again
-// as the part changes; a click goes where `go` says (SPLITS)
-export const rowRange = (store, at, span, color, go) => h('div', { class: 'rrange', title: 'The key range: SPLITS', onclick: go },
+// as the part changes; a click goes where `go` says (SPLITS); title its tooltip, where it is another range
+export const rowRange = (store, at, span, color, go, title = 'The key range: SPLITS') => h('div', { class: 'rrange', title, onclick: go },
 	picture({ w: 88, h: 16, cls: 'krange', watch: watchStore(store, at), draw: (g, w) => {
 		const x = (f) => 1 + Math.max(0, Math.min(1, f)) * (w - 2), [a, z, fa, fz] = span();
 		g.rect(0.5, 2.5, w - 1, 11, { rx: 2, fill: 'well', stroke: 'line' });
@@ -411,27 +426,39 @@ export const rowRange = (store, at, span, color, go) => h('div', { class: 'rrang
 // A key range over all 128 keys (a part's in SPLITS), under the keyboard splitKeys draws once in the heading: the
 // range's ends dragged by their white grips, its fades (names.fadeLower, fadeUpper: where the machine has them) by a
 // dot at each slope's foot, shown while the fade has a width; an end dragged keeps its fade's far foot (endDrag); a double-click beside the range, or on
-// an end or a fade's dot, toggles that side's fade (toggleFade).  o.w its width.
+// an end or a fade's dot, toggles that side's fade (toggleFade).  o.w its width; o.lo and o.hi the values it spans
+// where they are not the keys (a velocity range's 1 to 127, under splitScale's numbers), its ends' text then theirs
 export const splitKeys = (o = {}) => {
 	const W = o.w || 960, cw = W / 128;
 	return picture({ w: W, h: 20, cls: 'pic splitkeys', title: o.title || null, draw: (g) => drawKeys(g, 0, 127, (k) => k * cw, cw, 0, 20) });
 };
+export const splitScale = (o = {}) => {
+	const W = o.w || 240, lo = o.lo ?? 1, hi = o.hi ?? 127, X = (v) => ((v - lo) / (hi - lo + 1)) * W;
+	return picture({ w: W, h: 20, cls: 'pic splitkeys', title: o.title || null, draw: (g) => {
+		g.rect(0, 2, W, 16, { rx: 2, fill: 'well' });
+		for (const v of [lo, 32, 64, 96, hi]) {
+			g.rect(Math.round(X(v)) + 0.5, 2, 1, 4, { fill: 'line2' });
+			g.text(Math.min(W - 2, Math.max(2, X(v))), 15, String(v), { size: 9, fill: 'dim', anchor: v === lo ? 'start' : v === hi ? 'end' : 'middle' });
+		}
+	} });
+};
 export function splitStrip(store, at, names, o = {}) {
-	const W = o.w || 960, cw = W / 128, X = (k) => k * cw, B = 22;
+	const lo0 = o.lo ?? 0, N = (o.hi ?? 127) - lo0 + 1, keys = o.lo == null && o.hi == null;
+	const W = o.w || 960, cw = W / N, X = (k) => (k - lo0) * cw, B = 22;
 	const get = (n) => (n && !store.param(at, n).absent ? store.get(at, n) : 0);
 	const has = (n) => !!n && !store.param(at, n).absent;
-	const key = (e) => (e.x / e.w) * 128;
+	const key = (e) => lo0 + (e.x / e.w) * N;
 	const drag = (set) => ({ down: () => { if (o.grab) o.grab(); return true; }, move: (e) => set(key(e)) });
 	const on = has(names.fadeLower) || has(names.fadeUpper) ? { dblclick: (e) => toggleFade(store, at, names, Math.floor(key(e))) } : null;
 	return picture({ w: W, h: B + 2, cls: 'pic splitstrip', on, watch: watchStore(store, at), draw: (g) => {
 		const lo = get(names.lower), hi = get(names.upper), fl = get(names.fadeLower), fu = get(names.fadeUpper);
-		const a = X(lo), z = X(hi + 1), fa = X(Math.max(0, lo - fl)), fz = X(Math.min(128, hi + 1 + fu));
+		const a = X(lo), z = X(hi + 1), fa = X(Math.max(lo0, lo - fl)), fz = X(Math.min(lo0 + N, hi + 1 + fu));
 		g.rect(0, 1, W, B, { rx: 3, fill: 'well' });
 		if (fl || fu)
 			g.path(`M${fa},${B} L${a},2 L${z},2 L${fz},${B} Z`, { fill: o.color || 'accent', opacity: 0.3 });
 		g.rect(a, 2, Math.max(0, z - a), B - 1, { rx: 2, fill: o.color || 'accent', opacity: 0.85 });
 		if (z - a > 70)
-			g.text(a + 8, 16, `${noteName(lo)} – ${noteName(hi)}`, { size: 11, fill: 'white' });
+			g.text(a + 8, 16, keys ? `${noteName(lo)} – ${noteName(hi)}` : `${lo} – ${hi}`, { size: 11, fill: 'white' });
 		if (fl)
 			g.text(fa - 4, 16, `fade ${fl}`, { size: 9.5, fill: 'dim', anchor: 'end' });
 		if (fu)
@@ -449,4 +476,19 @@ export function splitStrip(store, at, names, o = {}) {
 			g.circle(fz, B - 1, 3.5, { fill: 'white', cursor: 'ew-resize' }).on = { ...drag((k) => store.set(at, names.fadeUpper, Math.round(k) - get(names.upper) - 1)),
 				dblclick: () => toggleFade(store, at, names, 0, 'upper') };
 	} });
+}
+
+// A mixer strip's level beside its channel's expression, and its channel's pitch bend below (channels.js): the
+// channel the one the part takes (chan(): channels.js's, where it is not ctx.partChannel's), and drawn again when that
+// changes
+export function levels(ctx, p, at, level, rx, chan = () => ctx.partChannel(p)) {
+	const S = ctx.store;
+	return live(watchStore(S, at, (q) => !q || rx.test(q.name)), () => {
+		const C = ctx.channels, cat = chan();
+		const heard = cat.port ? ' (MIDI IN B: shown as heard, the editor plays MIDI IN A)' : '';
+		return h('div', { class: 'levels' }, h('div', { class: 'grow' }, h('div', { class: 'pair' },
+			fader(S, at, level, { label: 'Vol', h: 80, fill: true }), fader(C, cat, 'Expression', { label: 'Exp', h: 80, fill: true, color: 'green-dim' }),
+			activity(C, cat))),
+		hslider(C, cat, 'Bend', { label: '', w: 80, spring: 8192, title: `Pitch bend, channel ${cat.ch + 1}${heard}` }));
+	});
 }

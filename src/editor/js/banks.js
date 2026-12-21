@@ -10,6 +10,9 @@
 
 const pad = (pc) => String(pc + 1).padStart(3, '0');
 
+// GM2's bank selects (MSB): its drum kits' and its melodic sounds'
+export const GM2_MSB = [120, 121];
+
 // a sound's number, variation:program: the variation GM2's LSB (MSB 120 and 121) or GS's bank number (the MSB)
 export const soundNumber = (msb, lsb, pc) => `${msb === 120 || msb === 121 ? lsb : msb}:${pad(pc)}`;
 
