@@ -529,8 +529,9 @@ function foreignTemp(map, area, part) {
 }
 // a file's sound into an area of its kind: the machine's own Data Sets moved there; another model's to the place of
 // that model's the machine converts from (its own user slot k, or its edit buffer)
+// (false where the unit was out of reach: not sent)
 async function sendSound(ctx, s, to, progress) {
-	await syx.send(ctx, s.msgs, to.base - s.area.base, progress, s.set.via || null);
+	return syx.send(ctx, s.msgs, to.base - s.area.base, progress, s.set.via || null);
 }
 
 // The edit buffer a sound of a kind is auditioned in: the part's where one is given (the picker's), else the one READ
@@ -553,28 +554,33 @@ export async function keepFor(ctx, K, kind, part) {
 	const p = auditionPart(ctx, kind, part), key = `${kind}:${p}`;
 	if (K.kept.has(key))
 		return true;
-	if (!K.edits)
-		K.edits = ctx.editState();
+	const edits = ctx.editState({ kind, part: p });
 	const area = tempOf(ctx, kind, p), rows = [];
 	for (const l of ctx.map.leaves(area)) {
 		if (ctx.midi.connected() && !(await ctx.store.read(l)))
 			return false;
 		rows.push([l, [...ctx.store.leaf(l).bytes]]);
 	}
-	K.kept.set(key, { kind, part: p, rows, name: slotLabel(ctx, kind, p) });
+	K.kept.set(key, { kind, part: p, rows, name: slotLabel(ctx, kind, p), edits });
 	return true;
 }
 export async function putBack(ctx, K) {
 	const S = ctx.store;
 	for (const k of K.kept.values())
 		for (const [l, bytes] of k.rows) {
+			if (ctx.midi.held)
+				return void ctx.midi.onDropped();
 			S.apply(l.base, bytes, true);
 			S.leaf(l).bytes.set(bytes);
 			ctx.midi.dt1(l.base, bytes);
 			await platform.sleep(20);
 		}
-	if (K.kept.size && K.edits)
-		ctx.restoreEdits(K.edits);
+	// (each buffer's edit state as it was before the first sound heard in it)
+	const back = [...K.kept.values()].map((k) => k.edits);
+	if (K.kept.size && K.edits && !back.some((e) => e.key === K.edits.key))
+		back.push(K.edits);
+	for (const e of back)
+		ctx.restoreEdits(e);
 	K.kept.clear();
 	K.edits = null;
 	K.after = null;
@@ -594,7 +600,8 @@ export async function audition(ctx, kind, bank, k, part) {
 	}
 	if (ctx.machine.family.prepareRead)
 		await ctx.machine.family.prepareRead(ctx, kind, p);
-	await sendSound(ctx, s, to);
+	if (!(await sendSound(ctx, s, to)))
+		return false;
 	ctx.replaced(kind, p);
 	usedFile(ctx, bank.item.path);
 	ctx.status(`${s.name || 'The sound'} heard from the ${p != null ? `part ${p + 1}’s` : 'edit'} buffer.`);
@@ -618,7 +625,8 @@ export async function sendToSlots(ctx, kind, list, dst, said) {
 		if (!area || (s.set.places && !s.set.places.test(area.name)))
 			continue;
 		said(n + 1);
-		await sendSound(ctx, s, area);
+		if (!(await sendSound(ctx, s, area)))
+			break;
 		n++;
 	}
 	return n;
@@ -640,14 +648,15 @@ export function sendToParts(ctx, kind, picks, partOf) {
 		const P = plan();
 		busy = true;
 		d.update();
-		let n = 0;
+		let n = 0, cut = false;
 		try {
 			for (const [part, p] of P) {
 				const s = p.bank.sound(p.k);
 				ctx.status(`Sending ${n + 1} of ${P.size}…`);
 				if (s.set.map !== ctx.map)
 					continue;
-				await sendSound(ctx, s, tempOf(ctx, kind, part));
+				if ((cut = !(await sendSound(ctx, s, tempOf(ctx, kind, part)))))
+					break;
 				named.delete(part);
 				n++;
 			}
@@ -655,7 +664,7 @@ export function sendToParts(ctx, kind, picks, partOf) {
 			busy = false;
 			d.close();
 		}
-		ctx.status(`${plural(n, kind)} sent.`);
+		ctx.status(cut ? `${n} of ${plural(P.size, kind)} sent, the rest not: the ${ctx.machine.title} is out of reach.` : `${plural(n, kind)} sent.`);
 		ctx.reload();
 	};
 	const cols = window.innerWidth < 1200 ? 2 : 4;
@@ -671,9 +680,9 @@ export function sendToParts(ctx, kind, picks, partOf) {
 			h('h3', {}, `Send ${picks.length === 1 ? picks[0].name || 'a sound' : plural(picks.length, kind)} to a part`),
 			h('div', { class: 'hint' }, `From part ${first + 1} on${P.size < picks.length ? `: ${picks.length - P.size} left out` : ''}.`),
 			h('div', { class: 'sbslots' }, h('div', { class: 'sbgrid', style: { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${per}, auto)` } }, rows)),
-			h('div', { class: 'sbfoot' }, h('span', { style: { flex: 1 } }), h('span', { class: 'hint' }, busy ? 'Sending…' : !ctx.midi.connected() ? 'Not connected.' : ''),
+			h('div', { class: 'sbfoot' }, h('span', { style: { flex: 1 } }), h('span', { class: 'hint' }, busy ? 'Sending…' : !ctx.midi.connected() ? 'Not connected.' : !ctx.midi.reaches() ? ctx.reach.why() : ''),
 				h('button', { disabled: busy, onclick: () => d.close() }, 'Cancel'),
-				h('button', { class: 'warm', disabled: busy || !ctx.midi.connected(), onclick: go }, 'SEND')))];
+				h('button', { class: 'warm', disabled: busy || !ctx.midi.reaches(), onclick: go }, 'SEND')))];
 	};
 	const d = view.dialog(build, { cls: 'sbdialog send', onKey: () => busy, onClose: () => { alive = false; } });
 	(async () => {
@@ -703,12 +712,14 @@ export async function sendAll(ctx, F) {
 		return;
 	let n = 0;
 	for (const { s } of all) {
-		await syx.send(ctx, s.msgs, 0, (k, t) => ctx.status(`Sending ${F.name}: sound ${n + 1} of ${all.length}, block ${k} of ${t}…`), s.set.via || null);
+		if (!(await syx.send(ctx, s.msgs, 0, (k, t) => ctx.status(`Sending ${F.name}: sound ${n + 1} of ${all.length}, block ${k} of ${t}…`), s.set.via || null)))
+			break;
 		n++;
 	}
 	forgetUser();
 	usedFile(ctx, F.path);
-	ctx.status(`${F.name}: ${n} sound${n === 1 ? '' : 's'} sent.`);
+	ctx.status(n < all.length ? `${F.name}: ${n} of ${all.length} sounds sent, the rest not: the ${ctx.machine.title} is out of reach.`
+		: `${F.name}: ${n} sound${n === 1 ? '' : 's'} sent.`);
 	ctx.reload();
 }
 
@@ -728,16 +739,18 @@ export function folderPick(st, update) {
 			}
 		} }, 'OTHER…') : null];
 }
-export const syxName = (n) => (/\.syx$/i.test(n) ? n : `${n}.syx`).replace(/[\\/:*?"<>|]+/g, '_');
+// a file's name: no separators or signs a file system refuses, nor a leading dot (a hidden file)
+export const syxName = (n) => (/\.syx$/i.test(n) ? n : `${n}.syx`).replace(/[\\/:*?"<>|]+/g, '_').replace(/^\.+/, '_');
 export const today = () => {
 	const d = new Date();
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-// a path not yet taken, or the one asked for after the user agrees to replace it
-export async function freePath(path) {
+// a path not yet taken, or the one asked for after the user agrees to replace it (ask: the question asked, as
+// platform.confirm asks it)
+export async function freePath(path, ask = platform.confirm) {
 	if (!platform.readPath || !platform.readPath(path))
 		return path;
-	return (await platform.confirm(`${baseName(path)} is there already. Replace it?`)) ? path : null;
+	return (await ask(`${baseName(path)} is there already. Replace it?`)) ? path : null;
 }
 
 // messages for sounds at places of a map, from their rows
@@ -819,7 +832,7 @@ export function exportDialog(ctx, kind, picks) {
 }
 
 // NEW FILE…: its name, the folder, what it starts with (nothing, the edit buffer, a user bank; or, from EXPORT…, the
-// sounds being exported), pinned or not
+// sounds being exported; or o.made alone, { id, label, right, bytes() }: what WRITE… saves), pinned or not
 export function newFileDialog(ctx, o = {}) {
 	const K = kinds(ctx) || {};
 	const banks = Object.keys(K).flatMap((kind) => banksOf(ctx, kind).filter((b) => b.user && b.area).map((b) => ({ kind, b })));
@@ -841,7 +854,9 @@ export function newFileDialog(ctx, o = {}) {
 			...(ed && K[ed.kind] ? [{ id: 'buffer', label: 'The edit buffer', right: bufName() }] : []),
 			...banks.map(({ kind, b }) => ({ id: `bank:${kind}:${b.id}`, label: `The ${b.id === 'USER' ? 'user' : b.label.toLowerCase()} ${kind.toLowerCase()}`, right: String(b.count), kind, b }))];
 	// (a family's own: what a Sound Canvas sends of itself)
-	if (!o.picks && ownLib(ctx) && ownLib(ctx).starts)
+	if (o.made)
+		starts.splice(0, starts.length, o.made);
+	else if (!o.picks && ownLib(ctx) && ownLib(ctx).starts)
 		starts.splice(0, starts.length, ...ownLib(ctx).starts(ctx, o));
 	const st = { name: o.name || `${ctx.machine.title} sounds.syx`, folder: folders()[0] || '', start: o.start || starts[0].id, pin: true, busy: false };
 	const go = async () => {
@@ -970,7 +985,7 @@ export function backupDialog(ctx, o = {}) {
 		h('div', { class: 'grid' }, h('span', { class: 'hint fl' }, 'Folder'), folderPick(st, () => d.update())),
 		h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }), h('span', { class: 'hint' }, st.busy ? 'Reading the machine…' : ''),
 			h('button', { disabled: st.busy, onclick: () => d.close() }, 'Cancel'),
-			h('button', { class: 'cool', disabled: st.busy || !ctx.midi.connected() || !backupAreas(ctx, st).length, onclick: go }, 'BACK UP'))];
+			h('button', { class: 'cool', disabled: st.busy || !ctx.midi.reaches() || !backupAreas(ctx, st).length, onclick: go }, 'BACK UP'))];
 	const d = view.dialog(build, { cls: 'wide libfile', onKey: () => st.busy });
 	return d;
 }
@@ -1028,16 +1043,19 @@ export function restoreDialog(ctx, F) {
 			// (sent as one where the family does several writes so; a sound its family's send says the unit refused
 			// stops it)
 			const all = chosen.flatMap((g) => g.sounds), L = ownLib(ctx);
-			let n = 0, stopped = false;
+			let n = 0, stopped = false, cut = false;
 			const run = async () => {
 				n = 0;
 				stopped = false;
+				cut = false;
 				for (const s of all) {
+					if (!ctx.midi.reaches())
+						return !(cut = true);
 					if (s.send) {
 						if ((await s.send(ctx, (k, t) => ctx.status(`Restoring: ${n + 1} of ${all.length}, ${k} of ${t}…`))) === false)
 							return !(stopped = true);
-					} else
-						await syx.send(ctx, s.msgs, 0, (k, t) => ctx.status(`Restoring: ${n + 1} of ${all.length}, block ${k} of ${t}…`), s.set.via || null);
+					} else if (!(await syx.send(ctx, s.msgs, 0, (k, t) => ctx.status(`Restoring: ${n + 1} of ${all.length}, block ${k} of ${t}…`), s.set.via || null)))
+						return !(cut = true);
 					n++;
 				}
 				return true;
@@ -1045,7 +1063,8 @@ export function restoreDialog(ctx, F) {
 			await (L && L.batch ? L.batch(ctx, 'Restoring', run) : run());
 			forgetUser();
 			usedFile(ctx, F.path);
-			ctx.status(stopped ? `${F.name}: ${n} of ${all.length} restored, then the unit took no more.` : `${F.name}: restored.`);
+			ctx.status(cut ? `${F.name}: ${n} of ${all.length} restored, the rest not: the ${ctx.machine.title} is out of reach.`
+				: stopped ? `${F.name}: ${n} of ${all.length} restored, then the unit took no more.` : `${F.name}: restored.`);
 			if (stopped && L && L.refused)
 				await L.refused(ctx);
 		} finally {
@@ -1061,7 +1080,7 @@ export function restoreDialog(ctx, F) {
 		toggleRow(st.first, `Back up the machine first, as Backup ${today()} before restore.syx`, () => { st.first = !st.first; d.update(); }),
 		h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }), h('span', { class: 'hint' }, st.busy ? 'Restoring…' : ''),
 			h('button', { disabled: st.busy, onclick: () => d.close() }, 'Cancel'),
-			h('button', { class: 'warm', disabled: st.busy || !ctx.midi.connected() || !F.groups.some((g) => st[g.id]) || (st.first && !folders().length), onclick: go }, 'RESTORE'))];
+			h('button', { class: 'warm', disabled: st.busy || !ctx.midi.reaches() || !F.groups.some((g) => st[g.id]) || (st.first && !folders().length), onclick: go }, 'RESTORE'))];
 	const d = view.dialog(build, { cls: 'wide libfile', onKey: () => st.busy });
 	return d;
 }
@@ -1104,7 +1123,8 @@ export function fileHead(ctx, src) {
 		h('div', { class: 'about' }, h('b', {}, F.name, h('span', { class: 'pill model' }, F.model)),
 			h('span', {}, [F.profile ? `profile ${x.name}` : fileOfPath(F.path), contentsText(F), x.size ? sizeWords(x.size) : null, conv].filter(Boolean).join(' · '))),
 		L ? h('button', { onclick: () => L.show(fileOfPath(F.path)) }, 'SHOW FILE') : null,
-		F.backup ? h('button', { class: 'warm', disabled: !ctx.midi.connected(), onclick: () => restoreDialog(ctx, F) }, 'RESTORE…')
-			: h('button', { disabled: !ctx.midi.connected() || !Object.keys(F.sounds).length, onclick: () => sendAll(ctx, F) }, 'SEND ALL…'));
+		// (what reaches the unit marked so: greyed while it is out of reach)
+		F.backup ? h('button', { class: 'warm unit', disabled: !ctx.midi.reaches(), onclick: () => restoreDialog(ctx, F) }, 'RESTORE…')
+			: h('button', { class: 'unit', disabled: !ctx.midi.reaches() || !Object.keys(F.sounds).length, onclick: () => sendAll(ctx, F) }, 'SEND ALL…'));
 }
 const sizeWords = (n) => (n < 1024 ? `${n} bytes` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
