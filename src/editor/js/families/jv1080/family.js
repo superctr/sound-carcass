@@ -1,13 +1,14 @@
-// The JV-1080's ways, which the JV-880's take for their own where they do not differ (families/jv880.js): Panel mode
-// chooses patch or performance, and the rhythm set is a performance part's, the map's rhythm part.
+// The JV-1080's ways, which the JV-2080's take for their own where they do not differ (machines/jv2080/machine.js):
+// Panel mode chooses patch or performance, and the rhythm set is a performance part's, the map's rhythm part.
 
-import { platform } from '../platform.js';
+import { platform } from '../../platform.js';
+import { rhythmPart, panelMode, chooseInMode } from '../../panelmode.js';
+import { own, boards, load, empty } from '../../tables.js';
 
 export const jv1080 = {
 	id: 'jv1080',
-	// a part's patch always has its edit buffer
-	partEdits: () => true,
-	soundMode: { PATCH: 1, PERFORMANCE: 0, RHYTHM: 0 },
+	// its parts and rhythm part, Panel mode and how a sound is chosen and read (panelmode.js)
+	...rhythmPart, ...panelMode, ...chooseInMode,
 	// a JV-1080 in GM mode takes no exclusive messages but the universal ones: GM System Off brings it back; true
 	// when it did
 	async wake(ctx, tab) {
@@ -18,41 +19,12 @@ export const jv1080 = {
 		await ctx.store.read(ctx.sys);
 		return true;
 	},
-	select: () => false,
-	// RHYTHM and PERFORM are one Panel mode, which the firmware's play screens tell apart: where the emulator reads
-	// them (platform.panel.mode), the mode key the tab asks for pressed once the Panel mode is sent, and again while
-	// the firmware has not taken it (a JV-1080 drops keys while its glass says it transmits)
-	async entered(ctx, tab) {
-		const P = platform.panel;
-		if (!P || !P.mode || !P.keys || !['RHYTHM', 'PERFORMANCE'].includes(tab))
-			return;
-		let ram = P.mode();
-		for (let t = 0; ram === 'patch' && t < 8; t++) {
-			await platform.sleep(125);
-			ram = P.mode();
-		}
-		const key = tab === 'RHYTHM' && ram === 'performance' ? 'rhythm' : tab === 'PERFORMANCE' && ram === 'rhythm' ? 'perform' : null;
-		if (!key)
-			return;
-		const want = tab === 'RHYTHM' ? 'rhythm' : 'performance';
-		for (let tries = 0; tries < 8 && P.mode() !== want; tries++) {
-			P.keys([[0, key, 1], [80, key, 0]]);
-			for (let t = 0; t < 4 && P.mode() !== want; t++)
-				await platform.sleep(125);
-		}
-	},
-	tabFor: (ctx, v) => (v === 0 ? (ctx.state.mode === 'RHYTHM' ? 'RHYTHM' : 'PERFORMANCE') : 'PATCH'),
-	rhythmPart: (ctx) => ctx.map.rhythmPart,
-	playsRhythm: (ctx, part) => part === ctx.map.rhythmPart,
 	// the unit reports the patch mode's patch by group, ID and number, the slot the library reads it from
 	reportsSlot: true,
 	boardGroup: () => 2,
 	groupNumber: (type, nn) => (type === 2 ? `SR-JV80-${nn}` : ''),
 	groupName: (type, id) => (type === 0 ? `INT-${'AB'[id - 1] || id}` : `PCM ${id}`),
 
-	userCategories: false,
-	// a part plays a patch, or the rhythm part its rhythm set
-	partKinds: (ctx, part) => [part === ctx.map.rhythmPart ? 'RHYTHM SETS' : 'PATCHES'],
 	// the JV-1080's numbers: 80 USER, 81 PR-A to PR-D by LSB, 84 a board by socket (LSB bit 0 its second 128)
 	userSel: () => (k) => [80, 0, k],
 	banks(ctx, kind, K, cardNumber) {
@@ -96,30 +68,6 @@ export const jv1080 = {
 		const g = part == null ? 'Patch mode patch group' : 'Patch group', n = part == null ? 'Patch mode patch number' : 'Patch number';
 		return S.get(at, g) === 0 && S.get(at, `${g} ID`) === 1 ? S.get(at, n) : null;
 	},
-	// bank select and program change on the channel that plays the sound (the system's selection parameters report
-	// the choice and do not make it): the patch mode's, the control channel for a performance, a part's own channel
-	// (the rhythm part's for its rhythm set)
-	choose(ctx, kind, sel, part, again, select, partAt) {
-		const S = ctx.store, sys = ctx.sys;
-		return select(kind === 'PERFORMANCES' ? S.get(sys, 'Control channel')
-			: kind === 'RHYTHM SETS' || part != null ? S.get(partAt(kind === 'RHYTHM SETS' ? ctx.map.rhythmPart : part), 'MIDI channel')
-				: S.get(sys, 'Patch receive channel'));
-	},
-	// a JV takes a patch-mode patch only in patch mode, and a performance's or a part's sound only in performance
-	// mode; the channel it is chosen on is read from the unit first
-	async prepareRead(ctx, kind, part) {
-		if (!ctx.midi.connected())
-			return;
-		const want = kind === 'PATCHES' && part == null ? 1 : 0;
-		await ctx.store.read(ctx.sys);
-		if (part != null)
-			await ctx.store.read(ctx.map.child(ctx.map.tempPerformance(), `Performance Part (Part ${part + 1})`));
-		if (ctx.store.get(ctx.sys, 'Panel mode') !== want) {
-			ctx.store.set(ctx.sys, 'Panel mode', want, false);
-			ctx.store.flush();
-			await platform.sleep(500);
-		}
-	},
 	// after a bank's names were scanned: the patch mode's patch chosen again by bank select, its system taking no
 	// selection
 	restoreAfterScan(ctx, kind, back, choose) {
@@ -131,3 +79,12 @@ export const jv1080 = {
 			choose(ctx, kind, { sel: (k) => [...to, k & 127] }, num);
 	},
 };
+
+// the JV-1080: its boards' waves in group 2, their sounds under EXP-A
+export async function readJV1080(model, cards, say = () => {}) {
+	const out = empty();
+	await own(model, out, say);
+	await boards(model, cards, out, say, () => 2, (sock) => `EXP-${sock.toUpperCase()}`);
+	out.curves = await load(`maps/curves_${model}.json`);
+	return out;
+}

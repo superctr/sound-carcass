@@ -1,32 +1,28 @@
-// The JVs' EFFECTS, as blocks for fxpage.js, in the XV family's shape (fx_xv.js).  The JV-1080 and JV-2080: a patch's
+// The JV-1080's and JV-2080's EFFECTS, as blocks for fxpage.js, in the XV family's shape (families/xv/fx.js): a patch's
 // tones, each with its output and its sends, or a performance's parts as one card (where each goes; their sends are
-// MIXER's) at the left; the EFX (on a JV-2080's performance
-// three, A to C, each its own or a part's patch's, a part choosing which by its EFX select) with its type, its
-// parameters as the type's own pages have them (maps/fx_<model>.json), its sends and output, and its two controls;
-// the chorus, into the reverb or the mix, and the reverb; the outputs.  The JV-880: the tones (each a dry level to
-// MAIN or SUB and two sends) or the parts as one card (each to MAIN, SUB or as its patch says), the chorus and the
-// reverb, and the unit's own switches.
+// MIXER's) at the left; the EFX (on a JV-2080's performance three, A to C, each its own or a part's patch's, a part
+// choosing which by its EFX select) with its type, its parameters as the type's own pages have them
+// (maps/fx_<model>.json), its sends and output, and its two controls; the chorus, into the reverb or the mix, and the
+// reverb; the outputs.
 
-import { select, fxParam } from './ui.js';
-import { slider } from './strips.js';
-import { platform } from './platform.js';
-import { diagramFor } from './fx_diagrams.js';
-import { fxPage, assignGroup } from './fxpage.js';
-import { item, group, ref, viewsOf } from './fx_synth.js';
-import { partsCard } from './fx_parts.js';
-import { togetherCards, linkTones } from './tonekit.js';
+import { select, fxParam } from '../../ui.js';
+import { slider } from '../../strips.js';
+import { diagramFor } from '../../fx_diagrams.js';
+import { fxPage, assignGroup } from '../../fxpage.js';
+import { item, group, ref, viewsOf, end, watchRouting } from '../../fx_synth.js';
+import { partsCard } from '../../fx_parts.js';
+import { togetherCards, linkTones } from '../../tonekit.js';
 
 // an output assign's text as the end it reaches
-const OUTS = { MIX: 'oMIX', OUTPUT1: 'oOUT1', OUTPUT2: 'oOUT2', DIR1: 'oOUT1', DIR2: 'oOUT2', MAIN: 'oMAIN', SUB: 'oSUB', PATCH: 'oPATCH' };
+const OUTS = { MIX: 'oMIX', OUTPUT1: 'oOUT1', OUTPUT2: 'oOUT2', DIR1: 'oOUT1', DIR2: 'oOUT2', PATCH: 'oPATCH' };
 const DOES = {
 	cho: 'A stereo chorus: a delay swept by an LFO, fed back.',
 	rev: 'Rooms, halls, a plate and delays, by its type.',
 	ctl: 'Each control moves the EFX’s controlled parameter.',
 	mix: 'The stereo mix.',
 };
-const end = (id, title, description) => ({ id, kind: 'end', title, description });
 
-// H: what pages_jv1080.js knows of the unit (patchAt, perfAt, partName, efxSlots, efxFrom)
+// H: what pages.js knows of the unit (patchAt, perfAt, partName, efxSlots, efxFrom)
 export function jvEffects(ctx, mode, H) {
 	const S = ctx.store, st = ctx.state, sel = st.fxSel;
 	const P = mode === 'PATCH' ? H.patchAt(ctx) : null, X = P ? null : H.perfAt(ctx);
@@ -115,7 +111,7 @@ export function jvEffects(ctx, mode, H) {
 		});
 		ctlGroups.push(assignGroup(slots.length > 1 ? name : 'Controls', rows, ['Source', 'Depth'], { sourceW: 110, targetW: 160 }));
 		const typeText = S.text(at, 'EFX:Type');
-		const pic = diagramFor('JV-1080', 'mfx', type);
+		const pic = diagramFor('mfx', type + 1);
 		blocks.push({ id: x.id, title: name, kind: 'insert', tag: x.from == null ? (X ? 'PERFORM' : '') : `PART ${x.from + 1}`,
 			type: ref(S, at, 'EFX:Type'), output: ref(S, at, 'EFX:Output assign'),
 			minis: [ref(S, at, 'EFX:Output level', 'Out'), ref(S, at, 'EFX:Chorus send level', 'Cho'), ref(S, at, 'EFX:Reverb send level', 'Rev')],
@@ -176,26 +172,8 @@ export function jvEffects(ctx, mode, H) {
 
 // the page, drawn again where the routing changes (an assign, a type, a source, a switch, a send to or from nothing);
 // a type's parameters read again once the unit has set their defaults
-function watch(ctx, ats) {
-	const S = ctx.store, zero = new Map();
-	for (const at of ats)
-		S.bind(at, (q) => {
-			if (!q)
-				return;
-			if (/:Type$/.test(q.name)) {
-				platform.timer(() => S.read(at).then(() => ctx.render(false)), 300);
-				return ctx.render(false);
-			}
-			if (/Output (assign|select)$|Source$|EFX select$|switch$|Control source \d$|^Chorus output$/.test(q.name))
-				return ctx.render(false);
-			if (/send level$|^Dry level$/.test(q.name)) {
-				const k = `${at.base}:${q.name}`, z = !S.get(at, q.name);
-				if (zero.has(k) && zero.get(k) !== z)
-					ctx.render(false);
-				zero.set(k, z);
-			}
-		});
-}
+const ROUTING = { type: /:Type$/, routes: /Output assign$|Source$|EFX select$|switch$|Control source \d$/, sends: /send level$/ };
+const watch = (ctx, ats) => watchRouting(ctx, ats, ROUTING);
 export function jvEffectsPage(ctx, mode, H) {
 	const d = jvEffects(ctx, mode, H);
 	const P = mode === 'PATCH' ? H.patchAt(ctx) : null, X = P ? null : H.perfAt(ctx);
@@ -208,88 +186,3 @@ export function jvEffectsPage(ctx, mode, H) {
 	return [fxPage(d)];
 }
 export const jvEffectsViews = (ctx, mode, H) => viewsOf(ctx, jvEffects(ctx, mode, H));
-
-// ------------------------------------------------------------------ the JV-880
-
-// fxAt: the patch's or the performance's common; list: the tones or the parts; perf; label(i) a part's sound; open(p)
-// MIXER, part p chosen
-export function jv880Effects(ctx, fxAt, o) {
-	const S = ctx.store, st = ctx.state, sel = st.fxSel, C = fxAt, perf = !!o.perf, sys = ctx.sys;
-	const blocks = [], wires = [], sources = [];
-	const it = (at, n, label, x) => item(S, at, n, label, x);
-	const word = perf ? 'part' : 'tone';
-	if (perf) {
-		// the parts as one card: where each goes; their levels, pans, sends and outputs are MIXER's
-		const C = partsCard({
-			parts: o.list.map((at, p) => ({ p, label: String(p + 1), name: o.label(p), to: OUTS[S.text(at, 'Output select')] || 'oMAIN' })),
-			dests: [{ key: 'oMAIN', label: 'MAIN', id: 'oMAIN' }, { key: 'oSUB', label: 'SUB', id: 'oSUB' }, { key: 'oPATCH', label: 'PATCH', id: 'oPATCH' }],
-			chosen: sel === 'parts',
-			sends: [['Chorus switch', 'cho'], ['Reverb switch', 'rev']].filter(([n]) => o.list.some((at) => S.get(at, n))).map(([, id]) => id),
-			open: o.open,
-			description: 'Where each part goes: MAIN, SUB or as its patch says.',
-		});
-		sources.push('parts');
-		blocks.push(C.block);
-		wires.push(...C.wires);
-	} else {
-		// (the tones chosen together, as on PALETTE)
-		const card = togetherCards(ctx, (t) => `${word}${t}`, sel, (id) => { st.fxSel = id; ctx.render(false); });
-		o.list.forEach((at, t) => {
-			const id = `${word}${t}`, out = OUTS[S.text(at, 'Output select')] || 'oMAIN';
-			sources.push(id);
-			blocks.push({ id, title: `${word.toUpperCase()} ${t + 1}`, kind: 'source', tag: `→ ${S.text(at, 'Output select')}`, ...card(t),
-				minis: [ref(S, at, 'Dry level', 'Dry'), ref(S, at, 'Chorus send level', 'Cho'), ref(S, at, 'Reverb send level', 'Rev')],
-				description: `Tone ${t + 1}’s dry level to MAIN or SUB, and its sends to the chorus and the reverb.`,
-				groups: [group('Output', [it(at, 'Output select', 'Output'), it(at, 'Dry level', 'Dry', { knob: true })]),
-					group('Sends', [it(at, 'Chorus send level', 'Chorus', { knob: true }), it(at, 'Reverb send level', 'Reverb', { knob: true })])] });
-			if (S.get(at, 'Dry level'))
-				wires.push([id, out, 'out']);
-			if (sel === id) {
-				if (S.get(at, 'Chorus send level'))
-					wires.push([id, 'cho', 'send']);
-				if (S.get(at, 'Reverb send level'))
-					wires.push([id, 'rev', 'send']);
-			}
-		});
-	}
-	const unit = (n) => group('Whole unit', [it(sys, n, 'On')]);
-	blocks.push({ id: 'cho', title: 'CHORUS', kind: 'send', tag: perf ? 'PERFORM' : '', type: ref(S, C, 'Chorus type'), levels: [ref(S, C, 'Chorus level', 'Level')],
-		output: ref(S, C, 'Chorus output'), off: !S.get(sys, 'Chorus switch'), primary: [ref(S, C, 'Chorus rate', 'Rate'), ref(S, C, 'Chorus depth', 'Depth')],
-		dtag: S.text(C, 'Chorus type'), description: 'A chorus or a flanger, by its type.',
-		groups: [group('Type', [it(C, 'Chorus type', 'Type')]), group('Level', [it(C, 'Chorus level', 'Level', { knob: true }), it(C, 'Chorus output', 'Output')]),
-			group('Modulation', [it(C, 'Chorus rate', 'Rate', { knob: true, primary: true }), it(C, 'Chorus depth', 'Depth', { knob: true, primary: true }),
-				it(C, 'Chorus feedback', 'Feedback', { knob: true })]), unit('Chorus switch')] });
-	blocks.push({ id: 'rev', title: 'REVERB', kind: 'send', tag: perf ? 'PERFORM' : '', type: ref(S, C, 'Reverb type'), levels: [ref(S, C, 'Reverb level', 'Level')],
-		off: !S.get(sys, 'Reverb switch'), primary: [ref(S, C, 'Reverb time', 'Time')], dtag: S.text(C, 'Reverb type'), description: DOES.rev,
-		groups: [group('Type', [it(C, 'Reverb type', 'Type')]), group('Level', [it(C, 'Reverb level', 'Level', { knob: true })]),
-			group('Reverb', [it(C, 'Reverb time', 'Time', { knob: true, primary: true }), ctx.map.has(C.id, 'Delay feedback') ? it(C, 'Delay feedback', 'Feedback', { knob: true }) : null,
-				ctx.map.has(C.id, 'Reverb feedback') ? it(C, 'Reverb feedback', 'Feedback', { knob: true }) : null]), unit('Reverb switch')] });
-	wires.push(S.text(C, 'Chorus output') === 'REV' ? ['cho', 'rev', 'send'] : ['cho', 'oMAIN', 'out'], ['rev', 'oMAIN', 'out']);
-	const used = new Set(wires.map((w) => w[1]));
-	const outs = [['oMAIN', 'MAIN L·R', 'The main outputs, with the chorus and the reverb.'], ['oSUB', 'SUB L·R', 'The sub outputs, dry.'],
-		['oPATCH', 'AS THE PATCH', 'Each part’s patch’s own output select.']].filter(([id]) => id === 'oMAIN' || used.has(id));
-	for (const [id, title, description] of outs)
-		blocks.push(end(id, title, description));
-	blocks.push({ id: 'sys', title: 'OUTPUT MODE', kind: 'control', lines: [['', `${S.text(sys, 'Output mode')}`]],
-		description: 'The whole unit’s output mode: at OUT4 every output is dry.',
-		groups: [group('Outputs', [it(sys, 'Output mode', 'Outputs')]), group('Switches', [it(sys, 'Chorus switch', 'Chorus'), it(sys, 'Reverb switch', 'Reverb')])] });
-	const ids = new Set(blocks.map((b) => b.id));
-	return {
-		key: `${ctx.machine.id}:${perf ? 'PERFORMANCE' : 'PATCH'}`, blocks,
-		chain: [sources.map((x) => [x]), [['cho'], ['rev']], outs.map(([id]) => [id])],
-		links: false, under: { sys: 'rev' },
-		wires: wires.filter(([x, y]) => ids.has(x) && ids.has(y)),
-		selected: ids.has(sel) && !/^o/.test(sel) ? sel : 'rev',
-		choose: (id) => { st.fxSel = id; ctx.render(false); },
-		again: () => ctx.render(false),
-		move: null,
-	};
-}
-export function jv880EffectsPage(ctx, fxAt, o) {
-	watch(ctx, [fxAt, ...o.list, ctx.sys]);
-	// (an edit to one of the tones chosen together goes to the others)
-	if (!o.perf)
-		linkTones(ctx, o.list);
-	return [fxPage(jv880Effects(ctx, fxAt, o))];
-}
-export const jv880EffectsViews = (ctx, fxAt, o) => viewsOf(ctx, jv880Effects(ctx, fxAt, o));
