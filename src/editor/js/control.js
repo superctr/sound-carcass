@@ -4,7 +4,8 @@
 //   find {text, n, contains}   the matches: [{ text, tag, box: [x, y, w, h], disabled, layer }], the topmost layer's
 //                              (a list dropped over the page, then a dialog, then the page), an exact text, title or
 //                              name (a glyph's button's aria-label) first, else those it begins
-//   press {text, n}            the match scrolled into view, the point to press: { x, y, text }, or { error }
+//   press {text, n}            the match scrolled into view, the point to press: { x, y, text }, or { error }; n past
+//                              the shown matches counts on into those scrolled away
 //   busy                       why the editor is not idle, or '' where it is
 
 import { busyPassing } from './library.js';
@@ -70,7 +71,7 @@ function seen(el) {
 // those, the ones a press reaches a control through, where any does
 const isControl = (el) => controlOf(el) !== el || (el.matches && el.matches(CONTROL)) || !!(el.__on && el.__on.size);
 
-function matches(text, contains) {
+function matches(text, contains, all = false) {
 	const want = clean(text), lower = want.toLowerCase();
 	for (const [layer, root] of layers()) {
 		const memo = new Map(), exact = [], begins = [], within = [];
@@ -92,7 +93,8 @@ function matches(text, contains) {
 		const inner = (list) => {
 			const laid = list.filter((m) => !list.some((o) => o !== m && m.el.contains(o.el)))
 				.filter((m) => shown(m.el.getBoundingClientRect())).map((m) => ({ ...m, seen: seen(m.el), layer }));
-			const on = laid.filter((m) => m.seen), some = on.length ? on : laid;
+			// (all: those scrolled away after the shown ones, for a press by number past them)
+			const on = laid.filter((m) => m.seen), some = all && on.length ? [...on, ...laid.filter((m) => !m.seen)] : on.length ? on : laid;
 			// (to press: those a press reaches a handler or a control through, where there are any)
 			const pressed = contains ? [] : some.filter((m) => isControl(m.el));
 			return pressed.length ? pressed : some;
@@ -118,8 +120,10 @@ function pick(arg) {
 		const near = matches(arg.text, true).slice(0, 5).map((m) => `"${m.t.slice(0, 40)}"`);
 		return { error: `no "${arg.text}" on screen${near.length ? `; with it in their text: ${near.join(', ')}` : ''}` };
 	}
+	// (a number past the shown ones counts on into those scrolled away: a row further down a pane that scrolls)
+	const every = arg.n > all.length ? matches(arg.text, false, true) : all;
 	if (arg.n)
-		return all[arg.n - 1] ? { m: all[arg.n - 1] } : { error: `no #${arg.n}: ${all.length} match${all.length > 1 ? 'es' : ''} of "${arg.text}"` };
+		return every[arg.n - 1] ? { m: every[arg.n - 1] } : { error: `no #${arg.n}: ${every.length} match${every.length > 1 ? 'es' : ''} of "${arg.text}"` };
 	if (all.length > 1)
 		return { error: `${all.length} matches of "${arg.text}": ${listed(all)}` };
 	return { m: all[0] };
@@ -167,8 +171,14 @@ function busy() {
 		return `${midi.queue.length} requests are queued`;
 	if (midi && midi.collecting)
 		return 'a dump is being taken';
+	// (a store that sends and asks its own way)
+	const own = xv.store && xv.store.busy ? xv.store.busy() : '';
+	if (own)
+		return own;
 	if (xv.reads && xv.reads())
 		return 'the page is being read';
+	if (xv.panelResting && xv.panelResting())
+		return 'what the unit\'s panel chose is being looked at';
 	if (busyPassing())
 		return 'sounds are being copied';
 	return '';

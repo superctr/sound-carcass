@@ -145,22 +145,26 @@ const machineAsk = (request) => {
 	}
 };
 
-// why the editor is not idle, or '': a request awaiting its answer, a page read, a copy; MIDI within 500 ms; the
-// host's own work (scgui's reading of an image or the library, the drive's job)
-function busyWhy() {
+// why the editor is not idle, or '': a request awaiting its answer, a page read, a copy; MIDI within 500 ms (not
+// counting what went before `after`); the host's own work (scgui's reading of an image or the library, the drive's job)
+function busyWhy(after = 0) {
 	const own = globalThis.__control ? globalThis.__control('busy') : '';
 	if (own)
 		return own;
-	if (H && H.midiAt && now() - H.midiAt() < 500)
+	if (H && H.midiAt && H.midiAt() > after && now() - H.midiAt() < 500)
 		return 'MIDI went to or came from the machine within 500 ms';
 	const host = machineAsk('busy');
 	return host && host.busy ? host.busy : '';
 }
 
+// (and the unit has taken the data sets sent to it: one it answers a request after them, asked where none was
+// answered since, on a unit that answers requests by address and is in reach; it may still be at them after the
+// editor's last message, a run of them that ends a copy through its edit buffer.  Its answer stands for the wait on
+// MIDI after it: what the unit had to say came before it)
 async function idle(seconds = 60) {
 	let since = null, why = '';
-	await until(() => {
-		why = busyWhy();
+	const quiet = (after = 0) => until(() => {
+		why = busyWhy(after);
 		if (why) {
 			since = null;
 			return false;
@@ -169,6 +173,17 @@ async function idle(seconds = 60) {
 			since = now();
 		return now() - since >= 300;
 	}, seconds, () => `not idle: ${why || 'idle, not yet for 0.3 s'}`);
+	const c = globalThis.xv, m = c && c.midi;
+	const asks = () => m && c.sys && c.map && !(c.store && c.store.readBytes) && !c.machine.family.listens && m.answers && m.reaches() && m.writes > m.takenAsOf;
+	await quiet();
+	if (!asks())
+		return true;
+	const sent = m.writes;
+	const answered = await m.taken(c.sys.base, 5000, c.store && !c.store.runs ? c.store.leaf(c.sys).bytes.length : 1);
+	if (!answered)
+		m.takenAsOf = Math.max(m.takenAsOf, sent);
+	since = null;
+	await quiet(answered && H && H.midiAt ? H.midiAt() : 0);
 	return true;
 }
 
@@ -207,6 +222,13 @@ const navItems = (c, mode) => {
 	const page = c.modes[mode], nav = page.navOf ? page.navOf(c) : page.nav;
 	return nav ? nav.flatMap(([, items]) => items) : [];
 };
+// a tab's pages, the tab shown's where none is named; a tab the model lacks refused with the tabs there are
+function pages(mode) {
+	const c = ctx(), m = mode || c.state.mode;
+	if (!c.modes[m])
+		throw new Error(`no tab ${m}: the tabs are ${Object.keys(c.modes).join(', ')}`);
+	return navItems(c, m);
+}
 // the page shown: its tab, and the page chosen on it (else the one it opens on)
 function place() {
 	const c = ctx(), mode = c.state.mode, items = navItems(c, mode), page = c.modes[mode];
@@ -470,7 +492,9 @@ function resolve(path) {
 const addressOf = (a) => (Array.isArray(a) ? toAddr(a) : typeof a === 'string' ? resolve(a).base : a);
 
 async function read(address, size) {
-	const got = await ctx().midi.rq1(addressOf(address), size);
+	// (a store that asks its unit its own way)
+	const S = ctx().store;
+	const got = S && S.readBytes ? await S.readBytes(addressOf(address), size) : await ctx().midi.rq1(addressOf(address), size);
 	if (!got)
 		throw new Error(`the unit did not answer the request of ${size} bytes at ${fromAddr(addressOf(address)).map((b) => b.toString(16).padStart(2, '0')).join(' ')}`);
 	return [...got];
@@ -757,9 +781,10 @@ async function stateLoad(path) {
 	await idle();
 	return true;
 }
-// a card image put in the unit's card slot (null: the card taken out)
-function card(path) {
-	const a = machineAsk(path ? `card ${path}` : 'card');
+// a card image put in the unit's card slot (null: the card taken out); o.blank a blank card of the model's where there
+// is no file at the path yet
+function card(path, o = {}) {
+	const a = machineAsk(path ? `${o.blank ? 'card-new' : 'card'} ${path}` : 'card');
 	if (!a || a.error)
 		throw new Error(`the card not put in: ${a ? a.error : 'no answer'}`);
 	return true;
@@ -890,7 +915,7 @@ the panel app.panel.key(name, [ms])  app.panel.turn(steps)  app.panel.knob(n, va
 sound     app.audio.listen(seconds) -> { peak (dBFS), f0 (Hz) }
 files     app.browse(paths)  app.file.temp(name)  app.file.wav({hz, seconds, rate, channels, amp, decay, key, tempo})
           app.file.read(path)  app.file.write(path, bytes)  app.hash(bytes)  app.diff(a, b) -> [[offset, a, b]]
-machine   app.machine.restart()  app.machine.card(path)  app.machine.state.save(path)  app.machine.state.load(path)
+machine   app.machine.restart()  app.machine.card(path, {blank})  app.machine.state.save(path)  app.machine.state.load(path)
 pointer   app.click(x, y, {double, button, mods})  app.drag(x0, y0, x1, y1, {mods, steps, hold})  app.release(x, y)
           app.wheel(x, y, lines)  app.box(text)  app.boxes(css)
 window    app.shot(path)  app.size()  app.quit()          (scgui's window only)
@@ -904,7 +929,7 @@ export const app = {
 	help: () => HELP,
 	...wrap('app.', {
 		booted, idle, until: (fn, seconds, what) => until(fn, seconds, what), sleep: (ms) => sleep(ms),
-		go, page: place, tabs: () => Object.keys(ctx().modes), pages: (mode) => navItems(ctx(), mode || ctx().state.mode), reread,
+		go, page: place, tabs: () => Object.keys(ctx().modes), pages, reread,
 		press, find, text: textOf, rows, keys, type, fill,
 		controls: () => controls().map((k) => ({ label: k.label, param: k.param, place: k.place, groups: k.groups })),
 		set, value, shown,
@@ -972,14 +997,24 @@ export function header(text) {
 // A scenario run: the file at `path` (its own folder for its files, else the host's), the editor's time it took; a
 // line "e2e: pass NAME in S s", "e2e: skip: WHY", or "e2e: fail: WHY" and the steps taken until then
 export async function runScenario(path, o = {}) {
+	const outer = globalThis.__scenario;
 	globalThis.__scenario = path;
 	tempDir = o.temp || (platform.options && platform.options.temp) || null;
 	lastPicture = null;
 	const name = String(path).split('/').slice(-2).join('/');
 	const text = utf8(readFile(path));
 	const t0 = now();
+	// (an exception a page's handler threw, here or since the last scenario, fails it: the page broke under it)
+	const thrown = () => {
+		const e = H && H.errors ? H.errors() : null;
+		return e ? `the page threw${e.count > 1 ? ` ${e.count} times, first` : ''}: ${oneLine(e.first.trim())}` : null;
+	};
+	const before = thrown();
 	try {
 		await new AsyncFunction('app', 'expect', text)(app, expect);
+		const after = before || thrown();
+		if (after)
+			throw new Error(after);
 		return `e2e: pass ${name} in ${((now() - t0) / 1000).toFixed(1)} s of the editor's time`;
 	} catch (e) {
 		if (e instanceof Skip)
@@ -992,7 +1027,7 @@ export async function runScenario(path, o = {}) {
 		const pic = lastPicture ? `; the display last read: ${lastPicture}` : '';
 		return `e2e: fail: ${e && e.message ? e.message : String(e)}${line ? ` (line ${line - 1})` : ''}; after ${((now() - t0) / 1000).toFixed(1)} s, on ${on}${pic}${steps}`;
 	} finally {
-		globalThis.__scenario = null;
+		globalThis.__scenario = outer || null;
 	}
 }
 app.run = step('app.run', async (path, o = {}) => runScenario(path, o));

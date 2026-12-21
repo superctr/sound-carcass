@@ -9,7 +9,7 @@ import { platform } from './platform.js';
 const SOUND_TABS = ['PATCH', 'PERFORMANCE', 'MULTITIMBRE', 'RHYTHM', 'GM'];
 
 export const singular = (kind) => ({ PATCHES: 'patch', PROGRAMS: 'program', PERFORMANCES: 'performance', MULTITIMBRES: 'multitimbre', 'RHYTHM SETS': 'rhythm set',
-	SETUPS: 'setup', INSTRUMENTS: 'instrument', 'DRUM SETS': 'drum set' }[kind]);
+	SETUPS: 'setup', INSTRUMENTS: 'instrument', 'DRUM SETS': 'drum set', COMBINATIONS: 'combination', 'DRUM KITS': 'drum kit' }[kind]);
 
 // what the sound tabs edit: a kind of sound, and the part it belongs to (null for the patch mode's buffers and the
 // performance or multitimbre itself); null on the other tabs
@@ -32,37 +32,54 @@ export function editing(ctx) {
 	return { kind: F.playsRhythm(ctx, ctx.part) ? 'RHYTHM SETS' : 'PATCHES', part: ctx.part };
 }
 
-// the channel of what is being edited, which the keyboard below plays: the page's own where it says (DRUM: the part
-// that plays the drum map or the User Drum Set; null for none, and nothing is played)
-export function channel(ctx) {
+// The keyboard below on Auto plays what is being edited, on the page in front: the part, patch, rhythm set, timbre or
+// combination row there.  heard(ctx) says where that is heard: { ch } a channel (null: nothing plays it, and nothing
+// is played), or { part } a performance's part, on its channel.  The page's own where it says (DRUM: the part that
+// plays the drum map or the User Drum Set), then the family's.
+function heard(ctx) {
 	const { state, map, store, sys, N, machine: { family: F } } = ctx;
 	const page = ctx.modes && ctx.modes[state.mode];
 	if (page && page.channel)
-		return page.channel(ctx);
+		return { ch: page.channel(ctx) };
 	if (state.mode === 'GM')
-		return state.gsPart;
+		return { ch: state.gsPart };
 	if (!map)
-		return 0;
+		return { ch: 0 };
 	// a family with a way of its own (a Studio Canvas: the part chosen, on its port)
 	if (F.channel)
-		return F.channel(ctx);
+		return { ch: F.channel(ctx) };
 	// a Sound Canvas's part chosen on its pages, on its channel (part 1's while it has none)
 	// (on its group's port: channels from 16 on are the later ports', midi.note)
 	if (!F.soundMode) {
 		const G = ctx.gs, p = Math.min(state.gsPart, G.parts - 1), ch = store.get(G.part(p), 'Rx. Channel');
-		return G.group(p) * 16 + (ch < 16 ? ch : 0);
+		return { ch: G.group(p) * 16 + (ch < 16 ? ch : 0) };
 	}
 	// a JV's rhythm set is a performance part's, heard on that part's channel
 	const jvRhythm = state.mode === 'RHYTHM' && F.soundMode.RHYTHM === F.soundMode.PERFORMANCE;
 	// a tab of parts, or another tab while the unit plays one (an XV in performance mode)
 	const multis = ctx.machine.multis || {};
 	const playing = Object.keys(multis).some((t) => F.soundMode[t] === state.soundMode || (F.keeps && F.keeps(t, state.soundMode)));
-	const perform = jvRhythm || !!multis[state.mode] || (!['PATCH', 'RHYTHM'].includes(state.mode) && playing);
-	if (perform) {
-		const part = ctx.partAt(jvRhythm ? F.rhythmPart(ctx) : state.part);
-		return store.get(part, N.partChannel);
-	}
-	return F.patchChannel ? F.patchChannel(ctx) : store.get(sys, N.patchChannel);
+	if (jvRhythm || !!multis[state.mode] || (!['PATCH', 'RHYTHM'].includes(state.mode) && playing))
+		return { part: jvRhythm ? F.rhythmPart(ctx) : state.part };
+	// the patch mode's (or the rhythm mode's) channel, where the family may name a part's instead ({ part })
+	const c = F.patchChannel ? F.patchChannel(ctx) : store.get(sys, N.patchChannel);
+	return c != null && typeof c === 'object' ? c : { ch: c };
+}
+
+// the channel of what is being edited, which the keyboard below plays on Auto; null where nothing plays it
+export function channel(ctx) {
+	const w = heard(ctx);
+	return w.part != null ? ctx.store.get(ctx.partAt(w.part), ctx.N.partChannel) : w.ch;
+}
+
+// what Auto's channel is read from beside a sound page's own blocks (the system before it): a part's, where the sound
+// edited off a tab of parts is heard on one (a JV's rhythm set on its rhythm part's channel)
+export function channelReads(ctx) {
+	const { state, map, machine: { family: F } } = ctx;
+	if (!map || !F.soundMode || (ctx.machine.multis || {})[state.mode])
+		return [];
+	const w = heard(ctx);
+	return w.part != null ? [ctx.partAt(w.part)] : [];
 }
 
 // the GM modes among the system's sound modes, and the one to take: the one the editor last knew, else GM2 (GM on a
