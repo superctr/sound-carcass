@@ -133,6 +133,7 @@ private:
 	void dial_step();
 	void run_cpu(uint64_t target);
 	uint32_t lcd_hash(bool *content) const;
+	void watch_exclusive();
 
 	static void spc_dreq(void *user, bool state);
 	static const uint8_t *boot_page(void *user, uint32_t address);
@@ -160,6 +161,7 @@ private:
 	uint8_t wave_mb_[1 + SP700_WAVE_SOCKETS] = {};
 	bool meq_ok_ = false;
 	bool io_touched_ = false;
+	bool exclusive_pending_ = false;
 
 	uint32_t rate_ = 0;
 	uint32_t state_rest_ = 0;

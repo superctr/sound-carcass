@@ -25,6 +25,8 @@ constexpr int IO_AES = 0xf400;
 constexpr int IO_AES_END = 0xf420;
 constexpr int AES_RATE = 3;
 constexpr int DAC_DROPPED = 0x3f;
+constexpr uint32_t DRAM_EXCLUSIVE_RX = 0x46c75;
+constexpr uint32_t FLASH_EXCLUSIVE_RX = 0x429;
 
 using namespace scemu::analog;
 using namespace scemu::core;
@@ -373,6 +375,16 @@ void Sp700::reset()
 	cpu.pwm_to_hsi(mame_compat_ ? 0 : 1);
 	ga.map();
 	frame_end_ = 0;
+	watch_exclusive();
+}
+
+/* MIDI Volume Dump's Exclusive RX: the system sets up a blank memory with it off, so it is turned on at the end of
+ * that boot, in the running system and in its backup, so that an editor reaches the machine; a memory that is not
+ * blank keeps its own */
+void Sp700::watch_exclusive()
+{
+	const uint8_t *f = flash_data.get();
+	exclusive_pending_ = std::all_of(f, f + SP700_FLASH_SIZE, [](uint8_t b) { return b == 0xff; });
 }
 
 /* ---------------------------------------------------------------- the frame */
@@ -477,6 +489,12 @@ void Sp700::run_frame()
 			stable_since_ = frame_;
 		}
 		lcd_content_ = content;
+		if (exclusive_pending_ && idle())
+		{
+			exclusive_pending_ = false;
+			dram[DRAM_EXCLUSIVE_RX] = 1;
+			flash_data[FLASH_EXCLUSIVE_RX] = 1;
+		}
 	}
 	frame_++;
 }
@@ -585,6 +603,7 @@ void Sp700::state_register(StateRegistry *reg)
 	reg->var(12, stable_since_);
 	reg->var(13, lcd_hash_);
 	reg->flag(14, lcd_content_);
+	reg->flag(state_hint(15), exclusive_pending_);
 
 	reg->chunk("CPU ");
 	cpu.state(reg);
@@ -699,12 +718,14 @@ bool Sp700::nvram_set(const void *buffer, size_t size)
 	if (size != SP700_FLASH_SIZE)
 		return false;
 	memcpy(flash_data.get(), buffer, SP700_FLASH_SIZE);
+	watch_exclusive();
 	return true;
 }
 
 bool Sp700::clear_memory()
 {
 	memset(flash_data.get(), 0xff, SP700_FLASH_SIZE);
+	watch_exclusive();
 	return true;
 }
 
