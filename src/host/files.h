@@ -86,6 +86,12 @@ typedef struct scemu_board_info
 	char label[16], title[48];
 } scemu_board_info_t;
 bool scemu_board_identify_file(const char *path, scemu_board_info_t *info);
+/* whether a file may be a board by its name and size, without opening it: Roland's come in a few sizes */
+bool scemu_board_candidate(const char *path, uint64_t size);
+/* a candidate opened: whether it is one, a Roland's of Roland's sizes alone */
+bool scemu_board_of_candidate(const char *path, uint64_t size, scemu_board_info_t *info);
+/* whether the model's slot is for the board by its label: a JD-800's is the JD-990's */
+bool scemu_board_fits(const char *model, const char *label);
 
 /* the editor's run configuration (run/config.json, as run.py writes it): the model, its one MIDI port each way, and
  * each socket's board by its set's name (scemu_board_identify's card), else by its directory's, and its own name */

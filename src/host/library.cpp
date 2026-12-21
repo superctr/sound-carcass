@@ -21,6 +21,7 @@
 #include <windows.h>
 #endif
 #include "host/library.h"
+#include "core/replace_file.h"
 #include "host/files.h"
 #include "host/roms.h"
 #include "host/product.h"
@@ -28,7 +29,7 @@
 #include "synthfs/synthfs.h"
 
 #define DEPTH 6
-#define CACHE_VERSION 21
+#define CACHE_VERSION 25
 #define PASS_SHARE 4             /* the thread busy one part in this many */
 
 namespace scemu::host
@@ -129,11 +130,6 @@ static const char *const SYSEX_EXTS[] = { "syx", "svd", "mid", NULL };
 static const char *const SMF_EXTS[] = { "mid", NULL };
 static const char *const SVD_EXTS[] = { "svd", NULL };
 #define SYSEX_MAX (16u << 20)
-
-static bool board_size(uint64_t n)
-{
-	return n == 0x100000 || n == 0x200000 || n == 0x400000 || n == 0x800000 || n == 0x2000000;
-}
 
 static bool floppy_size(uint64_t n)
 {
@@ -397,11 +393,11 @@ static void probe_file(sclib_t *lib, const char *path, uint64_t size, sclib_kind
 		fclose(f);
 		return;
 	}
-	if ((as == SCLIB_NONE || as == SCLIB_BOARD) && board_size(size))
+	if ((as == SCLIB_NONE || as == SCLIB_BOARD) && scemu_board_candidate(path, size))
 	{
 		scemu_board_info_t info;
 		lib->opened++;
-		if (scemu_board_identify_file(path, &info) && !info.reissue)
+		if ((as == SCLIB_BOARD ? scemu_board_identify_file(path, &info) : scemu_board_of_candidate(path, size, &info)) && !info.reissue)
 		{
 			pr->kind = SCLIB_BOARD;
 			pr->board = info.kind;
@@ -768,10 +764,12 @@ static void count_file(sclib_t *lib, const char *path, probe_t *pr)
 	if (!im)
 		return;
 	syfs_image *fs = im->fs;
-	/* a RAM card's format is whose card it is */
-	int64_t whose = SYFS_NONE;
+	/* a RAM card's format is whose card it is; a battery memory of a card's size is none */
+	int64_t whose = SYFS_NONE, medium = SYFS_NONE;
 	if (pr->kind == SCLIB_RAM_CARD && syfs_get_int(fs, SYFS_ROOT, SYFS_PROP_FORMAT, &whose))
 		pr->format = (int)whose;
+	if (pr->kind == SCLIB_RAM_CARD && syfs_get_int(fs, SYFS_ROOT, SYFS_PROP_MEDIUM, &medium) && medium == SYFS_MEDIUM_MEMORY)
+		pr->kind = SCLIB_NONE;
 	char label[sizeof(pr->label)] = "";
 	if (pr->kind != SCLIB_BOARD && syfs_get_str(fs, SYFS_ROOT, SYFS_PROP_LABEL, label, sizeof(label)))
 	{
@@ -1060,13 +1058,7 @@ static void cache_write(sclib_t *lib)
 		fprintf(f, "]]%s\n", i + 1 < lib->count ? "," : "");
 	}
 	fputs("]}\n", f);
-	const bool ok = fclose(f) == 0;
-#ifdef _WIN32
-	/* Windows renames onto no file that is there */
-	if (ok)
-		remove(lib->cache);
-#endif
-	if (!ok || rename(tmp, lib->cache))
+	if (fclose(f) || !core::replace_file(tmp, lib->cache))
 		remove(tmp);
 }
 
@@ -1226,18 +1218,21 @@ static void meet(pass_t *ps, const char *path, const struct stat *st)
 	if (same)
 		return;
 	const sclib_kind_t as = use_of(ps, path);
-	if (!e && as == SCLIB_NONE && !board_size((uint64_t)st->st_size) && !floppy_size((uint64_t)st->st_size)
+	/* (a file that may be a board and is none is kept as that, for the next look) */
+	if (!e && as == SCLIB_NONE && !floppy_size((uint64_t)st->st_size)
 	    && !smartmedia_size((uint64_t)st->st_size) && !(ext_in(path, DISK_EXTS) && st->st_size >= 1048576)
 	    && !ext_in(path, CUE_EXTS) && !(ext_in(path, SYSEX_EXTS) && (st->st_size >= 12 || !st->st_size) && st->st_size <= SYSEX_MAX)
 	    && !(ext_in(path, CARD_EXTS) && (st->st_size == 32768 || st->st_size == 65536))
-	    && !((ext_in(path, THIN_EXTS) || ext_in(path, VHD_EXTS)) && st->st_size >= 1024))
+	    && !((ext_in(path, THIN_EXTS) || ext_in(path, VHD_EXTS)) && st->st_size >= 1024)
+	    && !scemu_board_candidate(path, (uint64_t)st->st_size))
 		return;
 	struct timespec t0;
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	probe_t pr;
 	probe_file(lib, path, (uint64_t)st->st_size, as, &pr);
 	pthread_mutex_lock(&lib->lock);
-	if (!(e = find(lib, path)))
+	const bool fresh = !(e = find(lib, path));
+	if (fresh)
 		e = add(lib, path);
 	if (e)
 	{
@@ -1245,10 +1240,15 @@ static void meet(pass_t *ps, const char *path, const struct stat *st)
 		e->size = (uint64_t)st->st_size;
 		e->mtime = (int64_t)st->st_mtime;
 		e->seen = true;
-		touched(lib, false);
+		/* (one that is no medium changes nothing listed, and its header took no time to rest from) */
+		if (fresh && pr.kind == SCLIB_NONE)
+			lib->changed = true;
+		else
+			touched(lib, false);
 	}
 	pthread_mutex_unlock(&lib->lock);
-	rest(lib, &t0);
+	if (!fresh || pr.kind != SCLIB_NONE)
+		rest(lib, &t0);
 }
 
 static void walk(pass_t *ps, const char *dir, int depth)
@@ -1433,6 +1433,8 @@ static void pass_run(sclib_t *lib)
 				memcpy(e->label, pr.label, sizeof(e->label));
 			if (e->kind == SCLIB_RAM_CARD && pr.format > 0)
 				e->format = (int32_t)pr.format;
+			if (pr.kind == SCLIB_NONE && !e->named)
+				e->kind = SCLIB_NONE;
 			touched(lib, false);
 		}
 		pthread_mutex_unlock(&lib->lock);
@@ -1640,7 +1642,7 @@ static bool format_image(const char *path, const char *format, const char *label
 	const syfs_key made = !strcmp(format, "s760") || !strcmp(format, "s760fd") ? SYFS_FORMAT_S760
 	                    : !strcmp(format, "s770") || !strcmp(format, "s770fd") ? SYFS_FORMAT_S770
 	                    : !strcmp(format, "fat") || !strcmp(format, "dos") ? SYFS_FORMAT_FAT : SYFS_NONE;
-	const int ok = made ? syfs_create(&io, made, floppy ? SYFS_MEDIUM_FLOPPY : SYFS_MEDIUM_DISK, label && label[0] ? label : NULL, why, sizeof(why))
+	const int ok = made ? syfs_create(&io, made, floppy ? SYFS_MEDIUM_FLOPPY : SYFS_MEDIUM_DISK, NULL, label && label[0] ? label : NULL, why, sizeof(why))
 	                    : (snprintf(why, sizeof(why), "no format %s", format), 0);
 	if (im)
 		syfs_close(im);
@@ -2044,9 +2046,8 @@ static bool hosts_player(const char *model)
 static bool takes(const char *model, const entry_t *e)
 {
 	const sclib_kind_t kind = (sclib_kind_t)e->kind;
-	/* a JD-800 wave card is listed for the JD-990 alone */
 	if (kind == SCLIB_BOARD)
-		return strncmp(e->label, "SO-JD80", 7) || !strcmp(model, "jd990");
+		return scemu_board_fits(model, e->label);
 	if (kind == SCLIB_SMARTMEDIA || kind == SCLIB_RAM_CARD)
 		return true;
 	/* a model's own Data Sets, and another's it takes: an XV a JV-1080's and the other XV's */

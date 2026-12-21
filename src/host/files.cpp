@@ -190,6 +190,27 @@ static bool identify_sojd80(const char *path, scemu_board_info_t *info)
 	return true;
 }
 
+static bool roland_size(uint64_t size)
+{
+	return size == 0x100000 || size == 0x200000 || size == 0x400000 || size == 0x800000 || size == 0x2000000;
+}
+
+bool scemu_board_candidate(const char *path, uint64_t size)
+{
+	(void)path;
+	return roland_size(size);
+}
+
+bool scemu_board_of_candidate(const char *path, uint64_t size, scemu_board_info_t *info)
+{
+	return roland_size(size) && scemu_board_identify_file(path, info);
+}
+
+bool scemu_board_fits(const char *model, const char *label)
+{
+	return strncmp(label, "SO-JD80", 7) || !strcmp(model, "jd990");
+}
+
 bool scemu_board_identify_file(const char *path, scemu_board_info_t *info)
 {
 	memset(info, 0, sizeof(*info));
@@ -292,7 +313,7 @@ void *scemu_smartmedia_make(unsigned mb, bool formatted, const char *label, size
 {
 	grown_t card = { 0 };
 	const syfs_io to = { &card, NULL, grown_write, 1024 + (uint64_t)mb * 1048576 / 32 * 33, NULL, NULL };
-	if (!syfs_create(&to, formatted ? SYFS_FORMAT_FAT : SYFS_NONE, SYFS_MEDIUM_SMARTMEDIA, label && label[0] ? label : NULL, err, err_size)
+	if (!syfs_create(&to, formatted ? SYFS_FORMAT_FAT : SYFS_NONE, SYFS_MEDIUM_SMARTMEDIA, NULL, label && label[0] ? label : NULL, err, err_size)
 	    || card.failed)
 	{
 		if (card.failed)
@@ -958,7 +979,12 @@ bool scemu_open_folder(const char *dir)
 #ifdef _WIN32
 	if (seam && seam[0])
 		return _spawnlp(_P_NOWAIT, seam, seam, dir, NULL) != -1;
-	return (INT_PTR)ShellExecuteA(NULL, "open", dir, NULL, NULL, SW_SHOWNORMAL) > 32;
+	char shell[1024];
+	snprintf(shell, sizeof(shell), "%s", dir);
+	for (char *c = shell; *c; c++)
+		if (*c == '/')
+			*c = '\\';
+	return (INT_PTR)ShellExecuteA(NULL, "open", shell, NULL, NULL, SW_SHOWNORMAL) > 32;
 #else
 #ifdef __APPLE__
 	const char *program = seam && seam[0] ? seam : "open";
