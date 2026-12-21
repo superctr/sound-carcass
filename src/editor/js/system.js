@@ -48,6 +48,9 @@ function scales(ctx) {
 }
 
 export function systemReads(ctx) {
+	// (a machine whose system lies elsewhere says what it reads)
+	if (ctx.machine.systemReads)
+		return ctx.machine.systemReads(ctx);
 	const s = scales(ctx);
 	return [...new Set([ctx.sys, ctx.common]), childOf(ctx, 'System EQ'), childOf(ctx, 'System Controller'),
 		s.length ? s[Math.min(view.scale, s.length - 1)].at : null].filter(Boolean);
@@ -55,7 +58,7 @@ export function systemReads(ctx) {
 
 // a table of like rows: heads over its columns (none: no heads), each row its name at the left and its cells; widths
 // the columns' in pixels, the name's first; corner what stands over the names (a switch of the whole table)
-function table(title, heads, rows, widths, corner = null) {
+export function table(title, heads, rows, widths, corner = null) {
 	const all = rows.filter((r) => r && r.slice(1).some(Boolean));
 	if (!all.length)
 		return null;

@@ -14,9 +14,12 @@ import { h, section, listSection, signal, live, watchSignal } from './ui.js';
 import { systemPage, systemReads, sysSection, sysGroup, sized } from './system.js';
 import { listOf } from './strips.js';
 import { platform } from './platform.js';
+import { setting } from './direct.js';
 import { view } from './view.js';
-import { MACHINES } from './machines.js';
-import { askShared, useMachine } from './media.js';
+import { MACHINES } from './machines/index.js';
+import { describe } from './machine_kit.js';
+import { word } from './pagekit.js';
+import { askShared, mediaPages, useMachine } from './media.js';
 import { gainText } from './cdplayer.js';
 import { bindingsOf, setLine, captureChord, chordLabel, keysChanged, keyCapture } from './keys.js';
 
@@ -192,7 +195,7 @@ function profileText(p) {
 		out.push(`floppy = ${q(p.floppy)}`);
 	if (p.system_disk)
 		out.push(`system_disk = ${q(p.system_disk)}`);
-	if (!!p.option_board !== !!hardware(p.model).option_board)
+	if (!!p.option_board !== (!!hardware(p.model).option_board && !hardware(p.model).option_board_out))
 		out.push(`option_board = ${p.option_board ? 'yes' : 'no'}`);
 	if (p.ext_port)
 		out.push(`ext_port = ${q(p.ext_port)}`);
@@ -273,8 +276,7 @@ function step(ctx, from, to) {
 	for (let e; (e = from.pop());) {
 		if (e.store) {
 			const st = ctx.store;
-			const stack = from === M.undo ? st.undoStack : st.redoStack;
-			if (stack[stack.length - 1] !== e.store)
+			if (st.topOf(undefined, from === M.undo ? 'undoStack' : 'redoStack') !== e.store)
 				continue;
 			M.replaying = true;
 			try { from === M.undo ? st.undo() : st.redo(); } finally { M.replaying = false; }
@@ -304,16 +306,13 @@ const tidy = (v) => String(v || '').replace(/(.)\/{2,}/g, '$1/').replace(/^\/{2,
 const whole = (v, base) => (!v ? '' : tidy(isWhole(v) || !base ? v : `${base}/${v}`));
 const dirOf = (path) => String(path || '').replace(/[\\/][^\\/]*$/, '');
 // a "…" button beside a path, where the desktop's file dialogs open: b.kind 'open', 'save' or 'folder', b.title, b.base
-// the folder a relative path is in, b.start where to start without a path, b.name a save's, b.filters, b.now what
-// takes the path in place of the draft
+// the folder a relative path is in, b.start where to start without a path, b.name a save's, b.filters
 const browseButton = (b, value, set) => (platform.browse ? h('button', {
 	title: b.kind === 'folder' ? 'Choose the folder' : 'Choose the file',
 	onclick: async () => {
 		const path = await platform.browse({ kind: b.kind, title: b.title, start: whole(value, b.base) || b.start || '~',
 			name: b.name, filters: b.filters || [] });
-		if (path && b.now)
-			b.now(path);
-		else if (path) {
+		if (path) {
 			edit(null, () => set(path));
 			b.render();
 		}
@@ -352,11 +351,12 @@ function apply(ctx) {
 // passes it on as the start's mode); else none, the machine's mode's
 const again = (ctx) => (ctx.state.mode === 'MACHINE' || ctx.state.mode === 'LIBRARY' ? ` ${ctx.state.mode}` : '');
 
-// A setting the unit's memory keeps that its firmware reads as it starts ('controller N'): only
-// wanted, held by the host until the machine starts again (APPLY, or the panel's POWER), the banner up till then; the
-// host's answer, or null
-export function want(ctx, request) {
-	const r = ask(request);
+// A setting the unit's memory keeps that its firmware reads as it starts ('controller N'; the unit's own settings,
+// wantSetting: direct.js): only wanted, held by the host until the machine starts again (APPLY, or the panel's
+// POWER), the banner up till then; the host's answer, or null
+export const want = (ctx, request) => wanted(ctx, ask(request));
+export const wantSetting = (ctx, key, value) => wanted(ctx, setting(ctx, key, value));
+function wanted(ctx, r) {
 	if (!r || r.error)
 		ctx.status(`Not taken: ${r ? r.error : 'no answer'}.`);
 	M.wanted = wantedNow();
@@ -469,7 +469,7 @@ function browser(ctx, model = null) {
 function newProfile(ctx, model = null) {
 	let all = pickerOrder(sets().sets);
 	const first = all.find((s) => s.found) || all[0];
-	let mdl = model || (M.info.profile && M.info.profile.model) || (first && first.name) || 'xv5080', note = '', from = '';
+	let mdl = model || (M.info.profile && M.info.profile.model) || (first && first.name) || Object.keys(MACHINES)[0], note = '', from = '';
 	// the name: the model's own, or with _1, _2 ... after it where a profile has it already; it follows the machine
 	// chosen until it is typed
 	const taken = new Set(M.info.profiles.map((p) => p.name));
@@ -581,7 +581,7 @@ function overview(ctx) {
 		const found = info.versions || [];
 		if (found.length < 2 || p.model !== d.model)
 			return null;
-		const own = !!(d.files && d.files.program), kits = ROM_KITS[d.model];
+		const own = !!(d.files && d.files.program), kits = describe(d.model).romKits;
 		return h('div', { class: 'ctl' }, h('label', {}, 'Program ROM version'),
 			h('select', { disabled: own, title: own ? 'The profile’s own program ROM file stands in for the set’s (ROM sets page)'
 				: 'Which of the program ROMs found the machine runs; a change takes effect when the machine starts again',
@@ -597,20 +597,23 @@ const boardName = (b) => (b.label && b.title ? `${b.label}: ${b.title}`
 	: b.label && !(b.name || '').startsWith(b.label) ? b.label : b.name || '?');
 const fileOf = (path) => path.split('/').pop();
 
+// the way to LIBRARY's page of a slot's cards, where the host has the library; null else
+const libraryButton = (ctx, page) => (mediaPages(ctx).includes(page)
+	? h('button', { title: `Choose one in LIBRARY › ${page}`, onclick: () => ctx.goto('LIBRARY', page) }, 'LIBRARY…') : null);
+
 function boards(ctx) {
 	const d = M.draft, info = M.info;
 	// those found, Roland's first by label, the same board twice told apart by its file
 	const found = (kind) => {
-		const list = info.found.filter((f) => f.kind === kind)
+		const list = info.found.filter((f) => f.kind === kind && (!f.fits || f.fits.includes(d.model)))
 			.sort((x, y) => (!x.label - !y.label) || boardName(x).localeCompare(boardName(y)) || x.path.localeCompare(y.path));
 		const seen = {};
 		list.forEach((f) => { seen[boardName(f)] = (seen[boardName(f)] || 0) + 1; });
 		return list.map((f) => ({ ...f, shown: seen[boardName(f)] > 1 ? `${boardName(f)} (${fileOf(f.path)})` : boardName(f) }));
 	};
 	// a dropdown of the images found of a kind, or another file; key keeps "another file" chosen, cur is the profile's
-	// value as edited, saved and whole its value and path as written, was what that file is; now(path), where given,
-	// puts a chosen file in the running machine at once in place of the draft
-	const chooser = (key, label, kind, cur, saved, whole, was, set, now = null) => {
+	// value as edited, saved and whole its value and path as written, was what that file is
+	const chooser = (key, label, kind, cur, saved, whole, was, set) => {
 		const list = found(kind);
 		// the profile's path as written, or the same file as one found
 		const path = cur === saved ? whole : cur;
@@ -622,8 +625,6 @@ function boards(ctx) {
 					M.other[key] = e.value === '\u0001';
 					if (M.other[key])
 						ctx.render();
-					else if (now)
-						now(e.value);
 					else {
 						edit(null, () => set(e.value));
 						ctx.render();
@@ -635,7 +636,7 @@ function boards(ctx) {
 			other ? h('div', { class: 'sock' }, h('span'), h('span'),
 				pathRow(h('input', { type: 'text', value: cur, placeholder: 'The image’s path',
 					oninput: (e) => edit(`board ${key}`, () => set(e.value)) }),
-				{ kind: 'open', title: kind === 'pcm' ? 'A PCM card image' : 'A board image', base: dirOf(info.profile.path), start: info.board_dir, render: ctx.render, now }, cur, set)) : null,
+				{ kind: 'open', title: 'A board image', base: dirOf(info.profile.path), start: info.board_dir, render: ctx.render }, cur, set)) : null,
 			other && cur && cur === saved ? h('div', { class: 'sock' }, h('span'), h('span'),
 				h('span', { class: 'hint' }, was ? boardName(was) : 'Not a board image')) : null,
 		];
@@ -648,14 +649,32 @@ function boards(ctx) {
 	};
 	// the PCM card goes in and out of a running machine at once, where the host changes it (scgui)
 	const hot = !!info.running && (ask('pcm-in') || {}).path != null;
-	const card = () => chooser('pcm', [h('span'), h('span', { class: 'hint' }, 'PCM card')],
-		'pcm', d.pcm_card || '', p.pcm_card, p.pcm_card_path, p.pcm_card_info, (v) => { d.pcm_card = v; },
-		hot ? (v) => insertMedium(ctx, { kind: 'pcm' }, whole(v, dirOf(info.profile.path)) || null) : null);
-	if (!sockets(d.model).length && !hardware(d.model).pcm_card)
+	const putCard = (v) => {
+		if (hot)
+			return insertMedium(ctx, { kind: 'pcm' }, whole(v, dirOf(p.path)) || null);
+		edit(null, () => { d.pcm_card = v; });
+		used(v);
+		ctx.render();
+	};
+	const card = () => {
+		const cur = d.pcm_card || '', path = cur === p.pcm_card ? p.pcm_card_path : cur;
+		const is = cur && cur === p.pcm_card ? p.pcm_card_info : info.found.find((f) => f.path === path);
+		return h('div', { class: 'sock' }, h('span'), h('span', { class: 'hint' }, 'PCM card'),
+			h('div', { class: 'grid' },
+				h('span', { class: 'cardname', title: path || null }, !cur ? '—' : is ? boardName(is) : fileOf(path)),
+				libraryButton(ctx, 'Expansions') || (platform.browse ? h('button', { title: 'A PCM card image put in the slot', onclick: async () => {
+					const got = await platform.browse({ kind: 'open', title: 'A PCM card image', start: dirOf(path) || info.board_dir });
+					if (got)
+						putCard(got);
+				} }, 'INSERT…') : null),
+				h('button', { disabled: !cur, title: 'Take the card out of its slot', onclick: () => putCard('') }, 'TAKE OUT')));
+	};
+	const count = sockets(d.model).length;
+	if (!count && !hardware(d.model).pcm_card)
 		return null;
-	return section('WAVE EXPANSION', `${sockets(d.model).length} sockets`, sockets(d.model).map(socket),
+	return section('WAVE EXPANSION', count ? `${count} socket${count === 1 ? '' : 's'}` : 'PCM card', sockets(d.model).map(socket),
 		hardware(d.model).pcm_card ? card() : null,
-		h('div', { class: 'hint' }, `Images found in ${brk(info.board_dir)}.`));
+		count ? h('div', { class: 'hint' }, `Images found in ${brk(info.board_dir)}.`) : null);
 }
 
 function memory(ctx) {
@@ -673,7 +692,7 @@ function memory(ctx) {
 			hardware(d.model).data_card ? [
 				h('div', { class: 'ctl' }, h('label', {}, cardLabel(d.model)),
 					h('span', { class: 'hint' }, 'In the slot, kept in the project')),
-				h('div', { class: 'grid' }, h('button', { class: info.profile.data_card_protect ? 'on' : '',
+				h('div', { class: 'grid' }, libraryButton(ctx, 'Memory cards'), h('button', { class: info.profile.data_card_protect ? 'on' : '',
 					title: 'The card’s write protect switch', onclick: () => act(ctx.render, `protect ${info.profile.data_card_protect ? 0 : 1}`, () => { refresh(); ctx.render(); }) }, 'PROTECT')),
 			] : null);
 	return section('MEMORY', info.nvram_kept ? 'kept' : 'not yet saved',
@@ -695,8 +714,8 @@ function memory(ctx) {
 		hardware(d.model).data_card ? [
 			field(cardLabel(d.model), d.data_card, (v) => { d.data_card = v; },
 				{ placeholder: 'none', browse: { kind: 'open', base: dirOf(info.profile.path), start: dirOf(info.profile.path), render: ctx.render } }),
-			d.data_card ? h('div', { class: 'grid' }, h('button', { class: info.profile.data_card_protect ? 'on' : '',
-				title: 'The card’s write protect switch', onclick: () => act(ctx.render, `protect ${info.profile.data_card_protect ? 0 : 1}`, () => { refresh(); ctx.render(); }) }, 'PROTECT')) : null,
+			h('div', { class: 'grid' }, libraryButton(ctx, 'Memory cards'), d.data_card ? h('button', { class: info.profile.data_card_protect ? 'on' : '',
+				title: 'The card’s write protect switch', onclick: () => act(ctx.render, `protect ${info.profile.data_card_protect ? 0 : 1}`, () => { refresh(); ctx.render(); }) }, 'PROTECT') : null),
 		] : null);
 }
 
@@ -752,18 +771,14 @@ function unitOf(spec) {
 }
 const specOf = (u) => (u.kind !== 'cd' && u.kind !== 'hd' ? '' : u.path ? `${u.kind}:${u.path}` : u.kind === 'cd' ? 'cd' : 'hd:');
 
-// a sampler (the S-7xx series): its system disk, option board and EXT CTRL port, its own sample memory
-const sampler = (model) => /^(s7\d\d|sp700)$/.test(model);
-// each SIMM socket's sizes in MB, by model (scemu_set_simm), and what the page calls a socket
-const steps = (top) => Array.from({ length: top / 2 + 1 }, (_, i) => 2 * i);
-const SIMM_SIZES = { xv5080: [0, 16, 32, 64], sp700: [0, 8], s760: [0, 8, 16], s770: steps(14), s750: steps(16) };
-const SIMM_NAMES = { sp700: (i) => `SIM-8 ${i + 1}`, s770: () => 'Expansion', s750: () => 'Expansion' };
-const SIMM_HINTS = {
-	sp700: '8 MB on the board, then the SIM-8 sockets in order; an empty socket ends the memory.',
-	s760: '2 MB on the board, unused when both SIMMs are fitted.',
-	s770: '2 MB on the board plus the expansion.',
-	s750: '2 MB on the board plus the expansion.',
-};
+// a machine that boots a system disk (machine.systemDisk)
+const systemDisk = (model) => !!describe(model).systemDisk;
+// a machine whose Controller is the device chosen at power-on, kept in the profile since it keeps it nowhere (the key
+// held at power-on chooses; machine.controller.atPowerOn, the board's own)
+const atPowerOn = (model) => (describe(model).controller || {}).atPowerOn != null;
+// each SIMM socket's sizes in MB (scemu_set_simm), what the page calls a socket and what it says of the memory
+// (machine.simm: { sizes, socket(i), hint }); where a machine says none, sockets A to C of up to 64 MB
+const simmOf = (model) => ({ sizes: [0, 16, 32, 64], socket: (n) => `SIMM ${'ABC'[n]}`, hint: null, ...describe(model).simm });
 
 // The SIMM slots (the sample memory), the SCSI units at IDs 0 to 6 and how fast the CD-ROM drives read
 function storage(ctx) {
@@ -772,7 +787,7 @@ function storage(ctx) {
 		return null;
 	d.simm = d.simm || [0, 0, 0];
 	d.scsi = d.scsi || Array(hw.scsi_ids).fill('');
-	const sizes = SIMM_SIZES[d.model] || SIMM_SIZES.xv5080;
+	const sizes = simmOf(d.model).sizes;
 	// the discs in the CD-ROM drives of the running machine, changed while it runs
 	const live = M.info.running ? ask('cd-in') : null, drives = (live && live.drives) || [];
 	const insert = async (id, now) => {
@@ -795,7 +810,7 @@ function storage(ctx) {
 		const to = (p) => { edit(null, () => { d.scsi[id] = specOf({ kind: 'hd', path: p }); }); ctx.render(); };
 		platform.timer(() => askShared(ctx, row, () => to(path), to), 0);
 	};
-	const simm = (i) => h('div', { class: 'ctl' }, h('label', {}, (SIMM_NAMES[d.model] || ((n) => `SIMM ${'ABC'[n]}`))(i)),
+	const simm = (i) => h('div', { class: 'ctl' }, h('label', {}, simmOf(d.model).socket(i)),
 		h('select', { onchange: (e) => edit(null, () => { d.simm[i] = Number(e.value); }) },
 			sizes.map((mb) => h('option', { value: mb, selected: (d.simm[i] || 0) === mb }, mb ? `${mb} MB` : '—'))));
 	const unit = (id) => {
@@ -836,22 +851,20 @@ function storage(ctx) {
 				onchange: (e) => edit(null, () => { d.cd_speed = Number(e.value); }) },
 			h('option', { value: 0, selected: !d.cd_speed }, `Default (${hw.cd_speed}×)`),
 			speeds.map((x) => h('option', { value: x, selected: d.cd_speed === x }, `${x}×`)))),
-		h('div', { class: 'hint' }, `${sampler(d.model) ? SIMM_HINTS[d.model] : 'The SIMMs hold the samples the DISK menu loads.'} CD-ROMs are .iso images or .cue sheets (audio discs among them), hard disks raw images. INSERT and EJECT change a running drive’s disc, not the startup one.`));
+		h('div', { class: 'hint' }, `${simmOf(d.model).hint || 'The SIMMs hold the samples the DISK menu loads.'} CD-ROMs are .iso images or .cue sheets (audio discs among them), hard disks raw images. INSERT and EJECT change a running drive’s disc, not the startup one.`));
 }
 
-// A sampler's system disk, booted from at once (the S-760's, S-770's and S-750's), its option board (the S-760's
-// OP-760-1) and what its EXT CTRL port holds
+// A sampler's system disk, booted from at once (machine.systemDisk), its option board (the host's hardware) and what
+// its EXT CTRL port holds
 const EXT_PORTS = [['', 'The model’s own (the mouse)'], ['none', 'Nothing'], ['mouse', 'The mouse (MU-1)'], ['rc100', 'The RC-100'],
 	['rc100+mouse', 'The RC-100, the mouse in its jack']];
-// the program ROMs of a kit, which the machine takes only when chosen; the board sets its clock by the ROM
-const ROM_KITS = { s750: { '1.50': 'Turbo Kit, the CPU at 16 MHz' } };
-// the Controller's settings by the models' own names
-const CONTROLLERS = { s760: ['Panel+LCD', 'Mouse+CRT', 'RC100+CRT'], s770: ['Panel (LCD)', 'Mouse (CRT)', 'Mouse and RC-100 (CRT)'] };
+// the Controller's settings by the model's own names (machine.controller.names), where it names none these
+const CONTROLLER_NAMES = ['Panel (LCD)', 'Mouse (CRT)', 'Mouse and RC-100 (CRT)'];
 function samplerPage(ctx) {
 	const d = M.draft, hw = hardware(d.model);
-	if (!sampler(d.model) || (!hw.floppy_drives && !hw.option_board && !hw.ext_port))
+	if (!(systemDisk(d.model) || hw.option_board_out) || (!hw.floppy_drives && !hw.option_board && !hw.ext_port))
 		return null;
-	const disk = hw.floppy_drives ? [
+	const disk = hw.floppy_drives && systemDisk(d.model) ? [
 		h('div', { class: 'sock' }, h('span', { class: 'hint' }, 'System disk'), h('span'),
 			pathRow(h('input', { type: 'text', value: d.system_disk || '', spellcheck: 'false', placeholder: 'None: the machine boots from its drive',
 				oninput: (e) => edit('system_disk', () => { d.system_disk = e.value; }) }),
@@ -873,38 +886,41 @@ function samplerPage(ctx) {
 					act(ctx.render, `ext-port ${e.value}`, () => ctx.render());
 			} },
 		EXT_PORTS.map(([v, t]) => h('option', { value: v, selected: (d.ext_port || '') === v }, t)))) : null;
-	const now = M.info.machine ? ask('controller') : null, c = now && now.controller != null ? now.wanted ?? now.controller : null;
-	const names = CONTROLLERS[d.model] || CONTROLLERS.s770;
+	const now = M.info.machine && !atPowerOn(d.model) ? ask('controller') : null;
+	const c = atPowerOn(d.model) ? d.controller ?? describe(d.model).controller.atPowerOn ?? 0 : now && now.controller != null ? now.wanted ?? now.controller : null;
+	const plugged = atPowerOn(d.model) ? d.ext_port : M.info.profile.ext_port;
+	const names = (describe(d.model).controller || {}).names || CONTROLLER_NAMES;
 	const control = c == null ? null : [h('div', { class: 'ctl' }, h('label', {}, 'Controller'),
-		h('select', { title: 'The system’s Controller, kept in its memory; a change takes effect when the machine starts again',
-			onchange: (e) => want(ctx, `controller ${e.value}`) },
+		h('select', { title: atPowerOn(d.model) ? 'The EXT CTRL device the system takes, as the key held at power-on chooses it; a change takes effect when the machine starts again'
+			: 'The system’s Controller, kept in its memory; a change takes effect when the machine starts again',
+		onchange: (e) => (atPowerOn(d.model) ? edit(null, () => { d.controller = Number(e.value); }) : want(ctx, `controller ${e.value}`)) },
 		names.map((t, i) => h('option', { value: i, selected: c === i }, t)))),
 		c && hw.option_board && !M.info.profile.option_board ? h('div', { class: 'hint' }, `Without the ${hw.option_board} the system stays on the LCD.`) : null,
-		c === 2 && !/rc100/.test(M.info.profile.ext_port || '') ? h('div', { class: 'hint' }, 'The RC-100 is not on the EXT CTRL port.') : null,
-		c === 1 && /^(none|rc100)$/.test(M.info.profile.ext_port || '') ? h('div', { class: 'hint' }, 'The mouse is not on the EXT CTRL port.') : null];
-	const what = [hw.floppy_drives ? (d.system_disk ? fileOf(d.system_disk) : 'drive boot') : null,
+		c === 2 && !/rc100/.test(plugged || '') ? h('div', { class: 'hint' }, 'The RC-100 is not on the EXT CTRL port.') : null,
+		c === 1 && /^(none|rc100)$/.test(plugged || '') ? h('div', { class: 'hint' }, 'The mouse is not on the EXT CTRL port.') : null];
+	const what = [hw.floppy_drives && systemDisk(d.model) ? (d.system_disk ? fileOf(d.system_disk) : 'drive boot') : null,
 		hw.option_board ? (d.option_board ? hw.option_board : null) : null].filter(Boolean).join(' · ');
-	return section('SYSTEM AND OPTIONS', what, disk, board, port, control,
+	const out = hw.option_board_out && M.info.running && M.info.profile.model === d.model ? ask('option-board') : null;
+	return section('SYSTEM AND OPTIONS', what, disk, board,
+		out && out.without ? h('div', { class: 'hint', style: { color: 'var(--warm)' } }, `The machine started without the ${hw.option_board}: ${out.without}.`) : null, port, control,
 		hw.ext_port ? h('div', { class: 'hint' }, 'The Controller and the port change when the machine starts again.') : null);
 }
 
 // The unit's switch that has it send its panel's edits as data sets, which the editor takes as the unit's own: kept in
 // its memory and read as it starts, so only wanted until the machine starts again (APPLY, or the panel's POWER); the
-// unit's own name for it where its manual gives one
-const TX_EDIT_NAMES = { xv5080: 'MIDI Tx EditData (SYSTEM › MIDI)', xv3080: 'Tx Edit (SYSTEM › MIDI)', fantom: 'Tx Edit Data (System Edit › MIDI)',
-	sd80: 'Control Output (SYSTEM)', sd90: 'Control Output (SYSTEM)', jv2080: 'Tx Edit Data (SYSTEM)' };
+// unit's own name for it where its manual gives one (machine.txEditName)
 function txEdit(ctx) {
 	const d = M.draft, info = M.info;
 	if (!info.running || info.profile.model !== d.model)
 		return null;
-	const now = ask('unit-setting tx_edit');
+	const now = setting(ctx, 'tx_edit');
 	if (!now || now.error || now.value == null)
 		return null;
-	const on = (now.wanted ?? now.value) === 1, name = TX_EDIT_NAMES[d.model];
+	const on = (now.wanted ?? now.value) === 1, name = describe(d.model).txEditName;
 	return section('PANEL EDITS', on ? 'sent' : 'not sent',
 		h('div', { class: 'ctl' }, h('label', {}, 'Send panel edits'),
 			h('select', { title: `Whether the unit sends each edit made on its panel as a data set, so that the editor follows it${name ? `: its ${name}` : ''}; a change takes effect when the machine starts again`,
-				onchange: (e) => want(ctx, `unit-setting tx_edit ${e.value}`) },
+				onchange: (e) => wantSetting(ctx, 'tx_edit', e.value) },
 			h('option', { value: 1, selected: on }, 'On'),
 			h('option', { value: 0, selected: !on }, 'Off'))),
 		h('div', { class: 'hint' }, `The editor follows what is changed on the unit’s panel. ${name ? `The unit’s own ${name}, kept` : 'Kept'} in its memory; a change takes effect when the machine starts again.`));
@@ -917,14 +933,14 @@ function instStartup(ctx) {
 	const d = M.draft, info = M.info;
 	if (!info.running || info.profile.model !== d.model)
 		return null;
-	const now = ask('unit-setting inst_startup');
+	const now = setting(ctx, 'inst_startup');
 	if (!now || now.error || now.value == null)
 		return null;
 	const mode = now.wanted ?? now.value;
 	return section('START-UP MODE', INST_STARTUP[mode] || '',
 		h('div', { class: 'ctl' }, h('label', {}, 'INST StartUp'),
 			h('select', { title: 'The sound mode the unit starts in: its own INST StartUp (SYSTEM); a change takes effect when the machine starts again',
-				onchange: (e) => want(ctx, `unit-setting inst_startup ${e.value}`) },
+				onchange: (e) => wantSetting(ctx, 'inst_startup', e.value) },
 			INST_STARTUP.map((t, i) => h('option', { value: i, selected: mode === i }, t)))),
 		h('div', { class: 'hint' }, 'The unit’s own INST StartUp (SYSTEM), kept in its memory; a change takes effect when the machine starts again.'));
 }
@@ -976,20 +992,18 @@ const cardLabel = (model) => {
 // formatted, how many characters the name holds.  Formatted ones only where the host can
 // make them (the host has the library); a sampler's hard disks no larger than the 579 MB its format uses.
 function newKinds(medium, model, formats) {
-	const s7 = sampler(model), s770 = /^s7[57]0$/.test(model);
+	// the machine's own (machine.media: { disk, floppy }, each { sizes, format: the machine's menu that formats a blank
+	// one, formatted: [{ label, word, what, name }] the formats the host makes })
+	const own = (describe(model).media || {})[medium] || {};
+	const made = (sizes) => (!formats ? [] : (own.formatted || []).map((k) => ({ ...k, sizes })));
 	if (medium === 'disk') {
-		const sizes = s7 ? [100, 250, 500] : [100, 250, 500, 1024, 2048];
-		return [{ label: 'Unformatted', word: 'disk', what: model === 'xv5080' ? 'Blank: DISK › Format › Quick formats it on the machine.' : 'Blank, for the machine to format.', sizes },
-			...(!formats ? [] : model === 's760' ? [{ label: 'S-760', word: 's760', what: 'Formatted as the S-760 formats it, ready to save to.', sizes, name: 12 }]
-				: s770 ? [{ label: 'S-770', word: 's770', what: 'Formatted as the S-770 and S-750 format it, ready to save to.', sizes, name: 12 }]
-				: model === 'xv5080' ? [{ label: 'FAT', word: 'fat', what: 'Formatted for DOS and Windows: FAT16 below 512 MB, FAT32 from there.', sizes, name: 11 }] : [])];
+		const sizes = own.sizes || [100, 250, 500, 1024, 2048];
+		return [{ label: 'Unformatted', word: 'disk', what: own.format ? `Blank: ${own.format} formats it on the machine.` : 'Blank, for the machine to format.', sizes },
+			...made(sizes)];
 	}
 	if (medium === 'floppy') {
-		const sizes = s770 ? [720] : [1440, 720];
-		return [{ label: 'Unformatted', word: 'floppy', what: 'Blank, for the machine to format.', sizes },
-			...(!formats ? [] : model === 's760' ? [{ label: 'S-760', word: 's760fd', what: 'Formatted as the S-760 formats it, ready to save to.', sizes }]
-				: s770 ? [{ label: 'S-770', word: 's770fd', what: 'Formatted as the S-770 formats it, ready to save to.', sizes }]
-				: model === 'fantom' ? [{ label: 'DOS', word: 'dos', what: 'A DOS floppy, as a computer formats one.', sizes, name: 11 }] : [])];
+		const sizes = own.sizes || [1440, 720];
+		return [{ label: 'Unformatted', word: 'floppy', what: 'Blank, for the machine to format.', sizes }, ...made(sizes)];
 	}
 	// an XV's SmartMedia card: of a size, and blank or as the machine's own format leaves it
 	if (hardware(model).data_card === 'SmartMedia' && formats) {
@@ -1094,10 +1108,11 @@ function newFloppy(ctx) {
 // MACHINE's NEW IMAGE… for a hard disk: the new image connected at the unit
 function newDisk(ctx, id) {
 	return newMedium(ctx, 'disk', (path, kind) => {
+		const diskFormat = ((describe(M.draft.model).media || {}).disk || {}).format;
 		edit(null, () => { M.draft.scsi[id] = specOf({ kind: 'hd', path }); });
 		used(path);
 		ctx.status(kind.word !== 'disk' ? `Made ${path}, formatted, at SCSI ${id} once the machine starts again.`
-			: M.draft.model === 'xv5080' ? `Made ${path}: once the machine runs with it, DISK › Format › Quick formats it.`
+			: diskFormat ? `Made ${path}: once the machine runs with it, ${diskFormat} formats it.`
 				: `Made ${path}: once the machine runs with it, format it on the machine.`);
 		ctx.render();
 	}, { title: `New hard disk image · SCSI ${id}`, name: `scsi${id}.vhd`, size: 250 });
@@ -1528,7 +1543,7 @@ function midiPage(ctx) {
 						onchange: (e) => act(ctx.render, `usb ${e.value}`, () => ctx.render()) },
 					h('option', { value: '1', selected: !!r.usb }, 'Connected'),
 					h('option', { value: '0', selected: !r.usb }, 'Not connected'))),
-				h('div', { class: 'hint' }, `USB: the computer plays parts A and B. MIDI: MIDI IN 1 and 2 do. ${kept}.`)),
+				h('div', { class: 'hint' }, `${word(ctx, 'USB: the computer plays parts A and B. MIDI: MIDI IN 1 and 2 do.')} ${kept}.`)),
 			section('ACTIVE SENSING', r.sensing ? 'sent' : 'not sent',
 				h('div', { class: 'ctl' }, h('label', {}, 'From the MIDI OUT'),
 					h('select', { title: 'Whether the unit’s MIDI OUT sends active sensing (FE), as the unit does',
@@ -1729,6 +1744,8 @@ const sub = (ctx) => {
 };
 
 export const machinePage = {
+	// (the host's: live while the editor cannot reach the unit, where it is turned on or another chosen; System the unit's)
+	unit: (ctx) => sub(ctx) === 'System',
 	// a page's name of before as it is now (a script's, the page tours')
 	alias: pageAlias,
 	// the Library Paths page's name where the editor has it (LIBRARY's sidebar goes there), else null

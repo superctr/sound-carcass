@@ -1,5 +1,6 @@
 // The computer's keys that press the unit's panel keys, while no text box has the keys and no dialog is open.
-// The defaults are below, in the form of keys.conf (beside settings.conf), whose lines stand in for them one by one:
+// The defaults are every model's below and each machine's own (machine.keys), in the form of keys.conf
+// (beside settings.conf), whose lines stand in for them one by one:
 //
 //   [all]                  the section the lines below it are for: all, or a model (panel/<model>.json's name),
 //   ctrl+e = patch         whose lines win over all's
@@ -17,8 +18,9 @@
 // playlist) stay the editor's.
 
 import { platform } from './platform.js';
+import { describe, knownModels } from './machine_kit.js';
 
-const DEFAULTS = `
+const ALL = `
 [all]
 ctrl+e = patch
 ctrl+r = rhythm
@@ -33,68 +35,13 @@ right = right
 plus = inc
 equals = inc
 minus = dec
-
-[jv880]
-ctrl+e = none
-ctrl+g = none
-plus = dial+
-equals = dial+
-minus = dial-
-left = left
-right = right
-shift = tone-select
-shift+1 = edit
-escape = system
-ctrl+u = utility
-f1 = part-a
-f2 = part-b
-f3 = part-c
-f4 = part-d
-enter = part-d
-
-[sc880]
-plus = dial+
-equals = dial+
-minus = dial-
-
-[fantom]
-ctrl+e = none
-ctrl+p = none
-ctrl+g = none
-space = stop-play
-f1 = favorite-1
-f2 = favorite-2
-f3 = favorite-3
-f4 = favorite-4
-f5 = favorite-5
-f6 = favorite-6
-f7 = favorite-7
-f8 = favorite-8
-backspace = exit
-escape = mode
-enter = favorite-8
-tab = menu
-ctrl = jump
-shift+m = mode
-shift+l = list
-shift+j = jump
-shift+a = arpeggio
-shift+r = rhythm
-shift+d = dbeam
-shift+1 = rtc-1
-shift+2 = rtc-2
-shift+3 = rtc-3
-shift+4 = rtc-4
-
-[s750]
-space = sound-play
-
-[s770]
-space = sound-play
 `;
+// the defaults: every model's, then each machine's own section (machine.keys)
+const defaultsText = () => ALL + knownModels().filter((m) => describe(m).keys).map((m) => `\n[${m}]\n${describe(m).keys}`).join('');
 
-const MODELS = ['jv880', 'jv1080', 'xv3080', 'xv5080', 'fantom', 'sc880', 'sd80', 'sd90', 'sc55', 'sc55mk2', 'sc88',
-	'sc88vl', 'sc88pro', 'sc8820', 'sc8850', 's750', 's760', 's770', 'sp700', 'sb55', 'rc100'];
+// the sections a file may have: every model with keys of its own (machine.keys), and the panels that are no machine's
+// (the Sound Brush's, the RC-100's)
+const models = () => [...knownModels().filter((m) => describe(m).keys != null), 'sb55', 'rc100'];
 const MODS = ['ctrl', 'alt', 'shift'];
 // a key's name as the editor's events have it -> as the file has it
 const EVENT_NAMES = {
@@ -134,7 +81,7 @@ function parse(text, where, warn, line) {
 		const s = /^\[\s*([\w-]+)\s*\]$/.exec(ln);
 		if (s) {
 			section = s[1].toLowerCase();
-			if (section !== 'all' && !MODELS.includes(section))
+			if (section !== 'all' && !models().includes(section))
 				warn(`${at}: no model ${s[1]}`);
 			return;
 		}
@@ -176,8 +123,8 @@ export function bindingsOf(model, fileText) {
 		}));
 		return new Map([...all, ...own]);
 	};
-	const defaults = layer([[DEFAULTS, 'default']]);
-	const now = layer([[DEFAULTS, 'default'], [fileText || '', 'file']]);
+	const defaults = layer([[defaultsText(), 'default']]);
+	const now = layer([[defaultsText(), 'default'], [fileText || '', 'file']]);
 	return [...now.values()].map((b) => ({ ...b, default: defaults.has(b.chord) ? defaults.get(b.chord).value : null }));
 }
 
@@ -240,7 +187,7 @@ export const chordLabel = (chord) => chord.split('+').map((k) => KEY_LABELS[k] |
 export function makeKeys(model, file, { press, release, dial, hold }) {
 	const warn = (s) => console.warn(`keys: ${s}`);
 	const layers = [new Map(), new Map()];
-	read(DEFAULTS, model, layers, 'defaults', warn);
+	read(defaultsText(), model, layers, 'defaults', warn);
 	if (file && file.text != null)
 		read(file.text, model, layers, file.path, warn);
 	const bound = new Map(layers[0]);

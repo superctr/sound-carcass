@@ -8,6 +8,7 @@
 import { h, live, signal, watchSignal } from './ui.js';
 import { platform } from './platform.js';
 import { view } from './view.js';
+import { describe } from './machine_kit.js';
 
 // the dialogs as MEDIA's are drawn
 const DLG = 'mediadlg';
@@ -17,8 +18,8 @@ const askHost = (request) => {
 	try { return got ? JSON.parse(got) : null; } catch { return null; }
 };
 
-// whether a model has software to choose: the S-700 series samplers that boot from a system disk
-export const hasSoftware = (model) => /^(s760|s770|s750)$/.test(model);
+// whether a model has software to choose (machine.software): 'disks', the system disks it boots from
+export const hasSoftware = (model) => !!describe(model).software;
 
 const two = (n) => String(n).padStart(2, '0');
 const fileOf = (path) => String(path || '').split('/').pop();

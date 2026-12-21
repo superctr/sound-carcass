@@ -9,6 +9,7 @@
 
 import { h, live, signal, watchSignal, holdHandlers } from './ui.js';
 import { platform } from './platform.js';
+import { describe } from './machine_kit.js';
 import { view } from './view.js';
 import { cdBar, cdChanged, cdPlay } from './cdplayer.js';
 import { importFile } from './library.js';
@@ -55,13 +56,14 @@ export function mediaPages(ctx) {
 	const hw = MM.hardware(M.draft.model);
 	return [...(hasSoftware(M.draft.model) ? ['Software'] : []), ...Object.keys(PAGES).filter((p) => (p === 'Expansions' ? hw.sockets.length > 0 || hw.pcm_card
 		: p === 'Sample CDs' ? hw.scsi_ids > 0 || cdPlayerOf(M.draft.model) : p === 'Hard disks' ? hw.scsi_ids > 0
-			: p === 'Floppies' ? hw.floppy_drives > 0 : p === 'Sysex' ? takesSysex(ctx) : !!hw.data_card))];
+			: p === 'Floppies' ? hw.floppy_drives > 0 || !!ctx.machine.diskDumps : p === 'Sysex' ? takesSysex(ctx) : !!hw.data_card))];
 }
 
 // whether the machine takes a file's Data Sets: one with sound kinds the browser lists (libfiles.js), and a sampler
-const takesSysex = (ctx) => filesHere(ctx) || sampler(ctx);
-// an S-700 sampler: its Data Sets name places in the memory it has loaded, and no sound is chosen a place
-const sampler = (ctx) => !!(ctx.map && ctx.map.modelId.length === 1 && ctx.map.modelId[0] === 0x34);
+const takesSysex = (ctx) => filesHere(ctx) || sampler(ctx) || !!ctx.machine.dumps;
+// a sampler whose Data Sets name places in the memory it has loaded, no sound chosen a place
+// (machine.dataSetsInPlace)
+const sampler = (ctx) => !!(ctx.map && ctx.machine.dataSetsInPlace);
 
 // a sampler's messages into its memory as they are, each to the place it names, once that is agreed to
 function sendToPlaces(ctx, name, bytes) {
@@ -139,9 +141,9 @@ function toggleFavorite(path) {
 // in (how: 'draft' through MACHINE's draft, 'live' into the running machine)
 // the type filter's value for the discs with audio tracks
 const CDDA = '\u0001cdda';
-// a machine with no drive of its own and a digital input: an audio disc goes in a CD player wired to it (the host's),
-// and a sample heard from a disc's contents goes where the player's sound does
-const cdPlayerOf = (model) => model === 'sd90';
+// a machine with no drive of its own and a digital input (machine.cdPlayer): an audio disc goes in a CD player wired
+// to it (the host's), and a sample heard from a disc's contents goes where the player's sound does
+const cdPlayerOf = (model) => !!describe(model).cdPlayer;
 
 function baysOf(ctx, page) {
 	const M = MM.state(), d = M.draft, p = M.info.profile, hw = MM.hardware(d.model);
@@ -446,7 +448,7 @@ function follow(ctx, doing, then) {
 // sound goes, where the machine's model or one whose Data Sets it takes sent them; null where it has none
 function sendOf(ctx, n) {
 	const names = ((n.e && n.e.x) || '').split(' ');
-	return names.includes('syx') && !ctx.noMachine && ctx.map && ctx.midi
+	return names.includes('syx') && !ctx.noMachine && (ctx.map || ctx.machine.dumps) && ctx.midi
 		? { label: 'Send to the machine…', run: () => sendSyx(ctx, n.e.n || 'entry', n.i, CV.path) } : null;
 }
 
@@ -512,13 +514,14 @@ const widthClass = (w) => (w < 520 ? 'w0' : w < 640 ? 'w1' : w < 1000 ? 'w2' : '
 // ---- the contents pane: the selected image's volumes, patches and samples as a tree (the host's library-view)
 
 const CROW = 22;
-const KIND_ORDER = ['partition', 'volume', 'area', 'bank', 'folder', 'performance', 'multi', 'patch', 'program', 'rhythm', 'partial', 'sample', 'tone',
-	'wave', 'file', 'track', 'other'];
+const KIND_ORDER = ['partition', 'volume', 'area', 'bank', 'folder', 'performance', 'multi', 'combi', 'patch', 'program', 'rhythm', 'kit', 'song', 'multisound', 'drum', 'partial',
+	'sample', 'tone', 'wave', 'file', 'track', 'other'];
 const KIND_MANY = { partition: 'Partitions', volume: 'Volumes', area: 'Areas', bank: 'Banks', folder: 'Folders', performance: 'Performances',
 	multi: 'Multis', patch: 'Patches', program: 'Programs', rhythm: 'Rhythm sets', partial: 'Partials', sample: 'Samples', tone: 'Tones', wave: 'Waves',
-	file: 'Files', track: 'CDDA Tracks', other: 'Other files' };
+	file: 'Files', track: 'CDDA Tracks', combi: 'Combinations', kit: 'Drum kits', song: 'Songs', multisound: 'Multisounds', drum: 'Drum sounds',
+	other: 'Other files' };
 const KIND_ONE = { partition: 'PART', volume: 'VOL', area: 'AREA', bank: 'BANK', folder: 'DIR', performance: 'PERF', multi: 'MULTI', patch: 'PATCH',
-	program: 'PROG', rhythm: 'RHY', partial: 'PRTL', sample: 'SMP', tone: 'TONE', wave: 'WAVE', file: 'FILE', track: 'TRK', other: 'FILE' };
+	program: 'PROG', rhythm: 'RHY', partial: 'PRTL', sample: 'SMP', tone: 'TONE', wave: 'WAVE', file: 'FILE', track: 'TRK', combi: 'COMBI', kit: 'KIT', song: 'SONG', multisound: 'MS', drum: 'DRUM', other: 'FILE' };
 // the image listed now: its entries as a tree, and each image's open nodes kept while the editor runs
 const CV = { path: null, serial: -1, roots: [], entries: [], held: new Map(), only: {}, kind: '', uses: -1, users: new Map(), sel: new Map(), tops: new Map(), top: 0, height: 400, open: new Map() };
 
@@ -710,13 +713,15 @@ function mediaPage(ctx, page) {
 	const P = PAGES[page], st = pageState(ctx, page), M = MM.state();
 	// the system exclusive files: the machine's own and those of the models it takes, each with its model, what the
 	// editor read of it where it has, pinned per model
-	const sysex = page === 'Sysex';
+	const sysex = page === 'Sysex' && !ctx.machine.dumps;
 	const got = itemsOf(P.key), state = got.state;
 	const items = sysex ? listedFiles(ctx).map((x) => {
 		const F = cachedFile(x.path);
 		return { ...x, type: F && F.model !== '—' ? F.model : modelOfItem(ctx, x), contents: F ? contentsText(F) : x.contents || '—', read: true };
 	}) : got.items;
 	const bays = baysOf(ctx, page);
+	// floppies sent as dumps, into a machine with no drive
+	const sentDisks = page === 'Floppies' && !!ctx.machine.diskDumps;
 	const favs = sysex ? new Set(pins(ctx)) : favorites();
 	const recent = sysex ? recentFiles(ctx).map((path) => ({ path })) : MM.recent();
 	const names = new Map(items.map((x) => [x.path, x.name]));
@@ -826,7 +831,7 @@ function mediaPage(ctx, page) {
 			: `${items.length} ${items.length === 1 ? P.one : P.many}${at ? ` · read ${two(at.getHours())}:${two(at.getMinutes())}` : ''}`),
 		h('button', { title: 'Read the folders again', onclick: () => { ask('library-scan'); ctx.render(); } }, '⟳'));
 	const chips = (sysex ? [['ALL', 'ALL'], ['PINNED', 'PINNED'], ['RECENT', 'RECENT']] : [['ALL', 'ALL'], ['MINE', P.mine], ['FAVORITES', 'FAVORITES'], ['RECENT', 'RECENT']])
-		.filter(([, t]) => t);
+		.filter(([c, t]) => t && (c !== 'MINE' || !sentDisks));
 	if (!chips.some(([c]) => c === st.chip))
 		st.chip = 'ALL';
 	const bar = h('div', { class: 'mediabar' },
@@ -861,7 +866,7 @@ function mediaPage(ctx, page) {
 			h('div', { class: 'about' }, h('b', {}, x ? x.name : '—'),
 				h('span', {}, x ? [fileOfRow(x), x.label, x.type, sizeText(x.size), where].filter(Boolean).join(' · ') : `No ${P.one} chosen.`)),
 			x && canView ? h('button', { class: st.view ? 'on' : null, title: 'What the image holds, beside the list', onclick: () => setView(!st.view) }, 'VIEW CONTENTS') : null,
-			NEW_OF[page] && platform.browse ? h('button', { title: NEW_OF[page] === 'card' ? 'A new blank memory card, put in the list' : `A new ${NEW_OF[page] === 'disk' ? 'hard disk' : 'floppy'} image, blank or formatted, put in the list`,
+			NEW_OF[page] && platform.browse && !sentDisks ? h('button', { title: NEW_OF[page] === 'card' ? 'A new blank memory card, put in the list' : `A new ${NEW_OF[page] === 'disk' ? 'hard disk' : 'floppy'} image, blank or formatted, put in the list`,
 				onclick: () => MM.newMedium(ctx, NEW_OF[page], (path) => made(ctx, page, path)) }, 'NEW…') : null,
 			a ? h('button', { class: a.cls || null, disabled: !!a.disabled, title: a.title || '', onclick: () => a.run && a.run() }, a.label) : null);
 	});
@@ -896,8 +901,8 @@ function sysexFoot(ctx, x, a, favs, P) {
 	const pinned = x && favs.has(x.path);
 	const conv = F && F.foreign ? `the ${ctx.machine.title} converts a ${F.model}’s sounds itself` : null;
 	const send = !x || !own ? null : F && F.backup
-		? h('button', { class: 'warm', disabled: !ctx.midi.connected(), onclick: () => restoreDialog(ctx, F) }, 'RESTORE…')
-		: h('button', { disabled: !ctx.midi.connected() || !F || !!F.error, onclick: () => sendAll(ctx, F) }, 'SEND ALL…');
+		? h('button', { class: 'warm unit', disabled: !ctx.midi.reaches(), onclick: () => restoreDialog(ctx, F) }, 'RESTORE…')
+		: h('button', { class: 'unit', disabled: !ctx.midi.reaches() || !F || !!F.error, onclick: () => sendAll(ctx, F) }, 'SEND ALL…');
 	return h('div', { class: 'mediafoot' },
 		h('div', { class: 'about' }, h('b', {}, x ? x.name : '—'),
 			h('span', {}, x ? [fileOfRow(x), x.type, sizeText(x.size), conv].filter(Boolean).join(' · ') : `No ${P.one} chosen.`)),
