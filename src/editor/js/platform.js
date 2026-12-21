@@ -12,7 +12,7 @@
 //                                   unit's output they came on where the host tells (scgui: 0 MIDI OUT, 1 to 3 a
 //                                   USB port group's)
 //   midi.output(id)                 an output opened: { send(bytes, port) }, port the unit's MIDI IN A (0) to D
-//                                   where the host reaches them (reach), else ignored
+//                                   where the host reaches them (reach), else ignored; false where it took nothing
 //   midi.reach                      the unit's MIDI INs the host reaches (scgui's 4); 1 without
 //   midi.routing                    where the unit's own MIDI ports are the host's to tie (scgui): get() the
 //                                   devices and those tied, { inputs, outputs, a, b, out } by name; tie(which, name)
@@ -23,7 +23,8 @@
 //   midi.listen(receive)            what the unit's inputs get from elsewhere (a sequencer), each message to
 //                                   receive(bytes, port), port 0 MIDI IN A to 3 D, where the host can tell
 //   confirm(text)                   a yes or no from the user, as a promise
-//   saveFile(name, bytes)           bytes out to a file the user keeps
+//   saveFile(name, bytes)           bytes out to a file the user keeps: its path (true where none is told), null where
+//                                   none was chosen, false where it was not written
 //   openFile(accept)                a file the user chooses: { name, bytes }, or null
 //   readPath(path), writePath(path, bytes)  a file by its path read whole (bytes, or null) and written whole (whether
 //                                   it was), where the host reaches files by path (scgui), else absent
@@ -56,8 +57,8 @@
 //                                   firmware keeps it in RAM, where the unit reports none over MIDI (the JV-880's,
 //                                   0-255, 64 a bank), else null
 //   resizeWindow(w, h)              the window asked to take that size (scgui's), or null where the page cannot
-//   read(reqs)                      the machine's memory: reqs [[space, address, count, width]], space 'program' or
-//                                   'wave', width 8 or 16 bits a read; a promise of the bytes of each
+//   read(reqs)                      the machine's memory: reqs [[space, address, count, width]], space 'program',
+//                                   'wave' or 'card' (the memory card's bytes as its image holds them), width 8 or 16 bits a read; a promise of the bytes of each
 //   board(socket)                   what the board in a socket ('a'-'d' SR-JV80, 'e'-'h' SRX) lists, as the host reads
 //                                   it through synthfs: a promise of { waves, number, short, banks: [{ tag, name,
 //                                   kind, select, names, categories }] }, or null where none is known

@@ -57,11 +57,10 @@ struct editor_window
 
 /* ---------------------------------------------------------------- the host's operations */
 
-static void op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
+static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
 {
 	editor_window_t *w = (editor_window_t *)user;
-	if (w->outer.midi_send)
-		w->outer.midi_send(w->outer.user, port, bytes, count);
+	return w->outer.midi_send && w->outer.midi_send(w->outer.user, port, bytes, count);
 }
 
 static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
@@ -310,6 +309,12 @@ static void *browse_thread(void *arg)
 	}
 	else if (r == NFD_ERROR)
 		j->error = copy(NFD_GetError());
+#ifdef _WIN32
+	/* the editor and the settings part a path at its slashes */
+	for (char *s = j->path; s && *s; s++)
+		if (*s == '\\')
+			*s = '/';
+#endif
 	if (init)
 		NFD_Quit();
 	if (atomic_exchange(&j->state, JOB_ANSWERED) == JOB_LEFT)

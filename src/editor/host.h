@@ -34,9 +34,9 @@ typedef struct editor_browse
 
 typedef struct editor_host_ops
 {
-	/* bytes to the machine's MIDI IN A (port 0) to D (3), a whole message at a time */
-	void (*midi_send)(void *user, int port, const uint8_t *bytes, size_t count);
-	/* the machine's memory: space 0 the CPU's, 1 the wave space; `count` reads of `width` bits into buffer */
+	/* bytes to the machine's MIDI IN A (port 0) to D (3), a whole message at a time; false where it was not taken */
+	bool (*midi_send)(void *user, int port, const uint8_t *bytes, size_t count);
+	/* the machine's memory: space 0 the CPU's, 1 the wave space, 2 the memory card's; `count` reads of `width` bits into buffer */
 	void (*read)(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width);
 	/* a line the editor logs */
 	void (*log)(void *user, const char *text);

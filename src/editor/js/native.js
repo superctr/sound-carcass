@@ -6,7 +6,7 @@
 // kept for the session, the panel's and the editor's view in the emulator's settings, and what lasts in the host's
 // file where it keeps one (scgui's window).  The confirm dialog is the editor's own, drawn in the window.
 
-import { install } from './platform.js';
+import { install, platform } from './platform.js';
 import { view } from './view.js';
 
 const H = globalThis.__host;
@@ -190,9 +190,15 @@ install({
 	browse,
 	async saveFile(name, bytes) {
 		const ext = (/\.(\w+)$/.exec(name) || [])[1];
-		const path = browse && await browse({ kind: 'save', title: 'Save', name, filters: ext ? [[`.${ext} files`, ext]] : [] });
-		if (path && !H.writeFile(path, bytes))
-			console.warn(`${path}: not written`);
+		// (the platform's dialog, which a scenario answers in its place)
+		const pick = platform.browse || browse;
+		const path = pick && await pick({ kind: 'save', title: 'Save', name, filters: ext ? [[`.${ext} files`, ext]] : [] });
+		if (!path)
+			return null;
+		if (H.writeFile(path, bytes))
+			return path;
+		console.warn(`${path}: not written`);
+		return false;
 	},
 	// a file by its path, read whole (null where it cannot be), and written whole (whether it was)
 	readPath: (path) => {
@@ -202,7 +208,8 @@ install({
 	writePath: (path, bytes) => !!H.writeFile(path, bytes),
 	async openFile(accept) {
 		const exts = String(accept || '').split(',').map((x) => x.trim().replace(/^\./, '')).filter(Boolean);
-		const path = browse && await browse({ kind: 'open', title: 'Open', filters: exts.length ? [[exts.map((x) => `.${x}`).join(', '), exts.join(',')]] : [] });
+		const pick = platform.browse || browse;
+		const path = pick && await pick({ kind: 'open', title: 'Open', filters: exts.length ? [[exts.map((x) => `.${x}`).join(', '), exts.join(',')]] : [] });
 		const got = path ? H.readFile(path) : null;
 		return got ? { name: baseName(path), bytes: new Uint8Array(got) } : null;
 	},
@@ -236,5 +243,5 @@ install({
 	},
 	resizeWindow: H.resizeWindow ? (w, h) => H.resizeWindow(Math.round(w), Math.round(h)) : null,
 	panel,
-	read: async (reqs) => reqs.map(([space, a, n, w = 8]) => new Uint8Array(H.read(space === 'wave' ? 1 : 0, a, n, w))),
+	read: async (reqs) => reqs.map(([space, a, n, w = 8]) => new Uint8Array(H.read({ wave: 1, card: 2 }[space] || 0, a, n, w))),
 });

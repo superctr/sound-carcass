@@ -69,6 +69,7 @@ function saveFile(name, bytes) {
 	a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
 	a.download = name;
 	a.click();
+	return true;
 }
 
 function openFile(accept) {

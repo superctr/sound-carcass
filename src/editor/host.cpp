@@ -10,12 +10,13 @@
 #include "quickjs.h"
 #include <initializer_list>
 #include "editor/host.h"
+#include "core/replace_file.h"
 
 namespace scemu::editor
 {
 
-/* the editor's files, built in by bundle.cmake: js/*.js, maps/*.json, the panels' artwork and editor.css by their path
- * under src/editor, and synthfs's address maps (thirdparty/synthfs/maps) as maps/ too */
+/* the editor's files, built in by bundle.cmake as files.cmake lists them: its modules, maps, the panels' artwork and
+ * editor.css by their path under src/editor, and synthfs's address maps (thirdparty/synthfs/maps) as maps/ too */
 typedef struct editor_file
 {
 	const char *name;
@@ -64,6 +65,9 @@ struct editor_host
 	 * jobs run */
 	char *errors;
 	size_t errors_len;
+	/* the first of them since a script last asked (errors()), and how many */
+	char *script_error;
+	int script_errors;
 	JSValue rejected[16], reasons[16];
 	int rejected_count;
 	/* the pointer and keys a script handed over (input), given to the document as the time next moves on */
@@ -108,6 +112,8 @@ static editor_host_t *host_of(JSContext *ctx)
 /* an error of the script's kept for editor_host_take_errors (the last 64 KiB of them) */
 static void note_error(editor_host_t *h, const char *text)
 {
+	if (!h->script_errors++)
+		h->script_error = strdup(text);
 	const size_t n = strlen(text), cap = 65536;
 	if (h->errors_len + n + 1 > cap)
 	{
@@ -240,7 +246,9 @@ static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
 	if (JS_ToInt32(ctx, &space, argv[0]) || JS_ToUint32(ctx, &address, argv[1]) || JS_ToUint32(ctx, &count, argv[2])
 		|| JS_ToInt32(ctx, &width, argv[3]))
 		return JS_EXCEPTION;
-	const size_t bytes = (size_t)count * (width == 16 ? 2 : 1);
+	if (width != 8 && width != 16)
+		return JS_ThrowRangeError(ctx, "read: width %d is not 8 or 16", (int)width);
+	const size_t bytes = (size_t)count * (width / 8);
 	uint8_t *buffer = (uint8_t *)calloc(bytes ? bytes : 1, 1);
 	if (!buffer)
 		return JS_ThrowOutOfMemory(ctx);
@@ -251,7 +259,7 @@ static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
 	return out;
 }
 
-/* midiSend(bytes, port): a message to the machine's MIDI IN A (0, without one) to D */
+/* midiSend(bytes, port): a message to the machine's MIDI IN A (0, without one) to D; whether it was taken */
 static JSValue js_midi_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
 	editor_host_t *h = host_of(ctx);
@@ -264,11 +272,12 @@ static JSValue js_midi_send(JSContext *ctx, JSValueConst this_val, int argc, JSV
 		int32_t port = 0;
 		if (argc > 1)
 			JS_ToInt32(ctx, &port, argv[1]);
-		h->ops.midi_send(h->ops.user, port >= 0 && port < EDITOR_PORTS ? port : 0, bytes, size);
+		const bool taken = h->ops.midi_send(h->ops.user, port >= 0 && port < EDITOR_PORTS ? port : 0, bytes, size);
 		if (size && bytes[0] < 0xf8)
 			h->midi_at = h->now;
+		return JS_NewBool(ctx, taken);
 	}
-	return JS_UNDEFINED;
+	return JS_FALSE;
 }
 
 static JSValue js_now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
@@ -518,6 +527,21 @@ static JSValue js_midi_at(JSContext *ctx, JSValueConst this_val, int argc, JSVal
 	return JS_NewFloat64(ctx, host_of(ctx)->midi_at);
 }
 
+/* errors(): the script's errors since this was last asked, { first, count }, or null where none */
+static JSValue js_errors(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	if (!h->script_errors)
+		return JS_NULL;
+	JSValue out = JS_NewObject(ctx);
+	JS_SetPropertyStr(ctx, out, "first", JS_NewString(ctx, h->script_error ? h->script_error : "?"));
+	JS_SetPropertyStr(ctx, out, "count", JS_NewInt32(ctx, h->script_errors));
+	free(h->script_error);
+	h->script_error = NULL;
+	h->script_errors = 0;
+	return out;
+}
+
 /* readFile(path): a file's bytes as an ArrayBuffer, or null */
 static JSValue js_read_file(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -561,11 +585,7 @@ static JSValue js_write_file(JSContext *ctx, JSValueConst this_val, int argc, JS
 			ok = fwrite(data, 1, size, f) == size;
 			ok = !fflush(f) && ok;
 			ok = !fclose(f) && ok;
-#ifdef _WIN32
-			if (ok)
-				remove(path);
-#endif
-			ok = ok && !rename(tmp, path);
+			ok = ok && core::replace_file(tmp, path);
 			if (!ok)
 				remove(tmp);
 		}
@@ -642,11 +662,7 @@ static JSValue js_keep(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
 		{
 			ok = fwrite(text, 1, size, f) == size;
 			ok = !fclose(f) && ok;
-#ifdef _WIN32
-			if (ok)
-				remove(h->keep_path);
-#endif
-			ok = ok && !rename(temp, h->keep_path);
+			ok = ok && core::replace_file(temp, h->keep_path);
 			if (!ok)
 				remove(temp);
 		}
@@ -678,6 +694,7 @@ static const JSCFunctionListEntry HOST_FUNCS[] = {
 	JS_CFUNC_DEF("input", 7, js_input),
 	JS_CFUNC_DEF("window", 1, js_window),
 	JS_CFUNC_DEF("midiAt", 0, js_midi_at),
+	JS_CFUNC_DEF("errors", 0, js_errors),
 };
 
 /* ---------------------------------------------------------------- the document */
@@ -759,7 +776,7 @@ editor_host_t *editor_host_create(const editor_host_ops_t *ops, const char *opti
 		}
 	/* what scripts alone use, where scripting was asked for */
 	if (!h->ops.scripting)
-		for (const char *only : { "input", "midiAt", "window" })
+		for (const char *only : { "input", "midiAt", "window", "errors" })
 		{
 			JSAtom name = JS_NewAtom(h->ctx, only);
 			JS_DeleteProperty(h->ctx, host, name, 0);
@@ -793,6 +810,7 @@ void editor_host_destroy(editor_host_t *h)
 	free(h->keep_path);
 	free(h->keep_text);
 	free(h->errors);
+	free(h->script_error);
 	free(h);
 }
 
