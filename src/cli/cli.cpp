@@ -200,10 +200,10 @@ typedef struct editor_run
 	scmachine_wanted_t wanted;   /* --editor-media's settings wanted for the next start */
 } editor_run_t;
 
-static void editor_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
+static bool editor_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
 {
 	editor_run_t *e = (editor_run_t *)user;
-	scemu_midi_write(e->m, port, bytes, count, 0);
+	return scemu_midi_write(e->m, port, bytes, count, 0);
 }
 
 static void editor_midi_out(int port, const uint8_t *bytes, size_t count, void *user)
@@ -1090,6 +1090,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "%s\n", err);
 		return 1;
 	}
+	if (built.option_without)
+		fprintf(stderr, "started without the %s: %s\n", scemu_model_info(model)->sockets.option_board, built.option_without);
 	/* the floppy with --save-floppy: a copy in memory (a blank 1.44 MB disk without --floppy), written to that file at
 	 * the end; without it --floppy is one of the builder's media, written back with --writable-disks */
 	static ram_floppy_t ram_floppy;
@@ -1326,6 +1328,7 @@ int main(int argc, char **argv)
 		if (smf.events[i].status[0] == 0xf0 && smf.events[i].bytes && smf.events[i].length > longest)
 			longest = smf.events[i].length;
 	uint8_t *sysex = (uint8_t *)malloc(longest);
+	size_t sysex_sent = 0;
 	if (!sysex)
 	{
 		fprintf(stderr, "out of memory\n");
@@ -1367,7 +1370,16 @@ int main(int argc, char **argv)
 			{
 				sysex[0] = 0xf0;
 				memcpy(sysex + 1, e->bytes, e->length - 1u);
-				taken = scemu_midi_write(m, port, sysex, e->length, offset);
+				/* one the queue could never hold in pieces */
+				do
+				{
+					const size_t rest = e->length - sysex_sent, part = rest < SCEMU_MIDI_WRITE_MAX ? rest : SCEMU_MIDI_WRITE_MAX;
+					taken = scemu_midi_write(m, port, sysex + sysex_sent, part, offset);
+					if (taken)
+						sysex_sent += part;
+				} while (taken && sysex_sent < e->length);
+				if (taken)
+					sysex_sent = 0;
 			}
 			else if (e->bytes)
 				taken = scemu_midi_write(m, port, e->bytes, e->length, offset);

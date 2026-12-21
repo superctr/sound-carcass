@@ -42,9 +42,9 @@ typedef struct run
 	double now;                  /* the editor's time, the machine's */
 } run_t;
 
-static void op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
+static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
 {
-	scmachine_midi_send(&((run_t *)user)->mc, port, bytes, count);
+	return scmachine_midi_send(&((run_t *)user)->mc, port, bytes, count);
 }
 
 static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
@@ -97,24 +97,40 @@ static char *op_machine(void *user, const char *request)
 	sctext_t t = { 0 };
 	if (!strcmp(word, "volume"))
 		sctext_put(&t, "{\"volume\":127}");
-	else if (!strcmp(word, "card"))
+	else if (!strcmp(word, "card") || !strcmp(word, "card-new"))
 	{
-		/* a card image put in the slot (as scgui's "card PATH" does, the profile left as it is), or the card taken out */
-		const char *path = request + 4;
+		/* a card image put in the slot (as scgui's "card PATH" does, the profile left as it is, its write protect taken),
+		 * or the card taken out; "card-new PATH" a blank card of the model's where there is no file yet, which "card"
+		 * refuses */
+		const char *path = request + strlen(word);
 		while (*path == ' ')
 			path++;
-		FILE *f = path[0] ? fopen(path, "rb") : NULL;
-		if (path[0] && !f)
+		FILE *f = path[0] && strcmp(word, "card-new") ? fopen(path, "rb") : NULL;
+		if (path[0] && strcmp(word, "card-new") && !f)
 			return sctext_answer("the card's image cannot be read");
 		if (f)
 			fclose(f);
 		pthread_mutex_lock(&r->mc.lock);
-		const char *why = scmachine_card_insert(&r->mc, path, false);
+		const char *why = scmachine_card_insert(&r->mc, path, r->mc.profile.data_card_protect);
 		char err[1200] = "";
 		if (why)
 			snprintf(err, sizeof(err), "%s", why);
 		pthread_mutex_unlock(&r->mc.lock);
 		return sctext_answer(err[0] ? err : NULL);
+	}
+	else if (!strcmp(word, "protect"))
+	{
+		/* the card's write protect switch, as scgui's "protect 0|1" sets it (the profile's too, for a card put in
+		 * after) */
+		pthread_mutex_lock(&r->mc.lock);
+		const bool card = scmachine_ready(&r->mc) && scemu_has_data_card(r->mc.m);
+		if (card)
+		{
+			r->mc.profile.data_card_protect = atoi(request + strlen(word)) != 0;
+			scemu_set_data_card_protect(r->mc.m, r->mc.profile.data_card_protect);
+		}
+		pthread_mutex_unlock(&r->mc.lock);
+		return sctext_answer(card ? NULL : "no DATA card");
 	}
 	else if (!strcmp(word, "busy"))
 	{
