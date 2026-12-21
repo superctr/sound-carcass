@@ -5,7 +5,8 @@
 // mode in every mode ("Native Mode", "GM2 Mode", "GS Mode", "XG Mode"): the MULTITIMBRE tab (NATIVE) is native
 // mode, the GM tab the others.
 
-import { platform } from '../platform.js';
+import { platform } from '../../platform.js';
+import { readNamed } from '../../tables.js';
 
 // the sets a bank select's MSB names: the instrument sets, the drum sets, the SD-80's user patches and drum sets, GM2
 const SETS = { 80: 'SP1', 81: 'SP2', 96: 'CLA', 97: 'CON', 98: 'SOL', 99: 'ENH', 87: 'USR',
@@ -34,7 +35,6 @@ export const sd = {
 	soundMode: null,
 	async wake() { return false; },
 	select: () => false,
-	tabFor: () => 'MULTITIMBRE',
 	rhythmPart: () => null,
 	isRhythm: (msb) => RHYTHM_MSB.includes(msb),
 	// every set keeps an edit buffer for the part that plays it, GM2's too (the part's GM2 Instrument Set's sound)
@@ -95,6 +95,12 @@ export const sd = {
 			return null;
 		return { kind: this.playsRhythm(ctx, ctx.part) ? 'RHYTHM SETS' : 'PATCHES', part: ctx.part };
 	},
+	// the edit buffer the page in front edits: a part's patch or rhythm set on a PART page, else the multitimbre
+	buffer(ctx) {
+		if (ctx.state.mode !== 'MULTITIMBRE')
+			return null;
+		return ctx.part == null ? { kind: 'MULTITIMBRES', part: null } : { kind: this.playsRhythm(ctx, ctx.part) ? 'RHYTHM SETS' : 'PATCHES', part: ctx.part };
+	},
 	// the USER slot a part's sound is, where it is one
 	currentSlot(ctx, kind, part) {
 		const K = (ctx.machine.kinds || {})[kind];
@@ -140,13 +146,13 @@ export const sd = {
 		return ctx.state.sdMode;
 	},
 	modeLabel: (ctx) => ({ native: 'native mode', gm2: 'GM2 mode', gs: 'GS mode', xg: 'XG mode' }[ctx.state.sdMode] || 'an unknown mode'),
-	// the sound tab of the unit's mode: NATIVE for native mode, GM for the others
-	tabOf: (ctx) => (ctx.state.sdMode === 'native' ? 'MULTITIMBRE' : 'GM'),
+	// the sound tab of the unit's mode: NATIVE for native mode, GM for the others (the mode read, not a value given)
+	tabFor: (ctx) => (ctx.state.sdMode === 'native' ? 'MULTITIMBRE' : 'GM'),
 	// the editor on a sound tab follows the unit's mode, as it is when the editor connects and after it heard a switch
 	async follow(ctx) {
 		await this.readMode(ctx);
 		if (['MULTITIMBRE', 'GM'].includes(ctx.state.mode) && ctx.state.sdMode)
-			ctx.state.mode = this.tabOf(ctx);
+			ctx.state.mode = this.tabFor(ctx);
 	},
 	async connect(ctx) {
 		const { store, sys } = ctx;
@@ -167,7 +173,7 @@ export const sd = {
 		if (!want || !ctx.midi.connected())
 			return;
 		await this.readMode(ctx);
-		if (!ctx.state.sdMode || this.tabOf(ctx) === want)
+		if (!ctx.state.sdMode || this.tabFor(ctx) === want)
 			return;
 		if (want === 'GM')
 			ctx.midi.gmOn(2);
@@ -188,3 +194,8 @@ export const sd = {
 		{ label: 'XG', on: ctx.state.sdMode === 'xg', kind: 'xg', send: () => ctx.midi.send([0xf0, 0x43, 0x10, 0x4c, 0x00, 0x00, 0x7e, 0x00, 0xf7]) },
 	],
 };
+
+// the Studio Canvases: their effect tables are the XV-5080's map with their own additions (maps/fx_sd.json: its base,
+// the types it adds, the initial values it changes), their control destinations the XV-5080's; their sets' sounds'
+// names their names files; their waves are named in their own maps
+export const readSD = (model) => readNamed('sd', model);

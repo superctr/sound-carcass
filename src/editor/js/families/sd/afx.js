@@ -3,11 +3,11 @@
 // at the right; the preset chosen on ROUTING under the AFX.  The AFX's parameters are its type's (maps/sd90_afx.json),
 // a group each of the type's own blocks.
 
-import { select, fxParam } from './ui.js';
-import { platform } from './platform.js';
-import { fxPage } from './fxpage.js';
-import { item, group, ref, viewsOf } from './fx_synth.js';
-import { routeOf, audioAt } from './pages_sd.js';
+import { select, fxParam } from '../../ui.js';
+import { platform } from '../../platform.js';
+import { fxPage } from '../../fxpage.js';
+import { item, group, ref, viewsOf } from '../../fx_synth.js';
+import { routeOf, audioAt } from './pages.js';
 
 const SOURCES = [['Analog', 'MIC/GT · LINE', 'The analog input: MIC/GUITAR or LINE.'],
 	['Digital', 'DIGITAL IN', 'The digital input.'], ['Wave', 'WAVE (USB)', 'The computer’s audio over USB.'], ['Synth', 'INST', 'The instrument: the unit’s own parts.']];
@@ -41,7 +41,7 @@ export function afxEffects(ctx) {
 	});
 
 	// ---------------------------------------------------------------- the AFX and the routing
-	const types = (ctx.sdAfx && ctx.sdAfx.types) || [];
+	const types = (ctx.afx && ctx.afx.types) || [];
 	const typeP = S.param(A.afx, 'AFX Type');
 	const value = S.get(A.afx, 'AFX Type');
 	const ty = types.find((t) => t.value === value);
@@ -90,8 +90,8 @@ export function afxEffectsPage(ctx) {
 	const S = ctx.store, A = audioAt(ctx);
 	S.bind(A.preset, (q) => {
 		if (q && q.name === 'Mixer Preset') {
-			platform.cancel(ctx.presetRead);
-			ctx.presetRead = platform.timer(async () => { await S.read(A.mixer); ctx.render(false); }, 300);
+			platform.cancel(ctx.own.presetRead);
+			ctx.own.presetRead = platform.timer(async () => { await S.read(A.mixer); ctx.render(false); }, 300);
 			ctx.render(false);
 		}
 	});

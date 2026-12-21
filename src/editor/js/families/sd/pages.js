@@ -4,14 +4,15 @@
 // routing presets says how, and where the AFX sits: inserted on one source, on the whole mix, or fed by each source's
 // send.  Choosing a preset sets the sources' levels, sends and mutes and the AFX switch to its own; the AFX's type
 // keeps.  The AFX's parameters are named by its type (maps/sd90_afx.json, from the owner's manual's AFX parameter
-// list); choosing a type sets them to the type's own, which the page reads back (fx_afx.js).  None of it is kept by
+// list); choosing a type sets them to the type's own, which the page reads back (afx.js).  None of it is kept by
 // the unit over a power cycle.
 
-import { h, band, cell, line, grow, fader, knob, toggle, select, picture, watchStore } from './ui.js';
-import { perfAt, partName, range } from './pages_xv.js';
-import { exportAreas, importFile } from './library.js';
-import { platform } from './platform.js';
-import { afxEffectsPage, afxEffectsViews } from './fx_afx.js';
+import { h, band, cell, line, grow, fader, knob, toggle, select, picture, watchStore } from '../../ui.js';
+import { perfAt, partName, range } from '../../pagekit.js';
+import { exportAreas, importFile, banksOf, slotName, listNumber, readUserNames } from '../../library.js';
+import { dumpAreas } from '../../libfiles.js';
+import { platform } from '../../platform.js';
+import { afxEffectsPage, afxEffectsViews } from './afx.js';
 
 const SOURCES = [['Analog', 'MIC/GT · LINE'], ['Digital', 'DIGITAL IN'], ['Wave', 'WAVE (USB)'], ['Synth', 'INST']];
 
@@ -121,8 +122,8 @@ function mixerPage(ctx) {
 	// a preset chosen sets the levels, sends and mutes: read back once the unit has
 	S.bind(A.preset, (q) => {
 		if (q && q.name === 'Mixer Preset') {
-			platform.cancel(ctx.presetRead);
-			ctx.presetRead = platform.timer(async () => { await S.read(A.mixer); ctx.render(false); }, 300);
+			platform.cancel(ctx.own.presetRead);
+			ctx.own.presetRead = platform.timer(async () => { await S.read(A.mixer); ctx.render(false); }, 300);
 		}
 	});
 	return [band('ROUTING', cell('Preset', select(S, A.preset, 'Mixer Preset', { label: '', w: 220, labels: (t, v) => `${String(v).padStart(2, '0')} ${t}` })),
@@ -159,6 +160,9 @@ function partSound(ctx, p) {
 }
 const fileName = (ctx, what) => `${ctx.map.model} ${what}`;
 
+// the multitimbre's own blocks and every part's patch or rhythm set
+const multitimbreAreas = (ctx) => [perfAt(ctx).at, ...range(ctx.map.parts).map((i) => partSound(ctx, i)).filter(Boolean).map((x) => x.at)];
+
 function filesPage(ctx) {
 	const st = ctx.state, X = perfAt(ctx);
 	const p = Math.min(st.part, ctx.map.parts - 1);
@@ -166,10 +170,7 @@ function filesPage(ctx) {
 		const nm = partName(ctx, i);
 		return h('option', { value: i, selected: i === p }, `Part ${i + 1}: ${nm.name() || '—'}${nm.rhythm ? ' (rhythm set)' : ''}`);
 	}));
-	const multitimbre = async () => {
-		const sounds = range(ctx.map.parts).map((i) => partSound(ctx, i)).filter(Boolean).map((x) => x.at);
-		await exportAreas(ctx, [X.at, ...sounds], fileName(ctx, 'multitimbre'));
-	};
+	const multitimbre = () => exportAreas(ctx, multitimbreAreas(ctx), fileName(ctx, 'multitimbre'));
 	const part = async () => {
 		const x = partSound(ctx, p);
 		if (!x)
@@ -189,10 +190,53 @@ function filesPage(ctx) {
 	band('IMPORT', cell('A .syx or .mid file', h('button', { class: 'on', onclick: importChosen }, 'IMPORT…')))];
 }
 
+// What WRITE… saves as a file (write.js, its file target), by kind: the multitimbre with its parts' sounds, each
+// part's own parameters, the SD-80's user patches and rhythm sets (all of each first), the SD-90's audio; each read
+// from the unit as the file is made
+export function sdSaves(ctx) {
+	const X = perfAt(ctx), title = ctx.machine.title, out = [];
+	// (the multitimbre's effects, its parts' edit buffers and the user memory answer in native mode alone)
+	const off = ctx.state.sdMode && ctx.state.sdMode !== 'native' ? 'In native mode alone (the NATIVE tab)' : null;
+	const read = (areas, what) => () => dumpAreas(ctx, areas, `Reading ${what}`);
+	out.push({ id: 'multi', label: 'Multitimbre', items: () => [{ key: 'multi', num: '', name: ['The multitimbre', ctx.store.name(X.common, 12)].filter(Boolean).join(': '), file: fileName(ctx, 'multitimbre'),
+		bytes: () => dumpAreas(ctx, multitimbreAreas(ctx), 'Reading the multitimbre'), off }] });
+	const parts = range(ctx.map.parts);
+	out.push({ id: 'parts', label: 'Parts', items: () => parts.map((p) => ({ key: `P${p}`, num: String(p + 1), name: partName(ctx, p).name() || '',
+		file: fileName(ctx, `part ${p + 1}`), bytes: read([X.parts[p]], `part ${p + 1}`) })),
+	load: async (alive, update) => {
+		for (const p of parts) {
+			if (!alive() || !ctx.midi.reaches())
+				return;
+			await ctx.store.read(X.parts[p], null, ['Patch Bank Select MSB (CC# 0)', 'Patch Bank Select LSB (CC# 32)', 'Patch Program Number (PC)'], alive);
+			const nm = partName(ctx, p);
+			if (nm.edits)
+				await ctx.store.read(nm.at, 12, null, alive);
+			update();
+		}
+	} });
+	for (const [kind, label] of [['PATCHES', 'User Patches'], ['RHYTHM SETS', 'User Rhythm Sets']]) {
+		const b = banksOf(ctx, kind).find((x) => x.user && x.area && x.count);
+		if (!b)
+			continue;
+		const word = label.toLowerCase();
+		out.push({ id: kind, label, items: () => [
+			{ key: 'all', num: '', name: `All ${b.count} ${word}`, file: fileName(ctx, word), bytes: read(range(b.count).map((k) => b.area(k)), word), off },
+			...range(b.count).map((k) => ({ key: `U${k}`, num: listNumber(ctx, kind, b, k), name: slotName(ctx, kind, b, k), file: slotName(ctx, kind, b, k) || fileName(ctx, `${word} ${k + 1}`),
+				bytes: read([b.area(k)], `${word} ${k + 1}`), off }))],
+		load: (alive, update) => (off ? Promise.resolve() : readUserNames(ctx, kind, alive, update, b)) });
+	}
+	if (ctx.map.hasTop('Audio'))
+		out.push({ id: 'audio', label: 'Audio', items: () => [{ key: 'audio', num: '', name: 'The mixer and the AFX', file: fileName(ctx, 'audio'),
+			bytes: read([ctx.map.top('Audio')], 'the audio') }] });
+	return out;
+}
+
 export const sdFiles = {
 	group: 'FILES',
 	pages: {
 		'Export · Import': {
+			// (read from and sent to the unit: greyed while it is out of reach)
+			unit: true,
 			build: filesPage,
 			// the parts' names for the list: each part's selection, then its sound's name
 			reads(ctx) {
