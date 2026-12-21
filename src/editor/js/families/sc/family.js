@@ -1,19 +1,15 @@
 // The Sound Canvases' ways: no sound modes to switch between, one temporary patch (the GS map itself, model ID 42H),
 // which the unit answers requests for in every mode.  Its parts' sounds are chosen by their own parameters (a program
-// change on a channel chooses for every part on it); the library's kinds and banks are library_sc.js's.
+// change on a channel chooses for every part on it); the library's kinds and banks are library.js's.
 
-import { scWays, scLibrary } from '../library_sc.js';
+import { scWays, scLibrary } from './library.js';
+import { noModes } from '../../machine_kit.js';
 
 export const sc = {
 	id: 'sc',
 	// no sound mode: the tabs do not change what the unit plays
-	soundMode: null,
-	async wake() { return false; },
-	select: () => false,
+	...noModes,
 	tabFor: () => 'PATCH',
-	rhythmPart: () => null,
-	playsRhythm: () => false,
-	reportsSlot: false,
 	// the block read to see the unit answer, and what of it: the system's master settings (its MODE SET is received
 	// only)
 	sys: (map) => map.top('System'),

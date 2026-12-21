@@ -2,19 +2,19 @@
 // controllers, the effects (gs.js).  Each page reads what it shows from the unit, and the mixer follows the channels
 // the unit hears.
 
-import { h, select, nameField, live, watchStore, heldNote, holdHandlers, previewNote, PREVIEW_MS } from './ui.js';
-import { noteName } from './map.js';
-import { platform } from './platform.js';
-import { range, modeName, word } from './pages_xv.js';
-import { drumStrip, slider } from './strips.js';
-import { stripOf, partsViews } from './parts.js';
+import { h, select, nameField, live, watchStore, heldNote, holdHandlers, previewNote, PREVIEW_MS } from '../../ui.js';
+import { noteName } from '../../map.js';
+import { platform } from '../../platform.js';
+import { range, modeName, word } from '../../pagekit.js';
+import { drumStrip, slider } from '../../strips.js';
+import { stripOf, partsViews } from '../../parts.js';
 import { gsPages, gsFrame, hasMonitor, monitorAnswers, gsFollow, GS_CHANNEL, groupTabs, shownGroup, partMap, pickSound, modifyGroups, toneName, userSource, userInstName,
-	userInstReads, gsParts } from './gs.js';
-import { soundPicker } from './soundbrowser.js';
-import { mapName, romBanks } from './library_sc.js';
-import { scEffectsReads, scEffectsViews } from './fx_sc.js';
-import { ownPage } from './tonepage.js';
-import { kit, sliderRows } from './tonekit.js';
+	userInstReads, gsParts } from '../../gs.js';
+import { soundPicker } from '../../soundbrowser.js';
+import { mapName, romBanks } from './library.js';
+import { scEffectsReads, scEffectsViews } from '../../fx_sc.js';
+import { ownPage } from '../../tonepage.js';
+import { kit, sliderRows } from '../../tonekit.js';
 
 // what a machine calls the things these pages name, shared with the XVs' pages
 export { word };
@@ -149,7 +149,7 @@ const drumSub = (ctx) => (drumNav(ctx).includes(ctx.state.sub[modeName(ctx, 'DRU
 const isUser = (ctx) => drumSub(ctx).startsWith('User');
 
 // a map's sounds' names: its drum sets', and a set's notes' {key: name}
-const named = (ctx, map) => ctx.scNames && ctx.scNames.maps[String(map)];
+const named = (ctx, map) => ctx.nameFile && ctx.nameFile.maps[String(map)];
 function setName(ctx, map, pc) {
 	const n = named(ctx, map), s = n && n.drums.find(([p]) => p === pc);
 	return s ? s[1] : `set ${pc + 1}`;
@@ -234,7 +234,7 @@ function userNotes(ctx, G, d) {
 // the User Drum Set a part's set is: 65 or 66 of the SC-88 map and later (0 or 1), else null
 const userSetOf = (G, x) => (G.userDrum(0) && x.map >= 2 && x.pc >= 64 && x.pc < 64 + G.userDrums ? x.pc - 64 : null);
 // the model's own map: the last its names have
-const ownMap = (ctx) => (ctx.scNames ? Object.keys(ctx.scNames.maps).length : 1);
+const ownMap = (ctx) => (ctx.nameFile ? Object.keys(ctx.nameFile.maps).length : 1);
 
 // the notes in the list and their names: a drum map's those its first part's set names (a User Drum Set's its sources'),
 // without a part the model's STANDARD's (set 1 of its own map); a User Drum Set's every note
@@ -348,7 +348,7 @@ function loader(ctx, G, user, m, g) {
 				S.set(at, 'Use for Rhythm Part', 1);
 				S.flush();
 			}
-			const ch = S.get(at, 'Rx. Channel'), maps = ctx.scNames ? Object.keys(ctx.scNames.maps).length : 0;
+			const ch = S.get(at, 'Rx. Channel'), maps = ctx.nameFile ? Object.keys(ctx.nameFile.maps).length : 0;
 			if (ch < 16)
 				ctx.channels.select(ctx.channels.at(G.group(p), ch), 0, maps, 64 + user);
 			ctx.status(`Part ${G.label(p)} plays User Drum Set ${65 + user}.`);
@@ -404,7 +404,11 @@ function sourceField(ctx, G, K, key) {
 // it first, which plays a copy of it)
 function sourceBrowser(ctx, G, K, key) {
 	const S = G.store, hold = heldNote(ctx.midi);
+	// (the source as it opened, which Put back sets again: the note with the set)
+	const was = SOURCE.map((n) => S.get(K, n));
+	let touched = false;
 	const set = (map, pc, note) => {
+		touched = true;
 		S.group(() => { S.set(K, SOURCE[0], map); S.set(K, SOURCE[1], pc); S.set(K, SOURCE[2], note); });
 		S.flush();
 		chooseAgain(ctx);
@@ -418,7 +422,8 @@ function sourceBrowser(ctx, G, K, key) {
 			h('span', { class: 'n' }, noteName(+k)), h('span', {}, n)))));
 	};
 	sourcePicker(ctx, 'DRUM SETS', 'The note’s source', ([, map, pc]) => S.get(K, SOURCE[0]) === map && S.get(K, SOURCE[1]) === pc,
-		([, map, pc]) => set(map, pc, S.get(K, SOURCE[2])), { side: notes, channel: () => drumChannel(ctx), closed: () => { hold.stop(); ctx.render(false); } });
+		([, map, pc]) => set(map, pc, S.get(K, SOURCE[2])), { side: notes, channel: () => drumChannel(ctx), closed: () => { hold.stop(); ctx.render(false); },
+			restore: () => () => set(...was), touched: () => touched });
 }
 
 // what DRUM reads: the group's parts (which map and set each plays); the name and the note chosen; a User Drum Set's

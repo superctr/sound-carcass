@@ -13,21 +13,22 @@
 // Files are the library's (libfiles.js), read here: a setup sent whole, a User Instrument or User Drum Set or user
 // memory sent to a slot; what the unit sends of itself asked for by its bulk dump requests.
 
-import { h, listSection, live, signal, watchSignal, watchStore } from './ui.js';
-import { toAddr } from './map.js';
-import { view } from './view.js';
-import * as syx from './syx.js';
-import { platform } from './platform.js';
-import { isReset } from './midi.js';
-import { singular } from './unit.js';
-import { gmGroups } from './banks.js';
-import { partMap, userInstName, userSource, toneName, rhythmOf, drumMapOf, keepPart } from './gs.js';
-import { slotIn, readSlots, forgetUser, banksOf, isKit } from './library.js';
-import { copyToSlots, picksOf, soundPicker } from './soundbrowser.js';
+import { h, listSection, live, signal, watchSignal, watchStore } from '../../ui.js';
+import { toAddr } from '../../map.js';
+import { view } from '../../view.js';
+import * as syx from '../../syx.js';
+import { platform } from '../../platform.js';
+import { readsMode, ramMode } from '../../direct.js';
+import { isReset } from '../../midi.js';
+import { singular } from '../../unit.js';
+import { gmGroups } from '../../banks.js';
+import { partMap, userInstName, userSource, toneName, rhythmOf, drumMapOf, keepPart, MONITOR, monitorAnswers } from '../../gs.js';
+import { slotIn, readSlots, forgetUser, banksOf, isKit } from '../../library.js';
+import { copyToSlots, picksOf, soundPicker } from '../../soundbrowser.js';
 import {
 	listedFiles, fileOf, contentsText, rewrite, writeBytes, dt1, folderPick, syxName, today, freePath, folders, newFileDialog, restorePicker,
 	removeFromFile, usedFile,
-} from './libfiles.js';
+} from '../../libfiles.js';
 
 const range = (n) => Array.from({ length: n }, (_, i) => i);
 const pad = (n, w = 2) => String(n).padStart(w, '0');
@@ -38,11 +39,11 @@ const GS_ID = [0x42];
 // ---------------------------------------------------------------- the maps
 
 // the maps the model's names have (the SC-55's one to the SC-8850's four), the last its own
-export const mapCount = (ctx) => (ctx.scNames ? Object.keys(ctx.scNames.maps).length : 1);
+export const mapCount = (ctx) => (ctx.nameFile ? Object.keys(ctx.nameFile.maps).length : 1);
 export function mapName(ctx, m) {
 	return m === mapCount(ctx) ? ctx.machine.title : ['SC-55', 'SC-88', 'SC-88Pro', 'SC-8850'][m - 1] || `Map ${m}`;
 }
-const named = (ctx, m) => ctx.scNames && ctx.scNames.maps[String(m)];
+const named = (ctx, m) => ctx.nameFile && ctx.nameFile.maps[String(m)];
 // a map's tones by program, then variation; its drum sets by program (sorted once)
 const sorted = new WeakMap();
 function tonesOf(ctx, m) {
@@ -261,7 +262,7 @@ function memoryBanks(ctx, kind) {
 // reads from RAM, or else of the tab shown, where blank is asked for.  { kind, g (0 preset, 1 user), k (-1 the blank) }
 const SC880_BANKS = { 0x50: ['PATCHES', 0], 0x01: ['PATCHES', 0], 0x51: ['PATCHES', 1], 0x40: ['PATCHES', 1], 0x60: ['PERFORMANCES', 0], 0x61: ['PERFORMANCES', 1] };
 const KIND_OF_MODE = { patch: 'PATCHES', performance: 'PERFORMANCES' };
-export const ramKind = () => (platform.panel && platform.panel.mode ? KIND_OF_MODE[platform.panel.mode()] || null : null);
+export const ramKind = () => (readsMode() ? KIND_OF_MODE[ramMode()] || null : null);
 export function current(ctx, blank = false) {
 	const L = loaded(ctx);
 	if (!ctx.machine.perfBanks) {
@@ -348,7 +349,7 @@ export async function writeMemory(ctx, kind, k) {
 	}
 }
 
-// ---------------------------------------------------------------- the family's ways (families/sc.js)
+// ---------------------------------------------------------------- the family's ways (family.js)
 
 const KIT_KINDS = ['INSTRUMENTS', 'DRUM SETS'];
 const isPartKind = (kind) => KIT_KINDS.includes(kind);
@@ -752,8 +753,15 @@ async function sendEntries(ctx, F, idx, said = () => {}) {
 	const U = ctx.user;
 	let n = 0, reset = false;
 	F.bad = 0;
+	F.cut = false;
 	for (const i of idx) {
 		const m = F.raw[i];
+		// (the unit out of reach: the rest not sent)
+		if (!ctx.midi.reaches()) {
+			F.cut = true;
+			ctx.midi.onDropped();
+			break;
+		}
 		if (m.dt1 && !m.ok) {
 			F.bad++;
 			continue;
@@ -792,7 +800,7 @@ export async function sendScFile(ctx, F) {
 	forgetUser();
 	usedFile(ctx, F.path);
 	ctx.loaded();
-	ctx.status(`${F.name}: ${n} messages sent${F.bad ? `; ${F.bad} with a bad checksum left out` : ''}.`);
+	ctx.status(`${F.name}: ${n} messages sent${F.cut ? `, the rest not: the ${ctx.machine.title} is out of reach` : ''}${F.bad ? `; ${F.bad} with a bad checksum left out` : ''}.`);
 	ctx.reloadSoon(600);
 }
 
@@ -803,7 +811,7 @@ async function sendSetup(ctx, F, s) {
 	const n = await sendEntries(ctx, F, s.raw, (k, t) => k % 8 === 0 && ctx.status(`Sending ${s.name}: ${k}/${t}…`));
 	usedFile(ctx, F.path);
 	ctx.loaded();
-	ctx.status(`${s.name}: ${n} messages sent${F.bad ? `; ${F.bad} with a bad checksum left out` : ''}.`);
+	ctx.status(`${s.name}: ${n} messages sent${F.cut ? `, the rest not: the ${ctx.machine.title} is out of reach` : ''}${F.bad ? `; ${F.bad} with a bad checksum left out` : ''}.`);
 	ctx.reloadSoon(600);
 }
 
@@ -928,9 +936,13 @@ async function putTemporary(ctx, kept) {
 async function copySounds(ctx, kind, list, dst) {
 	const G = ctx.gs;
 	let n = 0, why = null;
+	// (the unit out of reach: the rest not copied)
+	const gone = () => !ctx.midi.reaches(), cut = () => ({ n, why: `The ${ctx.machine.title} is out of reach: the rest not copied.` });
 	if (kind === 'INSTRUMENTS') {
 		const S = G.store, params = G.map.block(G.userInst(0, 0).id).params;
 		for (const [b, k, to] of list) {
+			if (gone())
+				return cut();
 			const at = dst.area(to);
 			let vals;
 			if (b.file)
@@ -951,6 +963,8 @@ async function copySounds(ctx, kind, list, dst) {
 		readSlots(kind, dst.id).clear();
 	} else if (kind === 'DRUM SETS') {
 		for (const [b, k, to] of list) {
+			if (gone())
+				return cut();
 			const D = G.userDrum(to), S = D.store || G.store;
 			let src;
 			if (b.file && b.sound(k).set.user)
@@ -977,6 +991,8 @@ async function copySounds(ctx, kind, list, dst) {
 		const P = memoryOf(ctx, kind);
 		const files = list.filter(([b]) => b.file), passed = list.filter(([b]) => !b.file);
 		for (const [b, k, to] of files) {
+			if (gone())
+				return cut();
 			const s = b.sound(k);
 			if (s.set.user)
 				await sendMemoryMsgs(ctx, s, to);
@@ -995,6 +1011,10 @@ async function copySounds(ctx, kind, list, dst) {
 			if (!kept && !(await platform.confirm(`The ${area} could not be read back. Copy anyway? What it holds is lost.`)))
 				return { n, why: 'Nothing copied.' };
 			for (const [b, k, to] of passed) {
+				if (gone()) {
+					why = `The ${ctx.machine.title} is out of reach: the rest not copied.`;
+					break;
+				}
 				ctx.status(`Copying ${n + 1} of ${list.length}…`);
 				const [bank, , pc] = b.sel(k);
 				await sendMemory(ctx, kind, P.banks.indexOf(bank), pc);
@@ -1149,8 +1169,6 @@ function newFile(ctx, got, kind) {
 // NEW FILE…'s starts on a Sound Canvas: nothing, the setup now, what it keeps (as it sends it), everything
 function starts(ctx, o = {}) {
 	const G = ctx.gs, out = [];
-	if (o.made)
-		return [o.made];
 	out.push({ id: 'empty', label: 'Empty', right: 'sounds are exported into it later', bytes: async () => new Uint8Array(0) },
 		{ id: 'setup', label: 'The setup now', right: 'every part and the effects', bytes: () => setupNow(ctx) });
 	const listed = (label, right, f) => out.push({ id: label, label, right, bytes: async () => { const m = await f(); return m ? Uint8Array.from(m) : null; } });
@@ -1212,7 +1230,7 @@ async function readInto(ctx, kind, bank, k) {
 
 // the foot's tools for the selected sounds of a source
 function tools(ctx, kind, src, sel) {
-	const one = sel.length === 1 ? sel[0] : null, off = !ctx.midi.connected();
+	const one = sel.length === 1 ? sel[0] : null, off = !ctx.midi.reaches();
 	const user = banksOf(ctx, kind).filter((b) => b.user);
 	const write = platform.writePath;
 	const exp = write && exportable(src) ? h('button', { disabled: !sel.length || (off && !src.file), onclick: () => exportDialog(ctx, kind, picksOf(ctx, kind, sel)) }, 'EXPORT…') : null;
@@ -1220,13 +1238,14 @@ function tools(ctx, kind, src, sel) {
 		const F = src.file;
 		if (!F)
 			return [];
-		return [kind === 'SETUPS' ? h('button', { class: 'warm', disabled: !one || off, onclick: () => sendSetup(ctx, F, one.bank.sound(one.k)) }, 'SEND')
-			: user.length ? h('button', { class: 'cool', disabled: !sel.length || off, onclick: () => copyToSlots(ctx, kind, picksOf(ctx, kind, sel)) }, 'SEND TO SLOT…') : null,
+		// (what reaches the unit marked so: greyed while it is out of reach)
+		return [kind === 'SETUPS' ? h('button', { class: 'warm unit', disabled: !one || off, onclick: () => sendSetup(ctx, F, one.bank.sound(one.k)) }, 'SEND')
+			: user.length ? h('button', { class: 'cool unit', disabled: !sel.length || off, onclick: () => copyToSlots(ctx, kind, picksOf(ctx, kind, sel)) }, 'SEND TO SLOT…') : null,
 		exp, F.readOnly ? null : h('button', { disabled: !sel.length, onclick: () => removeFromFile(ctx, kind, picksOf(ctx, kind, sel)) }, 'REMOVE FROM FILE')];
 	}
 	const backups = src.user && write ? [h('span', { class: 'sep' }),
-		h('button', { disabled: off, onclick: () => newFileDialog(ctx, { name: `Backup ${today()}.syx`, start: 'all' }) }, 'BACKUP…'),
-		h('button', { disabled: off, onclick: () => restorePicker(ctx) }, 'RESTORE…')] : [];
+		h('button', { class: 'unit', disabled: off, onclick: () => newFileDialog(ctx, { name: `Backup ${today()}.syx`, start: 'all' }) }, 'BACKUP…'),
+		h('button', { class: 'unit', disabled: off, onclick: () => restorePicker(ctx) }, 'RESTORE…')] : [];
 	if (kind === 'SETUPS')
 		return [exp];
 	const P = memoryOf(ctx, kind);
@@ -1250,7 +1269,7 @@ function tools(ctx, kind, src, sel) {
 function bar(ctx, kind, src) {
 	if (!src.banks.some((b) => b.memory && !b.user))
 		return null;
-	return h('button', { disabled: !ctx.midi.connected() || presetsReading, onclick: () => readPresetNames(ctx) }, presetNames(ctx) ? 'READ NAMES AGAIN' : 'READ NAMES');
+	return h('button', { class: 'unit', disabled: !ctx.midi.reaches() || presetsReading, onclick: () => readPresetNames(ctx) }, presetNames(ctx) ? 'READ NAMES AGAIN' : 'READ NAMES');
 }
 
 // what the page reads: the part being edited (what it plays), the user slots' names, the setup's last load
@@ -1300,12 +1319,103 @@ function views(ctx, kind, src) {
 // the family's library (library.js, libfiles.js)
 export const scLibrary = { copySounds, readInto, tools, bar, reads, open, views, readFile: readScFile, sendAll: sendScFile, starts, backup };
 
+// ---------------------------------------------------------------- WRITE…
+
+// A part's own blocks (its parameters, controllers and extension) as Data Sets, read as the unit answers them (the
+// parameters it only receives left out) and written so: a stretch a message, or on a unit that takes a parameter at a
+// time (the SC-55s) a parameter a message, as the store writes them.  A stretch the unit is known not to answer (the
+// Part Monitor Level of the units after the SC-88Pro) is left out; null where any other goes unanswered
+async function partOut(ctx, p) {
+	const G = ctx.gs, S = ctx.store, M = ctx.map, out = [];
+	ctx.status(`Reading part ${G.label(p)}…`);
+	for (const area of [G.part(p), G.ctrl(p), G.ext(p)].filter(Boolean))
+		for (const l of M.leaves(area)) {
+			const names = answered(G, l).filter((n) => n !== MONITOR || monitorAnswers(G));
+			for (const [from, to] of S.runsOf(l.id, names)) {
+				const got = ctx.midi.connected() ? await ctx.midi.rq1(l.base + from, to - from) : null;
+				if (got)
+					S.apply(l.base + from, [...got], true, got.asOf);
+				else if (ctx.midi.connected()) {
+					ctx.status('');
+					return null;
+				}
+				out.push(...dt1(ctx.midi.device, M.modelId, l.base + from, [...S.leaf(l).bytes.slice(from, to)], M.addrBytes));
+			}
+		}
+	ctx.status('');
+	return Uint8Array.from(out);
+}
+
+// What WRITE… saves as a file (write.js, its file target), by kind: the setup now (and the SC-88Pro's user patches,
+// each a setup of its own), each part's own parameters, the User Instruments and User Drum Sets, the SC-88Pro's User
+// Effects, all of a kind's at once first; each read from the unit as the file is made
+export function scSaves(ctx) {
+	const G = ctx.gs, S = ctx.store, title = ctx.machine.title, out = [];
+	const msgs = (f) => async () => { const m = await f(); return m ? Uint8Array.from(m) : null; };
+	const slot = (kind, b, k) => async () => { const got = await exportData(ctx, kind, [{ bank: b, k, name: '' }]); return got ? Uint8Array.from(got.flatMap((x) => x.msgs.flat())) : null; };
+	const named = (b) => (alive, update) => b.readNames(ctx, alive, update);
+	const P = memoryOf(ctx, 'PATCHES'), patches = P && P.map === ctx.map ? banksOf(ctx, 'PATCHES').find((b) => b.user) : null;
+	out.push({ id: 'perf', label: 'Performance', items: () => [
+		{ key: 'now', num: '', name: setupNowName(ctx), file: `${title} setup`, bytes: () => setupNow(ctx) },
+		...(patches ? range(patches.count).map((k) => ({ key: `U${k}`, num: memNumber(1, k), name: patches.name(k), file: patches.name(k) || `${title} ${memNumber(1, k)}`,
+			bytes: slot('PATCHES', patches, k) })) : [])],
+	load: patches ? named(patches) : null });
+	// a part's sound, as far as the editor has read it
+	const sound = (p) => {
+		const at = G.part(p);
+		if (!S.leaf(at).seen)
+			return '';
+		const m = partMap(ctx, G, p) || mapCount(ctx), pc = S.get(at, 'Tone Number PC Value');
+		return S.get(at, 'Use for Rhythm Part') ? (drumsOf(ctx, m).find((x) => x[0] === pc) || [])[1] || ''
+			: toneName(ctx, m, S.get(at, 'Tone Number CC#00 Value'), pc);
+	};
+	const parts = range(G.parts).filter((p) => G.reaches(G.group(p)));
+	out.push({ id: 'parts', label: 'Parts', items: () => parts.map((p) => ({ key: `P${p}`, num: G.label(p), name: sound(p), file: `${title} part ${G.label(p)}`,
+		bytes: () => partOut(ctx, p) })),
+	load: async (alive, update) => {
+		for (const p of parts) {
+			if (!alive() || !ctx.midi.reaches())
+				return;
+			await S.read(G.part(p), null, ['Use for Rhythm Part', 'Tone Number CC#00 Value', 'Tone Number PC Value'], alive);
+			if (G.ext(p) && G.has(G.ext(p), 'Tone Map Number'))
+				await S.read(G.ext(p), null, ['Tone Map Number', 'Tone Map-0 Number'].filter((n) => G.has(G.ext(p), n)), alive);
+			update();
+		}
+	} });
+	const insts = banksOf(ctx, 'INSTRUMENTS').filter((b) => b.user), drums = banksOf(ctx, 'DRUM SETS').filter((b) => b.user && b.count);
+	if (insts.length) {
+		const word = drums[0] ? drums[0].label.replace(/^User /, '') : 'drum sets';
+		out.push({ id: 'inst', label: 'User Instrument', items: () => [
+			{ key: 'insts', num: '', name: `All ${insts.length * 128} user instruments`, file: `${title} user instruments`,
+				bytes: msgs(() => readInstOut(ctx, insts.flatMap((b) => range(128).map((k) => [b.inst, k])))) },
+			...(drums[0] ? [{ key: 'drums', num: '', name: `All ${G.userDrums} user ${word}`, file: `${title} user ${word}`, bytes: msgs(() => readDrumOut(ctx, range(G.userDrums))) }] : []),
+			...insts.flatMap((b) => range(b.count).map((k) => ({ key: `${b.id}:${k}`, num: b.slot(k), name: b.name(k), file: `${title} user instrument ${b.slot(k).replace('/', '-')}`,
+				bytes: slot('INSTRUMENTS', b, k) }))),
+			...(drums[0] ? range(drums[0].count).map((k) => ({ key: `D${k}`, num: drums[0].tag(k), name: drums[0].name(k), file: drums[0].name(k) || `${title} user ${word} ${drums[0].tag(k)}`,
+				bytes: slot('DRUM SETS', drums[0], k) })) : [])],
+		load: async (alive, update) => {
+			for (const b of [...insts, ...drums])
+				if (!(await b.readNames(ctx, alive, update)))
+					return;
+		} });
+	}
+	if (G.userEfxTypes && dumpOf(ctx, 'userEfx')) {
+		const T = efxTypes(ctx);
+		out.push({ id: 'efx', label: 'User Effects', items: () => [
+			{ key: 'all', num: '', name: 'All 64 user effects', file: `${title} user effects`, bytes: () => takeDump(ctx, DUMPS.userEfx) },
+			...range(64).map((k) => ({ key: `E${k}`, num: `${pad(k + 1)}x`, name: (userEfxSource(ctx, k) || {}).name || '', file: `${title} user effect ${pad(k + 1)}`,
+				bytes: msgs(() => userEfxOut(ctx, k)) }))],
+		load: async (alive, update) => { if (ctx.midi.connected() && !S.leaf(T).seen) await S.read(T); update(); } });
+	}
+	return out;
+}
+
 // ---------------------------------------------------------------- the User Effects
 
 const USER_EFX = 0x40;
 const efxTypes = (ctx) => ctx.gs.userEfxTypes;
 const userEfx = (ctx, k) => ctx.map.top(`User Effect (${pad(k + 1)})`);
-const typeOf = (ctx, msb, lsb) => ((ctx.scEfx || {}).types || []).find((t) => t.msb === msb && t.lsb === lsb);
+const typeOf = (ctx, msb, lsb) => ((ctx.efx || {}).types || []).find((t) => t.msb === msb && t.lsb === lsb);
 // a User Effect's source type, or null before it is read
 export function userEfxSource(ctx, k) {
 	const S = ctx.store, at = efxTypes(ctx);
@@ -1316,6 +1426,8 @@ export function userEfxSource(ctx, k) {
 }
 function loadUserEfx(ctx, k) {
 	const S = ctx.store, E = ctx.gs.efx;
+	if (!ctx.midi.reaches())
+		return ctx.status(`User Effect ${pad(k + 1)}x not chosen.`);
 	S.group(() => { S.set(E, 'EFX Type', USER_EFX, true, true); S.set(E, 'EFX Type LSB', k, true, true); });
 	S.flush();
 	ctx.status(`User Effect ${pad(k + 1)}x chosen as the insertion effect.`);
@@ -1326,6 +1438,9 @@ async function writeUserEfx(ctx, k) {
 	const S = ctx.store, E = ctx.gs.efx, T = efxTypes(ctx), U = userEfx(ctx, k);
 	if (!(await platform.confirm(`Write the insertion effect into User Effect ${pad(k + 1)}?`)))
 		return;
+	const unwritten = () => ctx.status(`Nothing written into User Effect ${pad(k + 1)}.`);
+	if (!ctx.midi.reaches())
+		return unwritten();
 	if (ctx.midi.connected()) {
 		await S.read(E);
 		await S.read(T);
@@ -1340,13 +1455,28 @@ async function writeUserEfx(ctx, k) {
 		return;
 	}
 	// the type is set a word an address (22 00 pp), though it reads a byte an address (22 00 2pp: the map's)
-	ctx.midi.dt1(T.base + k, [msb, lsb]);
+	if (!ctx.midi.dt1(T.base + k, [msb, lsb]))
+		return unwritten();
 	S.apply(T.base + 2 * k, [msb, lsb], false);
 	await platform.sleep(60);
+	if (!ctx.midi.reaches()) {
+		ctx.reloadSoon(400);
+		return ctx.status(`User Effect ${pad(k + 1)} has its type alone: the ${ctx.machine.title} went out of reach.`);
+	}
 	S.group(() => range(20).forEach((i) => S.set(U, `EFX Parameter ${i + 1}`, S.get(E, `EFX Parameter ${i + 1}`), false, true)));
 	S.flush();
 	ctx.status(`The insertion effect written into User Effect ${pad(k + 1)}.`);
 	ctx.reloadSoon(400);
+}
+// User Effect k as Data Sets, as WRITE stores one: its type (a word at its own address) and its parameters, a message
+// each (the 64 lie interleaved)
+async function userEfxOut(ctx, k) {
+	const S = ctx.store, T = efxTypes(ctx), U = userEfx(ctx, k), M = ctx.map, dev = ctx.midi.device;
+	const params = M.block(U.id).params;
+	if (ctx.midi.connected() && (!(await S.read(T)) || !(await S.read(U, null, params.map((q) => q.name)))))
+		return null;
+	return [...dt1(dev, M.modelId, T.base + k, [S.get(T, `User Effect ${pad(k + 1)} Type`), S.get(T, `User Effect ${pad(k + 1)} Type LSB`)], M.addrBytes),
+		...params.flatMap((q) => dt1(dev, M.modelId, U.base + q.offset, [S.get(U, q.name)], M.addrBytes))];
 }
 let efxChosen = 0;
 function userEfxPage(ctx) {
@@ -1368,11 +1498,13 @@ function userEfxPage(ctx) {
 				onclick: () => loadUserEfx(ctx, efxChosen) }, 'LOAD'),
 			h('button', { class: 'warm', title: 'Store the insertion effect in the selected User Effect',
 				onclick: () => writeUserEfx(ctx, efxChosen) }, 'WRITE'),
-			platform.writePath ? h('button', { disabled: !ctx.midi.connected(), title: 'All 64 into a new file, as the unit sends them',
+			platform.writePath ? h('button', { disabled: !ctx.midi.reaches(), title: 'All 64 into a new file, as the unit sends them',
 				onclick: () => newFileDialog(ctx, { start: 'userEfx', name: `${ctx.machine.title} user effects.syx` }) }, 'EXPORT ALL…') : null, now)];
 }
 // LIBRARY's page of the User Effects, beside the sources (library.js: machine.libraryFiles)
 export const scUserEffects = { group: 'MEMORY', pages: { 'User Effects': {
+	// (the unit's own memory: greyed while it is out of reach)
+	unit: true,
 	build: userEfxPage,
 	reads: (ctx) => [efxTypes(ctx), { at: ctx.gs.efx, only: ['EFX Type', 'EFX Type LSB'] }],
 } } };

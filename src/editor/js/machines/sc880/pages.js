@@ -1,16 +1,15 @@
 // The SC-880's patches and performances: a patch is parts A01 to A06 with the effects, a performance all 32 parts;
 // either is loaded into the temporary area by the setup's two bytes at 00 00 00, its bank the bank select that chooses
 // it (machine.patchBanks: 50H and 51H the preset and user patches, perfBanks: 60H and 61H the preset and user
-// performances), and the unit reads them back as the sound last loaded.  They are the library's PATCHES and
-// PERFORMANCES (library_sc.js), listed on LIBRARY and picked by the mode bar's name on the PATCH and PERFORMANCE tabs.
-// The user memories are the unit's own under model ID 45H (ctx.user: maps/sc880u.json).  Before each kind's first
-// preset is a blank one, P-000, which bank 00 and number 00 load in whichever mode the unit is in, and which reads
-// back so.
+// performances), and the unit reads them back as the sound last loaded.  They are the library's PATCHES and PERFORMANCES
+// (families/sc/library.js), listed on LIBRARY and picked by the mode bar's name on the PATCH and PERFORMANCE tabs.  The
+// user memories are the unit's own under model ID 45H (ctx.user: maps/sc880u.json).  Before each kind's first preset is
+// a blank one, P-000, which bank 00 and number 00 load in whichever mode the unit is in, and which reads back so.
 
-import { platform } from './platform.js';
-import { soundPicker } from './soundbrowser.js';
-import { sc } from './families/sc.js';
-import { current, ramKind, lastLoaded, sendMemory } from './library_sc.js';
+import { platform } from '../../platform.js';
+import { soundPicker } from '../../soundbrowser.js';
+import { sc } from '../../families/sc/family.js';
+import { current, ramKind, lastLoaded, sendMemory } from '../../families/sc/library.js';
 
 // what the mode bar's name does on each tab: the sound browser of the kind
 export const sc880Pick = {
