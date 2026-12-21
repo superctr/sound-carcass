@@ -76,6 +76,8 @@ typedef struct scemu_built
 	bool memory_given;                          /* the battery memory came from the image or the file */
 	bool from_state;                            /* the start took the state */
 	bool factory;                               /* the start ran a factory reset */
+	const char *option_without;                 /* why the option asked for is out, where the machine goes without it as
+	                                             * it comes (option_board_out), else NULL */
 	uint64_t boot_frames;
 } scemu_built_t;
 

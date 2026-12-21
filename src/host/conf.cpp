@@ -16,6 +16,7 @@
 #include <direct.h>
 #endif
 #include "host/conf.h"
+#include "core/replace_file.h"
 #include "host/product.h"
 #include "host/keys.h"
 #include "host/files.h"
@@ -190,12 +191,7 @@ bool scgui_write_file(const char *path, const void *data, size_t size)
 	if (!f)
 		return false;
 	const bool ok = fwrite(data, 1, size, f) == size;
-#ifdef _WIN32
-	/* Windows renames onto no file that is there */
-	if (ok)
-		remove(path);
-#endif
-	if (fclose(f) || !ok || rename(tmp, path))
+	if (fclose(f) || !ok || !core::replace_file(tmp, path))
 	{
 		remove(tmp);
 		return false;
@@ -206,6 +202,9 @@ bool scgui_write_file(const char *path, const void *data, size_t size)
 void scgui_path_tidy(char *path)
 {
 #ifdef _WIN32
+	for (char *s = path; *s; s++)
+		if (*s == '\\')
+			*s = '/';
 	char *const keep = path + 1;  /* a network share's leading pair */
 #else
 	char *const keep = path;
@@ -1191,7 +1190,7 @@ static bool usb_by_default(const char *model)
 static bool option_board_by_default(const char *model)
 {
 	const scemu_model_info_t *info = scemu_model_info(model);
-	return info && info->sockets.option_board;
+	return info && info->sockets.option_board && !info->sockets.option_board_out;
 }
 
 static bool profile_parse(scgui_profile_t *p, const char *path, const char *text, bool any, char *err, size_t err_size)

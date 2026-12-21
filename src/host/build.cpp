@@ -134,6 +134,11 @@ scemu_t *scemu_build_open(const scemu_build_t *b, scemu_built_t *built, char *er
 	}
 	if (b->option_board && !scemu_set_option_board(m, true))
 	{
+		const scemu_model_info_t *info = scemu_model_info(b->model);
+		built->option_without = info && info->sockets.option_board_out ? scemu_error(m) : NULL;
+	}
+	if (b->option_board && !scemu_option_board(m) && !built->option_without)
+	{
 		snprintf(err, err_size, "the option board: %s", scemu_error(m));
 		return fail(m, built);
 	}

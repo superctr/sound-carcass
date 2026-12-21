@@ -97,7 +97,7 @@
  *                                       #   SYSTEM MIDI Start Up keeps (a new memory's); in MIDI mode the SD-80 and
  *                                       #   an SD-90 started so play MIDI IN 1 and 2
  *     volume = 64                       # the VOLUME knob, 0 to 127, 64 the machine's own level (host/volume.h);
- *                                       #   without the key the model's calibrated place, kept here when turned
+ *                                       #   without the key its middle, 64, kept here when turned
  *     fix_timer_relink = yes            # the XV-3080 1.11's hang after quick program changes fixed (scemu.h's
  *                                       #   SCEMU_FIX_TIMER_RELINK): no without the key, yes in a new XV-3080
  *                                       #   profile; no matter on other firmware
@@ -225,7 +225,7 @@ typedef struct scgui_profile
 	bool fix_timer_relink;
 	bool fix_xfer_masked;
 	bool fix_dt1_dp;
-	int volume;                      /* the VOLUME knob; -1 the model's calibrated place (scemu_volume_default) */
+	int volume;                      /* the VOLUME knob; -1 its middle (SCEMU_VOLUME_UNITY) */
 	int levels[SCGUI_LEVELS];        /* the input's knobs, 0-127 (rec_level, rec_level_l, rec_level_r, sens); -1 the
 	                                  * place where the input is taken as it comes */
 	char reset[16];                  /* the playlist's reset before each song; "" the model's own */
@@ -274,7 +274,7 @@ void scgui_settings_take(scgui_settings_t *s, const char *text, char *err, size_
 void scgui_settings_text(const scgui_settings_t *s, char *out, size_t size);
 /* a path of the settings' made whole ("~/" in the home directory, a relative one beside the settings) */
 void scgui_settings_place(const char *value, char *out, size_t size);
-/* a path with no doubled slash and none at its end, in place */
+/* a path with no doubled slash and none at its end, in place; on Windows with slashes for its backslashes */
 void scgui_path_tidy(char *path);
 /* the ROM sets' directory (roms, else ~/.mame/roms), a model's set (its rom_MODEL, else roms/<set>), and where board
  * images are looked for (boards, else roms) */
