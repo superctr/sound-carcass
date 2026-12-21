@@ -3,25 +3,26 @@
 // LFO; the patch's own page (its common values, its controllers and its keys).  The partials are the volume's records,
 // each written as it is edited: a copy into one changes it in every patch that plays it.
 //
-// H: what the pages know (pages_s7.js): n the partial's number, A its leaf; P the patch (null on PARTIAL, any partial of
+// H: what the pages know (pages.js): n the partial's number, A its leaf; P the patch (null on PARTIAL, any partial of
 // the volume) and run() the run of keys the partial plays there, runs() all of them; partialAt(n), label(n) a partial's
 // leaf and its number and name; sampleName(n); nameBox(at); recBox(kind, n, pick, o) a record's box opening the list;
 // names(kind) the volume's records of a kind that have a name, read first; go(block) a block of this partial shown;
 // goKey(key) the partial a key plays
 
-import { h, live, watchStore, select, toggle, num, stack, filterPlot, velocityRanges, lfoTimeline, lfoWave, picture } from './ui.js';
-import { view } from './view.js';
-import { slider, copyPairs, confirmCopy } from './strips.js';
-import { noteName } from './map.js';
-import { tonePage, ownPage } from './tonepage.js';
-import { kit, envKit, TONE_COLORS, keyOf, paired, readLeaves, initFrom } from './tonekit.js';
-import { hasInit, initData } from './library.js';
-import { platform } from './platform.js';
-import { lift } from './carry.js';
+import { h, live, watchStore, watchSignal, signal, select, toggle, num, stack, filterPlot, velocityRanges, lfoTimeline, lfoWave, picture } from '../../ui.js';
+import { slider, copyPairs, confirmCopy } from '../../strips.js';
+import { noteName } from '../../map.js';
+import { tonePage, ownPage } from '../../tonepage.js';
+import { kit, envKit, TONE_COLORS, keyOf, paired, readLeaves, initFrom, gridRows, listCopy, nameList } from '../../tonekit.js';
+import { hasInit, initData } from '../../library.js';
+import { platform } from '../../platform.js';
+import { lift } from '../../carry.js';
 
 const range = (n) => Array.from({ length: n }, (_, i) => i);
 const LO = 21, HI = 108;
 export const S7_BLOCKS = ['PARTIAL', 'SMT', 'TVF', 'TVA', 'OUTPUT', 'LFO'];
+// the partials' list: the page shown, the words looked for
+const PL = { page: null, find: '' }, plChanged = signal();
 
 // each block's parameters, a partial's names (the copies take them); PARTIAL alone is the whole partial but its name
 const OWN = {
@@ -231,23 +232,20 @@ export function partialFrom(ctx, H, id) {
 			d.update();
 		}
 	};
-	const row = (p) => h('div', { class: 'it' + (src.p === p ? ' sel' : ''), key: String(p), onclick: () => pick(p) }, h('span', { class: 'n' }, H.num(p)), h('span', {}, H.name(p) || '—'));
+	const items = (ps) => ps.map((p) => ({ k: p, n: H.num(p), name: H.name(p) || '—' }));
 	const ready = () => src.p != null && src.read === 'ok';
-	const d = view.dialog(() => [h('h3', {}, `Copy ${id ? `${id} ` : 'a partial '}from…  into partial ${H.num(n)}`),
-		mine.length ? h('div', { class: 'lsh' }, 'THIS PATCH') : null, mine.length ? h('div', { class: 'wavelist short' }, mine.map(row)) : null,
-		h('div', { class: 'lsh' }, named ? 'THE VOLUME' : 'THE VOLUME  ·  Reading the names…'),
-		h('div', { class: 'wavelist', ...(mine.length ? { style: { height: '40vh' } } : {}) }, rest().map(row)),
-		h('div', { class: 'grid', style: { marginTop: '10px' } },
-			h('span', { style: { flex: 1 } }, src.p == null ? '' : !src.read ? 'Reading…' : src.read !== 'ok' ? 'The unit did not answer.'
-				: id ? [h('span', {}, 'Copies '), h('b', {}, `${H.num(src.p)} ${H.name(src.p)}’s ${id}`), ` (${GLANCE[id](ctx, H.partialAt(src.p), H)}) into partial ${H.num(n)}’s.${H.shared(n)}`]
-					: [h('span', {}, 'Copies '), h('b', {}, `${H.num(src.p)} ${H.name(src.p)}`), ` into partial ${H.num(n)}; its name stays.${H.shared(n)}`]),
-			h('button', { class: 'cool', disabled: !ready(), onclick: async () => {
-				d.close();
-				if (!(await copyPairs(S, paired(partialParams(ctx, H.partialAt(src.p), id), partialParams(ctx, H.A, id)))))
-					return ctx.status('The unit did not answer.');
-				ctx.status(id ? `Partial ${H.num(src.p)}’s ${id} copied into partial ${H.num(n)}.` : `Partial ${H.num(src.p)} copied into partial ${H.num(n)}.`);
-			} }, 'COPY'),
-			h('button', { onclick: () => d.close() }, 'Close'))], { cls: 'wide', onClose: () => { open = false; } });
+	const d = listCopy({ title: `Copy ${id ? `${id} ` : 'a partial '}from…  into partial ${H.num(n)}`, picked: () => src.p, pick, ready,
+		lists: () => [...(mine.length ? [{ head: 'THIS PATCH', short: true, items: items(mine) }] : []),
+			{ head: named ? 'THE VOLUME' : 'THE VOLUME  ·  Reading the names…', style: mine.length ? { height: '40vh' } : null, items: items(rest()) }],
+		foot: () => (src.p == null ? '' : !src.read ? 'Reading…' : src.read !== 'ok' ? 'The unit did not answer.'
+			: id ? [h('span', {}, 'Copies '), h('b', {}, `${H.num(src.p)} ${H.name(src.p)}’s ${id}`), ` (${GLANCE[id](ctx, H.partialAt(src.p), H)}) into partial ${H.num(n)}’s.${H.shared(n)}`]
+				: [h('span', {}, 'Copies '), h('b', {}, `${H.num(src.p)} ${H.name(src.p)}`), ` into partial ${H.num(n)}; its name stays.${H.shared(n)}`]),
+		copy: async () => {
+			if (!(await copyPairs(S, paired(partialParams(ctx, H.partialAt(src.p), id), partialParams(ctx, H.A, id)))))
+				return ctx.status('The unit did not answer.');
+			ctx.status(id ? `Partial ${H.num(src.p)}’s ${id} copied into partial ${H.num(n)}.` : `Partial ${H.num(src.p)} copied into partial ${H.num(n)}.`);
+		},
+		onClose: () => { open = false; } });
 	H.names('partial', () => open, () => d.update()).then(() => { named = true; if (open) d.update(); });
 }
 
@@ -284,10 +282,9 @@ export function s7Partial(ctx, H, block) {
 		const v = S.get(A, `Slot ${i + 1} Sample Select`);
 		return H.recBox('sample', v, (x) => { S.set(A, `Slot ${i + 1} Sample Select`, x); ctx.render(false); }, { off: true });
 	});
-	const table = { title: 'Samples', cols: 9, h: 26 + 4 * 30, node: h('div', { class: 'assigns wrows', style: { gridTemplateColumns: `12px 116px repeat(${vals.length}, 38px)${sub ? ' 30px' : ''}` } },
-		h('span'), h('label', {}, 'Sample'), vals.map(([, l]) => h('label', {}, l)), sub ? h('label', {}, 'Sub') : null,
+	const table = gridRows('Samples', 9, 26 + 4 * 30, `12px 116px repeat(${vals.length}, 38px)${sub ? ' 30px' : ''}`, ['', 'Sample', ...vals.map(([, l]) => l), sub ? 'Sub' : null],
 		range(4).map((i) => [h('i', { class: slotOn(S, A, i) ? null : 'off' }, String(i + 1)), sample(i), vals.map(([x]) => num(S, A, `Slot ${i + 1} ${x}`, { label: '', w: 38 })),
-			sub ? toggle(S, A, `Slot ${i + 1} Sub-Sample Parameter enable`, { label: '' }) : null])) };
+			sub ? toggle(S, A, `Slot ${i + 1} Sub-Sample Parameter enable`, { label: '' }) : null]));
 	const smtTag = () => { const k = range(4).filter((i) => slotOn(S, A, i)).length; return `${k} of 4 samples${S.get(A, 'SMT Velocity Ctrl') ? ', mixed by velocity' : ''}`; };
 
 	// what the LFO moves
@@ -302,11 +299,16 @@ export function s7Partial(ctx, H, block) {
 		.filter(([x]) => has(A, x));
 	const blocks = [
 		{ id: 'PARTIAL', title: 'PARTIAL', kind: 'own', watch, tag: () => `${H.name(H.n) || '—'}${keys ? ` · ${keysText()}` : ''}`,
-			card: { waves: [b(() => H.name(H.n) || '—')], rows: [...(keys ? [['Keys', live(watchStore(S, H.P), () => h('b', {}, keysText()))]] : []),
+			card: { waves: [keys ? live(watch, () => H.recBox('partial', H.n, H.assign, { off: true })) : b(() => H.name(H.n) || '—')], rows: [...(keys ? [['Keys', live(watchStore(S, H.P), () => h('b', {}, keysText()))]] : []),
 				['Tune', b(() => `${text(A, 'Coarse Tune')} · ${text(A, 'Fine Tune')}`)]] },
 			lines: lines([G('Partial', { node: H.nameBox(A), cols: 3, h: 50 }), G('Tune', K(A, 'Coarse Tune', 'Coarse'), K(A, 'Fine Tune', 'Fine')),
 				keys ? G('Keys in this patch', { node: num(keys, A, 'Lowest', { label: 'Lowest', w: 44 }), cols: 1, h: 50 }, { node: num(keys, A, 'Highest', { label: 'Highest', w: 44 }), cols: 1, h: 50 },
 					{ node: select(keys, A, 'Assign', { label: 'Assign', w: 80 }), cols: 2, h: 50 }) : null]),
+			picture: { title: 'Partials', min: 200, tall: 420, wrap: true,
+				tools: [h('input', { type: 'text', class: 'find', placeholder: 'Find', value: PL.find, spellcheck: 'false', oninput: (e) => { PL.find = e.value || ''; PL.page = null; plChanged.emit(); } })],
+				draw: (w, hh) => nameList(w, hh, { watch: [watch, watchSignal(plChanged)].flat(), at: PL, turned: () => plChanged.emit(), held: H.held, channel: H.channel, key: () => (keys ? H.run().lo : null),
+					entries: () => { const f = PL.find.trim().toLowerCase(); return H.used('partial').map((p) => [p, H.num(p), H.name(p) || '']).filter(([, n, name]) => !f || name.toLowerCase().includes(f) || n.includes(f)); },
+					cur: () => H.n, pick: (p) => { if (p !== H.n) H.pick(p); } }) },
 			tools: tools('PARTIAL') },
 		{ id: 'SMT', title: 'SMT', kind: 'path', watch, tag: smtTag,
 			card: { lines: () => range(4).map((i) => [String(i + 1), slotOn(S, A, i) ? H.sampleName(S.get(A, `Slot ${i + 1} Sample Select`)) || `Sample ${S.get(A, `Slot ${i + 1} Sample Select`) + 1}` : '—', !slotOn(S, A, i)]) },
@@ -375,25 +377,22 @@ export function s7PatchOwn(ctx, H, o) {
 	const even = (a, b) => [a, b].map((g) => g && { ...g, items: [...g.items, ...range(Math.max(colsIn(a), colsIn(b)) - colsIn(g)).map(() => ({ node: h('span'), cols: 1, h: 0 }))] });
 	const [modC, afterLfoC] = even(mod, afterLfo), [benderC, ctlC] = even(bender, ctl), [afterC, ctlLfoC] = even(after, ctlLfo);
 
-	// KEYS: the runs, a row each (a click chooses its keys), and the keys chosen given a partial and an assignment
-	const RUNS_H = 150;
-	const runs = { title: 'Runs', items: [{ cols: 5, h: RUNS_H, node: live(watchStore(S, P, (q) => !q || /Key # \d+$/.test(q.name)), () => {
-		const [lo, hi] = o.keys();
-		const rs = H.runs();
-		return h('div', { class: 'wavelist srun', style: { height: `${RUNS_H}px` } }, rs.length ? rs.map((r) => {
-			const on = r.lo === lo && r.hi === hi;
-			return h('div', { class: 'it' + (on ? ' sel' : ''), key: `r${r.lo}`, reveal: on, onclick: () => o.choose(r.lo, r.hi) },
-				h('span', { class: 'n' }, r.lo === r.hi ? noteName(r.lo) : `${noteName(r.lo)}–${noteName(r.hi)}`), h('span', {}, `${H.num(r.partial)} ${H.name(r.partial) || '—'}`),
-				h('span', { class: 'n' }, S.text(P, `Assign Type Key # ${r.lo}`)));
-		}) : h('div', { class: 'hint' }, 'No key plays a partial.'));
+	// KEYS: the runs, a row each: its keys, its partial (a click chooses another), how its keys are assigned, EDIT and
+	// DELETE
+	const RUNS_H = 150, COLS = '84px 260px 100px 64px 78px';
+	const runs = { title: 'Runs', items: [{ cols: 14, h: RUNS_H, node: live(watchStore(S, P, (q) => !q || /Key # \d+$/.test(q.name)), () => {
+		const rs = o.runs();
+		return h('div', { class: 'wavelist sruns', style: { height: `${RUNS_H}px` } }, rs.length ? rs.map((r) => h('div', { class: 'it', key: `r${r.lo}`, style: { gridTemplateColumns: COLS } },
+			h('span', { class: 'n' }, r.pos), h('span', { class: 'rname', title: 'Choose the run’s partial', onclick: r.pick }, h('span', { class: 'n' }, r.num), ` ${r.name}`), r.assign,
+			h('button', { class: 'go', title: 'Edit the run’s partial', onclick: r.edit }, 'EDIT'),
+			h('button', { title: 'The run’s keys play nothing', onclick: r.remove }, 'DELETE')))
+			: h('div', { class: 'hint' }, 'No key plays a partial: click the strip over the keys to give them one.'));
 	}) }] };
-	const chosen = o.chosen();
-	const keys = { title: chosen.label, items: [{ node: chosen.partial, cols: 3, h: 50 }, { node: chosen.buttons, cols: 1, h: 60 }, { node: chosen.assign, cols: 2, h: 50 }] };
 	const sec = (id, title, forms, x = {}) => ({ id, title, forms, ...x });
 	const patch = sec('PATCH', 'PATCH', [{ lines: lines([name, out, tune]) }, { lines: lines([name, out], [tune]) }, { lines: lines([name], [out, tune]) }], { tools: o.tools });
 	const voiceSec = sec('VOICE', 'VOICE', [{ lines: lines([voice, mix]) }, { lines: lines([voice], [mix]) }]);
 	const offSec = sec('OFFSETS', 'OFFSETS', [{ lines: lines([offsets]) }]);
-	const keysSec = sec('KEYS', 'KEYS', [{ lines: lines([runs, keys]) }, { lines: lines([runs], [keys]) }]);
+	const keysSec = sec('KEYS', 'KEYS', [{ lines: lines([runs]) }]);
 	const outSec = outputs ? sec('OUTPUTS', 'OUTPUTS', [{ lines: lines([outputs]) }]) : null;
 	const control = sec('CONTROL', 'CONTROL', [{ lines: lines([modC, benderC, afterC], [afterLfoC, ctlC, ctlLfoC]) },
 		{ lines: lines([modC, benderC], [afterLfoC, ctlC], [afterC, ctlLfoC]) }]);

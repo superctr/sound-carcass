@@ -1,21 +1,24 @@
 // The S-700 samplers' pages (the S-760, S-770, S-750 and SP-700): the volume's records as the unit keeps them in
 // memory, each by its number, with no edit buffer between.  PERFORMANCE: a performance's 32 parts, and under a part
 // its patch; PATCH: a patch, its keys as runs of partials over the key strip, its own page and under a run its partial
-// on the tone page (tone_s7.js); PARTIAL: any partial of the volume on the tone page.  A sample's own values (its
+// on the tone page (tone.js); PARTIAL: any partial of the volume on the tone page.  A sample's own values (its
 // points, its loops) are left to the unit's panel and screen.  What a model lacks (the S-770's extended performance,
 // the SP-700's sub-samples) is left out.
 
-import { h, live, watchStore, watchSignal, signal, cell, stack, knob, select, toggle, nameField, fader, activity, hslider } from './ui.js';
-import { strips, COLUMN, mixerBox, keyStrip, drawKeys, partRows, slider, soundBox } from './strips.js';
-import { PART, KEY, tabOf, stripOf, partsFrame, partList, midiTable, splitsTable, muteSolo, openPart, setTab, partBoxes, partsViews } from './parts.js';
-import { noteName } from './map.js';
-import { view } from './view.js';
-import { platform } from './platform.js';
-import { soundTools } from './head.js';
-import { initData, hasInit } from './library.js';
-import { keyTakers } from './tonepage.js';
-import { blockCrumb } from './tonekit.js';
-import { S7_BLOCKS, s7Partial, s7PatchOwn, partialCarry, runLifter } from './tone_s7.js';
+import { h, live, watchStore, watchSignal, signal, cell, stack, knob, select, toggle, nameField } from '../../ui.js';
+import { runsOf as keyRuns, runStrip as keyRunStrip, runPos, heldKeys } from '../../keyruns.js';
+import { strips, COLUMN, mixerBox, partRows, slider, levels, mixStrip, stripSound, stripButtons } from '../../strips.js';
+import { PART, KEY, tabOf, stripOf, partsFrame, partList, midiTable, splitsTable, muteSolo, openPart, setTab, partBoxes, partsViews, colSwitch } from '../../parts.js';
+import { noteName } from '../../map.js';
+import { platform } from '../../platform.js';
+import { isHeld } from '../../midi.js';
+import { soundTools } from '../../head.js';
+import { records, writeRecord, recordStep } from '../../records.js';
+import { initData, hasInit } from '../../library.js';
+import { dt1, folders, freePath, syxName, writeBytes, setPinned } from '../../libfiles.js';
+import { keyTakers } from '../../tonepage.js';
+import { blockCrumb } from '../../tonekit.js';
+import { S7_BLOCKS, s7Partial, s7PatchOwn, partialCarry, runLifter } from './tone.js';
 
 const range = (n) => Array.from({ length: n }, (_, i) => i);
 const LO = 21, HI = 108;
@@ -24,22 +27,16 @@ const LO = 21, HI = 108;
 
 // a kind of record: its entries' name in the map, the digits of its number, how many there are
 const KINDS = { perf: ['Performance', 2, 64], ext: ['Extended Performance', 2, 64], patch: ['Patch', 3, 128], partial: ['Partial', 3, 256],
-	sample: ['Sample', 3, 512] };
+	sample: ['Sample', 3, 512], extp: ['Extended Partial', 3, 256] };
 const WORD = { perf: 'performance', patch: 'patch', partial: 'partial', sample: 'sample' };
 const WORDS = { perf: 'performances', patch: 'patches', partial: 'partials', sample: 'samples' };
 const num0 = (kind, n) => (kind === 'perf' ? `P${String(n + 1).padStart(2, '0')}` : String(n + 1).padStart(3, '0'));
 
-// a record's leaf, or null where the model has no such record (or n is none)
-function rec(ctx, kind, n) {
-	if (n == null || n < 0 || n >= KINDS[kind][2])
-		return null;
-	const c = ctx.s7recs || (ctx.s7recs = new Map()), k = `${kind}:${n}`;
-	if (!c.has(k)) {
-		const [word, digits] = KINDS[kind], name = `${word} (${String(n + 1).padStart(digits, '0')})`;
-		c.set(k, ctx.map.hasTop(name) ? ctx.map.top(name) : null);
-	}
-	return c.get(k);
-}
+// the volume's records (records.js): a record's leaf, or null where the model has no such record (or n is none)
+const recs = (ctx) => ctx.own.s7R || (ctx.own.s7R = records(ctx, { key: 's7', where: 'in the volume', kinds: Object.fromEntries(Object.entries(KINDS).map(([kind, [word, digits, count]]) =>
+	[kind, { count, word: WORD[kind] || word.toLowerCase(), words: WORDS[kind] || `${word.toLowerCase()}s`, top: (n) => `${word} (${String(n + 1).padStart(digits, '0')})`,
+		num: (n) => num0(kind, n), name: (at) => nameOf(ctx.store, at), bytes: 32 }])) }));
+const rec = (ctx, kind, n) => recs(ctx).rec(kind, n);
 
 // a record's name: 16 characters, a nibble pair each (bit 7 of one is not the name's); 7FH reads as a blank, and
 // an unused record's name (7FH, blanks and the colon after its category) as none
@@ -76,46 +73,15 @@ const nameBox = (S, at) => nameField(names(S), at, 'Name', 16);
 // what the editor is on: a performance, a patch and a partial by their numbers (state.s7)
 const sel = (ctx) => ctx.state.s7 || (ctx.state.s7 = { perf: 0, patch: 0, partial: 0 });
 
-// The names of every record of a kind read once, a record a request: what the lists choose from.  One pass of a kind
-// at a time, which a second asker joins (alive() whether it still wants it, step() told as names come); the pass ends
-// early once none does, and a record that did not answer is not asked again.  -> whether every name has been asked for
-function readNames(ctx, kind, alive = () => true, step = null) {
-	const S = ctx.store, got = ctx.s7names || (ctx.s7names = {}), scans = ctx.s7scans || (ctx.s7scans = {});
-	const failed = ctx.s7failed || (ctx.s7failed = new Set());
-	if (got[kind] || !ctx.midi.connected())
-		return Promise.resolve(true);
-	const run = scans[kind] || (scans[kind] = { alive: [], step: [], p: null });
-	run.alive.push(alive);
-	if (step)
-		run.step.push(step);
-	if (!run.p)
-		run.p = (async () => {
-			const todo = range(KINDS[kind][2]).map((n) => rec(ctx, kind, n)).filter((at) => at && !S.leaf(at).seen && !failed.has(at.base));
-			for (let i = 0; i < todo.length; i++) {
-				if (!run.alive.some((f) => f()))
-					return false;
-				if (i % 16 === 0) {
-					ctx.status(`Reading the ${WORDS[kind]}’ names… (${i} of ${todo.length})`);
-					run.step.forEach((f) => f());
-				}
-				if (!(await S.read(todo[i], 32)))
-					failed.add(todo[i].base);
-			}
-			got[kind] = true;
-			return true;
-		})().finally(() => {
-			delete scans[kind];
-			ctx.status('');
-		});
-	return run.p;
-}
+// The names of every record of a kind read once, a record a request: what the lists choose from (records.js)
+const readNames = (ctx, kind, alive, step) => recs(ctx).readNames(kind, alive, step);
 // Every named patch's key assignments read, a patch a request, after the patches' names: what tells where else a
 // partial is played.  A patch read whole, or its keys once, is not asked again; the pass stops where alive() says
 // the page no longer wants it (a picker opened, another page), and goes on from there the next time.  -> whether every
 // named patch's keys are known
 const KEY_NAMES = range(HI - LO + 1).map((i) => `Partial Select Key # ${LO + i}`);
 async function readKeys(ctx, alive) {
-	const S = ctx.store, done = ctx.s7keys || (ctx.s7keys = new Set()), failed = ctx.s7failed || (ctx.s7failed = new Set());
+	const S = ctx.store, done = ctx.own.s7keys || (ctx.own.s7keys = new Set()), failed = ctx.own.s7failed || (ctx.own.s7failed = new Set());
 	if (ctx.s7keysAll || !ctx.midi.connected())
 		return true;
 	if (!(await readNames(ctx, 'patch', alive)) || !alive())
@@ -126,7 +92,10 @@ async function readKeys(ctx, alive) {
 			return false;
 		if (i % 8 === 0)
 			ctx.status(`Reading the patches’ keys… (${i} of ${todo.length})`);
-		if (await S.read(todo[i], null, KEY_NAMES, alive))
+		const ok = await S.read(todo[i], null, KEY_NAMES, alive);
+		if (isHeld(ok))
+			return false;
+		if (ok)
 			done.add(todo[i].base);
 		else if (alive())
 			failed.add(todo[i].base);
@@ -135,55 +104,19 @@ async function readKeys(ctx, alive) {
 	return (ctx.s7keysAll = alive());
 }
 // whether a patch's key assignments are known (read whole, or by readKeys)
-const keysKnown = (ctx, at) => ctx.store.leaf(at).known || !!(ctx.s7keys && ctx.s7keys.has(at.base));
+const keysKnown = (ctx, at) => ctx.store.leaf(at).known || !!(ctx.own.s7keys && ctx.own.s7keys.has(at.base));
 
 // a page's own scan of names wanted while its mode is shown
 const here = (ctx) => { const mode = ctx.state.mode; return () => ctx.state.mode === mode; };
-// the records of a kind that have a name, and the one chosen whatever it has
-const used = (ctx, kind, cur) => range(KINDS[kind][2]).filter((n) => { const at = rec(ctx, kind, n); return n === cur || (S_seen(ctx, at) && !blank(nameOf(ctx.store, at))); });
-const S_seen = (ctx, at) => !!at && !!ctx.store.leaf(at).seen;
-// a kind's records as a crumb's list: [{ pos, name, sel, go }]
-const listOf = (ctx, kind, cur, go) => used(ctx, kind, cur).map((n) => ({ pos: num0(kind, n), name: nameOf(ctx.store, rec(ctx, kind, n)) || '—', sel: n === cur, go: () => go(n) }));
-// A record chosen from the volume's records of its kind, in a browser with a filter: pick(n), n -1 for none where
-// o.off; SHOW UNUSED lists the records without a name too, to start a new one
-const filters = {};
-async function pickRecord(ctx, e, kind, cur, pick, o = {}) {
-	if (e && e.stopPropagation)
-		e.stopPropagation();
-	let open = true;
-	const build = () => {
-		const f = (filters[kind] || '').trim().toLowerCase();
-		const rows = [...(o.off ? [{ n: -1, pos: '', name: 'OFF' }] : []), ...(filters.unused ? range(KINDS[kind][2]) : used(ctx, kind, cur)).map((n) => ({ n, pos: num0(kind, n), name: nameOf(ctx.store, rec(ctx, kind, n)) || '—' }))]
-			.filter((r) => !f || r.name.toLowerCase().includes(f) || r.pos.toLowerCase().includes(f));
-		return [h('h3', {}, o.title || `Choose the ${WORD[kind]}`),
-			h('div', { class: 'grid', style: { margin: '8px 0' } },
-				h('input', { type: 'text', placeholder: 'Filter: part of a name, or a number', value: filters[kind] || '', spellcheck: 'false', autofocus: true,
-					oninput: (ev) => { filters[kind] = ev.value; d.update(); } }),
-				h('span', { class: 'hint' }, ctx.s7names && ctx.s7names[kind] || !ctx.midi.connected() ? `${used(ctx, kind, -1).length} ${WORDS[kind]} in the volume` : 'Reading the names…'),
-				h('button', { class: filters.unused ? 'on' : null, title: 'List the unused ones too, to start a new one', onclick: () => { filters.unused = !filters.unused; d.update(); } }, 'SHOW UNUSED')),
-			h('div', { class: 'wavelist' }, rows.map((r) => h('div', { class: 'it' + (r.n === cur ? ' sel' : ''), key: String(r.n), reveal: r.n === cur,
-				onclick: () => { cur = r.n; d.close(); pick(r.n); } }, h('span', { class: 'n' }, r.pos), h('span', {}, r.name)))),
-			h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }), h('button', { onclick: () => d.close() }, 'Close'))];
-	};
-	const d = view.dialog(build, { cls: 'wide', onClose: () => { open = false; } });
-	readNames(ctx, kind, () => open, () => d.update()).then(() => { if (open) d.update(); });
-}
-// a record's number and name in the mixer's name box, opening the list
-const recBox = (ctx, kind, n, pick, o = {}) => soundBox(n < 0 ? '' : num0(kind, n), n < 0 ? 'OFF' : nameOf(ctx.store, rec(ctx, kind, n)) || '—', false,
-	(e) => pickRecord(ctx, e, kind, n, pick, o), `Choose the ${WORD[kind]}`);
+// the records of a kind that have a name, and the one chosen whatever it has; a kind's records as a crumb's list
+const used = (ctx, kind, cur) => recs(ctx).used(kind, cur);
+const listOf = (ctx, kind, cur, go) => recs(ctx).listOf(kind, cur, go);
+// a record chosen from the volume's records of its kind (pick(n), n -1 for none where o.off), and its box opening that
+const pickRecord = (ctx, e, kind, cur, pick, o = {}) => recs(ctx).pick(e, kind, cur, pick, o);
+const recBox = (ctx, kind, n, pick, o = {}) => recs(ctx).box(kind, n, pick, o);
 
 // ------------------------------------------------------------------ INIT and COPY FROM
 
-// a record's bytes written whole, in DT1s of 128 bytes
-async function writeRecord(ctx, at, bytes) {
-	const S = ctx.store;
-	S.apply(at.base, bytes, true);
-	S.leaf(at).bytes.set(bytes);
-	for (let i = 0; i < bytes.length; i += 128) {
-		ctx.midi.dt1(at.base + i, bytes.slice(i, i + 128));
-		await platform.sleep(40);
-	}
-}
 // what a kind's record goes with: a performance's extension, where the model has one
 const withExt = (kind) => (kind === 'perf' ? [kind, 'ext'] : [kind]);
 const INIT_KINDS = { perf: 'PERFORMANCES', ext: 'EXTENDED PERFORMANCES', patch: 'PATCHES' };
@@ -195,6 +128,7 @@ function recordActions(ctx, kind, n) {
 	const init = async () => {
 		if (!(await sure('Initialise')))
 			return;
+		const steps = [];
 		for (const k of withExt(kind)) {
 			const rows = await initData(ctx, INIT_KINDS[k]), at = rec(ctx, k, n);
 			if (!rows || !at)
@@ -203,24 +137,28 @@ function recordActions(ctx, kind, n) {
 			// a patch's own Program Change # is its number, as the unit's Initialize leaves it (a nibble pair)
 			if (k === 'patch')
 				bytes.splice(32, 2, n >> 4, n & 15);
-			await writeRecord(ctx, at, bytes);
+			steps.push(...await writeRecord(ctx, at, bytes));
 		}
+		recordStep(ctx, steps);
 		ctx.status(`${what} initialised.`);
 		ctx.reload();
 	};
 	const copy = (e) => pickRecord(ctx, e, kind, -1, async (from) => {
 		if (from === n || !(await sure(`Copy ${WORD[kind]} ${num0(kind, from)} over`)))
 			return;
+		const steps = [];
 		for (const k of withExt(kind)) {
 			const a = rec(ctx, k, from), b = rec(ctx, k, n);
 			if (!a || !b)
 				continue;
 			if (ctx.midi.connected() && !(await ctx.store.read(a))) {
+				recordStep(ctx, steps);
 				ctx.status('The unit did not answer.');
 				return;
 			}
-			await writeRecord(ctx, b, [...ctx.store.leaf(a).bytes]);
+			steps.push(...await writeRecord(ctx, b, [...ctx.store.leaf(a).bytes]));
 		}
+		recordStep(ctx, steps);
 		ctx.status(`${WORD[kind]} ${num0(kind, from)} copied into ${what}.`);
 		ctx.reload();
 	}, { title: `Copy a ${WORD[kind]} into ${what}` });
@@ -239,123 +177,44 @@ function kit(ctx, at) {
 
 // ------------------------------------------------------------------ a patch: its keys as runs of partials
 
+// the patch's keys as one lane of runs (keyruns.js): a key's partial, its assignment taken along
+const LANE = { name: (k) => `Partial Select Key # ${k}`, also: (k) => [`Assign Type Key # ${k}`], none: -1, match: /^Partial Select/ };
 // the patch's keys as runs: [{ lo, hi, partial }], the keys that play no partial left out
-function runsOf(ctx, P) {
-	const S = ctx.store, out = [];
-	for (let k = LO; k <= HI; k++) {
-		const p = S.get(P, `Partial Select Key # ${k}`), last = out[out.length - 1];
-		if (p < 0)
-			continue;
-		if (last && last.partial === p && last.hi === k - 1)
-			last.hi = k;
-		else
-			out.push({ lo: k, hi: k, partial: p });
-	}
-	return out;
-}
-const runAt = (runs, key) => runs.find((r) => key >= r.lo && key <= r.hi) || null;
-const runPos = (r) => (r.lo === r.hi ? noteName(r.lo) : `${noteName(r.lo)}–${noteName(r.hi)}`);
+const runsOf = (ctx, P) => keyRuns(ctx.store, P, LANE, LO, HI).map((r) => ({ lo: r.lo, hi: r.hi, partial: r.v }));
 
-// the keys chosen on the patch's own page: [lowest, highest] (state.s7keys)
-const keysChanged = signal();
-function keySel(ctx) {
-	const [a, b] = ctx.state.s7keys || [60, 60];
-	return [Math.max(LO, Math.min(a, b)), Math.min(HI, Math.max(a, b))];
-}
-function chooseKeys(ctx, a, b) {
-	ctx.state.s7keys = [a, b];
-	keysChanged.emit();
-}
-
-// The key strip of a patch: its partials as runs over the keys, each named; an edge between two runs is dragged.
-// On a partial's pages a click on a run or a key chooses the key (go(key)), the chosen key's run outlined, and o.picAttrs
-// and o.over carry the runs to the pipeline and back; on the patch's own page (choose: true) the keys are chosen as on
-// the XV-5080's split keys: a press on a run its keys, a press on a key that key, shift or a drag a range, the chosen
-// keys outlined
-function runStrip(ctx, P, cur, go, at, choose = false, o = {}) {
-	const S = ctx.store, H = 76, RH = 30, KY = RH + 2;
-	let anchor = keySel(ctx)[0];
-	const drag = (i) => {
-		let was = null;
-		return {
-			down: () => { const r = runsOf(ctx, P); was = { a: r[i - 1], b: r[i], shown: cur != null ? (runAt(r, cur) || {}).partial : null }; S.begin(); return true; },
-			move: (e) => {
-				if (!was || !e.cw)
-					return;
-				const k = Math.max(was.a.lo + 1, Math.min(was.b.hi, e.from + Math.round(e.x / e.cw)));
-				for (let n = was.a.lo + 1; n <= was.b.hi; n++)
-					for (const what of ['Partial Select', 'Assign Type'])
-						S.set(P, `${what} Key # ${n}`, S.get(P, `${what} Key # ${n < k ? was.a.lo : was.b.hi}`));
-			},
-			up: () => {
-				// (a partial's page keeps its partial: the key chosen moved into a run of it where the edge passed it)
-				const r = runsOf(ctx, P), st = ctx.state, shown = was && was.shown;
-				if (shown != null && (runAt(r, st.key) || {}).partial !== shown) {
-					const mine = r.find((x) => x.partial === shown);
-					if (mine)
-						st.key = mine.lo;
-				}
-				was = null;
-				S.end();
-				ctx.render();
-			},
-		};
-	};
-	return keyStrip({ H, min: 14, lo: LO, hi: HI, focus: choose ? keySel(ctx)[0] : cur != null ? cur : 60, at, cls: 'runs', picAttrs: o.picAttrs, over: o.over,
-		watch: [watchStore(S, P, (q) => !q || /^Partial Select/.test(q.name)), watchSignal(keysChanged)],
-		paint: (g, from, to, X, cw, W) => {
-			const runs = runsOf(ctx, P), here = cur != null ? runAt(runs, cur) : null;
-			const vis = (r) => [Math.max(from, r.lo), Math.min(to, r.hi)];
-			const keyAt = (e) => Math.max(from, Math.min(to, from + Math.floor(e.x / cw)));
-			const out = choose ? { lo: keySel(ctx)[0], hi: keySel(ctx)[1] } : here;
-			g.rect(0, 0, W, H, { rx: 3, fill: 'well' });
-			runs.forEach((r, i) => {
-				const [a, b] = vis(r);
-				if (b < a)
-					return;
-				const x = X(a), w = (b - a + 1) * cw;
-				g.rect(x + 0.5, 2, w - 1, RH - 4, { rx: 3, fill: i % 2 ? 'green' : 'accent', opacity: 0.8 });
-				if (w > 70)
-					g.text(x + 6, RH - 10, `${num0('partial', r.partial)} ${nameOf(S, rec(ctx, 'partial', r.partial))}`.slice(0, Math.floor(w / 6.4)), { size: 11, fill: 'white' });
-			});
-			drawKeys(g, from, to, X, cw, KY, H - KY - 2, { hit: (n) => !!out && n >= out.lo && n <= out.hi });
-			if (out) {
-				const [a, b] = vis(out);
-				if (b >= a)
-					g.rect(X(a), 0.5, (b - a + 1) * cw, H - 1, { rx: 3, fill: 'none', stroke: 'orange', width: 2 });
+// The key strip of a patch: its partials as runs over the keys, each named (keyruns.js).  A click on a run opens its
+// partial (go(key)); on keys that play nothing, a partial chosen for them.  On a partial's pages the chosen key's run
+// is outlined, a key pressed chooses it, and o.picAttrs and o.over carry the runs to the pipeline and back; on the
+// patch's own page (own: true) a key pressed is heard
+const holder = heldKeys;
+function runStrip(ctx, P, cur, go, at, own = false, o = {}) {
+	const S = ctx.store;
+	return keyRunStrip({ ctx, S, P, lo: LO, hi: HI, at, picAttrs: o.picAttrs, over: o.over, cur: cur != null ? { key: cur, lane: 0 } : null,
+		lanes: [{ ...LANE, label: (p) => `${num0('partial', p)} ${nameOf(S, rec(ctx, 'partial', p))}`, short: (p) => num0('partial', p) }],
+		go: (k) => go(k), channel: () => channelOf(ctx),
+		fill: (e, li, lo, hi, give) => pickRecord(ctx, e, 'partial', -1, (n) => {
+			give(n);
+			if (n >= 0 && !own)
+				go(lo);
+			else
+				ctx.render(true);
+		}, { title: `A partial for ${lo === hi ? noteName(lo) : `${noteName(lo)}–${noteName(hi)}`}` }),
+		// (a partial's page keeps its partial: the key chosen moved into a run of it where the edge passed it)
+		moved: (li, shown) => {
+			const r = runsOf(ctx, P), st = ctx.state;
+			if (shown != null && (runAt(r, st.key) || {}).partial !== shown) {
+				const mine = r.find((x) => x.partial === shown);
+				if (mine)
+					st.key = mine.lo;
 			}
-			// (a click, not a press: a run pressed may be carried to the pipeline)
-			g.rect(0, 0, W, H, { fill: '#00000000', cursor: 'pointer' }).on = !choose ? { click: (e) => go(keyAt(e)) } : {
-				down: (e) => {
-					const k = keyAt(e), r = e.y < KY ? runAt(runs, k) : null;
-					if (r) {
-						anchor = r.lo;
-						chooseKeys(ctx, r.lo, r.hi);
-						ctx.render();
-						return false;
-					}
-					if (!e.shiftKey)
-						anchor = k;
-					chooseKeys(ctx, anchor, k);
-					ctx.audition(k);
-					return true;
-				},
-				move: (e) => chooseKeys(ctx, anchor, keyAt(e)),
-				up: () => ctx.render(),
-			};
-			// the edge between two runs that touch, where it is in view
-			runs.forEach((r, i) => {
-				if (!i || runs[i - 1].hi !== r.lo - 1 || r.lo <= from || r.lo > to)
-					return;
-				const d = drag(i), on = { down: d.down, move: (e) => d.move({ ...e, from, cw }), up: d.up };
-				g.rect(X(r.lo) - 3, 0, 6, RH, { rx: 2, fill: 'white', opacity: 0.85, cursor: 'ew-resize' }).on = on;
-			});
+			ctx.render();
 		} });
 }
+const runAt = (runs, key) => runs.find((r) => key >= r.lo && key <= r.hi) || null;
 
 // the partial's tabs before the tone page, as the blocks that hold them
 const OLD_TABS = { Partial: 'PARTIAL' };
-// a partial's blocks (tone_s7.js): b where it is one, else the one shown, else the one last shown
+// a partial's blocks (tone.js): b where it is one, else the one shown, else the one last shown
 function blockOf(ctx, b) {
 	const st = ctx.state, s = (st.sub[st.mode] || '').replace(PART, '').replace(KEY, '');
 	return [b, s, tabOf(ctx).s7key].map((x) => OLD_TABS[x] || x).find((x) => S7_BLOCKS.includes(x)) || 'SMT';
@@ -364,7 +223,7 @@ function blockOf(ctx, b) {
 const patchSubs = (ctx) => ['Patch', KEY + blockOf(ctx)];
 const patchSub = (ctx, s) => (s.startsWith(KEY) ? KEY + blockOf(ctx, s.slice(KEY.length)) : 'Patch');
 
-// what the partial's pages (tone_s7.js) are told: the partial n, the patch P (null: none) and the run of it the
+// what the partial's pages (tone.js) are told: the partial n, the patch P (null: none) and the run of it the
 // partial plays (the one under the key chosen, else its first, the key moved into it; none where it plays none), go(block)
 function knows(ctx, n, P, go) {
 	const S = ctx.store, st = ctx.state;
@@ -374,7 +233,15 @@ function knows(ctx, n, P, go) {
 			st.key = r.lo;
 		return r;
 	};
-	return { n, A: rec(ctx, 'partial', n), P, go, run,
+	// the run's keys given another partial (none: they play nothing)
+	const assign = (p) => {
+		const r = run();
+		if (!r)
+			return;
+		S.group(() => { for (let k = r.lo; k <= r.hi; k++) S.set(P, `Partial Select Key # ${k}`, p); });
+		ctx.render(true);
+	};
+	return { n, A: rec(ctx, 'partial', n), P, go, run, assign, held: holder(ctx), channel: () => channelOf(ctx), pick: (p) => (P ? assign(p) : choosePartial(ctx)(p)),
 		runs: () => (P ? runsOf(ctx, P) : []),
 		keep: (lo, hi) => { if (st.key < lo || st.key > hi) st.key = lo; },
 		partialAt: (p) => rec(ctx, 'partial', p), num: (p) => num0('partial', p), name: (p) => nameOf(S, rec(ctx, 'partial', p)),
@@ -418,8 +285,6 @@ function patchFrame(ctx, sub, pre, crumbs, n, o = {}) {
 			return;
 		st.key = k;
 		ctx.goto(st.mode, keySub());
-		if (play)
-			ctx.audition(k);
 	};
 	const partial = (r) => nameOf(S, rec(ctx, 'partial', r.partial)) || '—';
 	const keys = (d) => runs.map((r) => ({ d, pos: runPos(r), name: partial(r), sel: r === here, go: () => goKey(r.lo) }));
@@ -431,7 +296,7 @@ function patchFrame(ctx, sub, pre, crumbs, n, o = {}) {
 	})() : {};
 	return {
 		crumbs: [...crumbs, { pos: num0('patch', n), name: nameOf(S, P), sub: pre + 'Patch', list: o.list },
-			...(here ? [{ pos: runPos(here), name: partial(here), sub: keySub(), list: () => keys(0) },
+			...(here ? [{ pos: runPos(here), name: partial(here), sub: pre + KEY + 'PARTIAL', list: () => keys(0) },
 				blockCrumb(blockOf(ctx), S7_BLOCKS, keySub(), (b) => ctx.goto(st.mode, pre + KEY + b))] : [])],
 		strip: P ? runStrip(ctx, P, onKey ? st.key : null, goKey, at, !onKey, carry) : null,
 		tabs: null, keys, all: false,
@@ -439,21 +304,21 @@ function patchFrame(ctx, sub, pre, crumbs, n, o = {}) {
 	};
 }
 
-// the keys chosen on the strip, edited together: the partial they play (the first's shown), how they are assigned
-function chosenKeys(ctx, P, pre) {
-	const S = ctx.store, st = ctx.state, [lo, hi] = keySel(ctx), chosen = range(hi - lo + 1).map((i) => lo + i);
-	const key = (k) => `Partial Select Key # ${k}`;
-	const assign = (v) => { S.group(() => chosen.forEach((k) => S.set(P, key(k), v))); ctx.render(true); };
-	const own = (n) => (typeof n === 'object' ? n : S.param(P, `${n} Key # ${lo}`));
-	const keys = { param: (at, n) => own(n), get: (at, n) => S.get(P, own(n)), text: (at, n) => S.text(P, own(n)), bind: (at, fn) => S.bind(P, fn),
-		begin: () => S.begin(), end: () => S.end(),
-		set: (at, n, v) => { const base = own(n).name.replace(/\d+$/, ''); S.group(() => chosen.forEach((k) => S.set(P, base + k, v))); } };
-	const cur = S.get(P, key(lo)), mixed = chosen.some((k) => S.get(P, key(k)) !== cur);
-	return { label: `Keys ${lo === hi ? noteName(lo) : `${noteName(lo)}–${noteName(hi)}`}`,
-		partial: h('div', { class: 'ctl' }, h('label', {}, mixed ? 'Partial (the first’s)' : 'Partial'), recBox(ctx, 'partial', cur, assign, { off: true })),
-		buttons: stack(h('button', { class: 'cool', title: 'Give the chosen keys a partial: a new run over them', onclick: (e) => pickRecord(ctx, e, 'partial', cur, assign, { off: true }) }, 'ASSIGN…'),
-			cur >= 0 ? h('button', { class: 'go', title: 'Edit the first chosen key’s partial', onclick: () => { st.key = lo; ctx.goto(st.mode, pre + KEY + blockOf(ctx)); } }, 'EDIT') : null),
-		assign: select(keys, P, 'Assign Type', { label: 'Assign', w: 100 }) };
+// the patch's runs as its own page lists them: each its keys, its partial (pick(e) another), how its keys are assigned,
+// edit() its partial's pages and remove() its keys left playing nothing
+function runRows(ctx, P, pre) {
+	const S = ctx.store, st = ctx.state, key = (k) => `Partial Select Key # ${k}`;
+	return runsOf(ctx, P).map((r) => {
+		const give = (p) => { S.group(() => { for (let k = r.lo; k <= r.hi; k++) S.set(P, key(k), p); }); ctx.render(true); };
+		const own = (n) => (typeof n === 'object' ? n : S.param(P, `${n} Key # ${r.lo}`));
+		const keys = { param: (at, n) => own(n), get: (at, n) => S.get(P, own(n)), text: (at, n) => S.text(P, own(n)), bind: (at, fn) => S.bind(P, fn),
+			begin: () => S.begin(), end: () => S.end(),
+			set: (at, n, v) => { const base = own(n).name.replace(/\d+$/, ''); S.group(() => { for (let k = r.lo; k <= r.hi; k++) S.set(P, base + k, v); }); } };
+		return { ...r, pos: runPos(r), num: num0('partial', r.partial), name: nameOf(S, rec(ctx, 'partial', r.partial)) || '—',
+			pick: (e) => pickRecord(ctx, e, 'partial', r.partial, give), remove: () => give(-1),
+			edit: () => { st.key = r.lo; ctx.goto(st.mode, pre + KEY + blockOf(ctx)); },
+			assign: select(keys, P, 'Assign Type', { w: 90 }) };
+	});
 }
 
 function buildPatch(ctx, tail, n, pre) {
@@ -462,13 +327,25 @@ function buildPatch(ctx, tail, n, pre) {
 		return [h('div', { class: 'hint' }, 'The part plays no patch: choose one in PARTS.')];
 	if (tail.startsWith(KEY)) {
 		const run = runAt(runsOf(ctx, P), st.key);
+		tabOf(ctx).s7shown = run ? run.partial : null;
 		if (!run)
 			return [h('div', { class: 'hint' }, 'No key plays a partial.')];
 		return s7Partial(ctx, knows(ctx, run.partial, P, (b) => ctx.goto(st.mode, pre + KEY + b)), blockOf(ctx, tail.slice(KEY.length)));
 	}
 	const A = recordActions(ctx, 'patch', n);
 	const tools = [{ label: 'COPY FROM…', title: `Another of the volume’s patches over this one`, run: A.copy }, ...(A.can ? [{ label: 'INIT', title: 'The patch as the unit initialises it', run: A.init }] : [])];
-	return [s7PatchOwn(ctx, knows(ctx, -1, P, () => {}), { tools, keys: () => keySel(ctx), choose: (a, b) => { chooseKeys(ctx, a, b); ctx.render(); }, chosen: () => chosenKeys(ctx, P, pre) })];
+	return [s7PatchOwn(ctx, knows(ctx, -1, P, () => {}), { tools, runs: () => runRows(ctx, P, pre) })];
+}
+
+// a step undone or redone (p null) on patch n's keys while its partial's pages show: drawn again where the chosen key
+// now plays another partial or none (the frame then moves the key into a run, where one is left)
+function keysReplayed(ctx, sub, n, at, p) {
+	const P = rec(ctx, 'patch', n);
+	if (p || !sub.startsWith(KEY) || !P || !at || at.base !== P.base)
+		return;
+	const run = runAt(runsOf(ctx, P), ctx.state.key);
+	if ((run ? run.partial : null) !== tabOf(ctx).s7shown)
+		platform.timer(() => ctx.render(false), 0);
 }
 
 // what a patch's pages read: itself, the names of its keys' partials and, on a partial's pages, the partial
@@ -580,10 +457,10 @@ function channelTable(ctx) {
 		...CH_SWITCHES.filter(([n]) => where(n)).sort((x, y) => own(x) - own(y)).map(([n, label]) => {
 			const at = where(n), q = (c) => S.param(at, `${n} Ch ${c + 1}`), two = /^OFF$/.test((q(0).fmt.labels || [])[0] || '');
 			return { t: label, g: own([n]) ? 'Channel' : 'Receives', w: two ? 60 : 110, cls: 'tc', tip: n,
-				head: two ? h('span', { class: 'colsw', title: `${n}: set or clear the column`, onclick: () => {
+				head: two ? colSwitch(n, label, () => {
 					const on = range(16).some((c) => !S.get(at, q(c)));
 					S.group(() => range(16).forEach((c) => S.set(at, q(c), on ? 1 : 0)));
-				} }, label) : null,
+				}) : null,
 				cell: (r) => (two ? toggle(S, at, q(r.n), { label: '' }) : select(S, at, q(r.n), { label: '' })) };
 		})];
 	return partRows(cols, range(16).map((c) => ({ key: c, n: c })), {}, { spread: true, cls: 'midi chans' });
@@ -607,22 +484,15 @@ const PERF_PAGES = {
 		const N = (p, n) => `Part ${p + 1} ${n}`;
 		return [mixerBox(range(32).map((p) => {
 			const i = D.info(p);
-			const name = live(D.watch(p), () => { const x = D.info(p); return h('div', { class: 'pname', title: 'Click to choose the part’s patch', onclick: (e) => D.pick(p, e) },
-				h('small', {}, x.bank || '—'), x.name || '(no patch)'); });
-			const levels = live(watchStore(S, P, (q) => !q || q.name === N(p, 'MIDI Ch')), () => {
-				const cat = C.at(0, S.get(P, N(p, 'MIDI Ch')));
-				return h('div', { class: 'levels' }, h('div', { class: 'grow' }, h('div', { class: 'pair' },
-					fader(S, P, N(p, 'Level'), { label: 'Vol', h: 80, fill: true }), fader(C, cat, 'Expression', { label: 'Exp', h: 80, fill: true, color: 'green-dim' }), activity(C, cat))),
-				hslider(C, cat, 'Bend', { label: '', w: 80, spring: 8192, title: `Pitch bend, channel ${cat.ch + 1}` }));
-			});
-			return h('div', { class: `strip${st.part === p ? ' sel' : ''}${i.used ? '' : ' idle'}`, onclick: () => { if (st.part !== p) { st.part = p; ctx.render(); } } },
-				h('div', { class: 'head' }, `PART ${p + 1}`), name,
-				select(S, P, N(p, 'MIDI Ch'), { label: '', labels: (t) => `Channel ${t}` }),
+			const name = live(D.watch(p), () => { const x = D.info(p); return stripSound('Click to choose the part’s patch', (e) => D.pick(p, e), x.bank || '—', x.name || '(no patch)'); });
+			const ch = N(p, 'MIDI Ch'), chan = new RegExp(`^${ch}$`);
+			return mixStrip({ sel: st.part === p, idle: !i.used, head: `PART ${p + 1}`, onclick: () => { if (st.part !== p) { st.part = p; ctx.render(); } } }, name,
+				select(S, P, ch, { label: '', labels: (t) => `Channel ${t}` }),
 				X && ctx.map.has(X.id, N(p, 'Panning')) ? h('div', { class: 'opt' }, knob(S, X, N(p, 'Panning'), { label: 'PAN', size: 12 })) : null,
 				X && ctx.map.has(X.id, N(p, 'Output Assign')) ? select(S, X, N(p, 'Output Assign'), { label: '' }) : null,
-				levels, muteSolo(ctx, D, p),
-				h('div', { class: 'eb' }, h('button', { title: 'PARTS, this part’s row open', onclick: (e) => { e.stopPropagation(); openPart(ctx, 'PERFORMANCE', p); } }, 'PART'),
-					h('button', { title: 'Edit the part’s patch', disabled: !i.used, onclick: (e) => { e.stopPropagation(); D.edit(p); } }, 'EDIT')));
+				levels(ctx, p, P, N(p, 'Level'), chan, () => C.at(0, S.get(P, ch))), muteSolo(ctx, D, p),
+				stripButtons({ label: 'PART', title: 'PARTS, this part’s row open', run: () => openPart(ctx, 'PERFORMANCE', p) },
+					{ label: 'EDIT', title: 'Edit the part’s patch', disabled: !i.used, run: () => D.edit(p) }));
 		}))];
 	},
 	EQ: (ctx) => {
@@ -660,6 +530,11 @@ export const s7PerfPage = {
 			() => (sub.startsWith(PART) ? readsPatch(ctx, sub.slice(PART.length), partPatch(ctx, ctx.state.part)) : []),
 			sub.startsWith(PART + KEY) ? keysTask(ctx) : null].filter(Boolean);
 	},
+	edited(ctx, at, p) {
+		const sub = ctx.state.sub.PERFORMANCE || '';
+		if (sub.startsWith(PART))
+			keysReplayed(ctx, sub.slice(PART.length), partPatch(ctx, ctx.state.part), at, p);
+	},
 	title(ctx) { return nameOf(ctx.store, perfAt(ctx)); },
 	namePick: (ctx) => ({ title: 'Choose the performance', run: () => pickRecord(ctx, null, 'perf', sel(ctx).perf, (n) => choosePerf(ctx, n)) }),
 	channel: channelOf,
@@ -677,15 +552,15 @@ export const s7PatchPage = {
 		const n = sel(ctx).patch;
 		const F = patchFrame(ctx, sub, '', [], n, { list: () => listOf(ctx, 'patch', n, choosePatch(ctx)) });
 		const c = F.crumbs[0];
-		// the sidebar: the volume's patches, the chosen one's runs under it
-		return { ...F, tree: () => listOf(ctx, 'patch', n, choosePatch(ctx)).flatMap((r) => (r.sel
-			? [{ d: 0, pos: c.pos, name: c.name || '—', sel: !sub.startsWith(KEY), open: true, go: () => ctx.goto('PATCH', c.sub) }, ...F.keys(1)]
-			: [{ d: 0, pos: r.pos, name: r.name, open: false, go: r.go }])) };
+		// the sidebar: the volume's patches (the chosen one's keys are the strip's)
+		return { ...F, tree: () => listOf(ctx, 'patch', n, choosePatch(ctx)).map((r) => (r.sel
+			? { d: 0, pos: c.pos, name: c.name || '—', sel: true, go: () => ctx.goto('PATCH', c.sub) } : { d: 0, pos: r.pos, name: r.name, go: r.go })) };
 	},
 	build(ctx) { return buildPatch(ctx, ctx.state.sub.PATCH || 'Patch', sel(ctx).patch, ''); },
 	reads(ctx) { return [...readsPatch(ctx, ctx.state.sub.PATCH || 'Patch', sel(ctx).patch), perfAt(ctx), { task: () => readNames(ctx, 'patch', here(ctx)) },
-		...((ctx.state.sub.PATCH || '').startsWith(KEY) ? [keysTask(ctx)] : [])]; },
+		...((ctx.state.sub.PATCH || '').startsWith(KEY) ? [keysTask(ctx), { task: () => readNames(ctx, 'partial', here(ctx)) }] : [])]; },
 	views: (ctx) => partialViews(ctx, KEY),
+	edited: (ctx, at, p) => keysReplayed(ctx, ctx.state.sub.PATCH || 'Patch', sel(ctx).patch, at, p),
 	title(ctx) { return nameOf(ctx.store, rec(ctx, 'patch', sel(ctx).patch)); },
 	namePick: (ctx) => ({ title: 'Choose the patch', run: () => pickRecord(ctx, null, 'patch', sel(ctx).patch, choosePatch(ctx)) }),
 	channel: channelOf,
@@ -715,3 +590,96 @@ export const s7PartialPage = {
 	namePick: (ctx) => ({ title: 'Choose the partial', run: () => pickRecord(ctx, null, 'partial', sel(ctx).partial, choosePartial(ctx)) }),
 	channel: channelOf,
 };
+
+// ------------------------------------------------------------------ WRITE…: a volume dump
+
+// The volume's records as Data Sets, the unit's own way to take them back: its name, then every named sample (its
+// parameters, no wave: its Segment Top FFFF, a sample to be loaded again by its name), partial (with its extension),
+// patch and performance (with its extension), a record in messages of 128 bytes; then, where `load` and the model
+// takes it, the Request for Sample Load, which has the unit look for those samples' waves on its SCSI drives.
+// said(text) tells how far it is; null where the unit did not answer
+const DUMP_KINDS = [['sample', ['sample']], ['partial', ['partial', 'extp']], ['patch', ['patch']], ['perf', ['perf', 'ext']]];
+export const canLoadSamples = (ctx) => ctx.map.hasTop('Request for Sample Load');
+async function volumeDump(ctx, load, alive, said) {
+	const S = ctx.store, M = ctx.map, out = [];
+	const put = (at, bytes) => {
+		for (let i = 0; i < bytes.length; i += 128)
+			out.push(...dt1(ctx.midi.device, M.modelId, at.base + i, bytes.slice(i, i + 128), M.addrBytes));
+	};
+	const vol = M.top('Volume');
+	if (!(await S.read(vol)))
+		return null;
+	put(vol, [...S.leaf(vol).bytes]);
+	const top = M.param(rec(ctx, 'sample', 0).id, 'Segment Top');
+	for (const [kind, with_] of DUMP_KINDS) {
+		// (every name read again: the unit's panel may have named or cleared records since the lists read them)
+		const named = [];
+		for (let n = 0; n < KINDS[kind][2]; n++) {
+			if (!alive())
+				return null;
+			if (n % 16 === 0)
+				said(`Reading the ${WORDS[kind]}’ names: ${n} of ${KINDS[kind][2]}…`);
+			const at = rec(ctx, kind, n);
+			if (!at || !(await S.read(at, 32)))
+				return null;
+			if (nameOf(S, at))
+				named.push(n);
+		}
+		for (let i = 0; i < named.length; i++) {
+			if (!alive())
+				return null;
+			said(`Reading the ${WORDS[kind]}: ${i + 1} of ${named.length}…`);
+			for (const k of with_) {
+				const at = rec(ctx, k, named[i]);
+				if (!at)
+					continue;
+				if (!(await S.read(at)))
+					return null;
+				const b = [...S.leaf(at).bytes];
+				if (k === 'sample')
+					b.fill(15, top.offset, top.offset + top.size);
+				put(at, b);
+			}
+		}
+	}
+	if (load && canLoadSamples(ctx))
+		out.push(...dt1(ctx.midi.device, M.modelId, M.top('Request for Sample Load').base, [2, 0, 0, 0], M.addrBytes));
+	return Uint8Array.from(out);
+}
+
+// WRITE… (machine.write, write.js's project target): the volume dump saved as a .syx file, its name and folder asked
+// first (the volume's name, the library's first folder), whether the unit is to load the waves after it
+export function s7Volume(ctx) {
+	const vol = ctx.map.top('Volume'), name = nameOf(ctx.store, vol);
+	return { title: 'Save the volume', name, named: !name && ctx.midi.connected() ? ctx.store.read(vol).then(() => nameOf(ctx.store, vol)) : null,
+		nameTitle: 'The file’s name', placeholder: 'The file’s name', folder: folders()[0] || '', browse: 'A folder for the file', other: 'Another folder for the file',
+		offers: () => [{ title: 'The volume’s records', small: 'performances, patches, partials, the samples’ parameters' },
+			{ title: 'No waves', small: 'each sample to be loaded again by its name' }],
+		toggle: canLoadSamples(ctx) ? { label: 'The waves loaded from the SCSI drives after it', on: true } : null,
+		save: async (X, D) => {
+			const name = X.name.trim();
+			if (!name || !X.folder) {
+				X.error = name ? 'No folder for the file.' : 'The file needs a name.';
+				return D.update();
+			}
+			const path = await freePath(`${X.folder}/${syxName(name)}`, D.confirm);
+			if (!path)
+				return;
+			X.error = '';
+			X.running = 'Reading…';
+			D.update();
+			const bytes = await volumeDump(ctx, X.on, D.open, (t) => { X.running = t; D.update(); });
+			X.running = null;
+			if (!D.open())
+				return;
+			if (!bytes) {
+				X.error = 'The unit did not answer: no file made.';
+				return D.update();
+			}
+			if (!writeBytes(ctx, path, bytes))
+				return D.update();
+			setPinned(ctx, path, true);
+			D.close();
+			ctx.status(`${syxName(name)} made: the volume’s records, no waves.`);
+		} };
+}
