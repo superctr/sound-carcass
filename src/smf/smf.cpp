@@ -164,10 +164,10 @@ static int parse_track(smf_t *s, unsigned track, const uint8_t *p, const uint8_t
 			if (status == 0xf0)
 			{
 				e->status[0] = 0xf0;
-				e->length = (uint16_t)(length + 1);
+				e->length = length + 1;
 			}
 			else
-				e->length = (uint16_t)length;
+				e->length = length;
 			p += length;
 		}
 		else
@@ -190,7 +190,7 @@ static int parse_track(smf_t *s, unsigned track, const uint8_t *p, const uint8_t
 			e->status[0] = status;
 			for (int n = 0; n < data && p < end; n++)
 				e->status[1 + n] = *p++;
-			e->length = (uint16_t)(1 + data);
+			e->length = (uint32_t)(1 + data);
 		}
 		if (s->count > had)
 			s->events[s->count - 1].offset = (uint32_t)(p - start);

@@ -61,7 +61,9 @@ typedef struct song
 	bool chase_pending;
 	size_t chase_at;          /* the next event the chase has still to send */
 	uint8_t chase_sent;       /* the ports the chase's channel state has gone to */
-	uint8_t *sysex;           /* an exclusive with its F0, put together to go in one piece */
+	uint8_t *sysex;           /* an exclusive with its F0, put together to go in one piece, or where the machine's queue
+	                           * could never hold it in several, */
+	size_t sysex_sent;        /* and what has gone of it */
 	uint64_t pos, end, lead;  /* on the song's clock, in frames, the lead before its first event included */
 	double frac;              /* the part of a frame the tempo factor left over */
 	double tempo;             /* the factor: 1 the song's own */

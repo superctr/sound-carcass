@@ -132,6 +132,7 @@ typedef struct scemu_model_sockets
 	int cd_speed;                    /* its CD-ROM drives' speed when attached, a multiple of 150 kB/s */
 	int floppy_drives;
 	const char *option_board;        /* the option board it takes, by its name ("OP-760-1"); NULL for none */
+	bool option_board_out;           /* it comes without it: a host fits it only when asked */
 	const char *ext_port;            /* its port for a mouse or a remote, as the panel names it ("EXT CTRL"); NULL for
 	                                  * none (scemu_set_ext_port) */
 } scemu_model_sockets_t;
@@ -766,8 +767,9 @@ void scemu_process(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_
  * REALTIME CONTROL knobs, and CC123 lets every key go.  Until told otherwise the bender and the knobs are centred,
  * the pedals up and the pedal jacks empty, the rest zero.  scemu_midi_inputs and scemu_midi_outputs name the ports. */
 /* All of the bytes held for the wire, or none and false: a port holds only so much the wire has not yet taken, so a
- * sender with more than the wire takes in time writes again later.  A port that holds nothing takes any write, so a
- * message longer than the whole of its queue still goes (its excess lost). */
+ * sender with more than the wire takes in time writes again later.  A port that holds nothing takes any write of up to
+ * SCEMU_MIDI_WRITE_MAX bytes; a longer message goes in pieces of that at most, each as the wire has made room. */
+#define SCEMU_MIDI_WRITE_MAX 65440
 bool scemu_midi_write(scemu_t *m, int port, const uint8_t *bytes, size_t count, uint32_t frame_offset);
 /* For a player that can hold its song's clock: false while the port's wire is more than a tenth of a second behind an
  * event due frame_offset frames from now, so that the song waits out a long exclusive instead of running ahead and

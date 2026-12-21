@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "scemu/scemu.h"
 #include "scgui/song.h"
 
 #define SECTOR 512   /* the SB-55 reads a track a sector at a time into a buffer of its own */
@@ -88,6 +89,7 @@ static void drop(song_t *s)
 	s->title_length = 0;
 	s->path[0] = 0;
 	s->lead_left = 0;
+	s->sysex_sent = 0;
 }
 
 void song_unload(song_t *s)
@@ -119,6 +121,7 @@ static void quiet(song_t *s)
 			s->sink(s->user, port, off, sizeof(off), 0);
 		}
 	s->quiet = s->rate / 8;
+	s->sysex_sent = 0;
 }
 
 void song_take(song_t *s, smf_t *smf, const char *path)
@@ -199,7 +202,15 @@ static bool emit_event(song_t *s, const smf_event_t *e, uint32_t offset)
 			return true;
 		s->sysex[0] = 0xf0;
 		memcpy(s->sysex + 1, e->bytes, e->length - 1u);
-		return s->sink(s->user, port, s->sysex, e->length, offset);
+		while (s->sysex_sent < e->length)
+		{
+			const size_t rest = e->length - s->sysex_sent, n = rest < SCEMU_MIDI_WRITE_MAX ? rest : SCEMU_MIDI_WRITE_MAX;
+			if (!s->sink(s->user, port, s->sysex + s->sysex_sent, n, offset))
+				return false;
+			s->sysex_sent += n;
+		}
+		s->sysex_sent = 0;
+		return true;
 	}
 	if (e->bytes)
 		return s->sink(s->user, port, e->bytes, e->length, offset);

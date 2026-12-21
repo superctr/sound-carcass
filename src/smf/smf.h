@@ -17,7 +17,7 @@ typedef struct smf_event
 	uint64_t tick;
 	uint32_t order;
 	uint32_t frame;
-	uint16_t length;
+	uint32_t length;
 	uint8_t tempo_change;
 	uint8_t port;
 	uint16_t track;           /* the track it came from, from 0 */

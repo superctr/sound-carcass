@@ -11,7 +11,7 @@ namespace scemu::core
  * and delivered one byte per wire time per port from then on. */
 
 constexpr int MIDI_QUEUE_PORTS = 4;
-constexpr int MIDI_QUEUE_SIZE = 16384;
+constexpr int MIDI_QUEUE_SIZE = 65536;
 constexpr int MIDI_QUEUE_DEFAULT_BAUD = 31250;
 
 class StateRegistry;
