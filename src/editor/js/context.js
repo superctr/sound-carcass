@@ -1,15 +1,15 @@
-// What the pages see, `ctx`: the machine (machines.js), its address map and the store of the unit's memory over it
+// What the pages see, `ctx`: the machine (its description), its address map and the store of the unit's memory over it
 // (none for a machine without a map yet), the MIDI to it, the GS map where it answers one, the channels' state, the
 // view's state, the wave groups and the sounds' names read from the firmware.  The shell (shell.js) fills in what
 // draws: render, goto, status and the mode bar's signal.
 
-import { AddressMap } from './map.js';
+import { AddressMap, toAddr } from './map.js';
 import { Midi } from './midi.js';
 import { Store } from './store.js';
 import { Channels } from './channels.js';
 import { gsArea, gsDefaults, GS_CHANNEL, userSetsFrom } from './gs.js';
 import { platform } from './platform.js';
-import { MACHINES, machineOf } from './machines.js';
+import { MACHINES, machineOf } from './machines/index.js';
 import { cardNumber } from './tables.js';
 
 // the view's state kept per model, under the name it had when the editor was the XVs' alone
@@ -79,28 +79,9 @@ function wireChannels(ctx) {
 			const chan = channels.at(gs.group ? gs.group(p) : 0, ch);
 			channels.keep(chan, name, gs.store.get(at, q), false);
 			// a tone number set as the part's names no GM2 variation
-			if ((name === 'Bank MSB' || name === 'Program') && !(ctx.scNames && ctx.scNames.maps))
+			if ((name === 'Bank MSB' || name === 'Program') && !(ctx.nameFile && ctx.nameFile.maps))
 				channels.keep(chan, 'Bank LSB', 0, false);
 		};
-}
-
-// An effect's type set by a data set, on a unit that keeps the parameters it had (machine.fxTypeKeeps: the XVs', the
-// Fantom's MFX, chorus and reverb): the new type's initial values (ctx.fx, the type's list), and the MFX's control
-// assigns OFF, as the unit's own panel sets them
-const FX_TYPES = { 'MFX Type': ['mfx', 'MFX'], 'Chorus Type': ['chorus', 'Chorus'], 'Reverb Type': ['reverb', 'Reverb'] };
-export function fxTypeDefaults(ctx, at, p, v) {
-	const kind = FX_TYPES[p.name], S = ctx.store;
-	if (!kind || !ctx.fx || !ctx.fx[kind[0]])
-		return null;
-	const defs = ctx.fx[kind[0]][v] || [];
-	const out = [];
-	for (const d of defs)
-		if (d.init != null && ctx.map.has(at.id, `${kind[1]} Parameter ${d.n}`))
-			out.push([S.param(at, `${kind[1]} Parameter ${d.n}`), d.init + 32768]);
-	for (const c of [1, 2, 3, 4])
-		if (ctx.map.has(at.id, `${kind[1]} Control Assign ${c}`))
-			out.push([S.param(at, `${kind[1]} Control Assign ${c}`), 0]);
-	return out;
 }
 
 // the GS map an XV answers in GS mode, as a map and a store of its own on the same ports
@@ -120,19 +101,34 @@ export async function makeContext() {
 	// run.py's configuration when it started the editor (the model, the ports, the boards); else the model option
 	const opt = platform.options;
 	const run = opt.run ? await platform.load('run/config.json') : null;
-	const model = run ? run.model : MACHINES[opt.model] ? opt.model : 'xv5080';
+	const model = run ? run.model : MACHINES[opt.model] ? opt.model : Object.keys(MACHINES)[0];
 	const machine = machineOf(model);
 	// a machine without an address map yet has its panel and MACHINE alone
 	const map = machine.map === null ? null : await AddressMap.load(machine.map || model);
 	const midi = new Midi(map ? map.modelId : [], map ? map.addrBytes : 4);
-	// a unit whose own pace between an answer's messages is longer than the default's (machine.gap, ms)
-	if (machine.gap)
-		midi.gap = machine.gap;
+	// a unit whose own pace between an answer's messages is longer than the default's (machine.pace.gap, ms)
+	if (machine.pace && machine.pace.gap)
+		midi.gap = machine.pace.gap;
+	// a unit that loses data sets that come one upon another (machine.pace.between, ms from one to the next)
+	if (machine.pace && machine.pace.between)
+		midi.between = machine.pace.between;
+	// a unit that holds a data set sent soon after it answered (machine.pace.after, ms)
+	if (machine.pace && machine.pace.after)
+		midi.after = machine.pace.after;
+	// a unit that now and then cuts an answer short: a request it left unanswered asked once more (machine.pace.retry)
+	if (machine.pace && machine.pace.retry)
+		midi.retry = true;
+	// a unit whose answer runs past the end of its ring where it starts at some places (machine.pace.ring)
+	if (machine.pace && machine.pace.ring)
+		midi.ring = { ...machine.pace.ring, pad: toAddr(machine.pace.ring.pad) };
 	if (machine.universalAll)
 		midi.universalAll = true;
 	const store = map ? new Store(map, midi) : null;
 	if (store)
-		store.runs = machine.reads || null;
+		store.runs = machine.runs || null;
+	// a name's characters where a machine's are not twelve
+	if (store && machine.nameLen)
+		store.nameLen = machine.nameLen;
 	const F0 = machine.family;
 	const sys = !map ? null : F0.sys ? F0.sys(map) : map.child(map.system(), 'System Common');
 	// the system's own settings, where the mode and selections are apart from them (the Fantom's setup)
@@ -147,19 +143,19 @@ export async function makeContext() {
 	const umap = machine.userMap ? new AddressMap(await platform.load(`maps/${machine.userMap}.json`)) : null;
 	const user = umap ? { map: umap, store: new Store(umap, midi.view(umap.modelId, umap.addrBytes)) } : null;
 	if (user && store) {
-		user.store.runs = machine.reads || null;
+		user.store.runs = machine.runs || null;
 		user.store.onEdit = (...a) => store.onEdit(...a);
 	}
 	if (user && gs)
 		userSetsFrom(gs, user);
 	const channels = new Channels(midi);
-	// what a Sound Canvas calls its sounds, by map (maps/names/<model>.json, asked of the unit)
-	const scNames = machine.nameFile ? await platform.load(`maps/names/${machine.nameFile}.json`, 'json') : null;
-	// the insertion effects' types and parameters, on the Sound Canvases that have them (maps/sc_efx.json, from the
-	// SC-8850's manual and its answers, which the SC-88Pro's and SC-8820's match)
-	// the SD-90's audio effect types and their parameters (maps/sd90_afx.json, from its owner's manual)
-	const sdAfx = machine.afx ? await platform.load(`maps/${machine.afx}.json`, 'json') : null;
-	const scEfx = machine.nameFile && map.blocks.top.entries.some((e) => e.name === 'EFX') ? await platform.load('maps/sc_efx.json', 'json') : null;
+	// the machine's names file (machine.nameFile: maps/names/<file>.json): what it calls its sounds, its presets
+	const nameFile = machine.nameFile ? await platform.load(`maps/names/${machine.nameFile}.json`, 'json') : null;
+	// an audio mixer's effect types and their parameters (machine.afx: maps/<afx>.json)
+	const afx = machine.afx ? await platform.load(`maps/${machine.afx}.json`, 'json') : null;
+	// the insertion effects' types and parameters, on a machine with a names file whose map has an EFX block
+	// (maps/sc_efx.json)
+	const efx = machine.nameFile && map.blocks.top.entries.some((e) => e.name === 'EFX') ? await platform.load('maps/sc_efx.json', 'json') : null;
 
 	// the tabs that edit an area of parts, each by the map's word for it
 	const multis = machine.multis || {};
@@ -217,7 +213,10 @@ export async function makeContext() {
 	}
 
 	const ctx = {
-		model, opt, machine, map, midi, store, state, fx: null, curves: {}, sys, common, N: machine.names, gs, run, soundNames: {}, channels, scNames, scEfx, sdAfx, user,
+		model, opt, machine, map, midi, store, state, fx: null, curves: {}, sys, common, N: machine.names, gs, run, soundNames: {}, channels, nameFile, efx, afx, user,
+		// what a machine's or family's own code keeps for the session (its records read, its program's store, its scans),
+		// each under a key of its own
+		own: {},
 		partChannel: () => null,
 		waveNames: (type, id) => waveLists[`${type}:${id}`] || null,
 		waveGroups,
@@ -253,7 +252,8 @@ export async function makeContext() {
 	};
 	if (map)
 		wireChannels(ctx);
-	if (store && machine.fxTypeKeeps)
-		store.follows = (at, p, v) => fxTypeDefaults(ctx, at, p, v);
+	// (a family's own: what an edit brings with it, as one step to undo)
+	if (store && machine.family && machine.family.follows)
+		store.follows = (at, p, v) => machine.family.follows(ctx, at, p, v);
 	return ctx;
 }

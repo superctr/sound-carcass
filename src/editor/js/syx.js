@@ -13,6 +13,7 @@ const checksum = (bytes) => (128 - (bytes.reduce((a, b) => a + b, 0) % 128)) % 1
 export const isSmf = (bytes) => bytes.length >= 4 && bytes[0] === 0x4d && bytes[1] === 0x54 && bytes[2] === 0x68 && bytes[3] === 0x64;     // MThd
 
 // every exclusive message of a .syx or .mid file
+export const exclusivesOf = (bytes) => exclusives(bytes);
 function exclusives(bytes) {
 	const out = [];
 	if (!isSmf(bytes)) {
@@ -234,15 +235,28 @@ export async function dump(ctx, areas, filter = () => true, progress = () => {})
 	return new Uint8Array(out);
 }
 
+// A unit that takes nothing in for a while after it has answered a request (machine.pace.settle, ms: its receive
+// buffer filled as it answered): that while waited out before a sound is written after a read
+export const settled = (ctx) => (ctx.machine.pace && ctx.machine.pace.settle ? platform.sleep(ctx.machine.pace.settle) : null);
+
 // send a sound's messages, moved by `shift`, at a pace a unit keeps up with; `via` another model's view of the
 // ports (midi.view), whose messages the editor's own store does not hold
 export async function send(ctx, msgs, shift, progress = () => {}, via = null) {
 	let n = 0;
 	for (const m of msgs) {
+		// (the unit out of reach: the rest not sent, nor taken as the unit's; false)
+		if (ctx.midi.held) {
+			ctx.midi.onDropped();
+			return false;
+		}
 		if (!via)
 			ctx.store.apply(m.addr + shift, m.data, true);
-		(via || ctx.midi).dt1(m.addr + shift, m.data);
+		if ((via || ctx.midi).dt1(m.addr + shift, m.data) === false)
+			return false;
 		progress(++n, msgs.length);
-		await platform.sleep(m.data.length > 128 ? 40 : 20);
+		// a unit that takes its messages no faster than the cable carries them (machine.pace.cable: its receive buffer
+		// fills): a byte's 320 microseconds each, and half as long again
+		await platform.sleep(ctx.machine.pace && ctx.machine.pace.cable ? Math.ceil((m.data.length + 12) * 0.48) + 10 : m.data.length > 128 ? 40 : 20);
 	}
+	return true;
 }
