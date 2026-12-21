@@ -1,41 +1,29 @@
 // MONITOR: the sampler's CRT, the host's pointer over it the firmware's (the panel's CRT, panel.js), and beside it,
-// on the S-760, a remote: its key codes over MIDI, as the RC-760 sends them (a DT1 to 01 00 00 10, the code in two
-// nibbles).  The S-770 and S-750 have no remote.  While the panel shows the CRT the page leaves it there and shows
+// where the machine takes its remote's keys over MIDI (machine.remote: { keys: [[columns, [[label, code]...]]...],
+// press(ctx, code) }), that remote.  While the panel shows the CRT the page leaves it there and shows
 // the side alone.  Below the remote, where the host runs the machine
 // (scgui), the emulation's speed, to shorten a load from disc: 1, 2, 4 or 8 times, or as fast as the host can; and
 // the speed it runs at, asked of the host every half second.  Between them a CD player (cdplayer.js), while an audio
 // disc is in a drive.
 
-import { h, live, watchSignal, signal, section } from './ui.js';
+import { h, live, watchSignal, signal, section, addClass } from './ui.js';
 import { platform } from './platform.js';
 import { cdSection } from './cdplayer.js';
 
-const S760_KEYS = [
-	[4, [['MODE', 0x01], ['MENU', 0x24], ['COMMAND', 0x12], ['EXIT', 0x16]]],
-	[4, [['JUMP', 0x15], ['MARK', 0x10], ['HOME', 0x23], ['START/STOP', 0x13]]],
-	[6, [['F1', 0x17], ['F2', 0x18], ['F3', 0x19], ['F4', 0x1a], ['F5', 0x1b], ['F6', 0x1c]]],
-	[3, [['S1', 0x2e], ['△', 0x2d], ['S2', 0x2f], ['◁', 0x2b], ['▽', 0x2a], ['▷', 0x2c]]],
-	[2, [['DEC', 0x30], ['INC', 0x31]]],
-	[3, [['7', 0x39], ['8', 0x3a], ['9', 0x3b], ['4', 0x36], ['5', 0x37], ['6', 0x38], ['1', 0x33], ['2', 0x34], ['3', 0x35], ['0', 0x32], ['ENTER', 0x3c]]],
-];
 const PANE = 360, GAP = 16;
 const SPEEDS = [['1×', '1'], ['2×', '2'], ['4×', '4'], ['8×', '8'], ['Max', 'max']];
-
-function keyEntry(ctx, code) {
-	const body = [0x01, 0x00, 0x00, 0x10, code >> 4, code & 15];
-	const sum = (128 - body.reduce((a, b) => a + b, 0) % 128) % 128;
-	ctx.midi.send([0xf0, 0x41, ctx.midi.device, 0x34, 0x12, ...body, sum, 0xf7]);
-}
 
 const cols = (n) => ({ display: 'grid', gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, gap: '6px' });
 
 function remote(ctx) {
-	if (ctx.model !== 's760')
+	const R = ctx.machine.remote;
+	if (!R)
 		return null;
-	const key = ([label, k]) => h('button', { onpointerdown: () => keyEntry(ctx, k) }, label);
-	return section('REMOTE (MIDI)', null,
+	const key = ([label, k]) => h('button', { onpointerdown: () => R.press(ctx, k) }, label);
+	// (over MIDI: greyed while the unit is out of reach, reach.js)
+	return addClass(section('REMOTE (MIDI)', null,
 		h('div', { style: { display: 'grid', gap: '12px' } },
-			S760_KEYS.map(([n, ks]) => h('div', { class: 'monitor-keys', style: cols(n) }, ks.map(key)))));
+			R.keys.map(([n, ks]) => h('div', { class: 'monitor-keys', style: cols(n) }, ks.map(key))))), 'unit');
 }
 
 const speedChanged = signal();
@@ -79,6 +67,8 @@ function side(ctx) {
 
 export const monitorPage = {
 	title: () => 'Monitor',
+	// (the unit's own screen and keys: live while the editor cannot reach it)
+	unit: false,
 	where: () => 'The screen, a remote where the unit has one, and the emulation’s speed',
 	build(ctx) {
 		const crt = ctx.panel && ctx.panel.crt;

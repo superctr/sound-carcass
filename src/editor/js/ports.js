@@ -21,18 +21,22 @@ export function makePorts(ctx, { changed, render, shown }) {
 	const chosen = { in: '', out: '', thru: '', dev: DEV };
 
 	// the unit on the ports chosen: asked for its ID, read until it answers, followed; `picked` where the ID box chose
-	// the ID, which a family that finds the unit by asking then asks alone
-	async function apply(picked = false) {
+	// the ID, which a family that finds the unit by asking then asks alone; `keeping` where the choice is
+	// the user's to keep (not a port gone)
+	async function apply(picked = false, keeping = true) {
 		midi.device = chosen.dev;
 		await midi.setPorts(chosen.in, chosen.out, chosen.thru);
+		// (another unit, or the same booted again: nothing it holds is taken as known)
+		if (ctx.store)
+			ctx.store.chose(true);
 		const name = (l, k) => (l.find((p) => p.id === chosen[k]) || { name: NONE[k] }).name;
 		const keep = () => platform.storage.set(PORTS_KEY,
 			{ in: name(ports.inputs, 'in'), out: name(ports.outputs, 'out'), thru: name(ports.inputs, 'thru'), dev: chosen.dev });
-		keep();
-		if (!midi.connected()) {
-			ctx.status('Offline: choose a MIDI in and out. Values are local.');
+		if (keeping)
+			keep();
+		// (none open: the unit out of reach, which says so: reach.js)
+		if (!midi.connected())
 			return;
-		}
 		waiting = !shown();
 		if (waiting)
 			return;
@@ -77,22 +81,26 @@ export function makePorts(ctx, { changed, render, shown }) {
 			ctx.status('The unit’s current patch does not answer (its group is not fitted?): select one in LIBRARY or on the unit.');
 	}
 
-	// the ports' lists, and at the start the ones saved (a port saved by name, the last that matches)
+	// the ports' lists, and at the start the ones saved (a port saved by name, the last that matches); a port in use
+	// that is gone closed, one saved that has come back opened.  Whether the ports are being opened
 	function update(initial) {
 		const list = midi.ports();
 		const set = [...list.inputs, ...list.outputs].map((p) => p.id).sort().join();
 		if (!initial && set === portSet)
-			return;
+			return false;
 		portSet = set;
 		ports = list;
 		let saved = platform.storage.get(PORTS_KEY) || {};
 		if (run)
 			saved = { in: run.in, out: run.out, thru: saved.thru, dev: saved.dev ?? DEV };
 		const match = (l, v) => l.reduce((id, p) => (v && (p.id === v || p.name === v || p.name.includes(v)) ? p.id : id), '');
+		const was = { ...chosen };
 		Object.assign(chosen, { in: match(list.inputs, saved.in), out: match(list.outputs, saved.out), thru: match(list.inputs, saved.thru), dev: saved.dev ?? DEV });
 		changed.emit();
-		if (initial && (saved.in || saved.out))
-			apply();
+		if (initial ? !(saved.in || saved.out) : ['in', 'out', 'thru'].every((k) => chosen[k] === was[k]))
+			return false;
+		apply(false, initial);
+		return true;
 	}
 
 	// the ID the editor talks to now (a family that finds the unit, or follows a change of its ID, sets midi.device),
