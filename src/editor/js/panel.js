@@ -3,8 +3,9 @@
 //            knob, dial and glass in mm, panel/<model>.json) scaled to the window, with the glass, the lamps and the
 //            volume knob's pointer drawn over it;
 //   compact  a strip of the keys a player needs beside the glass, more of them as the window is wider (the machine's
-//            own, panels/<model>.js, built from this module's keys, knob, dial and glass); on a sampler with a CRT
-//            (`crt`), the CRT beside the RC-100 instead, the host's pointer over the picture the firmware's own;
+//            description's `strip`, drawn by stripkit.js from this module's keys, knob, dial and glass); on a
+//            sampler with a CRT (`crt`), the CRT beside the RC-100 instead, the host's pointer over the picture the
+//            firmware's own;
 //   sb55     a half-rack Sound Canvas's full panel with the Sound Brush docked above it (brush.js), which runs the
 //            playlist while it is shown;
 //   none     nothing.
@@ -15,19 +16,18 @@ import { h, live, picture, signal, watchSignal, wheelStep } from './ui.js';
 import { platform } from './platform.js';
 import { makeControls, HOLD } from './controls.js';
 import { makeBrush } from './brush.js';
-
-// the Sound Canvases the SB-55 sits on: the half-rack ones
-const UNDER_BRUSH = new Set(['sc55', 'sc55mk2', 'sc88', 'sc88vl', 'sc88pro']);
+import { describe } from './machine_kit.js';
 import { view } from './view.js';
 
 
-export async function makePanel({ model, name, strip, compact, crt = false, lcd, textGlass, midiLamp, editor, controllers = null, media = null, monitor = () => false, switchingOn, switchedOn }) {
+export async function makePanel({ model, name, strip, compact, crt = false, lcd, textGlass, midiLamp, editor, controllers = null, media = null, monitor = () => false, switchingOn, switchedOn, powered }) {
 	const P = platform.panel || null;
 	const map = await platform.load(`panel/${model}.json`, 'json');
 	const keys = map ? Object.fromEntries(map.keys.map((k) => [k.name, k])) : {};
 	const changed = { lamps: signal(), pressed: signal(), volume: signal(), dial: signal(), size: signal(), frame: signal(), shape: signal(), window: signal(),
 		remote: signal(), remotePressed: signal(), remoteDial: signal(), video: signal(), capture: signal() };
-	const brush = P && map && UNDER_BRUSH.has(model) ? await makeBrush() : null;
+	// a machine the Sound Brush sits on (machine.underBrush)
+	const brush = P && map && describe(model).underBrush ? await makeBrush() : null;
 
 	// ---------------------------------------------------------------- the glass, at any size
 	// The host draws the glass at a whole number of pixels a dot pitch, with the gaps between the dots, at least as
@@ -106,7 +106,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 
 	// ---------------------------------------------------------------- the unit's keys, lamps, dial and knob
 	// the keys, whoever presses them (controls.js), and the combinations of one asked for in a menu at the pointer
-	const controls = makeControls({ model, map, P, changed, dial: (steps) => turn(steps), menu: (name, at) => comboMenu(name, at), switchingOn, switchedOn });
+	const controls = makeControls({ model, map, P, changed, dial: (steps) => turn(steps), menu: (name, at) => comboMenu(name, at), switchingOn, switchedOn, powered });
 	const shownDown = controls.shown;
 	// the lamps, of the glass whether the display is on and the Sound Canvases' L and R marks are lit, whether
 	// the machine is switched on (on, off or booting), and a glass's row of segment digits (the SC-880's: a byte a
@@ -608,10 +608,11 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 					const cy = cy0 + travel * (1 - volume / 127);
 					g.rect(cx + 0.5, cy + 0.8, cw, ch, { fill: '#00000066', rx: 0.9 });
 					g.rect(cx, cy, cw, ch, { fill: '#33363b', stroke: '#5d6268', width: 0.25, rx: 0.9 });
-					const ribs = Math.min(9, Math.floor((ch - 2) / 1.1));
+					const ribs = sl.plain ? 0 : Math.min(9, Math.floor((ch - 2) / 1.1));
 					for (let i = 0; i < ribs; i++)
 						g.line(cx + 0.6, cy + (ch - (ribs - 1) * 1.1) / 2 + i * 1.1, cx + cw - 0.6, cy + (ch - (ribs - 1) * 1.1) / 2 + i * 1.1, { stroke: '#00000073', width: 0.24 });
-					g.rect(cx + 0.5, cy + ch / 2 - 0.35, cw - 1, 0.7, { fill: '#e4e5e2' });
+					const mark = sl.plain ? 0.4 : 0.7;
+					g.rect(cx + 0.5, cy + ch / 2 - mark / 2, cw - 1, mark, { fill: '#e4e5e2' });
 					if (P) {
 						const on = sliderOn();
 						g.rect(cx, sy, cw, sh, { fill: '#00000000', cursor: 'ns-resize' }).on = { down: on.down, move: (e) => on.move(e, s) };
@@ -735,8 +736,8 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	// is left of the glass, `gaps` the gaps between its columns
 	const room = (left, glassH, gaps) => window.innerWidth - (28 + left + (Math.round(glassH * lcd.width / lcd.height) + 8) + 160 + 84 + gaps * GAP);
 	const GAP = 16;
-	// what a strip (panels/) builds from
-	const kit = { model, COLUMN, GAP, key, cap, push, combo, shifted, glass, knobPicture, dialPicture, lampBar, room };
+	// what a strip (stripkit.js) is drawn with
+	const kit = { COLUMN, GAP, key, cap, push, combo, shifted, glass, knobPicture, dialPicture, lampBar, room };
 	const fits = () => (strip && lcd ? strip.fits(kit) : { wide: false, narrow: false });
 
 	function compactView() {
@@ -916,7 +917,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 				: h('div'))))
 			: h('div', { class: 'crt', style: { width: `${cw}px`, height: `${H}px`, background: '#0b0b0c', color: '#9a9a96', display: 'flex',
 				alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '0 24px', flex: 'none' } },
-			model === 's760' ? 'No CRT: the OP-760-1 is not fitted (MACHINE, Hardware).' : 'No picture yet.');
+			describe(model).crtOption ? `No CRT: the ${describe(model).crtOption} is not fitted (MACHINE, Hardware).` : 'No picture yet.');
 	}
 	function crtView(remote = true) {
 		const rc = remote ? rcMap : null;

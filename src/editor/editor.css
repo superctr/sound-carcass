@@ -58,9 +58,10 @@ select:disabled { opacity: 0.4; cursor: default; }
 	background: linear-gradient(to bottom, #6a625d, #5a524d 50%, #4f4844);
 	border-top: 1px solid #8a817b; border-bottom: 1px solid #2a2523;
 }
-#panel-compact.keys.m-xv3080 { background: linear-gradient(to bottom, #3a3c40, #2c2e32 46%, #25272a 54%, #1d1f22); }
-#panel-compact.keys.m-jv1080, #panel-compact.keys.m-jv2080, #panel-compact.keys.m-jv880 { background: linear-gradient(to bottom, #333539, #26282b 46%, #1f2124 54%, #18191c); }
-#panel-compact.keys.m-xv5080 { background: linear-gradient(to bottom, #8d827c, #786e69 46%, #6c625d 54%, #5c534e); }
+/* the face's finish a strip declares (stripkit.js) */
+#panel-compact.keys.face-graphite { background: linear-gradient(to bottom, #3a3c40, #2c2e32 46%, #25272a 54%, #1d1f22); }
+#panel-compact.keys.face-black { background: linear-gradient(to bottom, #333539, #26282b 46%, #1f2124 54%, #18191c); }
+#panel-compact.keys.face-taupe { background: linear-gradient(to bottom, #8d827c, #786e69 46%, #6c625d 54%, #5c534e); }
 #panel-compact.keys .brand b { color: #f4f4f0; }
 #panel-compact.keys .brand i { color: #5cb6ee; font-style: italic; }
 .pc-col { display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
@@ -124,8 +125,8 @@ body.no-editor #status { align-self: end; }
 .pc-row.fkeys .pkw.second { margin-left: 10px; }
 .pn.small { font-size: 7px; letter-spacing: 0; }
 .pn.grey { color: #a8a8a4; }
-.pc-col.groups.jv { justify-content: flex-start; gap: 3px; align-self: center; }
-.pc-col.jvf { gap: 2px; }
+.pc-col.groups.packed { justify-content: flex-start; gap: 3px; align-self: center; }
+.pc-col.fcol { gap: 2px; }
 .pc-row.fgrid { gap: 4px; align-items: flex-end; }
 .fgrid .fc { flex: 1 1 0; display: flex; justify-content: center; }
 .fgrid .fc.second, .fcap.second { margin-left: 10px; }
@@ -140,7 +141,7 @@ body.no-editor #status { align-self: end; }
 .fcap.blue { border-color: #6cc0f4; color: #6cc0f4; }
 .fcap.orange { border-color: #f6a440; color: #f6a440; }
 .fcap.half { flex: 1 1 0; }
-#panel-compact.keys.m-jv1080 .fcap span { background: #222427; }
+#panel-compact.keys.face-black .fcap span { background: #222427; }
 .pc-row.sounds { gap: 4px; align-items: stretch; align-self: center; margin-left: 12px; }
 .pc-row.sounds .pkw.col { min-width: 40px; max-width: 40px; }
 .sbracket { width: 22px; margin: 4px 0 5px; border: 1px solid #ecebe6; border-right: none; }
@@ -210,6 +211,7 @@ body.no-editor #status { align-self: end; }
 #nav a.navfoot:hover { color: var(--text); }
 #page { overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }
 #page > * { flex-shrink: 0; }
+body.unreachable .unit { pointer-events: none; opacity: 0.45; }
 .bands { display: flex; flex-direction: column; gap: 12px; }
 
 .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: stretch; }
@@ -219,6 +221,8 @@ body.no-editor #status { align-self: end; }
 .machine .ctl > input { width: 100%; box-sizing: border-box; }
 .machine .sock { display: grid; grid-template-columns: 24px 64px 1fr; align-items: center; margin-bottom: 4px; }
 .machine .sock select, .machine .sock input { width: 100%; box-sizing: border-box; }
+.machine .sock > .grid { align-items: center; }
+.machine .sock .cardname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .machine table { border-collapse: collapse; margin-bottom: 8px; }
 .machine td { padding: 2px 14px 3px 0; }
 .machine td.k { white-space: nowrap; vertical-align: top; }
@@ -335,6 +339,9 @@ dialog.ctxmenu::backdrop { background: transparent; }
 }
 .val:hover, .knob:hover .knob-body { border-color: var(--accent); stroke: var(--accent); }
 .val.text { text-align: left; cursor: text; font-family: var(--mono); }
+.ctl.namefit > .val.text { width: 100%; box-sizing: border-box; }
+.ctl.lines { gap: 2px; width: 136px; }
+.ctl.lines > .val.text { width: 100%; box-sizing: border-box; }
 .ctl select { min-width: 90px; }
 /* a grid of parts or channels keeps its lists as narrow as their widths say */
 .parts16 .ctl select { min-width: 0; }
@@ -355,7 +362,7 @@ dialog.ctxmenu::backdrop { background: transparent; }
 .env circle { cursor: grab; }
 
 /* the mixer */
-/* the SD-90's audio: its routing beside its strips, the strips down to the page's foot */
+/* an audio mixer: its routing beside its strips, the strips down to the page's foot */
 .mixerwrap { overflow-x: auto; padding-bottom: 6px; flex: 1 0 auto; display: flex; }
 .audio-row { flex: 1 0 auto; display: flex; align-items: stretch; gap: 16px; }
 .audio-row > .graph-at { align-self: flex-start; }
@@ -403,7 +410,7 @@ dialog.ctxmenu::backdrop { background: transparent; }
 .split > .pane { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
 .split > .pane > * { flex-shrink: 0; }
 .rkeys .list { overflow: auto; flex: 1; }
-/* the JV-1080's controllers: each one's four destinations two by two, a list and its depth */
+/* controllers: each one's four destinations two by two, a list and its depth */
 .ctlgrid { display: grid; grid-template-columns: auto auto; gap: 4px 14px; }
 .rkeys .k { display: grid; grid-template-columns: 30px 44px 1fr; gap: 8px; align-items: center; padding: 1px 6px; cursor: pointer; border-radius: 3px; }
 .rkeys .k.sel { background: var(--sel); color: var(--white); }
@@ -412,11 +419,6 @@ dialog.ctxmenu::backdrop { background: transparent; }
 /* a list of tones (INSTRUMENT): number, name, a mark */
 .rkeys.insts .k { grid-template-columns: 52px 1fr 10px; }
 .rkeys .k .nn { font-family: var(--mono); color: var(--dim); font-size: 11px; }
-/* a Multi-Partial Patch's runs of keys: the keys, the partial, its assign and output */
-.rkeys.sruns { width: 400px; }
-.rkeys.sruns .k { grid-template-columns: 76px 1fr auto; padding: 2px 6px; }
-.rkeys.sruns .k .c { color: var(--faint); font-size: 10px; }
-.rkeys.sruns .k.sel .c { color: var(--white); }
 
 /* the library */
 /* the list's section takes the height the page leaves, down to a few rows, and scrolls inside; the buttons stay below */
@@ -581,6 +583,12 @@ table .path > input { flex: none; }
 .wavelist.gm .it .n { text-align: right; }
 .wavelist .it:hover { background: var(--pane2); }
 .wavelist .it.sel { background: var(--sel); color: var(--white); }
+.wavelist.sruns { grid-template-columns: 1fr; overflow-y: auto; }
+.wavelist.sruns .it { align-items: center; gap: 8px; cursor: default; padding: 3px 6px; }
+.wavelist.sruns .it .ctl > label { display: none; }
+.wavelist.sruns .it .rname { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wavelist.sruns .it .rname:hover { color: var(--white); }
+.wavelist.cols { overflow-y: auto; }
 .wavelist .it .n { font-family: var(--mono); color: var(--dim); }
 .wavelist .it.off, .wavelist .it.off .n { color: var(--faint); cursor: default; }
 .wavelist .it.off > span { color: var(--faint); }
@@ -736,23 +744,23 @@ table.parts16 { margin-bottom: 10px; }
 .aligned .cg > .ctl > .choice { align-self: stretch; }
 .aligned .cg > .ctl > svg.fill { width: 100%; }
 .envbox > svg { display: block; }
-/* the JV-880's keys, one group: columns of rows as tall in each column, the dial over the cursor pair */
+/* a strip's keys as one group: columns of rows as tall in each column (tiers) */
 .pc-col.mid { justify-content: center; }
-.pc-row.jv880 { gap: 10px; align-self: center; align-items: flex-start; }
-.pc-col.jv { justify-content: flex-start; gap: 2px; }
-.jv880 .b { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; flex: none; }
-.jv880 .b.r { flex-direction: row; align-items: flex-end; gap: 5px; }
-.jv880 .b1 { height: 18px; } .jv880 .b2 { height: 21px; } .jv880 .b3 { height: 11px; } .jv880 .b4 { height: 9px; }
-.jv880 .b5 { height: 21px; } .jv880 .b6 { height: 9px; } .jv880 .b7 { height: 9px; }
-.jv880 .b123 { height: 54px; } .jv880 .b34 { height: 22px; }
-.jv880 .c { width: 40px; display: flex; justify-content: center; }
-.jv880 .pk { width: 40px; }
-.jv880 .pn { font-size: 7.5px; }
-.jv880 .tsw { display: flex; align-items: center; gap: 6px; width: 175px; }
-.jv880 .tsw i { flex: 1 1 0; height: 0; border-top: 1px solid #f6a440; }
-.jv880 .tsw .pgt { font-size: 8px; }
-.jv880 .shift-rule { width: 70px; height: 6px; margin-left: 20px; margin-right: -5px; position: relative; border-left: 1px solid #ecebe6; border-bottom: 1px solid #ecebe6; }
-.jv880 .shift-rule i { position: absolute; left: 44px; top: 0; height: 6px; border-left: 1px solid #ecebe6; }
+.pc-row.tiers { gap: 10px; align-self: center; align-items: flex-start; }
+.pc-col.packed { justify-content: flex-start; gap: 2px; }
+.tiers .b { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; flex: none; }
+.tiers .b.r { flex-direction: row; align-items: flex-end; gap: 5px; }
+.tiers .b1 { height: 18px; } .tiers .b2 { height: 21px; } .tiers .b3 { height: 11px; } .tiers .b4 { height: 9px; }
+.tiers .b5 { height: 21px; } .tiers .b6 { height: 9px; } .tiers .b7 { height: 9px; }
+.tiers .b123 { height: 54px; } .tiers .b34 { height: 22px; }
+.tiers .c { width: 40px; display: flex; justify-content: center; }
+.tiers .pk { width: 40px; }
+.tiers .pn { font-size: 7.5px; }
+.tiers .tsw { display: flex; align-items: center; gap: 6px; width: 175px; }
+.tiers .tsw i { flex: 1 1 0; height: 0; border-top: 1px solid #f6a440; }
+.tiers .tsw .pgt { font-size: 8px; }
+.tiers .shift-rule { width: 70px; height: 6px; margin-left: 20px; margin-right: -5px; position: relative; border-left: 1px solid #ecebe6; border-bottom: 1px solid #ecebe6; }
+.tiers .shift-rule i { position: absolute; left: 44px; top: 0; height: 6px; border-left: 1px solid #ecebe6; }
 /* the playlist's window (playlist.js): the transport, the song, the list, the settings under MORE, a status line */
 #pl-top { padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--pane); }
 #pl-bar { display: flex; align-items: center; gap: 8px; }
@@ -1032,7 +1040,7 @@ svg.pmeter { display: block; width: 100%; }
 .vgrid .vc > svg.fill { width: 100%; }
 .vgrid .vc > svg.rangebar { width: calc(100% - 20px); margin: 0 10px; }
 
-/* one item's groups as strips side by side (the S-700's partial): a grid a strip a column, the nth group of every
+/* one item's groups as strips side by side: a grid a strip a column, the nth group of every
    strip in one row, so each starts at the same height; a strip's cells drawn as one box */
 .vgrid.gstrips { background: none; border: none; border-radius: 0; column-gap: 12px; }
 .vgrid.gstrips > .gs { background: var(--pane); border: 1px solid var(--line); border-bottom: none; display: flex; }
@@ -1224,7 +1232,7 @@ svg.splitstrip, svg.splitkeys { display: block; }
 .fxc > .bh .grip { cursor: grab; flex: none; }
 .fxc.chip.slim > .bh { height: 20px; }
 .fxc.chip.slim > .bh .bn { flex: none; }
-.fxd .ctl > label.badged { overflow: visible; }
+.fxd .ctl > label.badged { overflow: visible; display: flex; align-items: center; justify-content: center; }
 /* a frame round a group of cards (fxpage.js frames), its head along its top; a card's own node (body) */
 .fxmap > .fxframes { position: absolute; left: 0; top: 0; }
 .fxframe { position: absolute; display: flex; align-items: center; gap: 10px; padding: 0 10px; box-sizing: border-box; font-size: 10.5px; color: var(--dim); }
@@ -1279,6 +1287,11 @@ svg.splitstrip, svg.splitkeys { display: block; }
 .pkrow > .pc .lv > span { line-height: 14px; font-size: 10px; }
 .pkrow > .pc .toggle { gap: 4px; padding: 0; font-size: 10.5px; }
 .pkrow.sel > .pc .toggle span { color: var(--white); }
+/* the rows' headings over a column of them, and the row a key strip's key found */
+.pkrow.pkh { height: 18px; cursor: default; font-size: 10.5px; color: var(--dim); }
+.pkrow.pkh:hover { background: none; }
+.pkrow.pkh > .ck { visibility: hidden; }
+.pkrow.here { box-shadow: inset 0 0 0 1px var(--orange); }
 .assigns .tgt { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .assigns > a.aim { color: var(--accent); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
 .assigns > a.aim:hover { text-decoration: underline; }
@@ -1367,6 +1380,8 @@ svg.splitstrip, svg.splitkeys { display: block; }
 .tcard.bare > .bh { padding: 0 6px; gap: 5px; }
 .tcard .wrow { height: 20px; display: flex; }
 .tcard .wrow > .ctl { flex: 1; min-width: 0; }
+.tcard .wrow > .own, .fxc .lvrow > .own { flex: 1; min-width: 0; display: flex; align-items: center; }
+.tcard .wrow > .own > *, .fxc .lvrow > .own > * { flex: 1; min-width: 0; }
 .tcard .lvrow { grid-template-columns: 58px minmax(0, 1fr); }
 .tcard .lvrow > b { font: 11px var(--mono); color: var(--text); font-weight: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tcard .lvrow .val.pick { height: 18px; padding: 0 6px; font-size: 11.5px; }
@@ -1422,6 +1437,9 @@ svg .over { pointer-events: none; }
 .segs { flex: none; display: flex; gap: 6px; align-items: stretch; }
 .seg { background: var(--pane2); border-radius: 5px; padding: 4px 3px 2px; display: flex; flex-direction: column; align-items: center; gap: 1px; border-bottom: 2px solid transparent; cursor: pointer; }
 .seg.on { border-bottom-color: var(--orange); }
+.seg.past { opacity: 0.4; }
+.segs.pts > .seg { flex: 1 1 0; min-width: 0; }
+.segs.pts > .seg > .sk > .ctl { width: 36px; }
 .seg > b { font-size: 9.5px; letter-spacing: 0.6px; color: var(--dim); font-weight: normal; white-space: nowrap; }
 .seg.on > b { color: var(--white); }
 .seg > .sk { display: flex; }
@@ -1613,3 +1631,13 @@ svg .over { pointer-events: none; }
 .palpic .lg i { display: block; width: 6px; height: 6px; border-radius: 50%; }
 .tbar .tabrows { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
 .tbar .tabrows > .ptabs { height: 24px; }
+
+/* a tone page's values as rows beside a list, a table's empty cells, a multisound's name */
+.korows { display: grid; gap: 6px 10px; align-items: center; font-size: 11px; padding: 0 2px; }
+.korows > label { color: var(--dim); white-space: nowrap; }
+.korows > .sub { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 9px; letter-spacing: 0.8px; color: var(--faint); text-transform: uppercase; }
+.korows .choice { justify-self: start; }
+.korows .msname, .tcard .msname { font-weight: normal; font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ktab > .rn { color: var(--text); font-size: 11.5px; white-space: nowrap; }
+.ktab .none { color: var(--faint); display: block; text-align: center; }
+.tpic > .t input.find { width: 150px; font-size: 11.5px; padding: 1px 8px; background: var(--well); border: 1px solid var(--line); border-radius: 3px; text-transform: none; letter-spacing: 0; color: var(--text); }
