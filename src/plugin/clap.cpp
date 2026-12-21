@@ -922,12 +922,6 @@ static float volume_gain(const instance_t *in, double value)
 	return (float)scemu_volume_gain(in->info->name, value * SCEMU_VOLUME_TOP);
 }
 
-/* a parameter's default: the volume the model's calibrated place */
-static double param_default(const instance_t *in, int id)
-{
-	return id == PARAM_VOLUME ? (double)scemu_volume_default(in->info->name) / SCEMU_VOLUME_TOP : param_infos[id].def;
-}
-
 /* a parameter's value taken; the machine's map follows where the machine's lock is held (`machine`) */
 static void apply_param(instance_t *in, int id, double value, bool machine)
 {
@@ -1056,7 +1050,7 @@ static void to_machine(instance_t *in, int port, const uint8_t *bytes, size_t co
 {
 	if (port < 0 || port >= in->info->midi_input_count || !count)
 		return;
-	scemu_midi_write(in->mc->m, port, bytes, count, machine_offset(in, time));
+	scmachine_midi_hold(in->mc, port, bytes, count, machine_offset(in, time));
 	if (port < SCMACHINE_PORTS)
 		scmachine_queue_put(&in->mc->heard[port], bytes, count);
 }
@@ -1319,7 +1313,7 @@ static void plugin_reset(const clap_plugin_t *plugin)
 		for (int ch = 0; ch < 16; ch++)
 		{
 			const uint8_t off[] = { (uint8_t)(0xb0 | ch), 0x40, 0, 0x7b, 0, 0x78, 0 };
-			scemu_midi_write(in->mc->m, port, off, sizeof off, 0);
+			scmachine_midi_hold(in->mc, port, off, sizeof off, 0);
 		}
 	pthread_mutex_unlock(&in->mc->lock);
 	pthread_mutex_lock(&in->lock);
@@ -1399,7 +1393,7 @@ static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_pa
 	snprintf(info->name, sizeof info->name, "%s", param_infos[id].name);
 	info->min_value = param_infos[id].min;
 	info->max_value = param_infos[id].flags & CLAP_PARAM_IS_STEPPED ? param_top((const instance_t *)plugin->plugin_data, id) : param_infos[id].max;
-	info->default_value = param_default((const instance_t *)plugin->plugin_data, id);
+	info->default_value = param_infos[id].def;
 	return true;
 }
 
@@ -2237,9 +2231,9 @@ static char *op_machine(void *user, const char *request)
 
 /* ---------------------------------------------------------------- the window */
 
-static void op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
+static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
 {
-	scmachine_midi_send(((instance_t *)user)->mc, port, bytes, count);
+	return scmachine_midi_send(((instance_t *)user)->mc, port, bytes, count);
 }
 
 static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
@@ -2634,7 +2628,7 @@ static const clap_plugin_t *factory_create(const clap_plugin_factory_t *f, const
 	in->in_channels = 2 * in->in_pairs;
 	pthread_mutex_init(&in->lock, NULL);
 	for (int k = 0; k < PARAM_COUNT; k++)
-		in->params[k] = param_default(in, k);
+		in->params[k] = param_infos[k].def;
 	atomic_store(&in->gain, volume_gain(in, in->params[PARAM_VOLUME]));
 	for (int id = 0; id < PARAM_COUNT; id++)
 		atomic_store(&in->taken[id], -1);
