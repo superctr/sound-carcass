@@ -72,7 +72,7 @@ function bankRows(ctx, kind, b) {
 const slotText = (ctx, kind, b, k) => (b.slot ? b.slot(k) : b.file !== undefined ? b.num(k) : slotIn(ctx, kind, b.user || b.fav ? b : { ...b, label: b.id }, k));
 const sameSel = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 // a number typed, its leading zeros dropped ("001/008" and "1/8" alike)
-const bare = (t) => String(t).replace(/(^|[/:])0+(?=\d)/g, '$1');
+export const bare = (t) => String(t).replace(/(^|[/:])0+(?=\d)/g, '$1');
 
 // The list as a filter leaves it, f { bank, cat, search, fav }: the banks of the source with each one's count, the
 // categories with theirs in the bank (or banks) chosen, and the groups of rows shown; names the categories' (library.js
@@ -122,7 +122,7 @@ function model(ctx, kind, src, f, names = categoryNames(ctx, kind)) {
 
 // the list's columns in a width: as many as hold a row of at least `min` pixels
 const COL_GAP = 12;
-const colsIn = (w, min) => Math.max(1, Math.floor((w + COL_GAP) / (min + COL_GAP)));
+export const colsIn = (w, min) => Math.max(1, Math.floor((w + COL_GAP) / (min + COL_GAP)));
 
 // The filter column: a source's banks (All banks, then each), a line, then its categories (All, then each by its
 // abbreviation and name), each with its count
@@ -158,7 +158,7 @@ function filterSelects(M, set) {
 
 // the list: a bank's rows in columns down then across, under the bank's name where the source has several
 // (row(r) a row's node)
-function listNodes(M, cols, row) {
+export function listNodes(M, cols, row) {
 	const out = [];
 	for (const g of M.groups) {
 		if (M.multi && M.bank == null) {
@@ -175,7 +175,7 @@ function listNodes(M, cols, row) {
 }
 
 // a row: number, name, star, category; o: { sel, cur, off, reveal, star (a node), handlers }
-function rowNode(M, r, o) {
+export function rowNode(M, r, o) {
 	const tag = r.tag != null ? r.tag : r.cat ? M.abbr[r.cat] || '' : '';
 	return h('div', { class: `sbrow${o.sel ? ' sel' : ''}${o.cur ? ' cur' : ''}${o.off ? ' off' : ''}${tag.length > 4 ? ' wtag' : ''}`, key: r.key, reveal: !!o.reveal,
 		title: o.off || (r.cat ? (M.cats.find((c) => c.value === r.cat) || {}).name || '' : ''), ...o.handlers },
@@ -200,7 +200,7 @@ function listHead(ctx, kind, src, M) {
 }
 
 // the sources as a column (the picker's), grouped under their headings
-function sourceColumn(srcs, on, count, pick) {
+export function sourceColumn(srcs, on, count, pick, head = 'FROM') {
 	const out = [];
 	let group;
 	for (const s of srcs) {
@@ -210,9 +210,10 @@ function sourceColumn(srcs, on, count, pick) {
 		out.push(h('a', { class: `${s.id === on ? 'on' : ''}${s.dim ? ' dim' : ''}`.trim() || null, title: s.dim ? `${s.mark}: converted by the machine` : null, onclick: () => pick(s) },
 			h('span', {}, s.label), h('small', {}, s.mark ? `${s.mark} ${count(s)}` : count(s))));
 	}
-	return h('div', { class: 'section sbsrc' }, h('h3', {}, 'FROM'), h('div', { class: 'sbscroll src' }, out));
+	return h('div', { class: 'section sbsrc' }, h('h3', {}, head), h('div', { class: 'sbscroll src' }, out));
 }
-const bankCount = (ctx, kind, b) => (b.user ? b.count : (cachedNames(ctx, kind, b) || []).length || b.count);
+// (a bank whose names are read only once it is opened: its count alone)
+const bankCount = (ctx, kind, b) => (b.user || b.lazy ? b.count : (cachedNames(ctx, kind, b) || []).length || b.count);
 const sourceCount = (ctx, kind) => (s) => (s.pending ? '…' : String(s.banks.reduce((a, b) => a + bankCount(ctx, kind, b), 0)));
 
 // the source a kind opens on where it says (a Sound Canvas's instruments: its maps, not its User Instruments)
@@ -231,13 +232,15 @@ const homeSource = (ctx, kind, all) => {
 //   With o.copy the unit is left as it is: a press marks a sound, COPY (or a double-click) hands it to o.copy(bank, k).
 // A copy of part of a sound adds: o.title, o.lead(kind) banks before the unit's (PARTS: { id, label, count, names(),
 // num(k), sel() -> null, area(k) }), o.off(bank, k) why a sound cannot be read (greyed, not marked), o.pick(bank, k,
-// update, alive) a sound marked (alive() while the picker is open), o.side(update) a node beside the list (what of the
-// sound is copied), o.foot() a line of what the copy does, o.ready() whether COPY may (o.ok its word; o.more [{ label, ready(), copy(bank, k) }] other copies beside it), o.load(kind, alive, update)
-// what is read while it is open.  It opens on the source the sound being edited is in, else USER; a copy with lead
+// update, alive) a sound marked (alive() while the picker is open), o.unpick() the mark dropped as another source or
+// kind is shown, o.side(update) a node beside the list (what of the
+// sound is copied), o.foot() a line of what the copy does, o.ready() whether COPY may (o.ok its word; o.more [{ label, ready(), copy(bank, k) }] other copies beside it), o.load(kind, alive, update, banks)
+// what is read while it is open (o.loadShown: a copy's, asked as each source is shown, banks the source's, alive() false
+// once another is).  It opens on the source the sound being edited is in, else USER; a copy with lead
 // banks on the first of them.  The dialog is returned.
 //   o.noFiles the machine's own sounds alone; o.restore() as it opens gives what Put back runs in place of choosing
 // again the sound it opened on (a family's keepPart(ctx, part) for a part's, where it has one: a Sound Canvas's
-// part's very bytes); o.channel() the channel a press is heard on (else the page's);
+// part's very bytes), also where o.touched() says the side changed the sound with no row chosen; o.channel() the channel a press is heard on (else the page's);
 // o.head(kind, update) a node in the head (a part's drum map); o.closed() told as it closes; o.busy() what it is
 // doing that takes a while (a sound read through the edit buffer), shown in its foot, nothing taken meanwhile; o.files
 // a copy's sources with the files' and the other profiles'.  o.catalog, sounds that
@@ -294,14 +297,15 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 	const loading = async () => {
 		if (o.copy || C || part != null && !whole(kind))
 			return true;
-		if (!asked && ctx.dirty()) {
+		const into = { kind, part: whole(kind) ? null : part };
+		if (!asked && ctx.dirty(into)) {
 			// the question takes the press's release, so the press plays nothing
 			down = false;
 			if (!(await platform.confirm(`Drop the edits to the ${singular(kind)} and choose another?`)))
 				return false;
 		}
 		asked = true;
-		ctx.loaded();
+		ctx.loaded(into);
 		return true;
 	};
 	// (a catalog's choice under way, and the one pressed meanwhile, chosen after it; idle() once neither is left)
@@ -425,7 +429,7 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 	const putBack = async () => {
 		// (a choice still under way counts as made: the start is chosen after it)
 		const made = picked || !!choosing;
-		if (made && restore) {
+		if (restore && (made || (o.touched && o.touched()))) {
 			chosen = start ? at(start.bank, start.k) : null;
 			restore();
 		} else if (made && start && start.bank) {
@@ -440,6 +444,14 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 			await putBackBuffer(ctx, kept);
 		}
 		d.close();
+	};
+	// (copying: another source or kind shown leaves nothing marked, the side nothing of the sound it showed)
+	const unmark = () => {
+		if (!o.copy || !chosen)
+			return;
+		chosen = null;
+		if (o.unpick)
+			o.unpick();
 	};
 	// (the sound marked, whether a filter shows it or not)
 	const copy = () => {
@@ -513,14 +525,25 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 		return [h('div', { class: `sbpick${narrow ? ' narrow' : ''}${busy ? ' busy' : ''}` },
 			h('div', { class: 'sbhead' }, h('h3', {}, what),
 				kindsHere.length > 1 ? h('div', { class: 'chips' }, kindsHere.map((k) => h('button', { class: k === kind ? 'on' : '',
-					onclick: () => { kind = k; pk.kind = k; Object.assign(f, { source: firstSource(k), bank: null, cat: null }); load(); } }, k))) : null,
+					onclick: () => { if (k !== kind) unmark(); kind = k; pk.kind = k; Object.assign(f, { source: firstSource(k), bank: null, cat: null }); load(); } }, k))) : null,
 				o.head ? o.head(kind, () => alive && d.update(), () => alive) : null,
 				h('input', { type: 'text', placeholder: 'Search name or number', value: f.search, spellcheck: 'false', autofocus: true,
 					oninput: (e) => set({ search: e.value }) }),
 				narrow && filters ? filterSelects(M, set) : null,
 				fromFile && !o.copy ? h('span', { class: 'sbheard' }, 'Heard from the edit buffer: WRITE… keeps it.') : null),
 			h('div', { class: 'sbbody' },
-				sourceColumn(all, src.id, sourceCount(ctx, kind), (s) => { pk.source = s.id; Object.assign(f, { source: s, bank: null, cat: null }); scrolled = false; d.update(); }),
+				sourceColumn(all, src.id, sourceCount(ctx, kind), (s) => {
+					const other = s.id !== src.id;
+					if (other)
+						unmark();
+					pk.source = s.id;
+					Object.assign(f, { source: s, bank: null, cat: null });
+					scrolled = false;
+					if (o.copy && other)
+						load(true);
+					else
+						d.update();
+				}),
 				narrow ? null : filters,
 				h('div', { class: `section sblist${choosing ? ' choosing' : ''}` }, listHead(ctx, kind, src, M),
 					h('div', { class: 'sbscroll', key: `${kind}\n${src.id}\n${M.bank}\n${M.cat}`, onbox: (b) => {
@@ -542,19 +565,31 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 					h('button', { class: 'cool', disabled: !!busy || !chosen || (o.ready && !o.ready()), onclick: copy }, o.ok || 'COPY')]
 					: [h('button', { title: 'Esc', onclick: putBack }, 'Put back'), h('button', { class: 'on', onclick: () => d.close() }, 'Done')]))];
 	};
-	// USER's names are read from the unit the first time, and the reading stops when the picker closes
-	const load = async () => {
+	// USER's names are read from the unit the first time, and the reading stops when the picker closes or another kind
+	// is shown.  A copy reads only what the source shown lists, and stops as another is shown (again: a source shown,
+	// o.load asked again only where o.loadShown, which takes the source's banks)
+	let loads = 0;
+	const load = async (again = false) => {
 		d.update();
-		if (o.load && !(await o.load(kind, () => alive, () => alive && d.update())))
-			return;
-		for (const b of (C ? srcs(kind).flatMap((s) => s.banks) : banks(ctx, kind, gm)).filter((x) => x.user))
-			if (!(await readUserNames(ctx, kind, () => alive, () => alive && d.update(), b)))
+		const g = ++loads, here = () => alive && g === loads, shown = o.copy ? f.source : null;
+		const mine = (b) => !shown || !!shown.fav || shown.banks.some((x) => x.id === b.id);
+		if (o.load && (!again || o.loadShown)) {
+			const live = o.loadShown ? here : () => alive;
+			if (!(await o.load(kind, live, () => live() && d.update(), shown ? shown.banks : null)))
 				return;
-		alive && d.update();
+		}
+		for (const b of (C ? srcs(kind).flatMap((s) => s.banks) : banks(ctx, kind, gm)).filter((x) => x.user && mine(x)))
+			if (!(await readUserNames(ctx, kind, here, () => here() && d.update(), b)))
+				return;
+		here() && d.update();
 	};
+	// (a copy into the page's sound closes as the tab changes under it: what it would copy into is no longer the page's)
+	const unwatch = o.copy && ctx.watchMode ? ctx.watchMode(() => d.close()) : null;
 	// (while o.busy() says what it is doing, no key reaches it: Escape does not close it then)
 	const d = view.dialog(build, { cls: 'sbdialog', onKey: o.busy ? (e) => !!o.busy() || (onKey ? onKey(e) : false) : onKey, onClose: () => {
 		alive = false;
+		if (unwatch)
+			unwatch();
 		hold.stop();
 		if (o.closed)
 			o.closed();
@@ -628,7 +663,7 @@ export function copyToSlots(ctx, kind, picks) {
 				h('span', { class: 'no' }, listNumber(ctx, kind, b, k)), h('span', { class: 'nm' }, p ? p.name || '—' : read ? was || '—' : 'unread'), h('span'),
 				h('span', { class: 'tag' }, p ? (read ? (was ? `replaces ${was}` : '') : 'replaces an unread slot') : ''));
 		});
-		const why = !ctx.midi.connected() ? 'Not connected.' : !named.has(b.id) ? 'Reading the slots…' : null;
+		const why = !ctx.midi.connected() ? 'Not connected.' : !ctx.midi.reaches() ? (ctx.reach ? ctx.reach.why() : 'Out of reach.') : !named.has(b.id) ? 'Reading the slots…' : null;
 		return [h('div', { class: 'sbsend' },
 			h('h3', {}, `${sends ? 'Send' : 'Copy'} ${picks.length === 1 ? `${picks[0].name || 'a sound'}` : `${picks.length} ${plural}`} to ${sends ? `the ${ctx.machine.title}` : b.label}`),
 			user.length > 1 ? h('div', { class: 'chips' }, user.map((x, i) => h('button', { class: i === bankIx ? 'on' : '', disabled: busy, onclick: () => { bankIx = i; first = 0; d.update(); } }, x.label))) : null,

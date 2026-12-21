@@ -5,12 +5,14 @@
 // own memory, or by choosing each sound in turn and reading the edit buffer's name back, once, and kept by the editor.
 
 import { h } from './ui.js';
-import { editing, singular } from './unit.js';
+import { editing, singular, readSelection } from './unit.js';
 import { view } from './view.js';
 import * as syx from './syx.js';
 import { platform } from './platform.js';
+import { get } from './direct.js';
+import { isHeld } from './midi.js';
 import { cardNumber } from './tables.js';
-import { GM2_MSB } from './families/xv.js';
+import { GM2_MSB } from './banks.js';
 import { AddressMap } from './map.js';
 import { mediaGroup } from './media.js';
 import { librarySources, librarySource, libraryBrowser, sourceTotal, firstCategory, soundPicker, copyToSlots, picksOf, copies, revealAgain } from './soundbrowser.js';
@@ -18,17 +20,19 @@ import {
 	sendToSlots, sendsToSlots, sendToParts, exportDialog, newFileDialog, backupDialog, restoreDialog, restorePicker, canBackUp, removeFromFile, fileHead,
 	audition, keeper, keepFor, putBack, filesHere,
 } from './libfiles.js';
-import { partName } from './pages_xv.js';
+import { partName } from './pagekit.js';
+import { writeDialog } from './write.js';
 
 export const kinds = (ctx) => ctx.machine.kinds;
 // a kind that is a whole area of parts, not a sound a part plays (a Sound Canvas's setup: every part and the effects)
 export const whole = (kind) => kind === 'PERFORMANCES' || kind === 'MULTITIMBRES' || kind === 'SETUPS';
 // a kind whose sounds are played as drums (a keyed set of sounds)
 export const isKit = (kind) => kind === 'RHYTHM SETS' || kind === 'DRUM SETS';
-// a family's own ways with the library (a Sound Canvas's: families/sc.js), or none
+// a family's own ways with the library (a Sound Canvas's: families/sc/family.js), or none
 const ownLib = (ctx) => ctx.machine.family.library || null;
 
-// The banks of a kind: an id, a label, how many sounds and the bank select that reaches sound k.  The presets
+// The banks of a kind: an id, a label, how many sounds and the bank select that reaches sound k (`user` one WRITE…
+// writes into, `card` one that is a card's, as WRITE's refusals name it).  The presets
 // are each manual's tables; an SR-JV80 board's bank is its own number's (89/2(n-1), 88 for rhythm sets).
 // A part can also play the GM2 sounds (the XV-5080's), which no edit buffer of the patch mode takes: `gm` adds them.
 export function banks(ctx, kind, gm = false, fav = false) {
@@ -84,8 +88,8 @@ export function toggleFavorite(ctx, kind, sel) {
 // bank's tag and number as each place has them
 const ownSlot = (ctx, kind, bank, k) => (bank.own ? bank.own(k)
 	: ctx.machine.family.slotText && bank.file === undefined ? ctx.machine.family.slotText(kind, bank, k) : null);
-// a slot in a message: the machine's own form, else the bank's label and three digits
-export const slotIn = (ctx, kind, bank, k) => ownSlot(ctx, kind, bank, k) ?? `${bank.label}:${String(k + 1).padStart(3, '0')}`;
+// a slot in a message: the machine's own form, else the bank's label and its numbering in three digits
+export const slotIn = (ctx, kind, bank, k) => ownSlot(ctx, kind, bank, k) ?? `${bank.label}:${String(bank.num ? bank.num(k) : k + 1).padStart(3, '0')}`;
 // a slot's number in a list of its bank: the machine's own form, else the bank's numbering in three digits
 export const listNumber = (ctx, kind, bank, k) => ownSlot(ctx, kind, bank, k) ?? String(bank.num ? bank.num(k) : k + 1).padStart(3, '0');
 // a filter typed over a list that a slot's own form passes (part of it, "i-1"); null where the machine has none
@@ -140,6 +144,16 @@ export function currentSound(ctx, kind, part, gm = false) {
 				return { bank: b, k };
 		}
 	return null;
+}
+
+// the slot a sound is in as the editor last read the unit's selection, a bank and a number in it: currentSound's, or
+// on a unit that reports its patch mode's patch by number (a JV-1080) that number in its first bank
+export function soundSlot(ctx, kind, part, gm = false) {
+	const at = currentSound(ctx, kind, part, gm);
+	if (at || !ctx.machine.family.reportsSlot)
+		return at;
+	const slot = currentSlot(ctx, kind, part);
+	return slot != null ? { bank: banks(ctx, kind)[0], k: slot } : null;
 }
 
 // the slot a sound being edited came from, as READ chooses it again and WRITE stores it: "USER:012", a bank by its
@@ -201,15 +215,33 @@ export async function readUserNames(ctx, kind, alive, progress, bank = banksOf(c
 	// (a bank that reads its own: a Sound Canvas's User Instruments, by their sources)
 	if (bank.readNames)
 		return !ctx.midi.connected() || bank.readNames(ctx, alive, progress);
-	if (!ctx.midi.connected() || !kinds(ctx)[kind].common)
+	if (!kinds(ctx)[kind].common)
 		return true;
 	const read = readSlots(kind, bank.id);
+	// (a bank whose names the emulated unit's memory holds: all of them from there, each time asked, with no port open
+	// too)
+	const F = ctx.machine.family, names = F.storedNames ? await get(ctx, F.storedNames(ctx, kind, bank)) : null;
+	if (names) {
+		names.forEach((b, k) => {
+			ctx.store.apply(ctx.store.leaf(entryAt(ctx, kind, k, bank)).base, b, false);
+			read.add(k);
+		});
+		if (progress)
+			progress();
+		return true;
+	}
+	if (!ctx.midi.connected())
+		return true;
 	for (let k = 0; k < bank.count; k++) {
 		if (read.has(k))
 			continue;
 		if (!alive())
 			return false;
-		if (await ctx.store.read(entryAt(ctx, kind, k, bank), nameBytes(ctx, kind)))
+		const ok = await ctx.store.read(entryAt(ctx, kind, k, bank), nameBytes(ctx, kind));
+		// (held: the rest read once the unit is back)
+		if (isHeld(ok))
+			return false;
+		if (ok)
 			read.add(k);
 		else if (bank.id !== 'USER' && k === 0)
 			return true;
@@ -327,17 +359,26 @@ export async function writeArea(ctx, to, rows) {
 	if (!rows)
 		return false;
 	const S = ctx.store, ids = new Map(soundLeaves(ctx, to).map((l) => [l.base - to.base, l.id]));
-	let n = 0;
+	let n = 0, first = null;
+	await syx.settled(ctx);
 	for (const [off, bytes] of rows) {
 		if (!ids.has(off))
 			continue;
 		const dst = { base: to.base + off, id: ids.get(off) };
+		if (ctx.midi.held) {
+			ctx.midi.onDropped();
+			return false;
+		}
 		S.apply(dst.base, bytes, true);
 		S.leaf(dst).bytes.set(bytes);
 		ctx.midi.dt1(dst.base, bytes);
+		first = first || dst;
 		ctx.status(`Writing ${++n}/${rows.length}…`);
 		await platform.sleep(30);
 	}
+	// (done once the unit has taken them: what is read next is answered, not left behind the writes)
+	if (n && ctx.midi.connected())
+		await ctx.midi.taken(first.base, 5000, S.runs ? 1 : S.leaf(first).bytes.length);
 	return true;
 }
 
@@ -375,14 +416,22 @@ export async function copyInto(ctx, kind, part, bank, k) {
 		const rows = soundRows(ctx, snd, to);
 		if (!rows.length)
 			return ctx.status(`${snd.name || 'The sound'}: nothing of it in the file.`);
-		await writeArea(ctx, to, rows);
+		if (!(await writeArea(ctx, to, rows)))
+			return;
 	} else if (bank.area) {
 		if (!(await copyArea(ctx, bank.area(k), to))) {
 			ctx.status('The unit did not answer: nothing copied.');
 			return;
 		}
 	} else {
-		const here = currentSound(ctx, kind, p, p != null);
+		const here = soundSlot(ctx, kind, p, p != null);
+		// (the buffer as it is edited, kept: choosing the slot again brings the stored sound, and a copy that then
+		// fails must leave the edits in the unit as the editor shows them)
+		const kept = await readArea(ctx, to);
+		if (!kept) {
+			ctx.status('The unit did not answer: nothing copied.');
+			return;
+		}
 		choose(ctx, kind, bank, k, p);
 		await platform.sleep(300);
 		const rows = await readArea(ctx, to);
@@ -390,7 +439,10 @@ export async function copyInto(ctx, kind, part, bank, k) {
 			choose(ctx, kind, here.bank, here.k, p, true);
 			await platform.sleep(300);
 		}
-		if (!(await writeArea(ctx, to, rows))) {
+		// (the selection as the unit has it again: the copy is an edit of the sound it is on)
+		await readSelection(ctx, { kind, part: p });
+		if (!rows || !(await writeArea(ctx, to, rows))) {
+			await writeArea(ctx, to, kept);
 			ctx.status('The unit did not answer: nothing copied.');
 			return;
 		}
@@ -400,8 +452,7 @@ export async function copyInto(ctx, kind, part, bank, k) {
 	ctx.reload();
 }
 
-// The unit's own initial sounds, as its INIT leaves them (maps/init_<model>.json, captured from each unit by
-// docs/editor/web/make_init.py): for each kind, [[offset from the edit buffer's base, bytes as hex]]
+// The unit's own initial sounds, as its INIT leaves them (maps/init_<model>.json, captured from each unit): for each kind, [[offset from the edit buffer's base, bytes as hex]]
 const inits = {};
 function initFile(ctx) {
 	const m = ctx.map.model;
@@ -429,7 +480,9 @@ export async function initSound(ctx, kind, part) {
 	if (!rows)
 		return;
 	const p = whole(kind) ? null : part;
-	await writeArea(ctx, tempOf(ctx, kind, p), rows);
+	// (not sent, the unit out of reach: nothing replaced)
+	if (!(await writeArea(ctx, tempOf(ctx, kind, p), rows)))
+		return;
 	ctx.replaced(kind, p);
 	ctx.status(`The ${p != null ? `part ${p + 1}’s ` : ''}${singular(kind)} initialised.`);
 	ctx.reload();
@@ -445,59 +498,57 @@ export async function writePicker(ctx, kind, part, cur = null, curBank = null) {
 	}
 	const p = whole(kind) ? null : part;
 	const what = p != null ? `part ${p + 1}’s ${singular(kind)}` : `the ${singular(kind)} being edited`;
-	let bankIx = Math.max(0, user.findIndex((b) => curBank && b.id === curBank.id)), chosen = cur, alive = true, filter = '';
-	const home = bankIx;
-	const write = async () => {
-		const b = user[bankIx], name = slotName(ctx, kind, b, chosen);
-		const at = slotIn(ctx, kind, b, chosen);
-		if (!(await platform.confirm(`Write ${what} into ${at}${name ? ` (${name})` : ''}?`)))
-			return;
-		d.close();
-		ctx.state.writeFrom = { kind, part: p };
-		if (!(await writeTo(ctx, kind, chosen, b)))
-			return;
-		choose(ctx, kind, b, chosen, p);
-		ctx.loaded();
-		ctx.status(`Written to ${at}.`);
-		platform.timer(() => ctx.reload(), 250);
-	};
-	const build = () => {
-		const b = user[bankIx], f = filter.trim().toLowerCase();
-		const rows = [];
-		for (let k = 0; k < b.count; k++) {
-			const n = slotName(ctx, kind, b, k), num = listNumber(ctx, kind, b, k), own = f ? ownMatch(ctx, kind, b, k, f) : null;
-			if (f && !n.toLowerCase().includes(f) && (own ?? num === f.padStart(3, '0')) === false)
-				continue;
-			rows.push(h('div', { class: 'it' + (k === chosen ? ' sel' : ''), key: `${b.label}:${k}`, reveal: k === chosen && k === cur && bankIx === home,
-				onclick: () => { chosen = k; d.update(); }, ondblclick: () => { chosen = k; write(); } },
-			h('span', { class: 'n' }, num), h('span', {}, n || '—')));
-		}
-		return [h('h3', {}, `Write ${what} into`),
-			user.length > 1 ? h('div', { class: 'grid' }, user.map((x, i) => h('button', { class: i === bankIx ? 'on' : '', onclick: () => { bankIx = i; chosen = null; d.update(); } }, x.label))) : null,
-			h('div', { class: 'grid', style: { margin: '8px 0' } },
-				h('input', { type: 'text', placeholder: 'Search name or number', value: filter, spellcheck: 'false', autofocus: true,
-					oninput: (e) => { filter = e.value; d.update(); } })),
-			h('div', { class: 'wavelist' }, rows),
-			h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }),
-				h('button', { class: 'warm', disabled: chosen == null, onclick: write }, 'WRITE'),
-				h('button', { onclick: () => d.close() }, 'Cancel'))];
-	};
-	const d = view.dialog(build, { cls: 'wide', onClose: () => { alive = false; } });
-	for (const b of user)
-		if (!(await readUserNames(ctx, kind, () => alive, () => alive && d.update(), b)))
-			return;
-	alive && d.update();
+	await writeDialog(ctx, { target: 'slots', what, banks: user, bank: Math.max(0, user.findIndex((b) => curBank && b.id === curBank.id)), cur,
+		name: (b, k) => slotName(ctx, kind, b, k), num: (b, k) => listNumber(ctx, kind, b, k),
+		match: (b, k, f) => ownMatch(ctx, kind, b, k, f), at: (b, k) => slotIn(ctx, kind, b, k),
+		load: async (alive, update) => {
+			for (const b of user)
+				if (!(await readUserNames(ctx, kind, alive, update, b)))
+					return;
+		},
+		write: async (b, k, at) => {
+			ctx.state.writeFrom = { kind, part: p };
+			if (!(await writeTo(ctx, kind, k, b)))
+				return;
+			choose(ctx, kind, b, k, p);
+			ctx.written({ kind, part: p });
+			ctx.status(`Written to ${at}.`);
+			platform.timer(() => ctx.reload(), 250);
+		} });
 }
 
+// The edit buffer written into slot k: whether the unit took it, by the slot read back and compared with what was written
+// (a slot written with the name it had tells nothing by its name).  Where it did not, the status line says so, naming the card where the
+// slot is a card's, and the editor's copy of the slot is left as it was.
 export async function writeTo(ctx, kind, k, bank = null) {
-	if (!(await copyArea(ctx, tempArea(ctx, kind), areaAt(ctx, kind, k, bank)))) {
+	const S = ctx.store, from = tempArea(ctx, kind), to = areaAt(ctx, kind, k, bank);
+	const rows = await readArea(ctx, from);
+	if (!rows) {
 		ctx.status('The unit did not answer: nothing written.');
 		return false;
 	}
-	const at = entryAt(ctx, kind, k, bank);
-	if (at)
-		await ctx.store.read(at, nameBytes(ctx, kind));
-	ctx.status(`Written to ${bank ? bank.label : userLabel(ctx)} ${k + 1}.`);
+	const leaves = soundLeaves(ctx, to), kept = leaves.map((l) => { const x = S.leaf(l); return { x, bytes: x.bytes.slice(), known: x.known, named: x.named, seen: x.seen }; });
+	const at = entryAt(ctx, kind, k, bank), n = nameBytes(ctx, kind), K = kinds(ctx)[kind];
+	const want = at ? S.name(ctx.map.child(from, K.common), n) : null;
+	if (!(await writeArea(ctx, to, rows))) {
+		ctx.status('The unit did not answer: nothing written.');
+		return false;
+	}
+	let took = !at || ((await S.read(at, n)) === true && S.name(at, n) === want);
+	for (const [off, bytes] of took ? rows : []) {
+		const l = leaves.find((x) => x.base - to.base === off);
+		if (!l || !took)
+			continue;
+		took = (await S.read(l)) === true && bytes.every((b, i) => S.leaf(l).bytes[i] === b);
+	}
+	const where = slotIn(ctx, kind, bank || banksOf(ctx, kind).find((b) => b.user), k);
+	if (!took) {
+		for (const { x, bytes, known, named, seen } of kept)
+			Object.assign(x, { known, named, seen, shown: null }).bytes.set(bytes);
+		ctx.status(`Not written: the unit did not take it into ${where}${bank && bank.card ? ', a slot of its card' : ''}. The edits are kept.`);
+		return false;
+	}
+	ctx.status(`Written to ${where}.`);
 	return true;
 }
 
@@ -517,6 +568,9 @@ export function choose(ctx, kind, bank, k, part = null, again = false) {
 		ctx.midi.send([0xc0 | ch, pc]);
 		return true;
 	};
+	// (what the edit buffers held is not taken as theirs now; a sound passed through one is put back over it)
+	if (!passing && ctx.store)
+		ctx.store.chose();
 	return ctx.machine.family.choose(ctx, kind, [msb, lsb, pc], part, again, select, partAt);
 }
 
@@ -662,11 +716,11 @@ export async function readInto(ctx, kind, bank, k) {
 	const F = ctx.machine.family, rhythm = kind === 'RHYTHM SETS' && !F.partFor ? F.rhythmPart(ctx) : null;
 	await F.prepareRead(ctx, kind, rhythm != null ? rhythm : kind === 'PATCHES' && w && w.kind === kind ? w.part : null);
 	const part = !whole(kind) && w && w.kind === kind ? w.part : F.partFor ? partFor(ctx, kind) : null;
-	if (part == null) {
-		if (ctx.dirty() && !(await platform.confirm(`Drop the edits and read ${slotIn(ctx, kind, bank, k)}?`)))
-			return;
-		ctx.loaded();
-	}
+	// (the buffer it goes into, whose edits it drops: asked first where it has any)
+	const into = { kind, part: rhythm != null ? rhythm : part };
+	if (ctx.dirty(into) && !(await platform.confirm(`Drop the edits and read ${slotIn(ctx, kind, bank, k)}?`)))
+		return;
+	ctx.loaded(into);
 	choose(ctx, kind, bank, k, rhythm != null ? rhythm : part);
 	libKept = null;
 	ctx.status(`${slotIn(ctx, kind, bank, k)} read into the ${part != null ? `part ${part + 1}’s` : 'edit'} buffer.`);
@@ -738,8 +792,11 @@ export async function throughBuffer(ctx, kind, what, run, o = {}) {
 		if (moves && other && !F.modeKeepsSounds)
 			return KEEP_EDITS;
 		const here = currentSound(ctx, kind, through);
-		const kept = [];
-		for (const l of [...soundLeaves(ctx, area), ...(other ? soundLeaves(ctx, other) : []), ...(through != null ? ctx.map.leaves(ctx.partAt(through)) : [])]) {
+		// (the buffer of a mode the unit is not in answers nothing there: on a family whose system chooses each mode's
+		// sound, that mode's sound is chosen back by the system put back whole after)
+		const allBack = moves && F.modeKeepsSounds;
+		const kept = [], keepArea = !allBack;
+		for (const l of [...(keepArea ? soundLeaves(ctx, area) : []), ...(other ? soundLeaves(ctx, other) : []), ...(through != null ? ctx.map.leaves(ctx.partAt(through)) : [])]) {
 			if (!(await S.read(l)))
 				return unread;
 			kept.push([l.base, [...S.leaf(l).bytes]]);
@@ -766,7 +823,7 @@ export async function throughBuffer(ctx, kind, what, run, o = {}) {
 			const moved = !!mode && S.get(sys, mode) !== was;
 			const diff = [];
 			for (let i = 0; i < back.length; i++)
-				if (back[i] !== S.leaf(sys).bytes[i])
+				if (allBack || back[i] !== S.leaf(sys).bytes[i])
 					diff.push(i);
 			if (diff.length) {
 				const lo = Math.min(...diff), hi = Math.max(...diff);
@@ -780,6 +837,9 @@ export async function throughBuffer(ctx, kind, what, run, o = {}) {
 				ctx.midi.dt1(base, bytes);
 				await platform.sleep(20);
 			}
+			// (the unit taken through another mode and back: what the other buffers hold is not taken as theirs)
+			if (moves || moved)
+				S.chose();
 		}
 		return done === false ? 'The unit did not answer: the rest not done.' : true;
 	} finally {
@@ -1021,7 +1081,11 @@ export async function importFile(ctx, name, bytes, choose = true, slots = null) 
 					return;
 				}
 			}
-			await syx.send(ctx, r.g.msgs, o.shift, (k, t) => ctx.status(`Sending ${name}: sound ${n + 1} of ${rows.length}, block ${k} of ${t}…`), r.s.via);
+			if (!(await syx.send(ctx, r.g.msgs, o.shift, (k, t) => ctx.status(`Sending ${name}: sound ${n + 1} of ${rows.length}, block ${k} of ${t}…`), r.s.via))) {
+				forgetUser();
+				ctx.status(`${name}: ${n} of ${rows.length} sound${rows.length === 1 ? '' : 's'} sent, the rest not: the ${ctx.machine.title} is out of reach.`);
+				return;
+			}
 			n++;
 		}
 		forgetUser();
@@ -1079,7 +1143,7 @@ function libraryTools(ctx, kind, src, sel) {
 	const slots = user ? sel.map((r) => r.k).sort((a, b) => a - b) : [];
 	const copyable = banksOf(ctx, kind).some((b) => b.user) && src.banks.every((b) => copies(ctx, kind, { bank: b }));
 	const write = user ? h('button', { class: 'warm', disabled: !one, title: `Store ${from} here`, onclick: async () => {
-		if (await platform.confirm(`Write ${from} into ${slotIn(ctx, kind, user, one.k)}?`)) { if (await writeTo(ctx, kind, one.k, user)) { libKept = null; ctx.written(); ctx.reload(); } }
+		if (await platform.confirm(`Write ${from} into ${slotIn(ctx, kind, user, one.k)}?`)) { if (await writeTo(ctx, kind, one.k, user)) { libKept = null; ctx.written({ kind, part: w ? w.part : partFor(ctx, kind) }); ctx.reload(); } }
 	} }, 'WRITE') : null;
 	const head = [h('button', { class: 'on', disabled: !one, title: 'Into the edit buffer (double-click)', onclick: () => readInto(ctx, kind, one.bank, one.k) }, 'SELECT'),
 		copyable ? h('button', { disabled: !sel.length || !!busyPassing(), onclick: () => copyToSlots(ctx, kind, picksOf(ctx, kind, sel)) }, 'COPY TO SLOT…') : null];
@@ -1088,8 +1152,8 @@ function libraryTools(ctx, kind, src, sel) {
 		return [...head, write,
 			exportable ? h('button', { disabled: !sel.length || !!busyPassing(), onclick: () => exportDialog(ctx, kind, picksOf(ctx, kind, sel)) }, 'EXPORT…') : null,
 			user && canBackUp(ctx) ? [h('span', { class: 'sep' }),
-				h('button', { disabled: !ctx.midi.connected(), onclick: () => backupDialog(ctx) }, 'BACKUP…'),
-				h('button', { disabled: !ctx.midi.connected(), onclick: () => restorePicker(ctx) }, 'RESTORE…')] : null];
+				h('button', { class: 'unit', disabled: !ctx.midi.reaches(), onclick: () => backupDialog(ctx) }, 'BACKUP…'),
+				h('button', { class: 'unit', disabled: !ctx.midi.reaches(), onclick: () => restorePicker(ctx) }, 'RESTORE…')] : null];
 	}
 	const importChosen = async () => {
 		const f = await platform.openFile('.syx,.mid,.smf');
@@ -1114,14 +1178,15 @@ async function auditionHere(ctx, kind, r) {
 	if (!(await keepFor(ctx, kept(), kind)))
 		return ctx.status('The unit did not answer: nothing heard.');
 	if (await audition(ctx, kind, r.bank, r.k))
-		libKept.after = ctx.editState();
+		libKept.after = new Set(ctx.store.undoStack);
 	ctx.render();
 	ctx.reloadSoon(400);
 }
 async function putBackHere(ctx) {
 	const K = kept(), names = [...K.kept.values()].map((k) => k.name).filter(Boolean).join(', ');
 	// (edits made to the sounds heard are dropped with them)
-	if (K.after && ctx.store.undoStack.length > K.after.undo.length && !(await platform.confirm('Drop the edits and put the sounds back?')))
+	if (K.after && ctx.store.undoStack.some((e) => !K.after.has(e) && e.keys.some((k) => [...K.kept.values()].some((x) => x.edits && x.edits.key === k)))
+		&& !(await platform.confirm('Drop the edits and put the sounds back?')))
 		return;
 	libKept = null;
 	await putBack(ctx, K);
@@ -1133,13 +1198,14 @@ function fileTools(ctx, kind, src, sel) {
 	const F = src.file, one = sel.length === 1 ? sel[0] : null;
 	if (!F)
 		return [];
-	const picks = picksOf(ctx, kind, sel), off = !ctx.midi.connected();
+	const picks = picksOf(ctx, kind, sel), off = !ctx.midi.reaches();
 	const toParts = !banksOf(ctx, kind).some((b) => b.user && b.area) && ctx.map.parts && ctx.machine.family.partEdits;
 	return [
-		h('button', { class: 'on', disabled: !one || off, title: 'Into the edit buffer: nothing stored changes (double-click)', onclick: () => auditionHere(ctx, kind, one) }, 'AUDITION'),
-		kept().kept.size ? h('button', { title: 'The edit buffers as they were, edits and all', onclick: () => putBackHere(ctx) }, 'PUT BACK') : null,
-		sendsToSlots(ctx, kind, F) ? h('button', { class: 'cool', disabled: !sel.length || off, onclick: () => copyToSlots(ctx, kind, picks) }, 'SEND TO SLOT…')
-			: toParts && F.own ? h('button', { class: 'cool', disabled: !sel.length || off, onclick: () => sendToParts(ctx, kind, picks, (c, p) => partName(c, p)) }, 'SEND TO PART…') : null,
+		// (what reaches the unit marked so: greyed while it is out of reach)
+		h('button', { class: 'on unit', disabled: !one || off, title: 'Into the edit buffer: nothing stored changes (double-click)', onclick: () => auditionHere(ctx, kind, one) }, 'AUDITION'),
+		kept().kept.size ? h('button', { class: 'unit', title: 'The edit buffers as they were, edits and all', onclick: () => putBackHere(ctx) }, 'PUT BACK') : null,
+		sendsToSlots(ctx, kind, F) ? h('button', { class: 'cool unit', disabled: !sel.length || off, onclick: () => copyToSlots(ctx, kind, picks) }, 'SEND TO SLOT…')
+			: toParts && F.own ? h('button', { class: 'cool unit', disabled: !sel.length || off, onclick: () => sendToParts(ctx, kind, picks, (c, p) => partName(c, p)) }, 'SEND TO PART…') : null,
 		platform.writePath ? h('button', { disabled: !sel.length, onclick: () => exportDialog(ctx, kind, picks) }, 'EXPORT…') : null,
 		F.readOnly ? null : h('button', { disabled: !sel.length, onclick: () => removeFromFile(ctx, kind, picks) }, 'REMOVE FROM FILE'),
 	];
@@ -1182,6 +1248,8 @@ const ownPage = (ctx) => {
 	return !kinds(ctx) && !media(ctx).includes(sub) ? Object.values(pages)[0] : null;
 };
 
+const ownUnit = (ctx, page) => (typeof page.unit === 'function' ? !!page.unit(ctx) : !!page.unit);
+
 // the files' and the profiles' groups shown a few at a time in the sidebar (the window's height is the machine's
 // banks' and MEDIA's), the rest behind an entry that shows them all
 const SHOWN = { 'PINNED FILES': [2, 'more files'], 'OTHER PROFILES': [1, 'more profiles'] };
@@ -1197,8 +1265,14 @@ function takeMore(ctx) {
 	st.sub.LIBRARY = hidden.length ? hidden[0].label : undefined;
 }
 
+// a source of the unit's own: its banks and the favorites, which choose its sounds
+const unitSource = (src, ctx) => !!src && (!!src.fav || src.group === ctx.machine.title);
+
 export const libraryPage = {
 	nav: null,
+	// (it needs the unit where it shows the unit's own sounds: its files, MEDIA and its own pages work without it)
+	// (a machine's own page as it says, `unit` true or a function of ctx; live where it does not)
+	unit: (ctx) => (ownPage(ctx) ? ownUnit(ctx, ownPage(ctx)) : !!kinds(ctx) && !onMedia(ctx) && unitSource(librarySource(ctx, libKind(ctx), ctx.state.sub.LIBRARY), ctx)),
 	// the mode bar names the source and the kind here, not the edit buffer: no asterisk of its edits beside them
 	unmarked: true,
 	// a tab with nothing on it: no sound kinds and no media
@@ -1262,7 +1336,7 @@ export const libraryPage = {
 				head: (src) => (src.file !== undefined ? fileHead(ctx, src) : null), open: (src, r) => L.open(ctx, kind, src, r) });
 		return libraryBrowser(ctx, { bar: (src) => nameReader(ctx, kind, src), foot: (src, sel) => libraryTools(ctx, kind, src, sel),
 			head: (src) => (src.file !== undefined ? fileHead(ctx, src) : null),
-			open: (src, r) => (src.file !== undefined ? (ctx.midi.connected() ? auditionHere(ctx, kind, r) : null) : readInto(ctx, kind, r.bank, r.k)) });
+			open: (src, r) => (src.file !== undefined ? (ctx.midi.reaches() ? auditionHere(ctx, kind, r) : null) : readInto(ctx, kind, r.bank, r.k)) });
 	},
 	// the tours' views of a source: a category chosen; on the source the page opens on, the picker and COPY TO SLOT…
 	views(ctx) {
