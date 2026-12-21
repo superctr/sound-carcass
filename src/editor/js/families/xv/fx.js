@@ -6,14 +6,14 @@
 // CONTROL holds the four controls of each MFX as assign rows.  A type with a chain of its own in an order Sequence
 // sets (JD MULTI) shows the chain as chips, dragged to reorder.
 
-import { h, knob, num, toggle, choice, select, fxParam } from './ui.js';
-import { COLUMN, slider } from './strips.js';
-import { platform } from './platform.js';
-import { diagramFor } from './fx_diagrams.js';
-import { fxPage, assignGroup } from './fxpage.js';
-import { typeBrowser } from './typebrowser.js';
-import { partsCard } from './fx_parts.js';
-import { togetherCards, linkTones } from './tonekit.js';
+import { h, knob, num, toggle, choice, select, fxParam } from '../../ui.js';
+import { COLUMN, slider } from '../../strips.js';
+import { platform } from '../../platform.js';
+import { diagramFor } from '../../fx_diagrams.js';
+import { fxPage, assignGroup } from '../../fxpage.js';
+import { typeBrowser } from '../../typebrowser.js';
+import { partsCard } from '../../fx_parts.js';
+import { togetherCards, linkTones } from '../../tonekit.js';
 
 // ------------------------------------------------------------------ what a type does
 
@@ -93,6 +93,8 @@ const REVERB_DOES = { REVERB: 'Rooms, halls, a plate and delays, by its type.', 
 
 // ------------------------------------------------------------------ controls
 
+// an MFX type as the diagrams number it: the XV-3080's 71 and 72 are the XV-5080's 76 and 77
+const mfxDrawn = (ctx, type) => (ctx.map.model === 'XV-3080' && type > 70 ? type + 5 : type);
 const longest = (ls) => ls.reduce((m, l) => Math.max(m, String(l).length), 0);
 const colsOf = (px) => Math.max(1, Math.ceil((px + 8) / COLUMN));
 // a parameter's control and its room: off and on a toggle, a few short names a switch, more a picker, a wide range a
@@ -123,7 +125,7 @@ function typed(ctx, at, kind, typeName, prefix) {
 
 // the drawing of a type, with its size for the panel's reckoning
 function drawing(ctx, kind, type) {
-	const pic = diagramFor(ctx.map.model, kind, type);
+	const pic = diagramFor(kind, kind === 'mfx' ? mfxDrawn(ctx, type) : type);
 	return pic ? { node: () => pic, size: { w: pic.w || 200, h: pic.h || 96 } } : null;
 }
 
@@ -137,7 +139,7 @@ function mfxBrowser(ctx, at, title, only) {
 		values: only || labels.map((_, i) => p.min + i),
 		name, num: (v) => (/^\d+/.exec(text(v)) || [String(v).padStart(2, '0')])[0],
 		fx: ctx.fx, kind: 'mfx',
-		desc: (v) => does(text(v)), drawing: (v) => diagramFor(ctx.map.model, 'mfx', v),
+		desc: (v) => does(text(v)), drawing: (v) => diagramFor('mfx', mfxDrawn(ctx, v)),
 		// (a type chosen resets the MFX's parameters: Escape puts back the type and then the rest as they were)
 		keep: {
 			save: () => S.leaf(at).bytes.slice(),
@@ -155,7 +157,7 @@ function mfxBrowser(ctx, at, title, only) {
 
 // ------------------------------------------------------------------ the page
 
-// H: what pages_xv.js knows of the unit (the patch, rhythm set and area, the parts, the outputs, the MFX names)
+// H: what pages.js knows of the unit (the patch, rhythm set and area, the parts, the outputs, the MFX names)
 export function xvEffects(ctx, mode, H) {
 	const S = ctx.store, st = ctx.state;
 	const OUT = H.outputs(ctx);

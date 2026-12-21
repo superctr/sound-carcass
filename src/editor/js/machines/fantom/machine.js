@@ -1,13 +1,17 @@
-// The Fantom's ways: the XV-5080's patch mode, performance and parts, and a multitimbre beside the performance, each
-// a sound mode of its own.  The mode and what each mode plays are its setup's (Sound Mode, and a bank select and
-// program for the multitimbre, the performance and the patch); the channels that choose them are the system's.  A
-// part's patch or rhythm set answers only while the part plays one, GM2 sounds having no edit buffer.
+// The Fantom: its description (the machine's entry, below) and its ways: the XV-5080's patch mode, performance and
+// parts, and a multitimbre beside the performance, each a sound mode of its own.  The mode and what each mode plays are
+// its setup's (Sound Mode, and a bank select and program for the multitimbre, the performance and the patch); the
+// channels that choose them are the system's.  A part's patch or rhythm set answers only while the part plays one, GM2
+// sounds having no edit buffer.
 
-import { xv } from './xv.js';
+import { xv } from '../../families/xv/family.js';
+import { GM2_MSB } from '../../banks.js';
+import { readNamed } from '../../tables.js';
+import { XV, XV_KINDS, XV_PATCH_RANKS } from '../../families/xv/base.js';
+import { mtPage } from '../../families/xv/pages.js';
 
 // the bank selects (MSB) of rhythm sets: USER and the preset, the boards', GM2's; a patch's are one above, GM2's 121
 const RHYTHM_MSB = [86, 88, 90, 92, 120];
-const GM2_MSB = [120, 121];
 // a bank select's LSB: USER, the patches' preset groups (the rhythm sets' one, 71, is PRST)
 const GROUPS = { 0: 'USER', 71: 'PR-A', 72: 'PR-B', 73: 'PR-C', 74: 'PR-D', 75: 'PR-E' };
 const SEL = (pre) => [`${pre} Bank Select MSB (CC# 0)`, `${pre} Bank Select LSB (CC# 32)`, `${pre} Program Number (PC)`];
@@ -138,3 +142,54 @@ export const fantom = {
 	// the patch mode's channel; a part's on a tab of parts (unit.js)
 	patchChannel: (ctx) => ctx.store.get(ctx.common, 'Patch Receive Channel'),
 };
+
+// the Fantom's effects are the XV-5080's with GM2's chorus and reverb (make_fx.py fantom), their controls the same
+export const readFantom = (model) => readNamed('fantom', model, 'xv5080');
+
+// its default keys (keys.js): the lines of its section, over the keys of every model
+const KEYS = `
+ctrl+e = none
+ctrl+p = none
+ctrl+g = none
+space = stop-play
+f1 = favorite-1
+f2 = favorite-2
+f3 = favorite-3
+f4 = favorite-4
+f5 = favorite-5
+f6 = favorite-6
+f7 = favorite-7
+f8 = favorite-8
+backspace = exit
+escape = mode
+enter = favorite-8
+tab = menu
+ctrl = jump
+shift+m = mode
+shift+l = list
+shift+j = jump
+shift+a = arpeggio
+shift+r = rhythm
+shift+d = dbeam
+shift+1 = rtc-1
+shift+2 = rtc-2
+shift+3 = rtc-3
+shift+4 = rtc-4
+`;
+
+// the Fantom: the XV's patch mode, performance and rhythm sets, and a multitimbre beside the performance
+// (MULTITIMBRE); its presets named from maps/names/fantom.json, its effects from maps/fx_fantom.json.  Its
+// keyboard is a MIDI port of its own (KEYBOARD, port 1), E1 to G7, which the editor's keyboard plays with the
+// bender, modulation and hold
+// (its GM modes are the multitimbre's: no GM tab)
+export const machine = { ...XV, family: fantom, id: 'fantom', title: 'Fantom', keys: KEYS, modes: ['PERFORMANCE', 'MULTITIMBRE', 'PATCH', 'RHYTHM', 'LIBRARY', 'MACHINE'],
+	sounds: { ...XV.sounds, MULTITIMBRE: mtPage }, multis: { PERFORMANCE: 'Performance', MULTITIMBRE: 'Multitimbre' },
+	kinds: { PATCHES: { ...XV_KINDS.PATCHES }, PERFORMANCES: { ...XV_KINDS.PERFORMANCES },
+		MULTITIMBRES: { count: 16, user: 'userMultitimbre', common: 'Multitimbre Common', temp: 'tempMultitimbre', msb: 85 },
+		'RHYTHM SETS': { ...XV_KINDS['RHYTHM SETS'], count: 16 } },
+	nameBytes: { PATCHES: 13, PERFORMANCES: 12, MULTITIMBRES: 12, 'RHYTHM SETS': 12 },
+	compact: false, strip: null, tables: readFantom, mfxNumbered: true, memory: 'USER patches, performances, multitimbres and rhythm sets', mameNvram: false,
+	keyboard: { port: 1, lo: 28, hi: 103 }, txEditName: 'Tx Edit Data (System Edit › MIDI)',
+	layout: { patch: { ranks: XV_PATCH_RANKS }, key: { ranks: { bend: 1, voices: 2, env: 3, vel: 4, rx: 5 } } },
+	// MACHINE: a floppy made formatted as a computer's
+	media: { floppy: { formatted: [{ label: 'DOS', word: 'dos', what: 'A DOS floppy, as a computer formats one.', name: 11 }] } } };
