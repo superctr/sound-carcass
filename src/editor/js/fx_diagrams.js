@@ -9,10 +9,17 @@
 //                          each side (Balance W); post: a chain on each side after
 //
 //   cross()                each line panned, the two summed across (a parallel pair's outputs)
+//   xfb(loop, pre)         each line through pre, then the loop's blocks with the dry signal around them and a D/W
+//                          balance, each line's loop fed back into the other line's
+//   xmix(chain)            each line through the chain with the dry signal around it and a D/W balance, each line's
+//                          wet signal mixed into the other line's too
 //
 // In a chain, a string is a block; fb(block, label) feeds the block's output back to its input (fb([blocks]) a chain's,
 // a delay and its damping); mix(chain) keeps the dry signal around the chain with a level on the chain's (Mix);
-// bal(chain) with a D/W balance.
+// bal(chain) with a D/W balance; split(chain, label) parts the line in two bands by a filter (label), the high through
+// the chain and the low around it.
+//
+// A description may come as data (an effect table's `flow`): the same segments as these helpers make them.
 
 import { picture } from './ui.js';
 
@@ -187,13 +194,13 @@ export const SC_EFX = {
 };
 export const scDiagram = (n) => (SC_EFX[n] ? draw(SC_EFX[n]) : null);
 
-// the diagram of a model's type: the XV-3080's MFX 71 and 72 are the XV-5080's 76 and 77, the JV-1080's EFX 0-39
-// the XV's 1-40
-export function diagramFor(model, kind, type) {
-	if (kind === 'mfx') {
-		const t = model === 'XV-3080' && type > 70 ? type + 5 : model === 'JV-1080' ? type + 1 : type;
-		return MFX[t] ? draw(MFX[t]) : null;
-	}
+// a flow given as data (an effect table's), drawn; none where it has no segments
+export const flowDiagram = (segments) => (segments && segments.length ? draw(segments) : null);
+
+// the diagram of a type, MFX's as this file numbers them
+export function diagramFor(kind, type) {
+	if (kind === 'mfx')
+		return MFX[type] ? draw(MFX[type]) : null;
 	const d = (kind === 'chorus' ? CHORUS : REVERB)[type];
 	return d ? draw(d) : null;
 }
@@ -214,8 +221,12 @@ function elemW(e) {
 		return fbW(e.fb) + 8;
 	if (e.around)
 		return chainW(e.around) + 18;
+	if (e.split)
+		return bw(e.label) + chainW(e.split) + 16;
 	return 0;
 }
+// the width of a line's dry tap, its loop and its balance (xfb)
+const loopW = (loop) => 14 + fbW(loop);
 
 // the blocks in a feedback loop, side by side
 const fbBlocks = (b) => (Array.isArray(b) ? b : [b]);
@@ -287,9 +298,36 @@ function flow(g0, segments) {
 				sumNode(ex + 12, y);
 				cx = ex + 18;
 				line(cx - 6, y, cx, y);
+			} else if (e.split) {
+				// the filter, the high band through the chain, the low band around it on the line's outer side
+				const w = block(e.label, cx, y), sx = cx + w;
+				const inner = chainW(e.split);
+				const by = y + (away > y ? -10 : 10);
+				path(`M${sx},${y} H${sx + 3} V${by} H${sx + inner + 10} V${y + (by > y ? 3 : -3)}`);
+				label(sx + 6, by + (by > y ? 9 : -3), 'Lo');
+				const ex = chain(e.split, sx, y, away);
+				line(ex, y, ex + 7, y);
+				sumNode(ex + 10, y);
+				cx = ex + 13;
+				line(cx, y, cx + 3, y);
+				cx += 3;
 			}
 		}
 		return cx;
+	};
+	// a line's dry tap and balance round its middle (drawn on the line's outer side), the middle drawn by body(x, y),
+	// which gives its end; w the middle's width
+	const balanced = (x0, y, w, body) => {
+		const by = y + (y < YM ? -11 : 11);
+		dot(x0, y);
+		path(`M${x0},${y} V${by} H${x0 + w + 12} V${y + (by > y ? 3 : -3)}`);
+		knob(x0 + w / 2 + 6, by, 'D');
+		const ex = body(x0, y);
+		line(ex, y, x0 + w + 9, y);
+		knob(x0 + w + 4, y, null);
+		label(x0 + w - 2, y + (y < YM ? 10 : -5), 'W');
+		sumNode(x0 + w + 12, y);
+		line(x0 + w + 15, y, x0 + w + 20, y);
 	};
 	label(2, YL + 3, 'L');
 	label(2, YR + 3, 'R');
@@ -348,6 +386,47 @@ function flow(g0, segments) {
 			line(x + 36, YL, x + 42, YL);
 			line(x + 36, YR, x + 42, YR);
 			x += 42;
+		} else if (s.xfb) {
+			// each line through pre, then its loop with the dry signal around it; each loop's output fed into the
+			// other line's loop, the two feedback paths crossing between the lines
+			const pre = s.pre || [], pw = chainW(pre), w = loopW(s.xfb);
+			const ins = [], outs = [];
+			for (const [y, away] of [[YL, YR], [YR, YL]]) {
+				const e = chain(pre, x, y, away);
+				line(e, y, x + pw, y);
+				balanced(x + pw, y, w, (x0) => {
+					line(x0, y, x0 + 4, y);
+					sumNode(x0 + 7, y);
+					ins.push(x0 + 7);
+					let bx = x0 + 10;
+					fbBlocks(s.xfb).forEach((l, k) => {
+						if (k) {
+							line(bx, y, bx + GAP, y);
+							bx += GAP;
+						}
+						bx += block(l, bx, y);
+					});
+					dot(bx + 2, y);
+					outs.push(bx + 2);
+					return bx;
+				});
+			}
+			path(`M${outs[0]},${YL} V${YM - 9} L${ins[1]},${YM + 9} V${YR - 3}`, 'fx-feedback');
+			path(`M${outs[1]},${YR} V${YM + 9} L${ins[0]},${YM - 9} V${YL + 3}`, 'fx-feedback');
+			x += pw + w + 20;
+		} else if (s.xmix) {
+			// each line through the chain with the dry signal around it; each wet signal into both lines' sums
+			const w = chainW(s.xmix) + 4, ends = [];
+			for (const [y, away] of [[YL, YR], [YR, YL]])
+				balanced(x, y, w, (x0) => {
+					const e = chain(s.xmix, x0, y, away);
+					dot(e + 2, y);
+					ends.push(e + 2);
+					return e;
+				});
+			path(`M${ends[0]},${YL} L${x + w + 10},${YR - 3}`);
+			path(`M${ends[1]},${YR} L${x + w + 10},${YL + 3}`);
+			x += w + 20;
 		} else if (s.wet) {
 			const w = chainW(s.wet);
 			const x0 = x + 6, x1 = x0 + 12 + w + 10;

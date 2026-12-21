@@ -12,8 +12,7 @@
 //   group(p) the bank a part is in (a Sound Canvas's port group), for the runs of numbers; extra: the panel's groups
 //            after the parts, what the mixer does not set; description
 //   list     the panel's group in place of the buttons (a pickList: the sources' rows, chosen together)
-//   noun     what the sources are ('parts' by default; a rhythm set's 'keys'), where what open() opens ('MIXER'),
-//            tip(x) a source's tooltip
+//   noun     what the sources are ('parts' by default; a rhythm set's 'keys'), one the word for one of them, where what open() opens ('MIXER'), tip(x) a source's tooltip
 
 import { h } from './ui.js';
 import { COLUMN } from './strips.js';
@@ -35,7 +34,7 @@ export function partsCard(o) {
 	const group = o.group || (() => 0);
 	const open = (p) => (e) => { e.stopPropagation(); o.open(p); };
 	const noun = o.noun || 'parts', Noun = noun === 'parts' ? 'PARTS' : noun.toUpperCase(), where = o.where || 'MIXER';
-	const one = noun === 'parts' ? 'Part' : 'Key';
+	const one = o.one || (noun === 'parts' ? 'Part' : 'Key');
 	const shown = o.dests.map((d) => ({ ...d, parts: o.parts.filter((x) => x.to === d.key) })).filter((d) => d.parts.length);
 	const lines = () => h('div', { class: 'routes' }, shown.map((d) => [h('i', {}, d.label),
 		h('span', {}, runs(d.parts, group).flatMap(([a, b], k) => [k ? ', ' : null,
@@ -43,7 +42,7 @@ export function partsCard(o) {
 	const short = new Map(o.dests.map((d) => [d.key, d.short || d.label]));
 	// (the buttons 16 a row, or as many as a narrower panel's columns take)
 	const gridOf = (per) => ({ node: h('div', { class: 'pgrid', style: { gridTemplateColumns: `repeat(${per}, 36px)` } }, o.parts.map((x) =>
-		h('button', { title: o.tip ? o.tip(x) : `Part ${x.label}${x.name ? `: ${x.name}` : ''}, to ${short.get(x.to) || x.to}: its level, pan, sends and output on MIXER`, onclick: open(x.p) },
+		h('button', { title: o.tip ? o.tip(x) : `${o.one || 'Part'} ${x.label}${x.name ? `: ${x.name}` : ''}, to ${short.get(x.to) || x.to}: its level, pan, sends and output on MIXER`, onclick: open(x.p) },
 			h('b', {}, x.label), h('small', {}, short.get(x.to) || '')))), cols: Math.ceil((per * 38 + 8) / COLUMN), h: 22 + Math.ceil(o.parts.length / per) * 36 });
 	const per = o.parts.length > 8 ? 16 : 8, grid = gridOf(per);
 	const block = { id: noun, title: Noun, kind: 'source', locked: true, tag: `${o.parts.length} ${noun}`, w: o.wide ? null : 150,

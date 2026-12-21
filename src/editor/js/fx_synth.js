@@ -1,8 +1,9 @@
-// What the synths' effects pages (fx_sc.js, fx_afx.js, fx_jv.js) build their blocks with: a parameter's
-// control for a panel's group, sized as the XV family's are, and the page's views (a block chosen on it).
+// What the synths' effects pages build their blocks with: a parameter's control for a panel's group, sized as the XV
+// family's are, an output's end, the page's views (a block chosen on it), and its drawing again as its routing changes.
 
 import { knob, num, toggle, choice, select } from './ui.js';
 import { COLUMN } from './strips.js';
+import { platform } from './platform.js';
 
 const longest = (ls) => ls.reduce((m, l) => Math.max(m, String(l).length), 0);
 const colsOf = (px) => Math.max(1, Math.ceil((px + 8) / COLUMN));
@@ -39,3 +40,29 @@ export const ref = (S, at, p, label, key) => ({ store: S, at, p, label, key: key
 
 // a page's views for the tours (pagetrees.js, pageshots.js): each block but the ends chosen
 export const viewsOf = (ctx, d) => (d ? d.blocks.filter((b) => b.kind !== 'end').map((b) => ({ name: b.title, show: () => { ctx.state.fxSel = b.id; ctx.render(false); } })) : []);
+
+// an output at the graph's right end
+export const end = (id, title, description) => ({ id, kind: 'end', title, description });
+
+// A page drawn again where its routing changes: a parameter named by o.routes; a send or level (o.sends) to or from
+// nothing; an effect's type (o.type), its parameters read again once the unit has set their defaults
+export function watchRouting(ctx, ats, o) {
+	const S = ctx.store, zero = new Map();
+	for (const at of ats)
+		S.bind(at, (q) => {
+			if (!q)
+				return;
+			if (o.type && o.type.test(q.name)) {
+				platform.timer(() => S.read(at).then(() => ctx.render(false)), 300);
+				return ctx.render(false);
+			}
+			if (o.routes.test(q.name))
+				return ctx.render(false);
+			if (o.sends && o.sends.test(q.name)) {
+				const k = `${at.base}:${q.name}`, z = !S.get(at, q.name);
+				if (zero.has(k) && zero.get(k) !== z)
+					ctx.render(false);
+				zero.set(k, z);
+			}
+		});
+}
