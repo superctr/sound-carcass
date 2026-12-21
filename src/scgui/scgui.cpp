@@ -212,7 +212,7 @@ static bool song_ready(void *user, int port, uint32_t offset)
 static bool song_out(void *user, int port, const uint8_t *bytes, size_t count, uint32_t offset)
 {
 	app_t *a = (app_t *)user;
-	if (!scemu_midi_write(a->mc.m, port, bytes, count, offset))
+	if (!scmachine_midi_write(&a->mc, port, bytes, count, offset))
 		return false;
 	if (a->midi && port < a->groups)
 		midi_io_write(a->midi, MIDI_IO_SONG_A + port, bytes, count);
@@ -516,7 +516,7 @@ static void render_block(app_t *a, int32_t *const wanted[SCEMU_MAX_OUTPUTS], con
 	while (a->midi && (n = midi_io_peek(a->midi, full, &which, buf, sizeof(buf))))
 	{
 		const int port = which - MIDI_IO_IN_A;
-		if (!scemu_midi_write(a->mc.m, port, buf, n, 0))
+		if (!scmachine_midi_write(&a->mc, port, buf, n, 0))
 		{
 			full |= 1u << which;
 			continue;
@@ -564,6 +564,20 @@ static void rate_follow(app_t *a)
 	a->stream_rate = rate;
 }
 
+/* with no output device the machine keeps the host's time: a block once it is due, what was `rendered` since `from` taken
+ * off; far behind, it goes on from now */
+static size_t silent_space(const app_t *a, const struct timespec *now, struct timespec *from, uint64_t *rendered)
+{
+	const double held = (double)(now->tv_sec - from->tv_sec) + (double)(now->tv_nsec - from->tv_nsec) / 1e9;
+	const uint64_t due = (uint64_t)(held * a->stream_rate);
+	if (due > *rendered + a->stream_rate / 4)
+	{
+		*from = *now;
+		*rendered = 0;
+	}
+	return due >= *rendered + a->block ? a->block : 0;
+}
+
 static void *machine_thread(void *user)
 {
 	app_t *a = (app_t *)user;
@@ -580,9 +594,9 @@ static void *machine_thread(void *user)
 		streams[s] = pcm[s];
 	for (int p = 0; p < SCEMU_MAX_INPUTS; p++)
 		in_pairs[p] = in_buf[p];
-	/* the pairs rendered: those routed to a stream that opened */
+	/* the pairs rendered: those routed to a stream that opened, or to any where none did */
 	for (int p = 0; p < r->out_count; p++)
-		if (r->out[p].stream >= 0 && a->out_stream[r->out[p].stream])
+		if (r->out[p].stream >= 0 && (a->out_stream[r->out[p].stream] || !a->out_stream[0]))
 			wanted[p] = pair_buf[p];
 	int32_t *first_pair = NULL, *only_first[SCEMU_MAX_OUTPUTS] = { NULL };
 	for (int p = 0; p < r->out_count && !first_pair; p++)
@@ -593,7 +607,8 @@ static void *machine_thread(void *user)
 	uint64_t rendered = 0, mark_us = atomic_load(&a->clock_us);
 	struct timespec mark;
 	clock_gettime(CLOCK_MONOTONIC, &mark);
-	struct timespec burst = mark;
+	struct timespec burst = mark, silent_from = mark;
+	uint64_t silent = 0;
 	atomic_store(&a->actual, 0);
 	while (atomic_load(&a->running))
 	{
@@ -608,7 +623,7 @@ static void *machine_thread(void *user)
 			mark_us = us;
 		}
 		/* the queue topped up by what it has room for, a block at most */
-		size_t frames = audio_space(a->out_stream[0]);
+		size_t frames = a->out_stream[0] ? audio_space(a->out_stream[0]) : silent_space(a, &now, &silent_from, &silent);
 		if (frames > a->block)
 			frames = a->block;
 		const int speed = atomic_load(&a->speed);
@@ -648,7 +663,15 @@ static void *machine_thread(void *user)
 		/* switched off, or booting: silence, and what comes on MIDI is lost */
 		render_block(a, wanted, ins, frames, on);
 		if (on)
+		{
+			const uint32_t was = a->stream_rate;
 			rate_follow(a);
+			if (a->stream_rate != was)
+			{
+				silent_from = now;
+				silent = 0;
+			}
+		}
 		/* the DAC's 24 bits as 16 on each device's channels, through the VOLUME knob */
 		/* a sample played from LIBRARY's contents, heard on the first pair while the machine is off or booting, and
 		 * while it runs where the host's own player does not feed it (into which the machine took it as it rendered) */
@@ -664,6 +687,7 @@ static void *machine_thread(void *user)
 			if (a->out_stream[s])
 				audio_push(a->out_stream[s], pcm[s], frames);
 		rendered += frames;
+		silent += frames;
 		if (!atomic_load(&a->settled) && rendered >= a->mc.rate)
 		{
 			for (int s = 0; s < r->out_streams; s++)
@@ -673,7 +697,7 @@ static void *machine_thread(void *user)
 			atomic_store(&a->settled, true);
 		}
 		/* the streams open paused, and start once the clock's queue is full */
-		if (!started && audio_space(a->out_stream[0]) == 0)
+		if (!started && a->out_stream[0] && audio_space(a->out_stream[0]) == 0)
 		{
 			for (int s = 0; s < r->out_streams; s++)
 				if (a->out_stream[s])
@@ -686,9 +710,9 @@ static void *machine_thread(void *user)
 
 /* ---------------------------------------------------------------- the editor's operations */
 
-static void op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
+static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t count)
 {
-	scmachine_midi_send(&((app_t *)user)->mc, port, bytes, count);
+	return scmachine_midi_send(&((app_t *)user)->mc, port, bytes, count);
 }
 
 static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
@@ -794,9 +818,7 @@ static int shots(app_t *a, editor_window_t *w, const char *dir, int width, int h
 	while (rgba && !editor_host_done(h) && (double)frames / a->mc.rate < 1800)
 	{
 		size_t n;
-		for (int port = 0; port < EDITOR_PORTS; port++)
-			while ((n = scmachine_queue_take(&a->mc.to_machine[port], buf, sizeof(buf))))
-				scemu_midi_write(a->mc.m, port, buf, n, 0);
+		scmachine_take_editor(&a->mc);
 		scemu_render(a->mc.m, outs, block);
 		frames += block;
 		for (int port = 0; port < EDITOR_PORTS; port++)
@@ -865,9 +887,7 @@ static int snapshot(app_t *a, const char *model, const scemu_board_file_t *board
 	while ((double)frames / a->mc.rate < after)
 	{
 		size_t n;
-		for (int port = 0; port < EDITOR_PORTS; port++)
-			while ((n = scmachine_queue_take(&a->mc.to_machine[port], buf, sizeof(buf))))
-				scemu_midi_write(a->mc.m, port, buf, n, 0);
+		scmachine_take_editor(&a->mc);
 		scemu_render(a->mc.m, outs, block);
 		frames += block;
 		for (int port = 0; port < EDITOR_PORTS; port++)
@@ -1064,6 +1084,8 @@ static void routes_noted(app_t *a)
 	}
 }
 
+/* the streams opened and the machine set going; false where no output would open (why in err), the machine then running
+ * unheard on the host's time */
 static bool sound_start(app_t *a, char *err, size_t err_size)
 {
 	a->stream_rate = a->mc.rate;
@@ -1074,6 +1096,7 @@ static bool sound_start(app_t *a, char *err, size_t err_size)
 	const bool held = audio_hold();
 	a->device_count = audio_list_all(a->devices, 64);
 	/* the outputs' devices, the first the machine's clock; that one failing, everything mixed on the default output */
+	bool silent = false;
 	for (int attempt = 0; attempt < 2; attempt++)
 	{
 		routes_wanted(a, attempt == 1);
@@ -1084,9 +1107,8 @@ static bool sound_start(app_t *a, char *err, size_t err_size)
 			break;
 		if (attempt == 1 || (r->out_device[0] == ROUTE_DEFAULT && r->out_channels[0] == 2))
 		{
-			if (held)
-				audio_release();
-			return false;
+			silent = true;
+			break;
 		}
 		fprintf(stderr, "no sound on %s: %s; mixed on the default output\n", device_title(a, r->out_device[0], false), err);
 	}
@@ -1112,7 +1134,7 @@ static bool sound_start(app_t *a, char *err, size_t err_size)
 	a->clock_rest = 0;
 	atomic_store(&a->running, true);
 	pthread_create(&a->thread, NULL, machine_thread, a);
-	return true;
+	return !silent;
 }
 
 static void sound_stop(app_t *a)
@@ -1403,7 +1425,7 @@ static char *answer_get(app_t *a, bool look)
 /* the VOLUME knob's place in the profile playing, and its gain taken */
 static int volume_of(const scgui_profile_t *p)
 {
-	return p->volume >= 0 ? p->volume : scemu_volume_default(p->model);
+	return p->volume >= 0 ? p->volume : SCEMU_VOLUME_UNITY;
 }
 
 static void set_volume(app_t *a, int volume)
@@ -2743,9 +2765,8 @@ int main(int argc, char **argv)
 					}
 					conversion_drop(&a);
 					playlist_lost(&a.list, (uint64_t)a.now);
-					if (sound_start(&a, err, sizeof(err)))
-						sounding = true;
-					else
+					sounding = true;
+					if (!sound_start(&a, err, sizeof(err)))
 					{
 						fprintf(stderr, "no sound: %s\n", err);
 						scmachine_progress(&a.mc, "No sound: %.1100s", err);
@@ -2788,15 +2809,17 @@ int main(int argc, char **argv)
 					continue;
 				const uint64_t at = atomic_load(&a.frames), at_us = atomic_load(&a.clock_us);
 				sound_stop(&a);
-				sounding = false;
 				if (!sound_start(&a, err, sizeof(err)))
 				{
 					fprintf(stderr, "no sound: %s\n", err);
-					a.settings.audio_device = -1;
-					if (!sound_start(&a, err, sizeof(err)))
-						break;
+					if (a.settings.audio_device != -1)
+					{
+						sound_stop(&a);
+						a.settings.audio_device = -1;
+						if (!sound_start(&a, err, sizeof(err)))
+							fprintf(stderr, "no sound: %s\n", err);
+					}
 				}
-				sounding = true;
 				atomic_store(&a.frames, at);
 				atomic_store(&a.clock_us, at_us);
 			}
@@ -2824,9 +2847,9 @@ int main(int argc, char **argv)
 		make_options(options, sizeof(options), a.pending_page[0] ? a.pending_page : NULL, NULL, NULL);
 		a.pending_page[0] = 0;
 		for (int port = 0; port < EDITOR_PORTS; port++)
-			while (scmachine_queue_take(&a.mc.from_machine[port], buf, sizeof(buf)) || scmachine_queue_take(&a.mc.to_machine[port], buf, sizeof(buf))
-			       || scmachine_queue_take(&a.mc.heard[port], buf, sizeof(buf)))
+			while (scmachine_queue_take(&a.mc.from_machine[port], buf, sizeof(buf)) || scmachine_queue_take(&a.mc.heard[port], buf, sizeof(buf)))
 				;
+		scmachine_drop_editor(&a.mc);
 		a.problem[0] = 0;
 		/* a start with another medium, for this start alone */
 		a.run_key[0] = 0;
