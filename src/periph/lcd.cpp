@@ -77,6 +77,14 @@ static void step(Lcd *lcd, int direction)
 		lcd->address = 0;
 	else if (!lcd->two_line && lcd->address == 0 && direction < 0)
 		lcd->address = 0x4f;
+	else if (lcd->two_line && lcd->address == 0x27 && direction > 0)
+		lcd->address = 0x40;
+	else if (lcd->two_line && lcd->address == 0x67 && direction > 0)
+		lcd->address = 0;
+	else if (lcd->two_line && lcd->address == 0x40 && direction < 0)
+		lcd->address = 0x27;
+	else if (lcd->two_line && lcd->address == 0 && direction < 0)
+		lcd->address = 0x67;
 	else
 		lcd->address = (lcd->address + direction) & 0x7f;
 }
