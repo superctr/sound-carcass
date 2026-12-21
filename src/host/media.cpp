@@ -352,7 +352,7 @@ static char *software_request(scmedia_t *m, const char *request, const char *wor
 
 /* "card PATH": the card in the slot of the running machine changed (an XV's SmartMedia card, a JV's DATA card), the one there written back first
  * (unless protected), PATH's put in (a blank card where there is no such file yet) and kept; "card" alone takes it
- * out.  "card-in": { path }, "" an empty slot */
+ * out; "card-new PATH" the same.  "card-in": { path }, "" an empty slot */
 static char *card_request(scmedia_t *m, const char *word, const char *path)
 {
 	scmachine_t *mc = m->mc;
@@ -444,7 +444,7 @@ char *scmedia_request(scmedia_t *m, const char *request)
 	got = software_request(m, request, word, arg);
 	if (got)
 		return got;
-	if (!strcmp(word, "card") || !strcmp(word, "card-in") || !strcmp(word, "pcm") || !strcmp(word, "pcm-in"))
+	if (!strcmp(word, "card") || !strcmp(word, "card-new") || !strcmp(word, "card-in") || !strcmp(word, "pcm") || !strcmp(word, "pcm-in"))
 	{
 		const char *path = request + strlen(word);
 		while (*path == ' ')

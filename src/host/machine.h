@@ -19,7 +19,8 @@
 #include "host/conf.h"
 #include "host/drive_sound.h"
 
-#define SCMACHINE_QUEUE (1 << 16)
+/* a queue's bytes: more than the longest message an editor sends */
+#define SCMACHINE_QUEUE (1 << 18)
 #define SCMACHINE_PORTS 4               /* MIDI IN A to D, and the outputs the editor hears (editor/host.h's EDITOR_PORTS) */
 #define SCMACHINE_TIMED 256
 /* a card's time out of the slot when another goes in for it (scmachine_card_insert), the machine's: long enough for
@@ -36,8 +37,12 @@ typedef struct scmachine_queue
 	SCEMU_ATOMIC(size_t) head, tail;
 } scmachine_queue_t;
 
-void scmachine_queue_put(scmachine_queue_t *q, const uint8_t *bytes, size_t n);
+/* all of the bytes, or where there is no room for them none and false */
+bool scmachine_queue_put(scmachine_queue_t *q, const uint8_t *bytes, size_t n);
 size_t scmachine_queue_take(scmachine_queue_t *q, uint8_t *out, size_t max);
+
+/* whose message has gone into a MIDI IN of the machine's in part, the rest waiting for room there */
+enum { SCMACHINE_FEED_NONE, SCMACHINE_FEED_EDITOR, SCMACHINE_FEED_LATE };
 
 enum { SCMACHINE_NONE, SCMACHINE_LOADING, SCMACHINE_READY, SCMACHINE_FAILED };
 enum { SCMACHINE_ON, SCMACHINE_OFF, SCMACHINE_BOOTING };
@@ -141,12 +146,16 @@ typedef struct scmachine
 	char board_paths[SCGUI_BOARDS][1024];
 	scemu_board_file_t boards[SCGUI_BOARDS];
 	int board_count;
+	const char *option_without;      /* why the option the profile asks for is out (scemu_built_t), or NULL */
 	uint32_t rate;                   /* the machine's, as its last render left it */
 	/* the editor's messages to MIDI IN A to D, the machine's to the editor by its output (MIDI OUT, USB B to D), and
 	 * what MIDI IN A to D got from elsewhere, for the editor to follow */
 	scmachine_queue_t to_machine[SCMACHINE_PORTS];
 	scmachine_queue_t from_machine[SCMACHINE_PORTS];
 	scmachine_queue_t heard[SCMACHINE_PORTS];
+	/* what else goes to MIDI IN A to D and found no room (scmachine_midi_hold), and whose message is under way */
+	scmachine_queue_t late[SCMACHINE_PORTS];
+	uint8_t feeding[SCMACHINE_PORTS];
 	/* the load on its own thread, and how far it is */
 	pthread_t loader;
 	bool reset;
@@ -266,6 +275,11 @@ uint8_t *scmachine_card(scmachine_t *mc, size_t *size);
 /* the lock held: the editor's messages into the machine; then `frames` rendered, its output pairs into outs (NULL a
  * pair not wanted) and its input pairs from ins, the timed keys pressed and let go on the frame they are due */
 void scmachine_take_editor(scmachine_t *mc);
+/* The lock held: MIDI from elsewhere to a MIDI IN, `offset` frames from now.  scmachine_midi_write is scemu_midi_write
+ * that keeps out of the middle of a long message of the editor's: false, nothing taken, for the sender to come again.
+ * scmachine_midi_hold is for a sender that cannot: what finds no room goes in order as there is some. */
+bool scmachine_midi_write(scmachine_t *mc, int port, const uint8_t *bytes, size_t count, uint32_t offset);
+bool scmachine_midi_hold(scmachine_t *mc, int port, const uint8_t *bytes, size_t count, uint32_t offset);
 /* The CD-ROM drive a transport acts on: the SCSI ID of one playing or paused, else -2 - ID of the first with an
  * audio disc in it, and -1 where there is none.  With the machine's lock held. */
 int scmachine_cd_drive(scmachine_t *mc);
@@ -277,7 +291,10 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 void scmachine_drop_editor(scmachine_t *mc);
 
 /* the editor's operations on the machine (editor/host.h's editor_host_ops_t) */
-void scmachine_midi_send(scmachine_t *mc, int port, const uint8_t *bytes, size_t count);
+bool scmachine_midi_send(scmachine_t *mc, int port, const uint8_t *bytes, size_t count);
+/* the machine's memory (scemu_read's: space 0 the CPU's, 1 the wave space), or SCMACHINE_SPACE_CARD the memory card's
+ * bytes as its image holds them (zero past its end, or with none in the slot) */
+#define SCMACHINE_SPACE_CARD 2
 void scmachine_read(scmachine_t *mc, int space, uint32_t address, uint8_t *buffer, size_t count, int width);
 bool scmachine_glass(scmachine_t *mc, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height);
 bool scmachine_video(scmachine_t *mc, int output, uint32_t *generation, uint8_t *rgba, size_t size, int *width, int *height);

@@ -14,9 +14,11 @@
 #include <time.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "host/files.h"
 #include "host/glass.h"
@@ -30,25 +32,51 @@
 namespace scemu::host
 {
 
-void scmachine_queue_put(scmachine_queue_t *q, const uint8_t *bytes, size_t n)
+bool scmachine_queue_put(scmachine_queue_t *q, const uint8_t *bytes, size_t n)
 {
 	size_t h = atomic_load(&q->head);
 	const size_t t = atomic_load(&q->tail);
 	if (n > SCMACHINE_QUEUE - 1 - (h - t))
-		return;
+		return false;
 	for (size_t i = 0; i < n; i++)
 		q->data[(h + i) % SCMACHINE_QUEUE] = bytes[i];
 	atomic_store(&q->head, h + n);
+	return true;
 }
 
-size_t scmachine_queue_take(scmachine_queue_t *q, uint8_t *out, size_t max)
+/* the next bytes, left in the queue until dropped */
+static size_t queue_peek(scmachine_queue_t *q, uint8_t *out, size_t max)
 {
 	const size_t h = atomic_load(&q->head);
 	size_t t = atomic_load(&q->tail), n = 0;
 	while (t != h && n < max)
 		out[n++] = q->data[t++ % SCMACHINE_QUEUE];
-	atomic_store(&q->tail, t);
 	return n;
+}
+
+static void queue_drop(scmachine_queue_t *q, size_t n) { atomic_store(&q->tail, atomic_load(&q->tail) + n); }
+static bool queue_empty(scmachine_queue_t *q) { return atomic_load(&q->head) == atomic_load(&q->tail); }
+
+size_t scmachine_queue_take(scmachine_queue_t *q, uint8_t *out, size_t max)
+{
+	const size_t n = queue_peek(q, out, max);
+	queue_drop(q, n);
+	return n;
+}
+
+static void queue_clear(scmachine_queue_t *q) { atomic_store(&q->tail, atomic_load(&q->head)); }
+
+/* the machine is another one now, or in another state: a message of the editor's partly in it, with all behind it, and what
+ * else waited are let go of */
+static void feed_cut(scmachine_t *mc)
+{
+	for (int port = 0; port < SCMACHINE_PORTS; port++)
+	{
+		if (mc->feeding[port] == SCMACHINE_FEED_EDITOR)
+			queue_clear(&mc->to_machine[port]);
+		queue_clear(&mc->late[port]);
+		mc->feeding[port] = SCMACHINE_FEED_NONE;
+	}
 }
 
 /* ---------------------------------------------------------------- answers */
@@ -169,37 +197,29 @@ static int64_t time_of(const struct stat *st)
 
 typedef struct board_seen
 {
-	std::string path;
 	int64_t mtime;
 	uint64_t size;
 	bool board;
 	scemu_board_info_t info;
 } board_seen_t;
-static std::vector<board_seen_t> boards_seen;
+static std::unordered_map<std::string, board_seen_t> boards_seen;
 static std::mutex boards_seen_lock;
 
 static bool board_of_file(const char *path, const struct stat *st, scemu_board_info_t *info)
 {
 	std::lock_guard<std::mutex> hold(boards_seen_lock);
-	board_seen_t *seen = NULL;
-	for (board_seen_t &b : boards_seen)
-		if (b.path == path)
-			seen = &b;
-	if (seen && seen->mtime == time_of(st) && seen->size == (uint64_t)st->st_size)
+	const auto [at, fresh] = boards_seen.try_emplace(path);
+	board_seen_t *seen = &at->second;
+	if (!fresh && seen->mtime == time_of(st) && seen->size == (uint64_t)st->st_size)
 	{
 		*info = seen->info;
 		return seen->board;
-	}
-	if (!seen)
-	{
-		boards_seen.push_back(board_seen_t{ path, 0, 0, false, {} });
-		seen = &boards_seen.back();
 	}
 	const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 	const bool settled = time_of(st) < now - 2000000000LL;
 	seen->mtime = settled ? time_of(st) : -1;
 	seen->size = (uint64_t)st->st_size;
-	seen->board = scemu_board_identify_file(path, &seen->info);
+	seen->board = scemu_board_of_candidate(path, seen->size, &seen->info);
 	*info = seen->info;
 	return seen->board;
 }
@@ -221,13 +241,26 @@ void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first)
 			scemu_board_info_t info;
 			if (S_ISDIR(st.st_mode) && depth > 1)
 				scmachine_find_boards(t, path, depth - 1, first);
-			else if (S_ISREG(st.st_mode) && (st.st_size == 0x100000 || st.st_size == 0x200000 || st.st_size == 0x400000
-			                                 || st.st_size == 0x800000 || st.st_size == 0x2000000)
-			         && board_of_file(path, &st, &info) && !info.reissue)
+			else if (S_ISREG(st.st_mode) && scemu_board_candidate(path, (uint64_t)st.st_size) && board_of_file(path, &st, &info) && !info.reissue)
 			{
 				sctext_put(t, "%s{\"kind\":\"%s\",", *first ? "" : ",",
 				    info.kind == SCEMU_SLOT_SRX ? "srx" : info.kind == SCEMU_SLOT_PCM ? "pcm" : "srjv80");
 				put_board(t, &info);
+				if (info.kind == SCEMU_SLOT_PCM)
+				{
+					/* the models whose slot it is for */
+					size_t count = 0;
+					const scemu_model_info_t *models = scemu_models(&count);
+					bool one = true;
+					sctext_put(t, ",\"fits\":[");
+					for (size_t m = 0; m < count; m++)
+						if (models[m].sockets.pcm_card && scemu_board_fits(models[m].name, info.label))
+						{
+							sctext_put(t, "%s\"%s\"", one ? "" : ",", models[m].name);
+							one = false;
+						}
+					sctext_put(t, "]");
+				}
 				sctext_put(t, ",\"path\":");
 				sctext_str(t, path);
 				sctext_put(t, "}");
@@ -418,6 +451,7 @@ static void put_sets(sctext_t *t, const scgui_settings_t *s, bool look)
 		sctext_put(t, ",\"simm_slots\":%d,\"scsi_ids\":%d,\"cd_speed\":%d,\"floppy_drives\":%d,\"option_board\":", k.simm_slots, k.scsi_ids,
 		    k.cd_speed, k.floppy_drives);
 		sctext_str(t, k.option_board ? k.option_board : "");
+		sctext_put(t, ",\"option_board_out\":%s", k.option_board_out ? "true" : "false");
 		sctext_put(t, ",\"ext_port\":");
 		sctext_str(t, k.ext_port ? k.ext_port : "");
 		sctext_put(t, "}");
@@ -909,7 +943,11 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 	mc->m = scemu_build_open(&b, &built, err, err_size);
 	if (!mc->m)
 		return false;
+	feed_cut(mc);
 	memcpy(mc->disks, built.disks, sizeof(mc->disks));
+	mc->option_without = built.option_without;
+	if (mc->option_without)
+		fprintf(stderr, "started without the %s: %s\n", scemu_model_info(p->model)->sockets.option_board, mc->option_without);
 	memset(mc->media_in, 0, sizeof(mc->media_in));
 	if (mc->disks[SCEMU_DRIVE_CARD])
 		snprintf(mc->media_in[SCEMU_DRIVE_CARD], sizeof(mc->media_in[0]), "%s", mc->card);
@@ -1373,21 +1411,69 @@ static void timed_lines(scmachine_t *mc, const char *body)
 	}
 }
 
-void scmachine_take_editor(scmachine_t *mc)
+/* whether the bytes leave an exclusive message unended */
+static bool left_open(bool open, const uint8_t *bytes, size_t n)
+{
+	for (size_t i = 0; i < n; i++)
+		if (bytes[i] == 0xf0)
+			open = true;
+		else if (bytes[i] >= 0x80 && bytes[i] < 0xf8)
+			open = false;
+	return open;
+}
+
+/* what waits for a MIDI IN into it, as far as it has room; a message begun is finished before another sender's */
+static void feed_port(scmachine_t *mc, int port)
 {
 	uint8_t buf[4096];
-	size_t n;
+	for (;;)
+	{
+		const bool late = mc->feeding[port] ? mc->feeding[port] == SCMACHINE_FEED_LATE : !queue_empty(&mc->late[port]);
+		scmachine_queue_t *q = late ? &mc->late[port] : &mc->to_machine[port];
+		const size_t n = queue_peek(q, buf, sizeof(buf));
+		if (!n)
+		{
+			mc->feeding[port] = SCMACHINE_FEED_NONE;
+			return;
+		}
+		if (!scemu_midi_write(mc->m, port, buf, n, 0))
+			return;
+		queue_drop(q, n);
+		mc->feeding[port] = !left_open(mc->feeding[port] != SCMACHINE_FEED_NONE, buf, n) ? SCMACHINE_FEED_NONE
+			: late ? SCMACHINE_FEED_LATE : SCMACHINE_FEED_EDITOR;
+	}
+}
+
+void scmachine_take_editor(scmachine_t *mc)
+{
 	for (int port = 0; port < SCMACHINE_PORTS; port++)
-		while ((n = scmachine_queue_take(&mc->to_machine[port], buf, sizeof(buf))))
-			scemu_midi_write(mc->m, port, buf, n, 0);
+		feed_port(mc, port);
+}
+
+bool scmachine_midi_write(scmachine_t *mc, int port, const uint8_t *bytes, size_t count, uint32_t offset)
+{
+	if (port < SCMACHINE_PORTS && mc->feeding[port])
+		return false;
+	return scemu_midi_write(mc->m, port, bytes, count, offset);
+}
+
+bool scmachine_midi_hold(scmachine_t *mc, int port, const uint8_t *bytes, size_t count, uint32_t offset)
+{
+	if (port >= SCMACHINE_PORTS)
+		return scemu_midi_write(mc->m, port, bytes, count, offset);
+	return (queue_empty(&mc->late[port]) && scmachine_midi_write(mc, port, bytes, count, offset))
+		|| scmachine_queue_put(&mc->late[port], bytes, count);
 }
 
 void scmachine_drop_editor(scmachine_t *mc)
 {
 	uint8_t buf[4096];
 	for (int port = 0; port < SCMACHINE_PORTS; port++)
-		while (scmachine_queue_take(&mc->to_machine[port], buf, sizeof(buf)))
+	{
+		while (scmachine_queue_take(&mc->to_machine[port], buf, sizeof(buf)) || scmachine_queue_take(&mc->late[port], buf, sizeof(buf)))
 			;
+		mc->feeding[port] = SCMACHINE_FEED_NONE;
+	}
 }
 
 static bool cd_active(scmachine_t *mc);
@@ -1681,9 +1767,9 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 
 /* ---------------------------------------------------------------- the editor's operations */
 
-void scmachine_midi_send(scmachine_t *mc, int port, const uint8_t *bytes, size_t count)
+bool scmachine_midi_send(scmachine_t *mc, int port, const uint8_t *bytes, size_t count)
 {
-	scmachine_queue_put(&mc->to_machine[port], bytes, count);
+	return scmachine_queue_put(&mc->to_machine[port], bytes, count);
 }
 
 void scmachine_read(scmachine_t *mc, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
@@ -1694,7 +1780,16 @@ void scmachine_read(scmachine_t *mc, int space, uint32_t address, uint8_t *buffe
 		return;
 	}
 	pthread_mutex_lock(&mc->lock);
-	scemu_read(mc->m, space ? SCEMU_SPACE_WAVE : SCEMU_SPACE_PROGRAM, address, buffer, count, width);
+	if (space == SCMACHINE_SPACE_CARD)
+	{
+		const size_t bytes = count * (size_t)(width / 8), size = scemu_data_card_size(mc->m);
+		std::vector<uint8_t> card(size);
+		memset(buffer, 0, bytes);
+		if (size && scemu_data_card_get(mc->m, card.data(), size) == size && address < size)
+			memcpy(buffer, card.data() + address, std::min(bytes, size - address));
+	}
+	else
+		scemu_read(mc->m, space ? SCEMU_SPACE_WAVE : SCEMU_SPACE_PROGRAM, address, buffer, count, width);
 	pthread_mutex_unlock(&mc->lock);
 }
 
@@ -1816,6 +1911,7 @@ static void *booter_thread(void *user)
 	pthread_mutex_lock(&mc->lock);
 	card_back_now(mc);
 	scmachine_wanted_write(&mc->wanted, mc->m);
+	feed_cut(mc);
 	scemu_reset(mc->m);
 	for (int n = 0; n < mc->boot_hold_count; n++)
 		scemu_button(mc->m, mc->boot_hold[n], true);
@@ -2640,7 +2736,10 @@ static char *state_request(scmachine_t *mc, const char *path, bool save)
 	const size_t kept = was ? scemu_state_save(mc->m, was, was_size) : 0;
 	const bool ok = scemu_state_load(mc->m, data, size);
 	if (ok)
+	{
+		feed_cut(mc);
 		let_go(mc->m);
+	}
 	else if (kept)
 		scemu_state_load(mc->m, was, kept);
 	pthread_mutex_unlock(&mc->lock);
@@ -2937,6 +3036,18 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 		return gain_request(mc, request);
 	if (!strcmp(word, "ext-port"))
 		return ext_port_request(mc, request);
+	if (!strcmp(word, "option-board"))
+	{
+		/* why the running machine is without the option its profile asks for, null where it is not */
+		sctext_t t = { 0 };
+		sctext_put(&t, "{\"without\":");
+		if (scmachine_ready(mc) && mc->option_without)
+			sctext_str(&t, mc->option_without);
+		else
+			sctext_put(&t, "null");
+		sctext_put(&t, "}");
+		return t.s;
+	}
 	if (!strcmp(word, "floppy-in"))
 	{
 		if (!scmachine_ready(mc))
