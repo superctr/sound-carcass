@@ -29,12 +29,14 @@
 //   tone         TONE's columns [[parameter name, heading]...]: a part's tuning and its offsets to its sound
 //   splitTab     the tab its key ranges are on, where its tabs (tops) do not say (a description made for one tab)
 //   split        { names (lower, upper, fadeLower, fadeUpper; or names(p) each part's own), color(p), soundT and soundW
-//                (the sound's heading and width), cols (columns of its own before the key range, as cols' own) }
+//                (the sound's heading and width), cols (columns of its own before the key range, as cols' own), vel (a
+//                part's velocity range's lower and upper, vel(p), where it has one: a column of its own after the keys) }
 //   opened(p)    a row opened, where it needs more read from the unit
+//   word         what a part is called in the headings ('Timbre'; 'Part' where not given)
 //   listTab      the set's own tab (its first), where it shows the parts' rows under its own values: no part strip there
 
 import { h, hasClass, live, watchStore, select, toggle, num, band, hslider } from './ui.js';
-import { slider, soundBox, partStrip, partRows, GAP, splitStrip, splitKeys, tabBar, drumStrip, meter, reserveBars, rowRange } from './strips.js';
+import { slider, soundBox, partStrip, partRows, GAP, splitStrip, splitKeys, splitScale, tabBar, drumStrip, meter, reserveBars, rowRange } from './strips.js';
 import { pack, groupBoxes } from './fxpage.js';
 import { ownPage } from './tonepage.js';
 import { noteName } from './map.js';
@@ -64,6 +66,9 @@ const revealed = (ctx, D) => {
 // the part chosen, and one chosen: the state's, or the description's own
 const cur = (ctx, D) => (D && D.cur ? D.cur() : ctx.state.part);
 const choose = (ctx, D, p) => { if (D && D.choose) D.choose(p); else ctx.state.part = p; };
+const wordOf = (D) => D.word || 'Part';
+// the number's column, as wide as its heading
+const numW = (D) => Math.max(44, Math.round(7.5 * wordOf(D).length + 14));
 const watchOf = (D, p) => { const w = D.watch && D.watch(p); return !w ? null : typeof w === 'function' ? w : watchStore(D.S, w); };
 
 // PARTS opened with a part's row open, outlined and scrolled into view
@@ -86,15 +91,17 @@ export function partsFrame(ctx, tab, sub, D, o = {}) {
 	const set = { pos: D.set.pos, name: D.set.name, list: D.set.list, sub: D.tops.some(([s]) => s === T[tab]) ? T[tab] : D.tops[0][0] };
 	const nameOf = (p, i = D.info(p)) => i.name || (i.used ? '—' : '(no sound)');
 	const here = cur(ctx, D);
+	// (the tab a part's row opens on, as its tab is called)
+	const rows = (D.tops.find(([s]) => s === (o.parts || 'Parts')) || [null, 'PARTS'])[1];
 	const list = () => D.parts.map((p) => ({ pos: D.info(p).n, name: nameOf(p), sel: p === here, go: () => D.edit(p) }));
 	let F;
 	if (!onPart) {
 		F = { crumbs: [set], tabs: D.tops, tabsFirst: true,
 			strip: sub === D.listTab ? null : partStrip(D.parts.map((p) => {
 				const i = D.info(p);
-				return { n: i.n, ch: i.ch, bank: i.bank, name: i.name, rhythm: i.rhythm, idle: !i.used, here: here === p,
+				return { n: i.n, ch: i.ch, bank: i.bank, name: i.name, rhythm: i.rhythm, idle: !i.used, here: here === p, word: wordOf(D).toUpperCase(),
 					pick: () => { choose(ctx, D, p); st.reveal = p; ctx.render(); },
-					menu: () => [{ label: 'Open in Parts', run: () => openPart(ctx, tab, p, o.parts || 'Parts', D) },
+					menu: () => [{ label: `Open in ${rows[0]}${rows.slice(1).toLowerCase()}`, run: () => openPart(ctx, tab, p, o.parts || 'Parts', D) },
 						{ label: 'Open in Mixer', run: () => { choose(ctx, D, p); ctx.goto(tab, o.mixer || 'Mixer'); } },
 						D.edit && D.canEdit(p) ? { label: `Edit ${i.rhythm ? D.rhythmWord || 'rhythm set' : D.soundWord || 'patch'}`, run: () => D.edit(p) } : null,
 						...[[D.mute, 'Mute', 'Unmute'], [D.solo, 'Solo', 'Unsolo']].filter(([f]) => f && f(p)).map(([f, on, off]) =>
@@ -191,7 +198,7 @@ export function partList(ctx, tab, D) {
 		gap: GAP,
 	};
 	const all = [
-		{ t: 'Part', w: 44, cell: (p) => h('span', { class: 'pno' }, D.info(p.n).n) },
+		{ t: wordOf(D), w: numW(D), cell: (p) => h('span', { class: 'pno' }, D.info(p.n).n) },
 		...D.cols(H),
 		D.extra ? { t: '', w: 52, cell: (p) => D.extra(p.n) } : null,
 		D.mute || D.solo ? { t: '', w: D.mute && D.solo ? 60 : 34, cell: (p) => muteSolo(ctx, D, p.n) } : null,
@@ -244,9 +251,12 @@ export function setTab(ctx, tab, D, o) {
 // a table's first columns, kept at its left: the part and its sound, its bank small before its name
 const leadCols = (D, w = 230) => {
 	const name = (p) => () => { const i = D.info(p); return h('div', { class: 'pname' }, h('small', { class: i.rhythm ? 'rhy' : null }, i.bank || ''), h('span', {}, i.name || '—')); };
-	return [{ t: 'Part', w: 44, lead: true, cell: (p) => h('span', { class: 'pno' }, D.info(p.n).n) },
+	return [{ t: wordOf(D), w: numW(D), lead: true, cell: (p) => h('span', { class: 'pno' }, D.info(p.n).n) },
 		{ t: 'Sound', w, lead: true, cell: (p) => (watchOf(D, p.n) ? live(watchOf(D, p.n), name(p.n)) : name(p.n)()) }];
 };
+
+// a table's column of switches headed by its label, which sets or clears the column (set); name the switches'
+export const colSwitch = (name, label, set) => h('span', { class: 'colsw', title: `${name}: set or clear the column`, onclick: set }, label);
 
 // MIDI: every part's channel, receive switch and receive filters in one table, a part a row, a filter a column of
 // toggles, in groups (the part's own, what it receives; a description's column may name its own, g); a column's
@@ -259,10 +269,10 @@ export function midiTable(ctx, D) {
 		const Q = (p) => (typeof q === 'function' ? q(p) : q), q0 = Q(D.parts[0]), own = typeof q === 'function';
 		const all = () => D.parts.filter((p) => at(p)).filter((p, i, l) => own || l.findIndex((x) => at(x).base === at(p).base) === i);
 		return { t: label, w: two(q0) ? 56 : 76, cls: 'tc', tip: own ? label : q0.name,
-			head: two(q0) ? h('span', { class: 'colsw', title: `${own ? label : q0.name}: set or clear the column`, onclick: () => {
+			head: two(q0) ? colSwitch(own ? label : q0.name, label, () => {
 				const on = all().some((p) => !S.get(at(p), Q(p)));
 				S.group(() => all().forEach((p) => S.set(at(p), Q(p), on ? Q(p).max : Q(p).min)));
-			} }, label) : null,
+			}) : null,
 			cell: (p) => { const a = at(p.n), x = Q(p.n); return !a ? null : two(x) ? toggle(S, a, x, { label: '' }) : select(S, a, x, { label: '', dim: (v, t) => t === 'OFF' }); } };
 	};
 	// (a column's group: the description's, else the part's own before what it receives)
@@ -285,20 +295,24 @@ export function toneTable(ctx, D) {
 }
 
 // SPLITS: a part a row, its number, channel and sound, then its key range over all 128 keys, under one keyboard in
-// the heading row
+// the heading row, and its velocity range over 1 to 127 where it has one, the keys narrower beside it
+const VEL_W = 256;
 export function splitsTable(ctx, D) {
 	const S = D.S, st = ctx.state;
 	const name = (p) => () => { const i = D.info(p); return h('div', { class: 'pname' }, h('small', { class: i.rhythm ? 'rhy' : null }, i.bank), h('span', {}, i.name || '—')); };
 	const namesOf = (p) => (typeof D.split.names === 'function' ? D.split.names(p) : D.split.names);
-	const fades = !!namesOf(D.parts[0]).fadeLower;
+	const fades = !!namesOf(D.parts[0]).fadeLower, vel = D.split.vel, kw = vel ? 976 - VEL_W : 976;
+	const grab = (p) => () => choose(ctx, D, p);
 	const cols = [
-		{ t: 'Part', w: 44, cell: (p) => h('span', { class: 'pno' }, D.info(p.n).n) },
+		{ t: wordOf(D), w: numW(D), cell: (p) => h('span', { class: 'pno' }, D.info(p.n).n) },
 		{ t: 'Ch', w: 56, cell: (p) => h('span', { class: 'pno' }, D.info(p.n).ch.replace(/^CH /, '')) },
 		{ t: D.split.soundT || 'Sound', w: D.split.soundW || 220, cell: (p) => (watchOf(D, p.n) ? live(watchOf(D, p.n), name(p.n)) : name(p.n)()) },
 		...(D.split.cols || []),
-		{ t: 'Key range', w: 976, head: h('div', {}, splitKeys({ title: fades ? 'Key range and fades: drag an end, or a fade’s dot' : 'Key range: drag an end' })),
-			cell: (p) => splitStrip(S, D.at(p.n), namesOf(p.n), { color: D.split.color ? D.split.color(p.n) : null, grab: () => choose(ctx, D, p.n) }) },
-	];
+		{ t: 'Key range', w: kw, head: h('div', {}, splitKeys({ w: kw - 16, title: fades ? 'Key range and fades: drag an end, or a fade’s dot' : 'Key range: drag an end' })),
+			cell: (p) => splitStrip(S, D.at(p.n), namesOf(p.n), { w: kw - 16, color: D.split.color ? D.split.color(p.n) : null, grab: grab(p.n) }) },
+		vel ? { t: 'Velocity', w: VEL_W, head: h('div', {}, splitScale({ w: VEL_W - 16, lo: 1, hi: 127, title: 'Velocity range: drag an end' })),
+			cell: (p) => splitStrip(S, D.at(p.n), vel(p.n), { w: VEL_W - 16, lo: 1, hi: 127, color: D.split.color ? D.split.color(p.n) : null, grab: grab(p.n) }) } : null,
+	].filter(Boolean);
 	const reveal = revealed(ctx, D);
 	return [partRows(cols, D.parts.map((p) => ({ key: p, n: p, here: cur(ctx, D) === p, idle: !D.info(p).used, reveal: reveal === p })), {}, { fixed: true, cls: 'splits' })];
 }
@@ -317,7 +331,6 @@ export function splitsTable(ctx, D) {
 export function keysFrame(ctx, sub, pre, crumbs, R) {
 	const st = ctx.state, T = tabOf(ctx);
 	const tail = sub.slice(pre.length), onKey = tail.startsWith(KEY);
-	T.rhythm = tail;
 	if (onKey)
 		T.key = tail.slice(KEY.length);
 	const all = Array.from({ length: R.hi - R.lo + 1 }, (_, i) => R.lo + i);
