@@ -236,6 +236,8 @@ private:
 	analog::Linear analog_model_{}, analog_in_model_{};
 	uint64_t stable_since_ = 0;
 	uint64_t system_since_ = 0;
+	S7DiskWait disk_wait_{};
+	uint64_t swap_until_ = 0;
 	uint32_t lcd_hash_ = 0;
 	bool lcd_content_ = false;
 	uint32_t crt_generation_ = 0;

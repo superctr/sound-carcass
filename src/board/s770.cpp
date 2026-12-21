@@ -79,11 +79,12 @@ static const loader_t LOADERS[] =
 
 constexpr uint32_t ROM_ID_BYTES = 0x4000u;
 
+/* the system's EE PROM Initialize, but System Exclusive (byte 29) on, so that an editor reaches the machine */
 static const uint16_t EEPROM_DEFAULT[64] =
 {
 	0x0107, 0x0801, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
 	0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
-	0x0000, 0x0000, 0x0000, 0x01ff, 0x0000, 0x0000, 0x0000, 0xff00,
+	0x0000, 0x0000, 0x0000, 0x01ff, 0x0100, 0x0000, 0x0000, 0xff00,
 	0x0000, 0x0000, 0x0000, 0x3c7f, 0x0000, 0x0000, 0x0001, 0x0000,
 	0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
 	0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
@@ -175,6 +176,8 @@ const char *S770::set_system_disk(const void *image, size_t size)
 	memcpy(copy.get(), image, S770_SYSTEM_BYTES);
 	system_ = std::move(copy);
 	system_size_ = size;
+	if (!frame_)
+		empty_drive_at_power_on();
 	return nullptr;
 }
 
@@ -200,6 +203,8 @@ void S770::fdc_drq(void *user, bool state)
 void S770::fdc_motor(void *user, unsigned drive, bool on)
 {
 	S770 *b = static_cast<S770 *>(user);
+	if (on)
+		b->disk_wait_.reset();
 	if (b->drive_event_)
 		b->drive_event_(b->drive_user_, SCEMU_DRIVE_FLOPPY(drive), on ? SCEMU_DRIVE_MOTOR_ON : SCEMU_DRIVE_MOTOR_OFF,
 		               b->fdc.drive[drive].present, b->frame_);
@@ -288,7 +293,8 @@ uint8_t S770::panel_read(unsigned offset)
 	switch (offset)
 	{
 	case PANEL_PORT_B:
-		return (fdc.disk_changed(0) ? 0x00 : 0x01) | (fdc.disk_hd(0) ? 0x00 : 0x02)
+		disk_wait_.sensed(frame_, rate_);
+		return (fdc.disk_changed(0) || frame_ < swap_until_ ? 0x00 : 0x01) | (fdc.disk_hd(0) ? 0x00 : 0x02)
 		                 | (digital_ ? s7_digital_status(digital_rate_, digital_emphasis_) : 0x00);
 	case PANEL_KEYS:
 	{
@@ -402,6 +408,7 @@ void S770::io_write(void *user, uint16_t address, uint16_t data, uint16_t mask)
 	else if (address >= IO_SPC && address < IO_SPC_END)
 	{
 		b->io_touched_ = true;
+		b->disk_wait_.reset();
 		if (mask & 0x00ff)
 			b->spc.write((address - IO_SPC) >> 1, data, b->cpu.states);
 	}
@@ -513,6 +520,14 @@ bool S770::init(const scemu_roms_t *roms, const scemu_config_t *config, bool dig
 	return true;
 }
 
+/* an empty drive's change line is up, and the boot ROM goes on to the SCSI units; the instant boot's system disk stands
+ * in for one in the drive */
+void S770::empty_drive_at_power_on()
+{
+	if (!fdc.has_disk(0))
+		fdc.drive[0].changed = !system_disk_fits();
+}
+
 void S770::reset()
 {
 	analog_out.reset();
@@ -521,6 +536,8 @@ void S770::reset()
 	lcd_hash_ = 0;
 	lcd_page_ = false;
 	system_since_ = 0;
+	disk_wait_.reset();
+	swap_until_ = 0;
 	state_rest_ = 0;
 	key_row_ = 0;
 	dial_.pending = 0;
@@ -548,6 +565,7 @@ void S770::reset()
 	pointer_.pending = false;
 	fdc.reset(0);
 	fdc.drive[0].changed = false;
+	empty_drive_at_power_on();
 	spc.reset(0);
 	scsi.reset();
 	ga.map();
@@ -558,6 +576,8 @@ void S770::reset()
 
 bool S770::system_disk_fits() const
 {
+	if (!system_ || loader_ < 0)
+		return false;
 	const uint8_t *sector = system_.get();
 	const uint8_t kind = sector[BOOT_SIGNATURE_BYTES];
 	return !memcmp(sector, boot_.get() + LOADERS[loader_].signature, BOOT_SIGNATURE_BYTES) && (kind == '0' || kind == '1');
@@ -566,7 +586,7 @@ bool S770::system_disk_fits() const
 void S770::instant_boot()
 {
 	trap_armed_ = false;
-	if (!system_ || loader_ < 0 || !system_disk_fits())
+	if (!system_disk_fits())
 		return;
 	const uint32_t first = system_size_ == DISK_2HD ? SYSTEM_FIRST_2HD : SYSTEM_FIRST_2DD;
 	memcpy(dram.get(), system_.get() + first, S770_SYSTEM_BYTES - first);
@@ -707,10 +727,13 @@ void S770::run_frame()
 	frame_++;
 }
 
-/* the system is up: DRAM's program running (window 0000 off the boot ROM), a page of its own drawn and settled */
+/* the system is up: DRAM's program running (window 0000 off the boot ROM), a page of its own drawn and settled; or the
+ * boot ROM waits for a system disk */
 bool S770::idle() const
 {
-	return lcd_page_ && system_since_ && frame_ - stable_since_ >= (uint64_t)rate_ * S770_SETTLE_SECONDS;
+	if (!system_since_)
+		return disk_wait_.holds(frame_, rate_);
+	return lcd_page_ && frame_ - stable_since_ >= (uint64_t)rate_ * S770_SETTLE_SECONDS;
 }
 
 /* ---------------------------------------------------------------- the panel */
@@ -796,6 +819,9 @@ void S770::state_register(StateRegistry *reg)
 	reg->var(13, lcd_hash_);
 	reg->flag(14, lcd_page_);
 	reg->var(15, system_since_);
+	reg->var(core::state_hint(16), disk_wait_.since);
+	reg->var(core::state_hint(17), disk_wait_.last);
+	reg->var(core::state_hint(18), swap_until_);
 
 	reg->chunk("CPU ");
 	cpu.state(reg);
@@ -1041,8 +1067,11 @@ void S770::set_controller(int controller)
 	eeprom.written = true;
 }
 
+/* asking for another disk, the boot ROM waits to see the drive empty: a disk put in another's place comes a second after it */
 const char *S770::set_medium(int drive, scemu_medium_kind_t kind, const Media *media)
 {
+	if (drive == SCEMU_DRIVE_FLOPPY(0) && kind != SCEMU_MEDIUM_NONE && fdc.has_disk(0) && frame_ && !system_since_)
+		swap_until_ = frame_ + (uint64_t)rate_ * S7_SWAP_SECONDS;
 	if (drive == SCEMU_DRIVE_FLOPPY(0))
 		return fdc.insert(0, kind == SCEMU_MEDIUM_NONE ? nullptr : media, cpu.states);
 	if (kind == SCEMU_MEDIUM_NONE)

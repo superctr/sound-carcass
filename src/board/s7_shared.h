@@ -20,6 +20,7 @@ namespace scemu::board
 #define S7_SCSI_UNITS 7
 #define S7_WAVE_PAGE_WORDS 2048u
 #define S7_DIAL_IDLE_READS 4
+#define S7_SWAP_SECONDS 1u
 
 //! The ROM the CPU starts from: the program ROM where one is given, else the boot ROM.
 inline const void *s7_boot_rom(const scemu_roms_t *roms, size_t *size)
@@ -82,6 +83,31 @@ struct S7Dial
 		pending += turned_up ? -1 : 1;
 		idle = S7_DIAL_IDLE_READS;
 		return turned_up ? up : down;
+	}
+};
+
+//! The boot ROM asking for a system disk, told by what it does there: it reads the drive's lines over and over, up to
+//! 1.7 s apart, and nothing from a disk, neither the drive's motor started nor a SCSI unit spoken to.
+struct S7DiskWait
+{
+	static constexpr unsigned GAP_SECONDS = 2;
+
+	uint64_t since;
+	uint64_t last;
+
+	//! Power-on, or a disk read.
+	void reset() { since = last = 0; }
+	//! The drive's lines read at `frame`.
+	void sensed(uint64_t frame, uint32_t rate)
+	{
+		if (!last || frame - last >= (uint64_t)rate * GAP_SECONDS)
+			since = frame;
+		last = frame;
+	}
+	//! Whether it has waited a second, and still does.
+	bool holds(uint64_t frame, uint32_t rate) const
+	{
+		return last && last - since >= rate && frame - last < (uint64_t)rate * GAP_SECONDS;
 	}
 };
 

@@ -253,6 +253,8 @@ void S760::fdc_drq(void *user, bool state)
 void S760::fdc_motor(void *user, unsigned drive, bool on)
 {
 	S760 *b = static_cast<S760 *>(user);
+	if (on)
+		b->disk_wait_.reset();
 	if (b->drive_event_)
 		b->drive_event_(b->drive_user_, SCEMU_DRIVE_FLOPPY(drive), on ? SCEMU_DRIVE_MOTOR_ON : SCEMU_DRIVE_MOTOR_OFF,
 		               b->fdc.drive[drive].present, b->frame_);
@@ -341,7 +343,8 @@ uint8_t S760::panel_read(unsigned offset)
 	switch (offset)
 	{
 	case PANEL_PORT_B:
-		return (fdc.disk_changed(0) ? 0x00 : 0x01) | (fdc.disk_hd(0) ? 0x00 : 0x02)
+		disk_wait_.sensed(frame_, rate_);
+		return (fdc.disk_changed(0) || frame_ < swap_until_ ? 0x00 : 0x01) | (fdc.disk_hd(0) ? 0x00 : 0x02)
 		                 | (option_ ? s7_digital_status(digital_rate_, digital_emphasis_) : 0x00);
 	case PANEL_KEYS:
 	{
@@ -447,6 +450,7 @@ void S760::io_write(void *user, uint16_t address, uint16_t data, uint16_t mask)
 	else if (address >= IO_SPC && address < IO_SPC_END)
 	{
 		b->io_touched_ = true;
+		b->disk_wait_.reset();
 		if (mask & 0x00ff)
 			b->spc.write((address - IO_SPC) >> 1, data, b->cpu.states);
 	}
@@ -571,6 +575,8 @@ void S760::reset()
 	crt_generation_ = 0;
 	crt_since_ = 0;
 	system_since_ = 0;
+	disk_wait_.reset();
+	swap_until_ = 0;
 	state_rest_ = 0;
 	p1_ = P1_RESET;
 	key_row_ = 0;
@@ -775,11 +781,13 @@ void S760::run_frame()
 }
 
 /* the system is up: DRAM's program running (window 0000 off the boot ROM), a page of its own drawn on the LCD or the
- * CRT, and both settled */
+ * CRT, and both settled; or the boot ROM waits for a system disk */
 bool S760::idle() const
 {
+	if (!system_since_)
+		return disk_wait_.holds(frame_, rate_);
 	const uint64_t settle = (uint64_t)rate_ * S760_SETTLE_SECONDS;
-	return lcd_content_ && system_since_ && frame_ - stable_since_ >= settle
+	return lcd_content_ && frame_ - stable_since_ >= settle
 	       && frame_ - crt_since_ >= settle;
 }
 
@@ -879,6 +887,9 @@ void S760::state_register(StateRegistry *reg)
 	reg->var(16, crt_since_);
 	reg->var(17, system_since_);
 	reg->flag(18, option_);
+	reg->var(core::state_hint(19), disk_wait_.since);
+	reg->var(core::state_hint(20), disk_wait_.last);
+	reg->var(core::state_hint(21), swap_until_);
 
 	reg->chunk("CPU ");
 	cpu.state(reg);
@@ -1113,8 +1124,11 @@ void S760::set_drive_events(void (*fn)(void *user, int drive, scemu_drive_event_
 	drive_user_ = user;
 }
 
+/* asking for another disk, the boot ROM waits to see the drive empty: a disk put in another's place comes a second after it */
 const char *S760::set_medium(int drive, scemu_medium_kind_t kind, const Media *media)
 {
+	if (drive == SCEMU_DRIVE_FLOPPY(0) && kind != SCEMU_MEDIUM_NONE && fdc.has_disk(0) && frame_ && !system_since_)
+		swap_until_ = frame_ + (uint64_t)rate_ * S7_SWAP_SECONDS;
 	if (drive == SCEMU_DRIVE_FLOPPY(0))
 		return fdc.insert(0, kind == SCEMU_MEDIUM_NONE ? nullptr : media, cpu.states);
 	if (kind == SCEMU_MEDIUM_NONE)

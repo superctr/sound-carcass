@@ -181,6 +181,7 @@ private:
 	void panel_write(unsigned offset, uint8_t data);
 	bool system_disk_fits() const;
 	void instant_boot();
+	void empty_drive_at_power_on();
 	bool at_loader() const;
 	void run_cpu(uint64_t target);
 	uint32_t lcd_hash(bool *page) const;
@@ -242,6 +243,8 @@ private:
 	analog::Linear analog_model_{}, analog_in_model_{};
 	uint64_t stable_since_ = 0;
 	uint64_t system_since_ = 0;
+	S7DiskWait disk_wait_{};
+	uint64_t swap_until_ = 0;
 	uint32_t lcd_hash_ = 0;
 	bool lcd_page_ = false;
 	core::MidiQueue midi_{};
