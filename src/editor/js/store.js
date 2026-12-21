@@ -4,6 +4,7 @@
 // resting value.
 
 import { platform } from './platform.js';
+import { HELD, isHeld } from './midi.js';
 
 export class Store {
 	constructor(map, midi) {
@@ -16,14 +17,21 @@ export class Store {
 		this.onEdit = () => {};
 		this.linked = null;             // (at, param) -> more leaves an edit goes to as well, or [leaf, name]s
 		this.follows = null;            // (at, param, value) -> [[param, value], ...] an edit's consequences in its leaf
+		// the history: every step, each on the edit buffers it changed (keys); a buffer's history is its steps
 		this.undoStack = [];
 		this.redoStack = [];
+		this.keysOf = null;             // (at) -> the edit buffer a leaf is in, '' where it is in none (the unit's own)
+		this.front = null;              // () -> the buffers the page in front acts on, its own first; null: all of them
+		this.marks = new Map();         // buffer -> { writtenAt, stale, replaced, from, since }
+		this.seq = 0;
 		this.grouping = null;
 		this.onHistory = () => {};
 		this.onReplay = () => {};       // (step) an undone or redone step
 		this.onUnitEdit = () => {};     // ([{ at, p }]) the parameters a data set the unit sent unasked changed
 		this.written = new Map();
-		this.tick = 0;                  // a count of the leaves heard whole, each stamped with it (when)
+		this.tick = 0;                  // a count of the leaves heard whole, each stamped with it (when; a name read alone: namedWhen)
+		this.chosen = 0;                // the count when a sound or a mode was last chosen: what was heard before, not the unit's now
+		this.foundAt = 0;               // the count when the unit was last switched on or found: what it holds that never changes too
 		this.runs = null;               // a block read a stretch or a parameter at a time (runsOf), else whole       // an address -> the count of DT1s sent (midi.writes) when it was last written
 		midi.onData = (addr, data, asOf, own) => this.apply(addr, data, false, asOf, own);
 	}
@@ -151,7 +159,7 @@ export class Store {
 			const old = this.decode(l.bytes, pp);
 			if (old === v) {
 				if (force)
-					this.queue(l.base + pp.offset, [...l.bytes.slice(pp.offset, pp.offset + pp.size)]);
+					this.queue(l.base + pp.offset, [...l.bytes.slice(pp.offset, pp.offset + pp.size)], pp);
 				continue;
 			}
 			this.encode(l.bytes, pp, v);
@@ -163,11 +171,11 @@ export class Store {
 			for (const [q, w] of more)
 				this.encode(l.bytes, q, w);
 			this.notify(l.base, pp);
-			this.queue(l.base + pp.offset, [...l.bytes.slice(pp.offset, pp.offset + pp.size)]);
+			this.queue(l.base + pp.offset, [...l.bytes.slice(pp.offset, pp.offset + pp.size)], pp);
 			step.push({ at: a, p: pp, old, v });
 			more.forEach(([q, w], i) => {
 				this.notify(l.base, q);
-				this.queue(l.base + q.offset, [...l.bytes.slice(q.offset, q.offset + q.size)]);
+				this.queue(l.base + q.offset, [...l.bytes.slice(q.offset, q.offset + q.size)], q);
 				if (was[i] !== w)
 					step.push({ at: a, p: q, old: was[i], v: w });
 			});
@@ -221,12 +229,96 @@ export class Store {
 			this.push(step);
 	}
 
-	// what is edited is replaced (another sound chosen into it): the steps before no longer apply
-	clearHistory() {
-		this.undoStack = [];
-		this.redoStack = [];
+	// The edit buffers' histories over the one list.  A step is on the buffers whose leaves it changed (a step on two,
+	// a program and its drum kit, is on both); UNDO and REDO take the latest step on the buffers the page in front
+	// acts on.  A buffer's marks: the step on top of its history as it was last written into a slot (writtenAt), and
+	// whether it holds edits its history no longer has (stale: filled anew, or changed by the unit unasked)
+	ownKey() { const f = this.front ? this.front() : null; return f ? f[0] : ''; }
+	frontKeys() { return this.front ? this.front() : null; }
+	stepKeys(step) { return [...new Set(step.map((s) => (this.keysOf ? this.keysOf(s.at) : '')))]; }
+	touches(e, keys) { return !keys || (e.keys || ['']).some((k) => keys.includes(k)); }
+	lastIn(stack, keys) {
+		for (let i = stack.length - 1; i >= 0; i--)
+			if (this.touches(stack[i], keys))
+				return stack[i];
+		return null;
+	}
+	// the step UNDO (or REDO) takes on these buffers, or null
+	topOf(keys = this.frontKeys(), stack = 'undoStack') { return this.lastIn(this[stack], keys); }
+	canUndo(keys = this.frontKeys()) { return !!this.topOf(keys); }
+	canRedo(keys = this.frontKeys()) { return !!this.topOf(keys, 'redoStack'); }
+	mark(key = this.ownKey()) {
+		let m = this.marks.get(key);
+		if (!m)
+			this.marks.set(key, m = { writtenAt: null, stale: false, replaced: null, from: null, since: 0 });
+		return m;
+	}
+	// steps taken out of the history; a buffer they were on that keeps its history keeps its marks: written where the
+	// step it was written at goes (the one before it its mark), holding edits its history lacks where an unwritten one
+	// goes
+	dropSteps(drop) {
+		for (const e of this.undoStack.filter(drop))
+			for (const k of e.keys || ['']) {
+				const m = this.marks.get(k);
+				if (!m)
+					continue;
+				const at = this.undoStack.indexOf(e), w = m.writtenAt ? this.undoStack.indexOf(m.writtenAt) : -1;
+				if (m.writtenAt === e) {
+					let i = at - 1;
+					while (i >= 0 && (drop(this.undoStack[i]) || !this.touches(this.undoStack[i], [k])))
+						i--;
+					m.writtenAt = i >= 0 ? this.undoStack[i] : null;
+				} else if (at > w)
+					m.stale = true;
+			}
+		this.undoStack = this.undoStack.filter((e) => !drop(e));
+		this.redoStack = this.redoStack.filter((e) => !drop(e));
+	}
+	// what is edited is replaced (another sound chosen into a buffer): that buffer's steps (keys), or every one, no
+	// longer apply; its marks start again
+	clearHistory(keys = null) {
+		if (!keys) {
+			this.undoStack = [];
+			this.redoStack = [];
+			this.marks.clear();
+		} else {
+			this.dropSteps((e) => this.touches(e, keys));
+			for (const k of keys)
+				this.marks.delete(k);
+		}
 		this.onHistory();
 	}
+	// a buffer written into a slot, its history kept: the edits up to here are written (an edit after it a step of its
+	// own), and an undo past here makes them unwritten again
+	markWritten(key = this.ownKey()) {
+		const m = this.mark(key);
+		m.writtenAt = this.lastIn(this.undoStack, [key]);
+		m.stale = false;
+		m.replaced = null;
+		if (m.writtenAt)
+			m.writtenAt.time = -Infinity;
+		this.onHistory();
+	}
+	// whether a buffer holds edits not written into a slot: its history moved on from where it was written (or loaded),
+	// or edits its history does not hold
+	unwritten(key = this.ownKey()) {
+		const m = this.marks.get(key);
+		return !!(m && m.stale) || this.lastIn(this.undoStack, [key]) !== (m ? m.writtenAt : null);
+	}
+	// a buffer's edit state, and put back as it was (a sound auditioned over it, then put back)
+	editState(key = this.ownKey()) {
+		return { key, mark: { ...this.mark(key) }, undo: this.undoStack.filter((e) => this.touches(e, [key])), redo: this.redoStack.filter((e) => this.touches(e, [key])) };
+	}
+	restoreEdits(E) {
+		const k = E.key, bySeq = (a, b) => a.seq - b.seq;
+		const mine = (e) => this.touches(e, [k]);
+		this.undoStack = [...this.undoStack.filter((e) => !mine(e)), ...E.undo].sort(bySeq);
+		this.redoStack = [...this.redoStack.filter((e) => !mine(e)), ...E.redo].sort(bySeq);
+		this.marks.set(k, { ...E.mark });
+		this.onHistory();
+	}
+	// whether an edit is a step: not where the unit is out of reach, which did not hear it
+	reached() { return !this.midi.held; }
 
 	record(step) {
 		if (this.grouping) {
@@ -244,7 +336,9 @@ export class Store {
 
 	// a step to undo, run on into the one before where it sets the same parameters soon after it (a drag)
 	push(step) {
-		const now = platform.now();
+		if (!this.reached())
+			return;
+		const now = platform.now(), keys = this.stepKeys(step);
 		const top = this.undoStack[this.undoStack.length - 1];
 		const same = top && top.step && now - top.time < 700 && top.step.length === step.length
 			&& top.step.every((s, i) => s.at.base === step[i].at.base && s.p === step[i].p);
@@ -252,21 +346,23 @@ export class Store {
 			top.step.forEach((s, i) => { s.v = step[i].v; });
 			top.time = now;
 		} else
-			this.undoStack.push({ step, time: now });
-		if (this.undoStack.length > 500)
-			this.undoStack.shift();
-		this.redoStack = [];
+			this.undoStack.push({ step, time: now, keys, seq: ++this.seq });
+		if (this.undoStack.length > 500) {
+			const first = this.undoStack[0];
+			this.dropSteps((e) => e === first);
+		}
+		this.redoStack = this.redoStack.filter((e) => !this.touches(e, keys));
 		this.onHistory();
 	}
 
 	// a step that is no values (a wave edited on the host): { kind, undo(), redo(), busy() } its own, undo and redo
 	// each a promise of whether it was done (the step moves from one stack to the other only then); only the last of a
 	// kind stays undoable where `one` (what it undoes is kept one deep)
-	pushAction(action, one = false) {
+	pushAction(action, one = false, keys = [this.ownKey()]) {
 		if (one)
 			this.dropActions(action.kind);
-		this.undoStack.push({ action, time: platform.now() });
-		this.redoStack = [];
+		this.undoStack.push({ action, time: platform.now(), keys, seq: ++this.seq });
+		this.redoStack = this.redoStack.filter((e) => !this.touches(e, keys));
 		this.onHistory();
 	}
 	dropActions(kind) {
@@ -276,38 +372,39 @@ export class Store {
 		this.onHistory();
 	}
 
-	undo() {
-		const top = this.undoStack[this.undoStack.length - 1];
+	undo(keys = this.frontKeys()) {
+		const top = this.topOf(keys);
 		if (top && top.action && top.action.busy && top.action.busy())
 			return;
 		if (top && top.action)
 			return this.runAction(top, 'undoStack', 'redoStack', 'undo');
-		const e = this.undoStack.pop();
-		if (!e)
+		if (!top)
 			return;
-		for (const s of e.step)
-			s.p.name === '\u0000name' ? this.setName(s.at, s.old, s.n, false) : this.set(s.at, s.p, s.old, false);
-		this.onEdit(e.step[0].at, null);
-		this.onReplay(e.step);
+		const e = this.undoStack.splice(this.undoStack.indexOf(top), 1)[0];
+		this.replay(e, 'old');
 		this.redoStack.push(e);
 		this.onHistory();
 	}
 
-	redo() {
-		const top = this.redoStack[this.redoStack.length - 1];
+	redo(keys = this.frontKeys()) {
+		const top = this.topOf(keys, 'redoStack');
 		if (top && top.action && top.action.busy && top.action.busy())
 			return;
 		if (top && top.action)
 			return this.runAction(top, 'redoStack', 'undoStack', 'redo');
-		const e = this.redoStack.pop();
-		if (!e)
+		if (!top)
 			return;
-		for (const s of e.step)
-			s.p.name === '\u0000name' ? this.setName(s.at, s.v, s.n, false) : this.set(s.at, s.p, s.v, false);
-		this.onEdit(e.step[0].at, null);
-		this.onReplay(e.step);
+		const e = this.redoStack.splice(this.redoStack.indexOf(top), 1)[0];
+		this.replay(e, 'v');
 		this.undoStack.push(e);
 		this.onHistory();
+	}
+	// a step's values set as they were (old) or as it left them (v), nothing recorded
+	replay(e, which) {
+		for (const s of e.step)
+			s.p.name === '\u0000name' ? this.setName(s.at, s[which], s.n, false) : this.set(s.at, s.p, s[which], false);
+		this.onEdit(e.step[0].at, null);
+		this.onReplay(e.step);
 	}
 
 	// an action's undo or redo (`how`) run, one at a time; its step moved from the stack named `from` to `to` once it
@@ -320,7 +417,7 @@ export class Store {
 		return Promise.resolve(e.action[how]()).then((ok) => {
 			const stack = this[from], at = stack.indexOf(e);
 			if (ok !== false && at >= 0) {
-				const last = at === stack.length - 1;
+				const last = !stack.slice(at + 1).some((x) => this.touches(x, e.keys));
 				stack.splice(at, 1);
 				if (last)
 					this[to].push(e);
@@ -355,7 +452,8 @@ export class Store {
 		}
 	}
 
-	queue(addr, bytes) {
+	// (p: the parameter written, for a store whose unit is sent parameters rather than addresses)
+	queue(addr, bytes, p = null) {
 		this.pending.set(addr, bytes);
 		if (!this.flushTimer)
 			this.flushTimer = platform.timer(() => this.flush(), 20);
@@ -448,7 +546,8 @@ export class Store {
 						changed.push({ at: { id: l.id, base: l.base }, p });
 			// some of it heard from the unit (a row of a parameter across leaves gives each a byte)
 			l.seen = true;
-			if (lo === l.base && hi === l.base + l.bytes.length) {
+			const whole = lo === l.base && hi === l.base + l.bytes.length;
+			if (whole) {
 				l.known = true;
 				l.when = ++this.tick;
 			}
@@ -456,6 +555,7 @@ export class Store {
 			if (lo === l.base && hi - lo >= Math.min(12, l.bytes.length)) {
 				l.named = true;
 				l.shown = null;
+				l.namedWhen = whole ? l.when : ++this.tick;
 			}
 			if (!quiet)
 				this.notify(l.base, null);
@@ -494,13 +594,15 @@ export class Store {
 	// it: what is not sent by then is not (midi.rq1)
 	async readRange(addr, n, alive = null) {
 		const got = await this.midi.rq1(addr, n, null, alive);
+		if (isHeld(got))
+			return HELD;
 		if (got)
 			this.apply(addr, [...got], false, got.asOf);
 		return !!got;
 	}
 
 	// a leaf read from the unit: whole (or its first n bytes), or as the unit answers (runs); `only` some of its
-	// parameters; alive() as readRange's
+	// parameters; alive() as readRange's.  Whether it was read: HELD (midi.js) where the unit was held back
 	async read(at, n, only = null, alive = null) {
 		const l = this.leaf(at);
 		if (this.runs && !n || only) {
@@ -509,10 +611,13 @@ export class Store {
 				if (alive && !alive())
 					return false;
 				const got = await this.midi.rq1(l.base + a, b - a, null, alive);
+				if (isHeld(got))
+					return HELD;
 				if (got)
 					this.apply(l.base + a, [...got], false, got.asOf);
 				ok = ok && !!got;
 			}
+			l.unheard = ok ? 0 : ++this.tick;
 			if (ok && !only) {
 				l.known = true;
 				l.when = ++this.tick;
@@ -520,12 +625,42 @@ export class Store {
 			return ok;
 		}
 		const got = await this.midi.rq1(l.base, n || l.bytes.length, null, alive);
+		if (isHeld(got))
+			return HELD;
+		l.unheard = got || (alive && !alive()) ? 0 : ++this.tick;
 		if (got) {
 			this.apply(l.base, [...got], false, got.asOf);
 			if (!n)
 				l.known = true;
 		}
 		return !!got;
+	}
+
+	// a sound or a mode chosen (by the editor or on the unit): the buffers' leaves heard before it are read again
+	// before they are relied on; all, the unit switched on or found again: everything it holds
+	chose(all = false) {
+		this.chosen = ++this.tick;
+		if (all)
+			this.foundAt = this.chosen;
+	}
+
+	// whether the store holds a leaf (its first n bytes: a name) as the unit has it now: heard from the unit, or sent
+	// to it, since a sound was last chosen anywhere (chose) and since its buffer's own was (its mark's since)
+	holds(at, n = 0) {
+		const l = this.leaves.get(`${at.base}:${at.id}`);
+		return !!l && this.since(at, Math.max(l.known ? l.when || 0 : 0, n && l.named ? l.namedWhen || 0 : 0));
+	}
+	// whether the unit left the last request for a leaf unanswered, as holds' since then: what only shows it (a copy's
+	// list of names) does not ask again
+	unheard(at) {
+		const l = this.leaves.get(`${at.base}:${at.id}`);
+		return !!l && this.since(at, l.unheard || 0);
+	}
+	since(at, when) {
+		if (!when)
+			return false;
+		const key = this.keysOf ? this.keysOf(at) : '', m = key ? this.marks.get(key) : null;
+		return when > Math.max(this.chosen, m ? m.since || 0 : 0);
 	}
 
 	async readAll(ats) {

@@ -17,18 +17,19 @@ function partOf(ctx, kind) {
 	return ed && ed.kind === kind ? ed.part : ctx.part;
 }
 
-// the edits dropped, asked first where there are any
-const mayDrop = async (ctx, what) => !ctx.dirty() || platform.confirm(`Drop the edits to the ${what}?`);
+// the edits to the sound in a kind's buffer (part's) dropped, asked first where there are any; edits made to another
+// buffer are not this one's to drop, and stay where they are
+const mayDrop = async (ctx, kind, part, what) => !ctx.dirty({ kind, part }) || platform.confirm(`Drop the edits to the ${what}?`);
 
 // INIT and COPY FROM… of a sound as actions: { init: { run, can, title }, copy: { run, title } or null }
 export function soundActions(ctx, kind, o = {}) {
 	const what = singular(kind), part = partOf(ctx, kind);
 	const init = o.init || (async () => {
-		if (await mayDrop(ctx, what))
+		if (await mayDrop(ctx, kind, part, what))
 			await initSound(ctx, kind, part);
 	});
 	const copy = o.copy || (() => soundPicker(ctx, part, kind, { files: true, copy: async (bank, k) => {
-		if (await mayDrop(ctx, what))
+		if (await mayDrop(ctx, kind, part, what))
 			await copyInto(ctx, kind, part, bank, k);
 	} }));
 	const can = o.can ?? hasInit(ctx, kind);
