@@ -62,9 +62,9 @@ typedef struct scmachine_hooks
 	void (*power_off)(void *user);
 	/* the load on its own thread ended, ready or failed (scmachine_start's), on that thread */
 	void (*finished)(void *user);
-	/* on a machine whose disc plays in the host's own player (player.external), what the host auditions (LIBRARY's
-	 * samples), heard where that player feeds the machine: `frames` of it written to `pair` (24-bit words,
-	 * interleaved) at `rate`, before each stretch, the lock held; false, and the pair untouched, while nothing sounds */
+	/* where the host's player goes into the machine (player.to an input pair), what the host auditions (LIBRARY's
+	 * samples), heard at that pair: `frames` of it written to `pair` (24-bit words, interleaved) at `rate`, before
+	 * each stretch, the lock held; false, and the pair untouched, while nothing sounds */
 	bool (*audition)(void *user, int32_t *pair, size_t frames, uint32_t rate);
 } scmachine_hooks_t;
 
@@ -82,7 +82,8 @@ typedef struct scmachine_given
 
 struct scmachine_player
 {
-	bool external, loop;
+	bool external, into_input, loop;
+	int to;                      /* the input pair the player and the auditions go to; -1 the sound card */
 	scemu_disk_t *disc;
 	char path[1024];
 	int state;
@@ -174,8 +175,9 @@ typedef struct scmachine
 	/* the pairs' gains as the profile has them, and a CD-ROM drive's sound in the main output; 1 << 16 as it comes */
 	SCEMU_ATOMIC(int) out_gain[SCEMU_MAX_OUTPUTS], pair_gain[SCEMU_MAX_INPUTS], cd_gain;
 	int32_t in_feed[SCEMU_MAX_INPUTS][2 * SCMACHINE_PART];   /* an input as its gain leaves it, a render's part at a time */
-	/* A CD-ROM drive playing: its sound goes to the main output and into the DIGITAL IN pair (digital_pair, -1 on a
-	 * machine without one), which is declared a signal at the disc's rate while a drive plays or is paused and at the
+	/* The digital pair the player feeds (digital_pair, -1 none): player.to where that is a digital pair, and a SCSI
+	 * sampler's DIGITAL IN where the player goes to the sound card.  A CD-ROM drive playing: its sound goes to the main
+	 * output and to that pair (or the analog pair the player goes to), which is declared a signal at the disc's rate while a drive plays or is paused and at the
 	 * machine's while the host feeds the pair or auditions into it (an audition with a disc in: the disc's rate, the
 	 * audition summed with it).  What the drive played in one part is heard in the next, a few frames
 	 * held back so that every part has its whole count: the drive gives a frame more or less than the machine ran. */
@@ -183,13 +185,14 @@ typedef struct scmachine
 	uint32_t digital_pairs;            /* the model's digital input pairs, a bit each */
 	uint32_t digital_declared[SCEMU_MAX_INPUTS];   /* the signal each was last declared */
 	bool digital_emphasis;
-	/* the host's own CD player, on a machine with a digital input and no drive (external): its disc (a cue sheet's, or
-	 * a WAV file's one track), what it does (a scemu_cd_state_t) and the frame of the disc it is at, and whether it
-	 * goes round its track; its sound feeds the digital input */
+	/* the host's own CD player, on a machine with inputs and no SCSI bus (external): its disc (a cue sheet's, or a WAV
+	 * file's one track), what it does (a scemu_cd_state_t) and the frame of the disc it is at, and whether it goes
+	 * round its track; its sound goes where the profile's player_to says (player.to): a digital pair as the disc's
+	 * words, an analog one (into_input) summed with what the host's input gives it at the CD player's gain, or the
+	 * main output at that gain */
 	struct scmachine_player player;
 	struct scmachine_cd cd;
-	/* the host's audition (hooks.audition) for a part: into the DIGITAL IN pair of a machine with the host's player,
-	 * summed with the disc's or the host's input */
+	/* the host's audition (hooks.audition) for a part: into the pair the player goes to, summed with what else it has */
 	int32_t audition_part[2 * SCMACHINE_PART];
 	pthread_t booter;
 	bool booter_started;
@@ -231,6 +234,7 @@ typedef struct scmachine
 	 * at listen_rate into listen_buf; listen_unheard where the machine ran meanwhile without the main pair rendered;
 	 * once whole, what it found (listen_done: its peak and fundamental) in place of the buffer; under the lock */
 	float *listen_buf;
+	int listen_pair;                 /* the input pair listened to ("listen SECONDS input KEY"), -1 the main pair */
 	size_t listen_want, listen_have;
 	uint32_t listen_rate;
 	bool listen_unheard, listen_done;
@@ -286,6 +290,9 @@ bool scmachine_midi_hold(scmachine_t *mc, int port, const uint8_t *bytes, size_t
 int scmachine_cd_drive(scmachine_t *mc);
 /* the pairs' gains taken from the profile again, after one was changed */
 void scmachine_gains(scmachine_t *mc);
+/* the key of the input pair a model's host player and auditions go to unless its profile says (player_to), or "card",
+ * the sound card */
+const char *scmachine_player_to_default(const char *model);
 void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS],
                       const int32_t *const ins_at[SCEMU_MAX_INPUTS], size_t frames);
 /* switched off or booting: the editor's messages dropped */
@@ -307,8 +314,9 @@ bool scmachine_number(scmachine_t *mc, const char *name, int *value);
 bool scmachine_glass(scmachine_t *mc, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height);
 bool scmachine_video(scmachine_t *mc, int output, uint32_t *generation, uint8_t *rgba, size_t size, int *width, int *height);
 /* The MACHINE page's requests about the machine itself: "progress", "key NAME 1|0", "timeline", "dial N", "knob K N",
- * "lamps", "mode", "power [0|1]" and "combos", as scgui.c's op_machine tells them, "video", "pointer OUTPUT X Y", "mouse
- * DX DY BUTTONS", "remote NAME 1|0" and "remote-dial N" (a sampler's CRT, its pointer, its mouse and its RC-100: machine.c's
+ * "lamps", "mode", "power [0|1]", "combos" and "player-to [KEY]" (where the host's player and the auditions go:
+ * machine.c's player_to_request; "player-to-of MODEL" where a model's go unless its profile says), as
+ * scgui.c's op_machine tells them, "video", "pointer OUTPUT X Y", "mouse DX DY BUTTONS", "remote NAME 1|0" and "remote-dial N" (a sampler's CRT, its pointer, its mouse and its RC-100: machine.c's
  * ext_request), "disk-new MB PATH" (a blank
  * disk image made, scemu_disk_create), "state-save PATH" and "state-load PATH" (the whole machine to a file with its
  * profile and media after it, host/states.h, and back from one of the same model; a state that will not load, or was
@@ -316,9 +324,9 @@ bool scmachine_video(scmachine_t *mc, int output, uint32_t *generation, uint8_t 
  * states' folder), "state-check PATH" (what a load would refuse or warn of, the disks hashed), "state-delete PATH" and
  * "state-rename PATH\nNAME"; "display" (the display as text: { kind: "character", lines: [two] }, or a graphic one's
  * { kind: "graphic", width, height, generation, hash }), "listen SECONDS" (the main pair from now on heard for so long,
- * at most 20 s) and "listen" ({ state: "listening" | "done" | "none", seconds, peak (dBFS, the louder channel's
- * sum's), f0 (Hz, the fundamental of the loudest stretch, 0 where none is found), rate (Hz, the frames' rate) }); NULL
- * for any other. */
+ * at most 20 s; "listen SECONDS input KEY" an input pair, what it is given as its gains leave it) and "listen" ({ state: "listening" | "done" | "none", seconds, peak (dBFS, the louder channel's
+ * sum's), f0 (Hz, the fundamental of the loudest stretch, 0 where none is found), rate (Hz, the frames' rate) }); NULL for
+ * any other. */
 char *scmachine_request(scmachine_t *mc, const char *request);
 /* "folder-show PATH": the folder opened in the desktop's file browser (files.h's scemu_open_folder); without a path
  * { can: true }, where this host opens one.  NULL for another request */
@@ -354,7 +362,8 @@ char *sctext_answer(const char *ok_or_error);
  * deep, known by their contents (`first` whether none is written yet) */
 void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole);
 /* whether a profile as written (`now`) asks for another machine than the one `running` was made of: its keys as
- * scmachine_put_profile has them differ, the reset, the map and the port's device (taken at once) aside */
+ * scmachine_put_profile has them differ, the reset, the map, the port's device and where the player goes (taken at
+ * once) aside */
 bool scmachine_profile_changed(const scgui_profile_t *running, const scgui_profile_t *now);
 /* the requests of the settings wanted for the next start (scmachine_wanted_t), on machine m: "controller [N]" the
  * sampler's Controller ({ controller, wanted }, the unit's and the one wanted, null where none), "unit-setting KEY [N]"

@@ -307,6 +307,8 @@ void scmachine_put_profile(sctext_t *t, const scgui_profile_t *p, bool whole)
 	sctext_put(t, ",\"drive_sounds\":%s,\"option_board\":%s,\"ext_port\":", p->drive_sounds ? "true" : "false",
 	           p->option_board ? "true" : "false");
 	sctext_str(t, p->ext_port);
+	sctext_put(t, ",\"player_to\":");
+	sctext_str(t, p->player_to);
 	sctext_put(t, ",\"nvram\":");
 	sctext_str(t, p->nvram);
 	sctext_put(t, ",\"nvram_format\":\"%s\",\"fix_timer_relink\":%s,\"fix_xfer_masked\":%s,\"fix_dt1_dp\":%s,\"reset\":",
@@ -381,6 +383,7 @@ bool scmachine_profile_changed(const scgui_profile_t *running, const scgui_profi
 	memcpy(p->reset, running->reset, sizeof(p->reset));
 	memcpy(p->map, running->map, sizeof(p->map));
 	memcpy(p->ext_port, running->ext_port, sizeof(p->ext_port));
+	memcpy(p->player_to, running->player_to, sizeof(p->player_to));
 	sctext_t a = { 0 }, b = { 0 };
 	scmachine_put_profile(&a, running, false);
 	scmachine_put_profile(&b, p, false);
@@ -828,6 +831,46 @@ static int digital_pair_of(const scemu_model_info_t *info)
 	return -1;
 }
 
+/* the pair the host's player and its auditions go to unless the profile says (player_to), -1 the sound card: a
+ * sampler's the sound card, its input heard only on a sampling page or the like; another machine's DIGITAL IN, else
+ * its first analog input */
+static int player_to_default(const scemu_model_info_t *info)
+{
+	int analog = -1;
+	for (int k = 0; k < info->input_count && analog < 0; k++)
+		if (!info->inputs[k].digital)
+			analog = k;
+	if (info->category && !strcmp(info->category, "Samplers"))
+		return -1;
+	const int digital = digital_pair_of(info);
+	return digital >= 0 ? digital : analog;
+}
+
+/* the pair a player_to names, -1 the sound card, -2 none of the model's */
+static int player_pair_named(const scemu_model_info_t *info, const char *key)
+{
+	if (!strcmp(key, "card"))
+		return -1;
+	for (int k = 0; key[0] && k < info->input_count && k < SCEMU_MAX_INPUTS; k++)
+		if (!strcmp(info->inputs[k].key, key))
+			return k;
+	return -2;
+}
+
+/* the pair a profile's player_to names, -1 the sound card; the model's own where it names none of its pairs */
+static int player_to_of(const scemu_model_info_t *info, const char *key)
+{
+	const int k = player_pair_named(info, key);
+	return k == -2 ? player_to_default(info) : k;
+}
+
+const char *scmachine_player_to_default(const char *model)
+{
+	const scemu_model_info_t *info = scemu_model_info(model);
+	const int k = info ? player_to_default(info) : -1;
+	return k < 0 ? "card" : info->inputs[k].key;
+}
+
 static void gains_apply(scmachine_t *mc)
 {
 	const scgui_profile_t *p = &mc->profile;
@@ -840,10 +883,16 @@ static void gains_apply(scmachine_t *mc)
 	}
 	atomic_store(&mc->cd_gain, (int)(level_gain(p->cd_gain) * 65536 + 0.5));
 	const scemu_model_info_t *info = scemu_model_info(p->model);
-	mc->digital_pair = info ? digital_pair_of(info) : -1;
 	mc->digital_pairs = info ? digital_pairs_of(info) : 0;
-	/* with a digital input and no SCSI bus, a disc plays in the host's own player */
-	mc->player.external = info && mc->digital_pair >= 0 && !info->sockets.scsi_ids;
+	/* the host's player stands in for a drive on a machine with inputs and no SCSI bus; it and the auditions go to one
+	 * place, an input pair or the sound card, and so does a SCSI sampler's drive's disc, which is heard on the main
+	 * output besides; with the sound card chosen there, a sampler's disc feeds DIGITAL IN as well */
+	const int to = info ? player_to_of(info, p->player_to) : -1;
+	const bool digital = to >= 0 && info->inputs[to].digital;
+	mc->player.to = to;
+	mc->digital_pair = digital ? to : info && to < 0 && info->sockets.scsi_ids ? digital_pair_of(info) : -1;
+	mc->player.into_input = to >= 0 && !digital;
+	mc->player.external = info && info->input_count && !info->sockets.scsi_ids;
 }
 
 void scmachine_gains(scmachine_t *mc) { gains_apply(mc); }
@@ -1681,17 +1730,18 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 			ins[p] = ins_at && ins_at[p] ? ins_at[p] + done * 2 : NULL;
 		/* a disc playing takes the digital input, which is a signal at its rate; else the host's, at the machine's */
 		const bool disc = cd_part(mc, part);
-		/* the host's audition, where its own player feeds the machine */
-		const bool heard = mc->player.external && mc->hooks.audition
-		                   && mc->hooks.audition(mc->hooks.user, mc->audition_part, part, mc->rate);
+		/* the host's audition, where the player goes into the machine */
+		const int to = mc->player.to;
+		const bool heard = to >= 0 && mc->hooks.audition && mc->hooks.audition(mc->hooks.user, mc->audition_part, part, mc->rate);
 		/* each digital input a signal at the machine's rate while the host feeds it, the player's pair at the disc's */
 		const uint32_t own = mc->rate == 44100 || mc->rate == 48000 || mc->rate == 32000 ? mc->rate : 0;
 		const bool drive = mc->digital_pair >= 0 && (disc || mc->cd.count || cd_active(mc));
+		const bool fed = to >= 0 && to == mc->digital_pair && heard;
 		for (int p = 0; p < SCEMU_MAX_INPUTS; p++)
 			if (mc->digital_pairs >> p & 1)
 			{
 				const bool player = p == mc->digital_pair;
-				const uint32_t signal = player && drive ? 44100 : (ins[p] || (player && heard)) ? own : 0;
+				const uint32_t signal = player && drive ? 44100 : (ins[p] || (player && fed)) ? own : 0;
 				if (signal != mc->digital_declared[p])
 				{
 					/* a machine whose digital input tells the firmware nothing of its signal takes none */
@@ -1699,18 +1749,27 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 					mc->digital_declared[p] = signal;
 				}
 			}
-		if (mc->digital_pair >= 0)
+		if (mc->digital_pair >= 0 && (drive || fed))
 		{
 			const int dp = mc->digital_pair;
-			if (drive || heard)
+			for (size_t n = 0; n < 2 * part; n++)
 			{
-				for (size_t n = 0; n < 2 * part; n++)
-				{
-					const int64_t v = (drive ? (disc ? mc->cd.part[n] * 256 : 0) : ins[dp] ? ins[dp][n] : 0) + (heard ? mc->audition_part[n] : 0);
-					mc->in_feed[dp][n] = (int32_t)(v > 0x7fffff ? 0x7fffff : v < -0x800000 ? -0x800000 : v);
-				}
-				ins[dp] = mc->in_feed[dp];
+				const int64_t v = (drive ? (disc ? mc->cd.part[n] * 256 : 0) : ins[dp] ? ins[dp][n] : 0) + (fed && heard ? mc->audition_part[n] : 0);
+				mc->in_feed[dp][n] = (int32_t)(v > 0x7fffff ? 0x7fffff : v < -0x800000 ? -0x800000 : v);
 			}
+			ins[dp] = mc->in_feed[dp];
+		}
+		/* into an analog pair: the player's sound at the CD player's gain and the audition, summed with what the host's
+		 * input gives it, ahead of its gains */
+		if (mc->player.into_input && (disc || heard))
+		{
+			const int64_t cg = disc ? atomic_load(&mc->cd_gain) : 0;
+			for (size_t n = 0; n < 2 * part; n++)
+			{
+				const int64_t v = (ins[to] ? ins[to][n] : 0) + (disc ? (mc->cd.part[n] * cg) >> 8 : 0) + (heard ? mc->audition_part[n] : 0);
+				mc->in_feed[to][n] = (int32_t)(v > 0x7fffff ? 0x7fffff : v < -0x800000 ? -0x800000 : v);
+			}
+			ins[to] = mc->in_feed[to];
 		}
 		for (int p = 0; p < SCEMU_MAX_INPUTS; p++)
 		{
@@ -1724,6 +1783,12 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 				mc->in_feed[p][n] = (int32_t)(v > 0x7fffff ? 0x7fffff : v < -0x800000 ? -0x800000 : v);
 			}
 			ins[p] = mc->in_feed[p];
+		}
+		if (mc->listen_buf && mc->listen_pair >= 0 && mc->listen_have < mc->listen_want)
+		{
+			const int32_t *in = ins[mc->listen_pair];
+			for (size_t n = 0; n < part && mc->listen_have < mc->listen_want; n++)
+				mc->listen_buf[mc->listen_have++] = in ? (float)((double)in[2 * n] + in[2 * n + 1]) / (2.0 * 8388608.0) : 0.0f;
 		}
 		if (mc->hooks.feed)
 			mc->hooks.feed(mc->hooks.user, part);
@@ -1741,8 +1806,10 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 				outs[p][n] = (int32_t)(v > 0x7fffff ? 0x7fffff : v < -0x800000 ? -0x800000 : v);
 			}
 		}
+		/* a drive's disc on the main output, and the host's player where it goes to the sound card */
 		const int64_t cg = atomic_load(&mc->cd_gain);
-		if (disc && outs[0] && cg && !mc->player.external)
+		const bool disc_out = disc && cg && (!mc->player.external || to < 0);
+		if (outs[0] && disc_out)
 			for (size_t n = 0; n < 2 * part; n++)
 			{
 				const int64_t v = outs[0][n] + ((mc->cd.part[n] * cg) >> 8);
@@ -1753,7 +1820,7 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 			drive_sound_mix(&mc->drive_sound, outs[0], part, mc->rate);
 		mc->drive_sound.event_count = 0;
 		mc->lamps_seen |= scemu_leds(mc->m);
-		if (mc->listen_buf && mc->listen_have < mc->listen_want)
+		if (mc->listen_buf && mc->listen_pair < 0 && mc->listen_have < mc->listen_want)
 		{
 			if (!outs[0])
 				mc->listen_unheard = true;
@@ -2287,11 +2354,12 @@ static void cdp_stop(scmachine_t *mc, int drive)
 
 /* "cd-player": the drive a disc plays in, or the first with an audio disc ({ drive (-1 none), path, state: "stopped" |
  * "playing" | "paused", track (the one it is at, its number), sector, lead_out, gain (its level in the main output, as
- * "gain cd" sets it), player, loop, tracks: [{ n, start, sectors, audio }]
+ * "gain cd" sets it, the host's player's where it goes), player, input (the player goes into an analog input pair,
+ * "player-to"), loop, tracks: [{ n, start, sectors, audio }]
  * }).  "cd-player play [N]" plays from track N (the track it is at without one, the first audio track at the disc's
  * end), "pause" (again to go on), "stop", "next", "prev" (the track's start, or the one before within its first two
- * seconds), "skip SECONDS" (back with a minus), "seek SECTOR".  A disc plays to its end.  On a machine with a digital
- * input and no drive, the player is the host's own (player true, drive -1), its disc (a cue
+ * seconds), "skip SECONDS" (back with a minus), "seek SECTOR".  A disc plays to its end.  On a machine with inputs
+ * and no SCSI bus the player is the host's own (player true, drive -1), its disc (a cue
  * sheet, or a WAV file as a disc of one track) put in by "cd-player insert PATH" and taken out by "eject", kept in the
  * profile (cd_player); "cd-player loop 1" has it go round the track it plays, "loop 0" not. */
 static char *cd_player_request(scmachine_t *mc, const char *request)
@@ -2429,8 +2497,8 @@ static char *cd_player_request(scmachine_t *mc, const char *request)
 	if (!why)
 	{
 		static const char *const STATES[] = { "stopped", "playing", "paused" };
-		sctext_put(&t, "{\"drive\":%d,\"player\":%s,\"loop\":%s,\"path\":", disc ? drive : -1, ext ? "true" : "false",
-		    mc->player.loop ? "true" : "false");
+		sctext_put(&t, "{\"drive\":%d,\"player\":%s,\"input\":%s,\"loop\":%s,\"path\":", disc ? drive : -1, ext ? "true" : "false",
+		    mc->player.into_input ? "true" : "false", mc->player.loop ? "true" : "false");
 		sctext_str(&t, !disc ? "" : ext ? mc->player.path : mc->media_in[drive]);
 		sctext_put(&t, ",\"state\":\"%s\",\"track\":%d,\"sector\":%u,\"lead_out\":%u,\"gain\":%d,\"tracks\":[", STATES[disc ? st.state : 0],
 		    disc && at >= 0 ? st.tracks[at].number : 0, disc ? st.sector : 0, disc ? st.lead_out : 0,
@@ -2495,6 +2563,51 @@ static char *gain_request(scmachine_t *mc, const char *request)
 		scgui_profile_set_gain(&file, !strcmp(way, "input"), key, v);
 	gains_apply(mc);
 	return sctext_answer(filed && !scgui_profile_save(&file) ? "the profile could not be written" : NULL);
+}
+
+/* "player-to": where the host's CD player and LIBRARY's previews go ({ to, default, drive: whether a SCSI sampler's
+ * drive's disc goes there too, choices: [{ key, name }] }, "card" the sound card, the others the model's input
+ * pairs); "player-to KEY" chooses, kept in the profile played and in its file (none kept where it is the model's
+ * own) */
+static char *player_to_request(scmachine_t *mc, const char *request)
+{
+	const scemu_model_info_t *info = scemu_model_info(mc->profile.model);
+	if (!info)
+		return sctext_answer("no machine");
+	char word[16] = "", key[16] = "";
+	sscanf(request, "%15s %15s", word, key);
+	if (key[0])
+	{
+		if (player_pair_named(info, key) == -2)
+			return sctext_answer("player-to takes card or one of the machine's input pairs");
+		const char *keep = !strcmp(key, scmachine_player_to_default(mc->profile.model)) ? "" : key;
+		char why[256];
+		scgui_profile_t file = mc->profile;
+		const bool filed = mc->profile.path[0] && scgui_profile_load(&file, mc->profile.path, why, sizeof(why));
+		snprintf(mc->profile.player_to, sizeof(mc->profile.player_to), "%s", keep);
+		snprintf(file.player_to, sizeof(file.player_to), "%s", keep);
+		gains_apply(mc);
+		if (filed && !scgui_profile_save(&file))
+			return sctext_answer("the profile could not be written");
+	}
+	const int to = mc->player.to;
+	sctext_t t = { 0 };
+	sctext_put(&t, "{\"to\":");
+	sctext_str(&t, to < 0 ? "card" : info->inputs[to].key);
+	sctext_put(&t, ",\"default\":");
+	sctext_str(&t, scmachine_player_to_default(mc->profile.model));
+	sctext_put(&t, ",\"drive\":%s,\"choices\":[{\"key\":\"card\",\"name\":\"The sound card\"}",
+	           info->sockets.scsi_ids ? "true" : "false");
+	for (int k = 0; k < info->input_count && k < SCEMU_MAX_INPUTS; k++)
+	{
+		sctext_put(&t, ",{\"key\":");
+		sctext_str(&t, info->inputs[k].key);
+		sctext_put(&t, ",\"name\":");
+		sctext_str(&t, info->inputs[k].name);
+		sctext_put(&t, "}");
+	}
+	sctext_put(&t, "]}");
+	return t.s;
 }
 
 static char *cd_in_answer(scmachine_t *mc)
@@ -2890,6 +3003,21 @@ static char *listen_request(scmachine_t *mc, const char *arg)
 	if (arg[0])
 	{
 		const double seconds = atof(arg);
+		/* "listen SECONDS input KEY": what an input pair is given, as its gains leave it */
+		char way[16] = "", key[16] = "";
+		sscanf(arg, "%*s %15s %15s", way, key);
+		const scemu_model_info_t *info = scemu_model_info(mc->profile.model);
+		int pair = -1;
+		if (way[0])
+		{
+			pair = info && !strcmp(way, "input") ? player_pair_named(info, key) : -2;
+			if (pair < 0)
+			{
+				pthread_mutex_unlock(&mc->lock);
+				return sctext_answer("listen SECONDS [input KEY]: the machine has no such input");
+			}
+		}
+		mc->listen_pair = pair;
 		const uint32_t rate = mc->rate ? mc->rate : scemu_sample_rate(mc->m);
 		free(mc->listen_buf);
 		mc->listen_have = 0;
@@ -3045,7 +3173,7 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 	if (!strcmp(word, "combos"))
 		return answer_combos(mc);
 	if (!strcmp(word, "listen"))
-		return listen_request(mc, arg);
+		return listen_request(mc, request + strspn(request + 6, " ") + 6);
 	if (!strcmp(word, "display"))
 		return display_request(mc, request_rest(request, 1));
 	if (!strcmp(word, "power"))
@@ -3064,6 +3192,19 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 		return cd_in_answer(mc);
 	if (!strcmp(word, "cd-player"))
 		return cd_player_request(mc, request);
+	if (!strcmp(word, "player-to"))
+		return player_to_request(mc, request);
+	if (!strcmp(word, "player-to-of"))
+	{
+		/* "player-to-of MODEL": where a model's player goes unless its profile says ({ to }) */
+		if (!scemu_model_info(arg))
+			return sctext_answer("no such model");
+		sctext_t t = { 0 };
+		sctext_put(&t, "{\"to\":");
+		sctext_str(&t, scmachine_player_to_default(arg));
+		sctext_put(&t, "}");
+		return t.s;
+	}
 	if (!strcmp(word, "gain"))
 		return gain_request(mc, request);
 	if (!strcmp(word, "ext-port"))

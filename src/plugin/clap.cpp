@@ -503,7 +503,8 @@ static void machine_finished(void *user)
 	in->host->request_callback(in->host);
 }
 
-/* a sample played from LIBRARY's contents, where the host's own player feeds the machine: into it, as it renders */
+/* a sample played from LIBRARY's contents, where the player goes into one of the machine's inputs: into it, as it
+ * renders */
 static bool machine_audition(void *user, int32_t *pair, size_t frames, uint32_t rate)
 {
 	sccont_t *c = atomic_load(&((instance_t *)user)->contents);
@@ -609,11 +610,11 @@ static void media_close(instance_t *in)
 }
 
 /* the first pair's share of a sample played from LIBRARY's contents, at the host's rate: while the machine is off or
- * booting, and while it runs where the host's own player does not feed it (into which the machine took it) */
+ * booting, and while it runs where the player goes to the sound card (else the machine took it into an input) */
 static void audition(instance_t *in, const clap_process_t *p, bool on)
 {
 	sccont_t *c = atomic_load(&in->contents);
-	if (!in->heard || !sccont_sounding(c) || (on && in->mc->player.external) || !p->audio_outputs_count)
+	if (!in->heard || !sccont_sounding(c) || (on && in->mc->player.to >= 0) || !p->audio_outputs_count)
 		return;
 	clap_audio_buffer_t *b = &p->audio_outputs[0];
 	if (!b->data32 || b->channel_count < 2 || !b->data32[0] || !b->data32[1])

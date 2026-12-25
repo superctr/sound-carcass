@@ -677,8 +677,8 @@ static void *machine_thread(void *user)
 		}
 		/* the DAC's 24 bits as 16 on each device's channels, through the VOLUME knob */
 		/* a sample played from LIBRARY's contents, heard on the first pair while the machine is off or booting, and
-		 * while it runs where the host's own player does not feed it (into which the machine took it as it rendered) */
-		const bool heard = sccont_sounding(a->contents) && first_pair && !(on && a->mc.player.external);
+		 * while it runs where the player goes to the sound card (else the machine took it into an input as it rendered) */
+		const bool heard = sccont_sounding(a->contents) && first_pair && !(on && a->mc.player.to >= 0);
 		if (heard)
 		{
 			if (!on)
@@ -869,6 +869,9 @@ static char *op_machine_shown(void *user, const char *request)
 		"samples-state", "software-file", NULL };
 	char word[32] = "";
 	sscanf(request, "%31s", word);
+	/* where the player goes, asked without a place to send it */
+	if (!strcmp(request, "player-to"))
+		return op_machine(user, request);
 	for (int i = 0; READS[i]; i++)
 		if (!strcmp(word, READS[i]))
 			return op_machine(user, request);
@@ -962,7 +965,7 @@ static void machine_power_off(void *user)
 	playlist_lost(&a->list, (uint64_t)a->now);
 }
 
-/* a sample played from LIBRARY's contents, into the machine where the host's own player feeds it */
+/* a sample played from LIBRARY's contents, into the machine where the player goes into one of its inputs */
 static bool machine_audition(void *user, int32_t *pair, size_t frames, uint32_t rate)
 {
 	app_t *a = (app_t *)user;
@@ -1427,9 +1430,9 @@ static char *answer_get(app_t *a, bool look)
 			}
 			sctext_put(&t, "]");
 		}
-	/* a CD-ROM drive's sound in the main output, on a machine with a SCSI bus */
+	/* the CD player's level: a CD-ROM drive's, on a machine with a SCSI bus, or the host's player's, on one with inputs */
 	const scemu_model_info_t *model = a->has_machine ? scemu_model_info(p->model) : NULL;
-	if (model && model->sockets.scsi_ids)
+	if (model && (model->sockets.scsi_ids || model->input_count))
 		sctext_put(&t, ",\"cd_gain\":%d", p->cd_gain < 0 ? SCGUI_GAIN_UNITY : p->cd_gain);
 	sctext_put(&t, "},\"rate\":%u}", (unsigned)a->mc.rate);
 	return t.s;
