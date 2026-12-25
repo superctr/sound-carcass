@@ -35,7 +35,12 @@ typedef struct scemu_machine scemu_t;
  * EPROMs, IC54 (256 kB, with the boot block) as boot_rom and IC55 (128 kB) as program_rom, and no wave ROM.  The S-760:
  * its 32 kB boot ROM IC15 as program_rom (boot_rom is taken too), and no wave ROM; its system comes from a disk.  The
  * S-770 and S-750 likewise: the boot ROM (the S-770's 1.12 or 1.00, 16 kB; the S-750's 1.02, 32 kB, or its Turbo Kit's
- * 1.50, 16 kB, which brings the kit's 16 MHz clock with it). */
+ * 1.50, 16 kB, which brings the kit's 16 MHz clock with it).  The M1R: its two EPROMs interleaved in 128 kB, IC32's bytes
+ * the even ones, the 64 kB table ROM (IC20, IC26 and IC30 alike) as tone_rom, and its eight 512 kB wave ROMs IC36 to IC43.
+ * The 01R/W: its two EPROMs interleaved in 512 kB, IC31's bytes the even ones, and its wave ROMs as the 01/W Pro's five of
+ * 2 MB, IC5 to IC9, from which the library makes the rack's own (or the rack's six of 1 MB, IC47 to IC52, made from the
+ * Pro's); optionally the waveshaper's 128 kB table IC43 as tone_rom, in place of the library's own, and the T6963C's
+ * character ROM as lcd_rom. */
 typedef struct scemu_roms
 {
 	const void *boot_rom;
@@ -58,6 +63,10 @@ typedef struct scemu_roms
 	 * optional: without it the characters it holds are blank. */
 	const void *lcd_rom;
 	size_t lcd_rom_size;
+	/* The M1R's (64 kB) or 01R/W's (96 kB) battery memory with its factory sounds, as scemu_nvram_set takes it, of the program ROM's version;
+	 * optional: with it a blank memory counts as damaged and scemu_factory_reset fills it. */
+	const void *factory_ram;
+	size_t factory_ram_size;
 } scemu_roms_t;
 
 /* Executable memory for the code generators; both hooks NULL selects the
@@ -191,6 +200,8 @@ typedef struct scemu_model_info
 	/* what kind of machine it is, for a list of models to group by beside its series: NULL for an instrument, the
 	 * default, and "Samplers" for a sampler */
 	const char *category;
+	/* whose name the unit carries: NULL for Roland's, the default, "Korg" for the M1R and the 01R/W */
+	const char *maker;
 	/* the mends of its firmware the library knows (SCEMU_FIX_*), which a host may offer; zero for none */
 	uint32_t fixes;
 	/* a computer on its USB connector, as its computer switch is set by default (SCEMU_COMPUTER_MAC), and how many of
@@ -385,6 +396,30 @@ typedef enum scemu_button
 	SCEMU_BUTTON_REVERB = 148,
 	SCEMU_BUTTON_CHORUS = 200,
 	SCEMU_BUTTON_RX,              /* the JV-2080's RX; its A to H are PART_1 to PART_8, CATEGORY is PATCH_FINDER, EFX is EFFECTS */
+	/* a ten-key's digits */
+	SCEMU_BUTTON_0,
+	SCEMU_BUTTON_1,
+	SCEMU_BUTTON_2,
+	SCEMU_BUTTON_3,
+	SCEMU_BUTTON_4,
+	SCEMU_BUTTON_5,
+	SCEMU_BUTTON_6,
+	SCEMU_BUTTON_7,
+	SCEMU_BUTTON_8,
+	SCEMU_BUTTON_9,
+	/* the M1R's, beside CARD, REC, 0 to 9, UP (INC), DOWN (DEC), PAGE + (PAGE_UP), PAGE - (PAGE_DOWN) and A to H (PART_1 to
+	 * PART_8) */
+	SCEMU_BUTTON_INT,
+	SCEMU_BUTTON_COMBI,
+	SCEMU_BUTTON_PROG,
+	SCEMU_BUTTON_SEQ,
+	SCEMU_BUTTON_EDIT_COMBI,
+	SCEMU_BUTTON_EDIT_PROG,
+	SCEMU_BUTTON_GLOBAL,
+	SCEMU_BUTTON_BANK_HOLD,
+	SCEMU_BUTTON_COMPARE,
+	SCEMU_BUTTON_START_STOP,
+	SCEMU_BUTTON_BANK,            /* the 01R/W's, beside these: its INT/CARD is CARD, 10's HOLD BANK_HOLD, + and - INC and DEC */
 	SCEMU_BUTTON_COUNT
 } scemu_button_t;
 
@@ -1045,6 +1080,48 @@ typedef enum scemu_fantom_led
 	SCEMU_FANTOM_LED_COUNT
 } scemu_fantom_led_t;
 
+/* The M1R's lamps, as bits of scemu_leds: the PIO's three columns of five.  START/STOP has two, red on a bar's first
+ * beat and green on the others. */
+typedef enum scemu_m1r_led
+{
+	SCEMU_M1R_LED_EDIT_PROG,
+	SCEMU_M1R_LED_COMBI,
+	SCEMU_M1R_LED_PROG,
+	SCEMU_M1R_LED_REC,
+	SCEMU_M1R_LED_START_STOP_GREEN,
+	SCEMU_M1R_LED_GLOBAL,
+	SCEMU_M1R_LED_INT,
+	SCEMU_M1R_LED_SEQ,
+	SCEMU_M1R_LED_BANK_HOLD,
+	SCEMU_M1R_LED_EDIT_COMBI = 10,
+	SCEMU_M1R_LED_CARD,
+	SCEMU_M1R_LED_COMPARE = 13,
+	SCEMU_M1R_LED_START_STOP_RED,
+	SCEMU_M1R_LED_MIDI,           /* lit while MIDI comes in; no port drives it */
+	SCEMU_M1R_LED_COUNT
+} scemu_m1r_led_t;
+
+/* The 01R/W's lamps, as bits of scemu_leds: the panel processor's four columns of four.  START/STOP has two, red on a
+ * bar's first beat and green on the others. */
+typedef enum scemu_01rw_led
+{
+	SCEMU_01RW_LED_START_STOP_GREEN = 1,
+	SCEMU_01RW_LED_START_STOP_RED,
+	SCEMU_01RW_LED_MIDI,
+	SCEMU_01RW_LED_TENS_HOLD,
+	SCEMU_01RW_LED_COMPARE,
+	SCEMU_01RW_LED_REC,
+	SCEMU_01RW_LED_BANK = 8,
+	SCEMU_01RW_LED_GLOBAL,
+	SCEMU_01RW_LED_EDIT_PROG,
+	SCEMU_01RW_LED_EDIT_COMBI,
+	SCEMU_01RW_LED_INT_CARD,
+	SCEMU_01RW_LED_SEQ,
+	SCEMU_01RW_LED_PROG,
+	SCEMU_01RW_LED_COMBI,
+	SCEMU_01RW_LED_COUNT
+} scemu_01rw_led_t;
+
 /* The S-7xx samplers' lamps, as bits of scemu_leds, in the order of MAME's led0 to led22; each model has some of them.
  * The SP-700 scans its lamps with its keys, and each reads as its last scan left it.  A two-colour lamp is two bits;
  * both lit is orange. */
@@ -1187,6 +1264,10 @@ void scemu_dial(scemu_t *m, int steps);
  * turns V1 too).  A machine without them, or a knob it does not have, ignores it; scemu_knob_count says how many. */
 void scemu_knob(scemu_t *m, int knob, int steps);
 int scemu_knob_count(const scemu_t *m);
+/* A panel control that stands where it is put, by its number, 0 to 1023: the M1R's and 01R/W's VALUE (0).
+ * scemu_panel_control_value gives where one stands, or -1 for a number the machine does not have. */
+void scemu_panel_control(scemu_t *m, int number, int value);
+int scemu_panel_control_value(const scemu_t *m, int number);
 
 /* Whether the firmware has reported its battery memory damaged since the last reset: the
  * state of a blank SRAM on the XV-3080, in which no part takes a note.  The JV-1080's firmware reports

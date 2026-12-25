@@ -1046,6 +1046,16 @@ int scemu_knob_count(const scemu_t *m)
 	return m->board->knob_count();
 }
 
+void scemu_panel_control(scemu_t *m, int number, int value)
+{
+	m->board->control_set(number, value < 0 ? 0 : value > 1023 ? 1023 : value);
+}
+
+int scemu_panel_control_value(const scemu_t *m, int number)
+{
+	return m->board->control_get(number);
+}
+
 bool scemu_memory_damaged(const scemu_t *m)
 {
 	if (!m->board->has_factory_reset())
