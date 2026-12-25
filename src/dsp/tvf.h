@@ -34,7 +34,7 @@ enum
 	TVF_STATE_C = 0x06, TVF_STATE_D = 0x07,
 	TVF_KEY_HIGH = 0x08, TVF_KEY_LOW = 0x09, TVF_VOICES_IN_USE = 0x0a, TVF_SUMMING = 0x0b, TVF_COMMAND = 0x0c,
 	TVF_CUTOFF_INITIAL = 0x10, TVF_STATE_E = 0x12, TVF_STATE_F = 0x13, TVF_CUTOFF = 0x18, TVF_AMPLITUDE = 0x1a,
-	TVF_SELECT = 0x20, TVF_READBACK_SELECT = 0x24
+	TVF_SELECT = 0x20, TVF_READBACK_SELECT = 0x24, TVF_SELECT_CURRENT = 0x30
 };
 
 enum { TVF_MODE_LPF = 0, TVF_MODE_HPF = 1, TVF_MODE_BPF = 2 };
@@ -86,6 +86,7 @@ public:
 	std::array<Voice, TVF_VOICES> voices;
 	int32_t result;
 	int32_t bus;
+	uint32_t readback;
 	std::array<int32_t, TVF_VOICES> out;
 };
 

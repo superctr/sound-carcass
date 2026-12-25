@@ -4,6 +4,7 @@
 #include <memory>
 #include <array>
 #include <cstdint>
+#include "core/owned.h"
 #include "core/jit.h"
 
 namespace scemu::core
@@ -97,7 +98,7 @@ public:
 			int32_t iram_above[LSP_IRAM_SIZE];
 		};
 	};
-	std::unique_ptr<int32_t[]> eram;
+	core::Owned<int32_t[]> eram;
 	/* the command of each of the last sixteen slots, by slot & 15, with what it opened in bits 4:3 */
 	uint8_t eram_cmd[16];
 	State state;

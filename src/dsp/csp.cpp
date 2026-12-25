@@ -21,7 +21,7 @@ constexpr int NO_GATE = 0xff;
 using namespace scemu::core;
 
 static_assert(std::is_standard_layout_v<Csp>, "the JIT and the state address the fields in one class");
-static_assert(sizeof(std::unique_ptr<int32_t[]>) == sizeof(int32_t *) && std::is_standard_layout_v<std::unique_ptr<int32_t[]>>,
+static_assert(sizeof(core::Owned<int32_t[]>) == sizeof(int32_t *) && std::is_standard_layout_v<core::Owned<int32_t[]>>,
               "the compiled code loads eram as a plain pointer");
 
 

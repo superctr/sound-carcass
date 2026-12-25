@@ -73,6 +73,8 @@ public:
 	/* the window at C000-C7FF by word offset; the board must run the frames due before an access */
 	uint16_t read(unsigned offset);
 	uint16_t peek(unsigned offset) const;
+	/* the wave memory's word at a word address as the voices fetch it (open bus where no memory is) */
+	uint16_t wave_peek(uint32_t address) const;
 	void write(unsigned offset, uint16_t data, uint16_t mem_mask);
 	uint16_t wave_data_r();
 	void wave_data_w(uint16_t data, uint16_t mem_mask);

@@ -4,6 +4,7 @@
 #include <memory>
 #include <array>
 #include <cstdint>
+#include "core/owned.h"
 #include "core/jit.h"
 
 namespace scemu::core
@@ -84,7 +85,7 @@ public:
 	std::array<uint32_t, CSP_PROGRAM_SIZE> program;
 	uint16_t coefficient[CSP_PROGRAM_SIZE];
 	std::array<int32_t, 2 * CSP_IRAM_SIZE> iram;
-	std::unique_ptr<int32_t[]> eram;
+	core::Owned<int32_t[]> eram;
 	uint32_t eram_words;
 	uint32_t eram_mask;
 	int32_t eram_word_mask;
@@ -140,7 +141,7 @@ public:
 	/* The programs compiled lately, each with its variants at variant[set * CSP_VARIANTS]: a program the host
 	 * returns to runs its compiled code again.  A key holds per word the program word, whether its coefficient is
 	 * read from `coefficient`, and otherwise the coefficient it carries; its last word the slot budget and the board's settings. */
-	std::unique_ptr<uint64_t[]> keys;
+	core::Owned<uint64_t[]> keys;
 	uint64_t *key;
 	uint32_t key_hash[CSP_PROGRAMS];
 	uint32_t key_age[CSP_PROGRAMS];

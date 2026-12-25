@@ -272,6 +272,11 @@ static uint16_t read_common(const Sp *sp, unsigned offset)
 	}
 }
 
+uint16_t Sp::wave_peek(uint32_t address) const
+{
+	return wave_word(this, address);
+}
+
 uint16_t Sp::peek(unsigned offset) const
 {
 	offset &= 0x3ff; /* C800-CFFF mirror C000-C7FF */

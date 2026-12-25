@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <cstddef>
+#include "core/owned.h"
 #include "core/jit.h"
 #include "core/bus.h"
 
@@ -210,7 +211,7 @@ public:
 	Sched sched[XP_DSP_SLOTS];
 	DspState dsp;
 	std::array<int32_t, XP_IRAM_CELLS> iram;
-	std::unique_ptr<int32_t[]> eram;
+	core::Owned<int32_t[]> eram;
 	std::array<uint8_t, 64> iram_ramping;
 	bool dsp_enabled;
 	bool program_dirty;

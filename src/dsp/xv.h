@@ -5,9 +5,9 @@
 #include <array>
 #include <cstdint>
 #include <cstddef>
+#include "core/owned.h"
 #include "core/jit.h"
 #include "core/bus.h"
-#include "core/ring.h"
 #include "core/ring.h"
 
 namespace scemu::core
@@ -28,7 +28,18 @@ enum
 	XV_BUSES = 64,
 	XV_SENDS = 6,
 	XV_CACHE_CELLS = 16,
-	XV_CACHE_AHEAD = 12,
+	XV_CURSOR_MASK = 0x1f,
+	XV_GROUP_CELLS = 4,
+	XV_CACHE_LEAD_MIN = 13, XV_CACHE_LEAD_MAX = 16,
+	XV_LOOP_START_LAG = 3,
+	XV_MARK_REACH = 16,
+	XV_LAP_TURNED = 0x0080,
+	XV_LOOP_COUNTED = 0x0040,
+	XV_FETCH_BACKWARD = 0x0020,
+	XV_WRAP_REPORTED = 0x0008,
+	XV_FETCH_CLEARS = 0x0013,
+	XV_FETCH_FLAGS = 0x00ff,
+	XV_ACCUMULATOR_TOP = 0xe000,
 	XV_CLOCKS_PER_SAMPLE = 768,
 	XV_RATE_CODES = 16,
 	XV_CELL_BITS = 24,
@@ -40,10 +51,12 @@ enum
 	XV_RECORDS = 192,
 	XV_ERAM_CELLS = 1 << 19,
 	XV_TAPS = 2 * 768,
+	XV_SHARED_RETURN_LAG = 2,
 	XV_IORAM_WORDS = 0x100,
 	XV_SERIAL_OUTS = 5,
 	XV_OUTPUTS = 2 * XV_SERIAL_OUTS,
-	XV_BANK_BYTE_WIDE = 1
+	XV_BANK_BYTE_WIDE = 1,
+	XV_HOST_WORDS = XV_DSP_ROWS / 32
 };
 
 constexpr uint32_t XV_PHASE_MASK = 0x1fffffu;
@@ -65,7 +78,7 @@ enum
 {
 	XV_VOICE_CONTROL = 0x60, XV_VOICE_CONTROL2 = 0x61, XV_ACCUMULATOR = 0x62, XV_EXPONENTS = 0x63,
 	XV_PHASE = 0x70, XV_PITCH_STEP = 0x72, XV_LOOP_FRACTION = 0x74, XV_WAVE_SCALE = 0x76,
-	XV_PITCH_SLOPE = 0x7c, XV_START = 0x80, XV_LOOP_START = 0x82, XV_END = 0x84,
+	XV_SAMPLE_COUNT = 0x78, XV_PITCH_SLOPE = 0x7c, XV_START = 0x80, XV_LOOP_START = 0x82, XV_END = 0x84,
 	XV_FILTER_BAND = 0xb0, XV_FILTER_LOW = 0xb2, XV_PAIR_SMOOTH = 0xb4, XV_FILTER_OUTPUT = 0xb4,
 	XV_CUTOFF_RAMP = 0x90, XV_RESONANCE_RAMP = 0x92, XV_AMPLITUDE_RAMP = 0x94, XV_BLOCK_CONTROL = 0x96,
 	XV_SEND_PORT_A = 0x98, XV_SEND_PORT_B = 0x9a, XV_PITCH_RAMP = 0x9c,
@@ -78,7 +91,7 @@ enum
 enum
 {
 	XV_IRQ_FINISHED = 0, XV_IRQ_PITCH_LANDED = 1, XV_IRQ_CUTOFF_LANDED = 2, XV_IRQ_RESONANCE_LANDED = 3,
-	XV_IRQ_AMPLITUDE_LANDED = 4, XV_IRQ_PARAMETER_LANDED = 5, XV_IRQ_SEND_A_LANDED = 6, XV_IRQ_SEND_B_LANDED = 7, XV_IRQ_VOICE_MARKER = 8, XV_IRQ_SWITCH = 14
+	XV_IRQ_AMPLITUDE_LANDED = 4, XV_IRQ_PARAMETER_LANDED = 5, XV_IRQ_SEND_A_LANDED = 6, XV_IRQ_SEND_B_LANDED = 7, XV_IRQ_VOICE_MARKER = 8, XV_IRQ_HOST = 10, XV_IRQ_SWITCH = 14
 };
 
 enum
@@ -87,7 +100,11 @@ enum
 	XV_PITCH_EVENT = 0x80, XV_PITCH_REUSE = 0x100, XV_PITCH_HOLD = 0x200
 };
 
-enum { XV_USE_PARAMETER, XV_USE_COEFFICIENT, XV_USE_SEND };
+enum
+{
+	XV_RAMP_STEPS_FIRST = 1, XV_RAMP_SHORT_END = 2, XV_RAMP_CURVE_LANDS = 4,
+	XV_USE_COEFFICIENT = 0, XV_USE_SEND = XV_RAMP_SHORT_END, XV_USE_PARAMETER = XV_RAMP_STEPS_FIRST | XV_RAMP_CURVE_LANDS
+};
 
 enum
 {
@@ -102,16 +119,24 @@ enum
 	XV_STRUCTURE_RING = 7, XV_STRUCTURE_RING_CARRIER = 8, XV_STRUCTURE_RING_FILTERED = 9, XV_STRUCTURE_RING_FILTERED_CARRIER = 10,
 	XV_STRUCTURE_RING_BOTH = 11, XV_STRUCTURE_RING_BOTH_CARRIER = 12
 };
+constexpr uint16_t XV_STRUCTURES = 0x1f8e;
 
 enum { XV_FORMAT_WIDE = 0, XV_FORMAT_DPCM = 1, XV_FORMAT_IDLE = 2, XV_FORMAT_FULL = 3 };
 
 enum { XV_MODE_CLEAR = 0x0040, XV_MODE_READ_STEP = 0x2000, XV_MODE_WRITE_STEP = 0x4000, XV_MODE_STEP_DOWN = 0x8000 };
 
-enum { XV_LOOP_NONE = 0, XV_LOOP_FORWARD = 1, XV_LOOP_ALTERNATE = 2 };
+enum { XV_LOOP_NONE = 0, XV_LOOP_FORWARD = 1, XV_LOOP_ALTERNATE = 2, XV_LOOP_HOLD = 3 };
+constexpr int8_t XV_UNCOUNTED = -1, XV_COUNTED = 32;
+constexpr int16_t XV_NONE_WAITING = -1;
+constexpr int XV_FRACTIONS = 128;
+constexpr uint32_t XV_CELL_LAP = 1u << 18;
+constexpr int XV_CELL_CLOSED_BIT = 20;
+constexpr uint32_t XV_CELL_CLOSED = 1u << XV_CELL_CLOSED_BIT;
+constexpr uint32_t XV_STEP_MASK = 0x7ffff;
+constexpr int32_t XV_PITCH_MASK = 0x3fffff;
+constexpr uint32_t XV_HOLD_COUNT = 0x1fffff, XV_SAMPLE_COUNT_MASK = 0x3fffff;
 
-enum { XV_END_NEVER = 0, XV_END_INSIDE_LOOP = 2, XV_END_AT_END = 3 };
-
-enum { XV_REGION_END = 1, XV_REGION_LOOP = 0, XV_REGION_BEFORE = 2 };
+enum { XV_END_NEVER = 0, XV_END_AT_END = 2 };
 
 enum { XV_SPACE_IRAM = 0x0000, XV_SPACE_PRAM = 0x1000, XV_SPACE_IORAM = 0x2000, XV_SPACE_RECORDS = 0x3000, XV_SPACE_CACHE = 0x3400, XV_SPACE_CACHE_END = 0x3800 };
 
@@ -121,8 +146,15 @@ enum
 {
 	XV_IBUS_STATIC = 0x200, XV_IBUS_IRAM_END = 0x280, XV_IBUS_MIX = 0x280, XV_IBUS_TRANSPORT = 0x2c0, XV_IBUS_STAGING = 0x300,
 	XV_IBUS_BANK = 0x380, XV_IBUS_BANK_END = 0x3c0, XV_IBUS_SERIAL_CELLS = 0x40,
-	XV_IBUS_HIGH_QUARTER = 0x3d5, XV_IBUS_HIGH_HALF = 0x3d6
+	XV_IBUS_HIGH_QUARTER = 0x3d5, XV_IBUS_HIGH_HALF = 0x3d6, XV_HIGH_CELLS = 0x40
 };
+
+//! Whether a mode-5 predicated row's argument (W1 bits 7:4) raises interrupt reason 10: 2 and 6 do.
+static inline bool xv_host_argument(uint16_t w1)
+{
+	const int argument = (w1 >> 4) & 0xf;
+	return argument == 2 || argument == 6;
+}
 
 //! The constant cells above the parameter bank: a quarter, a half, zero elsewhere.
 static inline int32_t xv_high_cell(int address)
@@ -149,7 +181,7 @@ enum { XV_ROW_PLAIN = 0, XV_ROW_PREDICATED = 1, XV_ROW_BRANCH = 2, XV_ROW_JUMP =
 enum
 {
 	XV_PREDICATE_WRITE = 0, XV_PREDICATE_LEFT = 1, XV_PREDICATE_RIGHT = 2, XV_PREDICATE_SHIFT = 3, XV_PREDICATE_SPECIAL = 4,
-	XV_PREDICATE_SOURCE = 6, XV_PREDICATE_COEFFICIENT = 7, XV_PREDICATE_PARAMETER = 8, XV_PREDICATE_PARAMETER_STORE = 11
+	XV_PREDICATE_HOST = 5, XV_PREDICATE_SOURCE = 6, XV_PREDICATE_COEFFICIENT = 7, XV_PREDICATE_PARAMETER = 8, XV_PREDICATE_PARAMETER_STORE = 11
 };
 
 enum { XV_SPECIAL_MAX = 0, XV_SPECIAL_MIN = 1, XV_SPECIAL_FEEDBACK = 2, XV_SPECIAL_NORMALIZE = 3, XV_SPECIAL_AND = 4, XV_SPECIAL_OR = 5, XV_SPECIAL_XOR = 6, XV_SPECIAL_COPY = 7 };
@@ -240,25 +272,12 @@ public:
 		Fields fields[2];
 	};
 
-	struct Voice
-	{
-		bool backward;
-		bool fetching;
-		bool lap;
-		uint8_t region;
-		bool scaled;
-		int8_t end_cell;
-		int32_t filter_low;
-		int32_t filter_band;
-		int32_t pair_smooth;
-		int32_t pair_ceiling;
-	};
-
 	struct Transfer
 	{
 		uint16_t slot;
 		uint8_t kind;
 		uint16_t cell;
+		uint16_t shared;
 		uint32_t offset;
 	};
 
@@ -282,6 +301,8 @@ public:
 	void write(uint32_t offset, uint8_t data);
 	/* one output sample, the linked chip's included; the five serial outputs' left and right words follow */
 	void run_frame();
+	/* the voices' pass of a frame, into the mix of buses `claimed` names */
+	void run_voices(int64_t *mix, uint64_t &claimed);
 	int32_t output(int channel) const;
 	/* the panel scanner's pass over the switch lines, which run_frame makes every 4 ms of sample time */
 	void scan_switches();
@@ -293,19 +314,19 @@ public:
 	uint32_t iram_r(uint16_t address) const;
 	int32_t cell_r(uint16_t at) const;
 	void cell_w(uint16_t at, int32_t value);
-	bool running(int voice) const;
+	bool running(int voice) const { return (run_mask >> voice) & 1; }
 	void state(core::StateRegistry *reg);
 
 	Link link;
 	const core::Bus *wave;             /* the wave bus, a 16-bit cell an address */
 	core::JitAlloc *jit;
-	std::unique_ptr<xv_recompiler_t, XvRecompilerFree> recompiler;
+	core::Owned<xv_recompiler_t, XvRecompilerFree> recompiler;
 	uint32_t clock;
 	Xv *other;
 	Xv *master;
 	uint32_t scan_phase;
 
-	std::unique_ptr<uint32_t[]> space;
+	core::Owned<uint32_t[]> space;
 	core::WindowRing<uint32_t, XV_RING_CELLS> ring;
 	std::array<uint32_t, XV_IBUS_IRAM_END - XV_IBUS_STATIC> iram_static;
 	std::array<int32_t, 2 * XV_WORK_CELLS> work;
@@ -338,14 +359,28 @@ public:
 	uint16_t irq_enable;
 	uint16_t irq_pending;
 	uint8_t irq_voice[XV_IRQ_REASONS];
-	std::array<uint64_t, XV_IRQ_REASONS> irq_waiting;
+	int16_t finished_waiting;
 	bool int_state;
 	uint64_t run_mask;
-	std::array<Voice, XV_OBJECTS> voices;
+	std::array<int8_t, XV_OBJECTS> mark;
+	std::array<uint8_t, 4> fetch_mode{ XV_LOOP_FORWARD, XV_LOOP_FORWARD, XV_LOOP_ALTERNATE, XV_LOOP_HOLD };
 
 	std::array<Row, XV_DSP_ROWS> rows;
 	int rows_end;
-	std::unique_ptr<int32_t[]> eram;
+	core::Owned<int32_t[]> eram;
+	int32_t *eram_cells;
+	uint32_t eram_mask;
+	uint32_t address_mask;
+	uint8_t byte_wide_bank;
+	/* the cells above the parameter bank, constants */
+	std::array<int32_t, XV_HIGH_CELLS> high_cells;
+	/* the mode-5 rows whose condition held in the sample, a bit a row, and those waiting for reason 10; the row
+	 * presented, which word 0x1a reads */
+	std::array<uint32_t, XV_HOST_WORDS> host_fired;
+	std::array<uint32_t, XV_HOST_WORDS> host_waiting;
+	uint32_t host_any;
+	uint16_t host_row;
+	void fill_constants() { for (int n = 0; n < XV_HIGH_CELLS; n++) high_cells[n] = xv_high_cell(XV_IBUS_BANK_END + n); }
 	std::array<int32_t, XV_IBUS_BANK_END - XV_IBUS_BANK> bank;
 	std::array<int32_t, XV_IBUS_BANK_END - XV_IBUS_BANK> bank_next;
 	uint64_t bank_live;
@@ -368,13 +403,13 @@ public:
 	int16_t io_out[XV_OUTPUTS];
 	bool io_stale;
 	std::array<int32_t, XV_OUTPUTS> out;
-	int16_t interp_weights[3][128];
+	int16_t tap_weights[XV_FRACTIONS + 1][4];
 };
 
 uint8_t xv_ramp_threshold(uint8_t phase);
 uint32_t xv_bank_slot(int index);
 
-uint16_t xv_ramp(uint16_t current, uint16_t target, uint16_t *control, int32_t *slope, int use, bool event_free, uint8_t threshold);
+int32_t xv_ramp(int32_t current, int32_t target, uint16_t *control, int32_t *slope, int use, bool event_free, uint8_t threshold, int32_t limit = 0xffff);
 
 /* the effect DSP's rows translated through sljit (xv_drc.c); none where the host has no translator, and then the DSP
    does not run and the serial outputs are zero */

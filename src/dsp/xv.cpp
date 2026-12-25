@@ -15,7 +15,7 @@ namespace scemu::dsp
 {
 
 static_assert(std::is_standard_layout_v<Xv>, "the JIT and the state address the fields in one class");
-static_assert(sizeof(std::unique_ptr<xv_recompiler_t, XvRecompilerFree>) == sizeof(xv_recompiler_t *),
+static_assert(sizeof(core::Owned<xv_recompiler_t, XvRecompilerFree>) == sizeof(xv_recompiler_t *),
               "the compiled code loads the recompiler as a plain pointer");
 using namespace scemu::core;
 
@@ -35,6 +35,7 @@ typedef struct address_step
 	uint32_t address;
 	bool backward;
 	bool wrapped;
+	bool ended;
 } address_step_t;
 }
 
@@ -54,23 +55,24 @@ static inline __attribute__((always_inline)) void set_long(Xv *xv, int n, int wo
 	*object_ref(xv, n, word) = value >> 16;
 	*object_ref(xv, n, word + 1) = value & 0xffff;
 }
-bool Xv::running(int voice) const { return bit(run_mask, voice); }
 static int object(const Xv *xv) { return xv->regs[XV_MODE] & (XV_OBJECTS - 1); }
 
 static uint32_t ring_index(const Xv *xv, uint16_t address) { return (xv->dsp.cursor + address) & (XV_RING_CELLS - 1); }
-static uint32_t eram_index(const Xv *xv, int32_t offset) { return (xv->dsp.cursor + offset) & (XV_ERAM_CELLS - 1); }
+static uint32_t eram_index(const Xv *xv, int32_t offset) { return (xv->dsp.cursor + offset) & xv->eram_mask; }
 uint32_t xv_bank_slot(int index) { return (12 * index + XV_DSP_ROW_BUDGET - 42) % XV_DSP_ROW_BUDGET; }
 static int32_t bank_r(const Xv *xv, int index) { return xv->dsp.steps >= xv_bank_slot(index) ? xv->bank_next[index] : xv->bank[index]; }
 static inline __attribute__((always_inline)) uint32_t in_page(uint32_t address, uint32_t index) { return (address & ~XV_PAGE_MASK) | (index & XV_PAGE_MASK); }
 static inline __attribute__((always_inline)) uint32_t in_bank(uint32_t address, uint32_t index) { return (address & ~XV_INDEX_MASK) | (index & XV_INDEX_MASK); }
 
-uint8_t xv_ramp_threshold(uint8_t phase)
-{
-	uint8_t r = 0;
-	for (int i = 0; i < 8; i++)
-		r = (r << 1) | bit(phase, i);
-	return r;
-}
+static constexpr std::array<uint8_t, 256> byte_reversed = [] {
+	std::array<uint8_t, 256> t{};
+	for (int phase = 0; phase < 256; phase++)
+		for (int i = 0; i < 8; i++)
+			t[phase] = (uint8_t)((t[phase] << 1) | bit(phase, i));
+	return t;
+}();
+
+uint8_t xv_ramp_threshold(uint8_t phase) { return byte_reversed[phase]; }
 
 /* ---------------------------------------------------------------- the device */
 
@@ -78,8 +80,10 @@ static void row_changed(Xv *xv, int n);
 static void decode_row(Xv *xv, int n);
 static void hold_parameters(Xv *xv);
 static void update_irq(Xv *xv);
+static void present_finished(Xv *xv);
 static void raise_irq(Xv *xv, int reason, int voice);
 static void present_switch(Xv *xv);
+static void present_host(Xv *xv);
 static void run_mask_w(Xv *xv, int word, uint16_t data);
 static void object_w(Xv *xv, int voice, int word, uint16_t data);
 static void fifo_rewind(Xv *xv);
@@ -95,17 +99,23 @@ static bool sixteen_bit(uint16_t address);
 static bool write_only(int word);
 static bool answers_latch(int word);
 static void launch(Xv *xv, int n);
+static inline void fill(Xv *xv, int n);
 static void decode_io(Xv *xv);
 static void decode_transfers(Xv *xv);
 static void clear_memories(Xv *xv);
 
-static void voice_default(Xv::Voice *v)
+static inline bool fetches(uint16_t control)
 {
-	memset(v, 0, sizeof(*v));
-	v->fetching = true;
-	v->region = XV_REGION_BEFORE;
-	v->end_cell = -1;
-	v->pair_ceiling = 1 << 19;
+	const int format = (control >> 12) & 3;
+	return format != XV_FORMAT_FULL && format != XV_FORMAT_IDLE;
+}
+
+static inline bool one_shot(uint16_t control) { return ((control >> 10) & 3) == XV_LOOP_NONE; }
+static inline int consumer_of(uint32_t phase) { return (phase >> 16) & XV_CURSOR_MASK; }
+static inline int producer_of(uint16_t control2) { return (control2 >> 8) & XV_CURSOR_MASK; }
+static inline bool cache_behind(int producer, int consumer)
+{
+	return ((producer - consumer - XV_CACHE_LEAD_MIN) & XV_CURSOR_MASK) > XV_CACHE_LEAD_MAX - XV_CACHE_LEAD_MIN;
 }
 
 static void bind_work(Xv *xv)
@@ -121,16 +131,31 @@ bool Xv::init(const Xv::Link *wiring, JitAlloc *alloc, const Bus *wave_bus, uint
 		link = *wiring;
 	jit = alloc;
 	wave = wave_bus;
-	pcm_interp_gp_weights(interp_weights);
+	int16_t weights[3][XV_FRACTIONS];
+	pcm_interp_gp_weights(weights);
+	for (int p = 0; p < XV_FRACTIONS; p++)
+	{
+		tap_weights[p][0] = 4096 - weights[0][p];
+		tap_weights[p][1] = weights[0][p] - weights[1][p];
+		tap_weights[p][2] = weights[1][p] - weights[2][p];
+		tap_weights[p][3] = weights[2][p];
+	}
+	tap_weights[XV_FRACTIONS][0] = tap_weights[XV_FRACTIONS][2] = tap_weights[XV_FRACTIONS][3] = 0;
+	tap_weights[XV_FRACTIONS][1] = 4096;
 	clock = clock_hz;
 	space.reset(new (std::nothrow) uint32_t[0x10000]());
 	eram.reset(new (std::nothrow) int32_t[XV_ERAM_CELLS]());
 	if (!space || !eram)
 		return false;
+	eram_cells = eram.get();
+	eram_mask = XV_ERAM_CELLS - 1;
+	address_mask = XV_ADDRESS_MASK;
+	byte_wide_bank = XV_BANK_BYTE_WIDE;
 	recompiler.reset(xv_recompiler_create(this, alloc));
 	bind_work(this);
 	rows_end = -1;
 	clear_memories(this);
+	fill_constants();
 	return true;
 }
 
@@ -170,7 +195,7 @@ void Xv::reset()
 	irq_enable = 0;
 	irq_pending = 0;
 	std::ranges::fill(irq_voice, 0);
-	irq_waiting = {};
+	finished_waiting = XV_NONE_WAITING;
 	int_state = false;
 	if (link.irq)
 		link.irq(link.user, false);
@@ -191,6 +216,11 @@ void Xv::reset()
 	tap_delay = {};
 	tap_slot = {};
 	std::ranges::fill(late_cell, 0);
+	host_fired = {};
+	host_waiting = {};
+	host_any = 0;
+	host_row = 0;
+	fill_constants();
 	dsp = {};
 	dsp.last_hold = 1;
 	bind_work(this);
@@ -211,7 +241,7 @@ static void clear_memories(Xv *xv)
 	memset(xv->cache, 0, sizeof(xv->cache));
 	for (int n = 0; n < XV_OBJECTS; n++)
 	{
-		voice_default(&xv->voices[n]);
+		xv->mark[n] = XV_UNCOUNTED;
 		static const int ramps[5] = { XV_CUTOFF_RAMP, XV_RESONANCE_RAMP, XV_AMPLITUDE_RAMP, XV_SEND_PORT_A, XV_SEND_PORT_B };
 		for (int i = 0; i < 5; i++)
 			*object_ref(xv, n, ramps[i]) = XV_RAMP_HOLD | XV_RAMP_REUSE;
@@ -263,28 +293,26 @@ int32_t Xv::output(int channel) const
 	return (int32_t)clamp64(out[channel], -(1 << (XV_CELL_BITS - 1)), (1 << (XV_CELL_BITS - 1)) - 1);
 }
 
+/* the structure of a running voice */
 static inline __attribute__((always_inline)) int structure(const Xv *xv, int n)
 {
-	if (n + 1 >= XV_OBJECTS || !xv->running(n))
-		return XV_STRUCTURE_NONE;
 	const int kind = (object_word(xv, n, XV_FILTER_TYPE) >> 8) & 0xf;
-	switch (kind)
-	{
-	case XV_STRUCTURE_SUM: case XV_STRUCTURE_BOOST: case XV_STRUCTURE_BOOST_FILTERED:
-	case XV_STRUCTURE_RING: case XV_STRUCTURE_RING_CARRIER: case XV_STRUCTURE_RING_FILTERED: case XV_STRUCTURE_RING_FILTERED_CARRIER:
-	case XV_STRUCTURE_RING_BOTH: case XV_STRUCTURE_RING_BOTH_CARRIER:
-		return kind;
-	}
-	return XV_STRUCTURE_NONE;
+	return n + 1 < XV_OBJECTS && bit(XV_STRUCTURES, kind) ? kind : XV_STRUCTURE_NONE;
 }
 
 static void run_pair(Xv *xv, int n, int kind, int64_t *mix, uint64_t *claimed);
-static void run_voice(Xv *xv, int n, int64_t *mix, uint64_t *claimed);
+static inline __attribute__((always_inline)) void run_voice(Xv *xv, int n, int64_t *mix, uint64_t *claimed);
 
 void Xv::frame()
 {
 	int64_t mix[XV_BUSES] = { 0 };
 	uint64_t claimed = 0;
+	run_voices(mix, claimed);
+	run_dsp(mix, claimed);
+}
+
+void Xv::run_voices(int64_t *mix, uint64_t &claimed)
+{
 	threshold = xv_ramp_threshold(ramp_phase);
 	for (uint64_t live = run_mask; live; )
 	{
@@ -301,7 +329,6 @@ void Xv::frame()
 			live &= live - 1;
 		}
 	}
-	run_dsp(mix, claimed);
 }
 
 /* ---------------------------------------------------------------- the I/O sequencer */
@@ -430,6 +457,8 @@ static uint16_t word_peek(Xv *xv, int word)
 				+ std::popcount(xv->regs[XV_RUN_MASK + 2]) + std::popcount(xv->regs[XV_RUN_MASK + 3]));
 
 	default:
+		if (word == (int)XV_IRQ_VOICE + (int)XV_IRQ_HOST)
+			return xv->host_row;
 		if (word >= XV_IRQ_VOICE && word < XV_IRQ_VOICE + (int)XV_IRQ_REASONS)
 			return xv->irq_voice[word - XV_IRQ_VOICE];
 		if (word == XV_PITCH_RAMP + 2 || word == XV_PITCH_RAMP + 3)
@@ -458,7 +487,7 @@ static void word_taken(Xv *xv, int word, uint16_t data)
 	case XV_DATA_LOW:
 		if ((xv->address & 0xf000) == XV_SPACE_PRAM)
 			pram_step(xv, false);
-		else if (word == XV_DATA_LOW || sixteen_bit(xv->address))
+		else if ((word == XV_DATA_LOW || sixteen_bit(xv->address)) && !(xv->address >= XV_IBUS_BANK && xv->address < XV_IBUS_BANK_END))
 			xv->address++;
 		break;
 
@@ -610,14 +639,10 @@ static void word_w(Xv *xv, int word, uint16_t data)
 
 	case XV_IRQ_ACK:
 		xv->irq_pending &= ~data;
-		for (int reason = 0; reason < XV_IRQ_REASONS; reason++)
-			if (bit(data, reason) && xv->irq_waiting[reason])
-			{
-				const int voice = std::countr_zero(xv->irq_waiting[reason]);
-				xv->irq_waiting[reason] &= ~((uint64_t)1 << voice);
-				xv->irq_voice[reason] = voice;
-				xv->irq_pending |= 1 << reason;
-			}
+		if (bit(data, XV_IRQ_FINISHED))
+			present_finished(xv);
+		if (bit(data, XV_IRQ_HOST))
+			present_host(xv);
 		present_switch(xv);
 		update_irq(xv);
 		break;
@@ -662,39 +687,23 @@ static void object_w(Xv *xv, int voice, int word, uint16_t data)
 	{
 		if (!bit(word, 0) || (bit(xv->regs[XV_MODE], 6) && (word == XV_BLOCK_CONTROL + 1 || word == XV_PARAMETER_SLOPE + 1)))
 			return;
-		const uint16_t width = word < XV_START ? 0x3f : word < XV_CUTOFF_RAMP ? 0xfff : word < XV_CUTOFF_SLOPE ? 0x3ff
+		const uint16_t width = word < XV_START ? 0x3f : word <= XV_END + 1 ? (uint16_t)(xv->address_mask >> 16) : word < XV_CUTOFF_RAMP ? 0xfff : word < XV_CUTOFF_SLOPE ? 0x3ff
 				: word < XV_FILTER_BAND ? 0xf : word < XV_SEND_BASE ? 0xff : 0x3f;
 		xv->object_regs[voice][word - 1 - XV_OBJECT_BASE] = xv->high_latch & width;
 	}
+	if (word == XV_VOICE_CONTROL2)
+		data = (data & ~XV_ACCUMULATOR_TOP) | (object_word(xv, voice, XV_VOICE_CONTROL2) & XV_ACCUMULATOR_TOP);
 	xv->object_regs[voice][word - XV_OBJECT_BASE] = data;
 	switch (word)
 	{
 	case XV_START + 1:
 		launch(xv, voice);
-		break;
-
-	case XV_FILTER_BAND + 1:
-		xv->voices[voice].filter_band = wrap24(object_long(xv, voice, XV_FILTER_BAND));
-		break;
-
-	case XV_FILTER_LOW + 1:
-		xv->voices[voice].filter_low = wrap24(object_long(xv, voice, XV_FILTER_LOW));
-		break;
-
-	case XV_PAIR_SMOOTH + 1:
-		xv->voices[voice].pair_smooth = wrap24(object_long(xv, voice, XV_PAIR_SMOOTH));
-		break;
-
-	case XV_FILTER_TYPE:
-		switch (data >> 12)
-		{
-		case 0x9: case 0xa: case 0xb: break;
-		case 0xc: xv->voices[voice].pair_ceiling = 1 << 14; break;
-		case 0xd: xv->voices[voice].pair_ceiling = 1 << 15; break;
-		case 0xe: xv->voices[voice].pair_ceiling = 1 << 16; break;
-		case 0xf: xv->voices[voice].pair_ceiling = 1 << 23; break;
-		default: xv->voices[voice].pair_ceiling = 1 << 19; break;
-		}
+		[[fallthrough]];
+	case XV_VOICE_CONTROL:
+	case XV_VOICE_CONTROL2:
+	case XV_PHASE + 1:
+		if (xv->running(voice))
+			fill(xv, voice);
 		break;
 
 	case XV_AMPLITUDE_RAMP + 1:
@@ -712,10 +721,13 @@ static void run_mask_w(Xv *xv, int word, uint16_t data)
 	{
 		if (!data)
 		{
+			const uint64_t before = xv->run_mask;
 			xv->run_pending = false;
 			xv->run_mask = 0;
 			for (int w = 0; w < 4; w++)
 				xv->run_mask |= (uint64_t)xv->regs[XV_RUN_MASK + 3 - w] << (16 * w);
+			for (uint64_t rose = xv->run_mask & ~before; rose; rose &= rose - 1)
+				fill(xv, std::countr_zero(rose));
 		}
 		return;
 	}
@@ -796,7 +808,7 @@ static uint32_t space_r(const Xv *xv, uint16_t address)
 		}
 	}
 	if (address >= XV_SPACE_CACHE && address < XV_SPACE_CACHE_END)
-		return xv->cache[address & (XV_OBJECTS - 1)][(address - XV_SPACE_CACHE) / XV_OBJECTS];
+		return xv->cache[address & (XV_OBJECTS - 1)][(address - XV_SPACE_CACHE) / XV_OBJECTS] & ~XV_CELL_CLOSED;
 	return xv->space[address];
 }
 
@@ -855,7 +867,7 @@ static void transfer_read(Xv *xv)
 	const uint32_t length = ((uint32_t)xv->regs[XV_READ_LENGTH] << 16) | xv->regs[XV_READ_LENGTH + 1];
 	fifo_rewind(xv);
 	for (uint32_t i = 0; i < length && i < XV_FIFO_DEPTH; i++)
-		fifo_push(xv, xv->wave->load16((address + i) & XV_ADDRESS_MASK));
+		fifo_push(xv, xv->wave->load16((address + i) & xv->address_mask));
 }
 
 static void transfer_write(Xv *xv)
@@ -863,7 +875,7 @@ static void transfer_write(Xv *xv)
 	const uint32_t address = ((uint32_t)xv->regs[XV_WRITE_ADDRESS] << 16) | xv->regs[XV_WRITE_ADDRESS + 1];
 	const uint32_t length = ((uint32_t)xv->regs[XV_WRITE_LENGTH] << 16) | xv->regs[XV_WRITE_LENGTH + 1];
 	for (uint32_t i = 0; i < length && i < XV_FIFO_DEPTH; i++)
-		xv->wave->store((address + i) & XV_ADDRESS_MASK, xv->fifo[i]);
+		xv->wave->store((address + i) & xv->address_mask, xv->fifo[i]);
 	fifo_rewind(xv);
 }
 
@@ -880,11 +892,50 @@ static void update_irq(Xv *xv)
 	}
 }
 
+/* the next mode-5 row waiting, as reason 10 with the row in word 0x1a */
+static void present_host(Xv *xv)
+{
+	if (bit(xv->irq_pending, XV_IRQ_HOST))
+		return;
+	for (int w = 0; w < XV_HOST_WORDS; w++)
+		if (xv->host_waiting[w])
+		{
+			const int b = std::countr_zero(xv->host_waiting[w]);
+			xv->host_waiting[w] &= ~(1u << b);
+			xv->host_row = (uint16_t)(32 * w + b);
+			xv->irq_pending |= 1 << XV_IRQ_HOST;
+			return;
+		}
+}
+
+/* the mode-5 rows that fired in the sample, in row order, waiting their turn on reason 10 */
+static void host_events(Xv *xv)
+{
+	for (int w = 0; w < XV_HOST_WORDS; w++)
+	{
+		xv->host_waiting[w] |= xv->host_fired[w];
+		xv->host_fired[w] = 0;
+	}
+	xv->host_any = 0;
+	present_host(xv);
+	update_irq(xv);
+}
+
+static void present_finished(Xv *xv)
+{
+	if (bit(xv->irq_pending, XV_IRQ_FINISHED) || xv->finished_waiting == XV_NONE_WAITING)
+		return;
+	xv->irq_voice[XV_IRQ_FINISHED] = (uint8_t)xv->finished_waiting;
+	xv->finished_waiting = XV_NONE_WAITING;
+	xv->irq_pending |= 1 << XV_IRQ_FINISHED;
+}
+
 static void raise_irq(Xv *xv, int reason, int voice)
 {
 	if (bit(xv->irq_pending, reason))
 	{
-		xv->irq_waiting[reason] |= (uint64_t)1 << voice;
+		if (reason == XV_IRQ_FINISHED)
+			xv->finished_waiting = (int16_t)voice;
 		return;
 	}
 	xv->irq_voice[reason] = voice;
@@ -926,30 +977,38 @@ static void present_switch(Xv *xv)
 
 /* ---------------------------------------------------------------- ramps */
 
-static inline __attribute__((always_inline)) uint16_t ramp_step(uint16_t current, uint16_t target, uint16_t *control_p, int32_t *slope_p, int use, bool event_free, uint8_t threshold)
+static inline __attribute__((always_inline)) int32_t ramp_step(int32_t current, int32_t target, uint16_t *control_p, int32_t *slope_p, int use, bool event_free, uint8_t threshold, int32_t limit)
 {
 	uint16_t control = *control_p;
 	int32_t slope = *slope_p;
-	uint16_t result;
+	int32_t result;
 	if ((control & XV_RAMP_HOLD) == XV_RAMP_HOLD)
 		return current;
 	const bool curve = control & XV_RAMP_CURVE;
 	if (!curve && !(control & XV_RAMP_REUSE))
 	{
-		const int32_t product = ((int32_t)target - (int32_t)current) * ramp_rate[control & 15];
+		const int32_t product = (target - current) * ramp_rate[control & 15];
 		slope = (product >> 7) | ((product & 0x7f) ? 1 : 0);
+		control |= XV_RAMP_REUSE;
+		if (!(use & XV_RAMP_STEPS_FIRST))
+		{
+			*control_p = control;
+			*slope_p = slope;
+			return current;
+		}
 	}
 	control |= XV_RAMP_REUSE;
 	const bool event = control & XV_RAMP_EVENT;
-	const bool short_end = use == XV_USE_SEND && !event;
-	if (!short_end && (!curve || use == XV_USE_PARAMETER) && current == target && (!event || event_free))
+	const bool lands = !event || event_free;
+	const bool short_end = (use & XV_RAMP_SHORT_END) && !event;
+	if (!short_end && (!curve || (use & XV_RAMP_CURVE_LANDS)) && current == target && lands)
 	{
 		control |= XV_RAMP_HOLD;
 		result = current;
 		goto out;
 	}
 	{
-		int32_t next = (int32_t)current + (slope >> 8) + ((slope & 0xff) > threshold);
+		int32_t next = current + (slope >> 8) + ((slope & 0xff) > threshold);
 		const bool done = (curve || slope < 0) ? next < target : short_end ? next >= target : next > target;
 		if (done)
 		{
@@ -960,12 +1019,12 @@ static inline __attribute__((always_inline)) uint16_t ramp_step(uint16_t current
 				goto out;
 			}
 			next = target;
-			if (!event || event_free)
+			if (lands)
 				control |= XV_RAMP_HOLD;
 		}
 		else if (curve)
 			slope = max32(-0x80000, slope - ramp_acceleration[control & 15]);
-		result = clamp64(next, 0, 0xffff);
+		result = (int32_t)clamp64(next, 0, limit);
 	}
 out:
 	*control_p = control;
@@ -973,9 +1032,9 @@ out:
 	return result;
 }
 
-uint16_t xv_ramp(uint16_t current, uint16_t target, uint16_t *control, int32_t *slope, int use, bool event_free, uint8_t threshold)
+int32_t xv_ramp(int32_t current, int32_t target, uint16_t *control, int32_t *slope, int use, bool event_free, uint8_t threshold, int32_t limit)
 {
-	return ramp_step(current, target, control, slope, use, event_free, threshold);
+	return ramp_step(current, target, control, slope, use, event_free, threshold, limit);
 }
 
 static inline __attribute__((always_inline)) void service_coefficient(Xv *xv, int n, int i)
@@ -986,7 +1045,7 @@ static inline __attribute__((always_inline)) void service_coefficient(Xv *xv, in
 		return;
 	const int reason = XV_IRQ_CUTOFF_LANDED + i;
 	int32_t slope = sext(object_long(xv, n, XV_CUTOFF_SLOPE + 2 * i), 20);
-	*object_ref(xv, n, XV_CUTOFF + i) = ramp_step(object_word(xv, n, XV_CUTOFF + i), object_word(xv, n, command + 1), &control, &slope, XV_USE_COEFFICIENT, !bit(xv->irq_pending, reason), xv->threshold);
+	*object_ref(xv, n, XV_CUTOFF + i) = ramp_step(object_word(xv, n, XV_CUTOFF + i), object_word(xv, n, command + 1), &control, &slope, XV_USE_COEFFICIENT, !bit(xv->irq_pending, reason), xv->threshold, 0xffff);
 	*object_ref(xv, n, command) = control;
 	set_long(xv, n, XV_CUTOFF_SLOPE + 2 * i, slope & 0xfffff);
 	if ((control & (XV_RAMP_HOLD | XV_RAMP_EVENT)) == (XV_RAMP_HOLD | XV_RAMP_EVENT))
@@ -1009,7 +1068,7 @@ static inline __attribute__((always_inline)) void service_send(Xv *xv, int n, in
 	}
 	const int level = XV_SEND_BASE + 2 * slot + 1;
 	int32_t slope = sext(object_long(xv, n, XV_SEND_SLOPE_A + 2 * i), 20);
-	*object_ref(xv, n, level) = ramp_step(object_word(xv, n, level), object_word(xv, n, command + 1), &control, &slope, XV_USE_SEND, !bit(xv->irq_pending, reason), xv->threshold);
+	*object_ref(xv, n, level) = ramp_step(object_word(xv, n, level), object_word(xv, n, command + 1), &control, &slope, XV_USE_SEND, !bit(xv->irq_pending, reason), xv->threshold, 0xffff);
 	*object_ref(xv, n, command) = control;
 	set_long(xv, n, XV_SEND_SLOPE_A + 2 * i, slope & 0xfffff);
 	if ((control & (XV_RAMP_HOLD | XV_RAMP_EVENT)) == (XV_RAMP_HOLD | XV_RAMP_EVENT))
@@ -1018,35 +1077,18 @@ static inline __attribute__((always_inline)) void service_send(Xv *xv, int n, in
 
 static inline __attribute__((always_inline)) void service_pitch(Xv *xv, int n)
 {
-	uint16_t control = object_word(xv, n, XV_PITCH_RAMP);
-	if ((control & (XV_PITCH_REUSE | XV_PITCH_HOLD)) == (XV_PITCH_REUSE | XV_PITCH_HOLD))
+	const uint16_t pitch = object_word(xv, n, XV_PITCH_RAMP);
+	if ((pitch & (XV_PITCH_REUSE | XV_PITCH_HOLD)) == (XV_PITCH_REUSE | XV_PITCH_HOLD))
 		return;
-	const int32_t current = object_long(xv, n, XV_PITCH_STEP) & 0x3fffff;
-	const int32_t target = ((control & 7) << 16) | object_word(xv, n, XV_PITCH_RAMP + 1);
+	uint16_t control = ((pitch >> 3) & 15) | (pitch & XV_PITCH_EVENT ? XV_RAMP_EVENT : 0) | (pitch & XV_PITCH_REUSE ? XV_RAMP_REUSE : 0);
 	int32_t slope = sext(object_long(xv, n, XV_PITCH_SLOPE), 22);
-	if (!(control & XV_PITCH_REUSE))
-	{
-		const int32_t product = (target - current) * ramp_rate[(control >> 3) & 15];
-		slope = (product >> 7) | ((product & 0x7f) ? 1 : 0);
-		control |= XV_PITCH_REUSE;
-		set_long(xv, n, XV_PITCH_SLOPE, slope & 0x3fffff);
-	}
-	if (!(control & XV_PITCH_HOLD))
-	{
-		int32_t next = current + (slope >> 8) + ((slope & 0xff) > xv->threshold);
-		if (current == target || (slope < 0 ? next < target : next > target))
-		{
-			next = target;
-			if (!(control & XV_PITCH_EVENT) || !bit(xv->irq_pending, XV_IRQ_PITCH_LANDED))
-			{
-				control |= XV_PITCH_HOLD;
-				if (control & XV_PITCH_EVENT)
-					raise_irq(xv, XV_IRQ_PITCH_LANDED, n);
-			}
-		}
-		set_long(xv, n, XV_PITCH_STEP, clamp64(next, 0, 0x3fffff));
-	}
-	*object_ref(xv, n, XV_PITCH_RAMP) = control;
+	const int32_t target = ((pitch & 7) << 16) | object_word(xv, n, XV_PITCH_RAMP + 1);
+	set_long(xv, n, XV_PITCH_STEP, ramp_step(object_long(xv, n, XV_PITCH_STEP) & XV_PITCH_MASK, target, &control, &slope, XV_USE_COEFFICIENT, !bit(xv->irq_pending, XV_IRQ_PITCH_LANDED), xv->threshold, XV_PITCH_MASK));
+	set_long(xv, n, XV_PITCH_SLOPE, slope & XV_PITCH_MASK);
+	const bool landed = (control & XV_RAMP_HOLD) == XV_RAMP_HOLD;
+	*object_ref(xv, n, XV_PITCH_RAMP) = pitch | XV_PITCH_REUSE | (landed ? XV_PITCH_HOLD : 0);
+	if (landed && (pitch & XV_PITCH_EVENT))
+		raise_irq(xv, XV_IRQ_PITCH_LANDED, n);
 }
 
 static void service_parameters(Xv *xv)
@@ -1063,7 +1105,7 @@ static void service_parameters(Xv *xv)
 			continue;
 		}
 		int32_t slope = sext(object_long(xv, p, XV_PARAMETER_SLOPE), 20);
-		const uint16_t next = xv_ramp(xv->bank[p] >> 8, object_word(xv, p, XV_BLOCK_CONTROL + 1), &control, &slope, XV_USE_PARAMETER, !bit(xv->irq_pending, XV_IRQ_PARAMETER_LANDED), xv->threshold);
+		const uint16_t next = xv_ramp((uint16_t)(xv->bank[p] >> 8), object_word(xv, p, XV_BLOCK_CONTROL + 1), &control, &slope, XV_USE_PARAMETER, !bit(xv->irq_pending, XV_IRQ_PARAMETER_LANDED), xv->threshold);
 		xv->bank_next[p] = (int32_t)(int16_t)next * 256;
 		*object_ref(xv, p, XV_BLOCK_CONTROL) = control;
 		set_long(xv, p, XV_PARAMETER_SLOPE, slope & 0xfffff);
@@ -1087,19 +1129,18 @@ static void hold_parameters(Xv *xv)
 
 /* ---------------------------------------------------------------- the wave reader */
 
-static inline __attribute__((always_inline)) uint32_t cell_of(uint32_t sample, bool wide)
+static inline __attribute__((always_inline)) uint32_t cell_of(const Xv *xv, uint32_t sample, bool wide)
 {
-	const int bank = (sample >> 25) & 7;
-	if (wide || bank == XV_BANK_BYTE_WIDE)
-		return sample & XV_ADDRESS_MASK;
-	return (sample & XV_ADDRESS_MASK & ~0x1ffffffu) | ((sample & XV_ADDRESS_MASK) >> 1 & 0x1ffffffu);
+	if (wide)
+		return sample & xv->address_mask;
+	return (sample & xv->address_mask & ~0x1ffffffu) | ((sample & xv->address_mask) >> 1 & 0x1ffffffu);
 }
 
 static inline __attribute__((always_inline)) uint8_t sample_byte(const Xv *xv, uint32_t sample)
 {
-	if (((sample >> 25) & 7) == XV_BANK_BYTE_WIDE)
-		return xv->wave->load8(cell_of(sample, false));
-	const uint16_t cell = xv->wave->load16(cell_of(sample, false));
+	if (((sample >> 25) & 7) == xv->byte_wide_bank)
+		return xv->wave->load8(sample & xv->address_mask);
+	const uint16_t cell = xv->wave->load16(cell_of(xv, sample, false));
 	return bit(sample, 0) ? cell >> 8 : cell & 0xff;
 }
 
@@ -1111,121 +1152,114 @@ static inline __attribute__((always_inline)) uint16_t exponent_word(const Xv *xv
 
 static void launch(Xv *xv, int n)
 {
-	Xv::Voice *v = &xv->voices[n];
-	v->fetching = true;
-	v->backward = bit(object_word(xv, n, XV_VOICE_CONTROL2), 5);
-	v->region = XV_REGION_BEFORE;
-	v->scaled = false;
-	v->end_cell = -1;
-	v->lap = false;
-	set_long(xv, n, XV_PHASE, 0);
-	*object_ref(xv, n, XV_VOICE_CONTROL2) &= 0x1fff;
-	*object_ref(xv, n, XV_ACCUMULATOR) = 0;
+	if (bit(object_word(xv, n, XV_VOICE_CONTROL), 12))
+	{
+		*object_ref(xv, n, XV_VOICE_CONTROL2) &= ~XV_ACCUMULATOR_TOP;
+		*object_ref(xv, n, XV_ACCUMULATOR) = 0;
+	}
 }
 
-static inline __attribute__((always_inline)) address_step_t advance(uint32_t loop, uint32_t end, int mode, address_step_t s)
+static inline __attribute__((always_inline)) address_step_t advance(uint32_t loop_at, uint32_t end_at, int mode, address_step_t s)
 {
 	const uint32_t index = s.address & XV_INDEX_MASK;
-
-	if (!s.backward)
+	const bool turns = mode == XV_LOOP_ALTERNATE && s.backward ? index <= (loop_at & XV_INDEX_MASK) : s.address == end_at;
+	if (!turns)
+		return (address_step_t){ in_bank(s.address, s.backward ? index - 1 : index + 1), s.backward, false, false };
+	switch (mode)
 	{
-		if (index < end)
-			return (address_step_t){ in_bank(s.address, index + 1), false, false };
-		switch (mode)
-		{
-		case XV_LOOP_FORWARD: return (address_step_t){ in_bank(s.address, loop), false, true };
-		case XV_LOOP_ALTERNATE: return (address_step_t){ s.address, true, true };
-		default: return (address_step_t){ s.address, false, false };
-		}
+	case XV_LOOP_FORWARD: return (address_step_t){ in_bank(s.address, loop_at), s.backward, true, true };
+	case XV_LOOP_ALTERNATE: return (address_step_t){ s.address, !s.backward, true, !s.backward };
+	default: return (address_step_t){ s.address, s.backward, false, false };
 	}
-
-	if (mode == XV_LOOP_ALTERNATE)
-		return index <= loop ? (address_step_t){ s.address, false, true } : (address_step_t){ in_bank(s.address, index - 1), true, false };
-	if (index > end)
-		return (address_step_t){ in_bank(s.address, index - 1), true, false };
-	return mode == XV_LOOP_FORWARD ? (address_step_t){ in_bank(s.address, loop), true, true } : (address_step_t){ s.address, true, false };
 }
 
-static inline __attribute__((always_inline)) void cross(Xv *xv, int n, uint32_t loop, uint32_t end, uint16_t control, uint32_t address)
+static void fetch_groups(Xv *xv, int n, int consumer)
 {
-	Xv::Voice *v = &xv->voices[n];
-	const uint32_t index = address & XV_INDEX_MASK;
-	uint8_t region;
-	if (index == end)
-		region = XV_REGION_END;
-	else if (index == loop)
-		region = XV_REGION_LOOP;
-	else
+	int8_t *mark = &xv->mark[n];
+	const uint16_t control = object_word(xv, n, XV_VOICE_CONTROL);
+	const bool wide = !bit(control, 12);
+	const bool once = one_shot(control);
+	const int mode = xv->fetch_mode[(control >> 10) & 3];
+	const bool counts_wrap = bit(control, 6);
+	const int lag = counts_wrap ? 0 : XV_LOOP_START_LAG;
+	const bool reports = ((control >> 8) & 3) & XV_END_AT_END;
+	const bool takes = !bit(xv->irq_pending, XV_IRQ_FINISHED) || xv->finished_waiting == XV_NONE_WAITING;
+	const uint32_t loop = object_long(xv, n, XV_LOOP_START) & xv->address_mask;
+	const uint32_t end = object_long(xv, n, XV_END) & xv->address_mask;
+	uint16_t *word = object_ref(xv, n, XV_VOICE_CONTROL2);
+	uint16_t flags = *word & XV_FETCH_FLAGS & ~XV_FETCH_CLEARS;
+	int producer = producer_of(*word);
+	uint32_t acc = ((*word & XV_ACCUMULATOR_TOP) << 3) | object_word(xv, n, XV_ACCUMULATOR);
+	address_step_t s = { object_long(xv, n, XV_START) & xv->address_mask, (flags & XV_FETCH_BACKWARD) != 0, false, false };
+	bool finished = false;
+	uint32_t *cache = xv->cache[n];
+	uint32_t shifts_at = ~0u, decoded = ~0u;
+	uint8_t shifts = 0;
+	do
 	{
-		v->region = XV_REGION_BEFORE;
-		return;
-	}
-	const bool arrived = region != v->region;
-	v->region = region;
-	const int condition = (control >> 8) & 3;
-	if (region == (bit(control, 6) ? XV_REGION_LOOP : XV_REGION_END))
-		v->scaled = true;
-	if (arrived && ((region == XV_REGION_END && condition == XV_END_AT_END) || (region == XV_REGION_LOOP && condition == XV_END_INSIDE_LOOP)))
+		for (int cells = s.backward ? (s.address & (XV_GROUP_CELLS - 1)) + 1 : XV_GROUP_CELLS - (s.address & (XV_GROUP_CELLS - 1)); cells && !s.wrapped; cells--)
+		{
+			const bool closed = once && (flags & XV_LAP_TURNED);
+			uint32_t value;
+			if (wide)
+				value = (flags & XV_LAP_TURNED ? XV_CELL_LAP : 0) | ((uint32_t)(int16_t)xv->wave->load16(cell_of(xv, s.address, true)) & (XV_CELL_LAP - 1));
+			else
+			{
+				const uint8_t byte = sample_byte(xv, s.address);
+				const uint32_t at = in_page(s.address, (s.address & XV_PAGE_MASK) >> 5);
+				if (at != shifts_at)
+				{
+					shifts = sample_byte(xv, at);
+					shifts_at = at;
+				}
+				const int exponent = bit(s.address, 4) ? (shifts >> 4) : (shifts & 0x0f);
+				acc = (acc + (uint32_t)((int8_t)byte * (1 << (exponent < 11 ? exponent : 11)))) & 0x7ffff;
+				value = acc;
+				decoded = s.address;
+			}
+			if (closed)
+				value = (value & XV_CELL_LAP) | XV_CELL_CLOSED;
+			cache[producer & (XV_CACHE_CELLS - 1)] = value;
+
+			if (takes)
+			{
+				finished |= (flags & XV_WRAP_REPORTED) != 0;
+				flags &= ~XV_WRAP_REPORTED;
+			}
+			const bool at_loop = s.address == loop;
+			s = advance(loop, end, mode, s);
+			if (s.ended && reports)
+				flags |= XV_WRAP_REPORTED;
+			if (counts_wrap ? s.wrapped : at_loop)
+			{
+				if (!(flags & XV_LOOP_COUNTED))
+					*mark = (int8_t)((producer + lag) & XV_CURSOR_MASK);
+				flags |= XV_LOOP_COUNTED;
+			}
+			if (s.wrapped)
+				flags ^= XV_LAP_TURNED;
+			producer = (producer + 1) & XV_CURSOR_MASK;
+		}
+		s.wrapped = false;
+	} while (cache_behind(producer, consumer));
+	if (decoded != ~0u)
+		*object_ref(xv, n, XV_EXPONENTS) = exponent_word(xv, decoded);
+	*word = (flags & ~XV_FETCH_BACKWARD) | (s.backward ? XV_FETCH_BACKWARD : 0) | (producer << 8) | ((acc >> 3) & XV_ACCUMULATOR_TOP);
+	*object_ref(xv, n, XV_ACCUMULATOR) = acc & 0xffff;
+	set_long(xv, n, XV_START, s.address);
+	if (!(flags & XV_LOOP_COUNTED))
+		*mark = XV_UNCOUNTED;
+	else if (*mark == XV_UNCOUNTED)
+		*mark = XV_COUNTED;
+	if (finished)
 		raise_irq(xv, XV_IRQ_FINISHED, n);
 }
 
-static void fill(Xv *xv, int n, int consumer)
+static inline __attribute__((always_inline)) void fill(Xv *xv, int n)
 {
-	Xv::Voice *v = &xv->voices[n];
-	const uint16_t control = object_word(xv, n, XV_VOICE_CONTROL);
-	const bool wide = !bit(control, 12);
-	const int mode = (control >> 10) & 3;
-	const uint32_t loop = object_long(xv, n, XV_LOOP_START) & XV_INDEX_MASK;
-	const uint32_t end = object_long(xv, n, XV_END) & XV_INDEX_MASK;
-	uint16_t *flags = object_ref(xv, n, XV_VOICE_CONTROL2);
-	int producer = (*flags >> 8) & 31;
-	uint32_t acc = ((*flags & 0xe000) << 3) | object_word(xv, n, XV_ACCUMULATOR);
-	address_step_t s = { object_long(xv, n, XV_START) & XV_ADDRESS_MASK, v->backward, false };
-	uint32_t *cache = xv->cache[n];
-	uint32_t shifts_at = ~0u, last = ~0u;
-	uint8_t shifts = 0;
-	while (((producer - consumer - 1) & 31) < XV_CACHE_AHEAD)
-		for (int count = 4 - (s.address & 3); count; count--)
-		{
-			const bool fetched = v->fetching;
-			if (fetched)
-			{
-				if (wide)
-					acc = ((uint32_t)(int16_t)xv->wave->load16(cell_of(s.address, true)) & 0x3ffff) | ((uint32_t)v->lap << 18);
-				else
-				{
-					const uint8_t byte = sample_byte(xv, s.address);
-					const uint32_t at = in_page(s.address, (s.address & XV_PAGE_MASK) >> 5);
-					if (at != shifts_at)
-					{
-						shifts = sample_byte(xv, at);
-						shifts_at = at;
-					}
-					const int exponent = bit(s.address, 4) ? (shifts >> 4) : (shifts & 0x0f);
-					acc = (acc + (uint32_t)(exponent > 10 ? 0 : (int8_t)byte * (1 << exponent))) & 0x7ffff;
-					last = s.address;
-				}
-				cross(xv, n, loop, end, control, s.address);
-				if (mode == XV_LOOP_NONE && v->region == XV_REGION_END)
-				{
-					v->fetching = false;
-					v->end_cell = producer;
-				}
-				else
-				{
-					s = advance(loop, end, mode, s);
-					v->lap ^= s.wrapped;
-				}
-			}
-			cache[producer & (XV_CACHE_CELLS - 1)] = fetched ? acc : 0;
-			producer = (producer + 1) & 31;
-		}
-	if (last != ~0u)
-		*object_ref(xv, n, XV_EXPONENTS) = exponent_word(xv, last);
-	*flags = (*flags & 0x00df) | (s.backward << 5) | (producer << 8) | ((acc >> 3) & 0xe000);
-	*object_ref(xv, n, XV_ACCUMULATOR) = acc & 0xffff;
-	set_long(xv, n, XV_START, s.address);
-	v->backward = s.backward;
+	const int consumer = consumer_of(object_long(xv, n, XV_PHASE));
+	if (fetches(object_word(xv, n, XV_VOICE_CONTROL)) && cache_behind(producer_of(object_word(xv, n, XV_VOICE_CONTROL2)), consumer))
+		fetch_groups(xv, n, consumer);
 }
 
 static inline __attribute__((always_inline)) int32_t source_gain(int32_t quarters, int gain)
@@ -1236,20 +1270,19 @@ static inline __attribute__((always_inline)) int32_t source_gain(int32_t quarter
 	return clamp24(e >= 3 ? (int64_t)quarters * ((int64_t)1 << (e - 3)) : (int64_t)quarters >> (3 - e));
 }
 
-static inline __attribute__((always_inline)) int32_t interpolate(const Xv *xv, int n, uint32_t phase, int gain)
+static inline __attribute__((always_inline)) int32_t interpolate(const Xv *xv, int n, uint32_t phase, uint16_t control)
 {
-	const int narrow = bit(object_word(xv, n, XV_VOICE_CONTROL), 12) ? 13 : 14;
+	const int bits = bit(control, 12) ? 19 : 18;
 	const int consumer = phase >> 16;
-	const int fraction = (phase >> 9) & 0x7f;
-	const int32_t c0 = xv->interp_weights[0][fraction], c1 = xv->interp_weights[1][fraction], c2 = xv->interp_weights[2][fraction];
-	const int32_t weight[4] = { 4096 - c0, c0 - c1, c1 - c2, c2 };
+	const int16_t *const weight = xv->tap_weights[bit(control, 4) ? XV_FRACTIONS : (phase >> 9) & (XV_FRACTIONS - 1)];
 	int32_t sum = 0;
 	for (int i = 0; i < 4; i++)
 	{
 		const uint32_t cell = xv->cache[n][(consumer + i) & (XV_CACHE_CELLS - 1)];
-		sum += (int32_t)(((int64_t)((int32_t)(cell << narrow) >> narrow) * weight[i]) >> 8);
+		const int32_t open = (int32_t)((cell >> XV_CELL_CLOSED_BIT) & 1) - 1;
+		sum += (int32_t)(((int64_t)(sext(cell, bits) & open) * weight[i]) >> 8);
 	}
-	return source_gain(sext(sum, 21) >> 2, gain);
+	return source_gain(sext(sum, 21) >> 2, control & 0xf);
 }
 
 /* under word 0x60 bit 7, once the cache is filled: the phase less the low byte
@@ -1259,7 +1292,7 @@ static inline __attribute__((always_inline)) uint32_t seam(const Xv *xv, int n, 
 {
 	const uint16_t seams = object_word(xv, n, XV_LOOP_FRACTION + 1);
 	const uint32_t probe = ((phase & XV_PHASE_MASK) - ((uint32_t)(seams & 0xff) << 8)) & XV_PHASE_MASK;
-	const bool lap = bit(xv->cache[n][((probe >> 16) + 4) & (XV_CACHE_CELLS - 1)], 18);
+	const bool lap = xv->cache[n][((probe >> 16) + 4) & (XV_CACHE_CELLS - 1)] & XV_CELL_LAP;
 	if (lap == bit(phase, 21))
 		return phase;
 	return ((probe + (4u << 16) + ((uint32_t)(seams >> 8) << 8)) & XV_PHASE_MASK) | (lap ? XV_PHASE_LAP : 0);
@@ -1267,84 +1300,81 @@ static inline __attribute__((always_inline)) uint32_t seam(const Xv *xv, int n, 
 
 /* the sample at the phase; a voice of format 2 fetches nothing and sources
  * the phase's low twenty bits as sixteenths, one of format 3 full scale */
-static inline __attribute__((always_inline)) int32_t source(Xv *xv, int n, int gain)
+static inline __attribute__((always_inline)) int32_t step_source(Xv *xv, int n)
 {
-	Xv::Voice *v = &xv->voices[n];
-	uint32_t phase = object_long(xv, n, XV_PHASE) & (XV_PHASE_MASK | XV_PHASE_LAP);
-	int consumer = (phase >> 16) & 31;
-	if (v->end_cell == consumer)
-	{
-		set_long(xv, n, XV_PHASE, (phase & XV_PHASE_LAP) | ((uint32_t)consumer << 16));
-		return 0;
-	}
-	int32_t sample;
+	int8_t *mark = &xv->mark[n];
 	const uint16_t control = object_word(xv, n, XV_VOICE_CONTROL);
-	const int format = (control >> 12) & 3;
-	if (format == XV_FORMAT_FULL)
-		sample = source_gain(0x7fff * 4, gain);
-	else if (format == XV_FORMAT_IDLE)
-		sample = source_gain(sext(phase & 0xfffff, 20) >> 2, gain);
+	const bool fetching = fetches(control);
+	uint32_t phase = object_long(xv, n, XV_PHASE) & (XV_PHASE_MASK | XV_PHASE_LAP);
+	int32_t sample;
+	if (!fetching)
+		sample = source_gain(bit(control, 12) ? 0x7fff * 4 : sext(phase & 0xfffff, 20) >> 2, control & 0xf);
 	else
 	{
-		if ((((object_word(xv, n, XV_VOICE_CONTROL2) >> 8) - consumer - 1) & 31) < XV_CACHE_AHEAD)
-			fill(xv, n, consumer);
 		if (bit(control, 7))
-		{
 			phase = seam(xv, n, phase);
-			consumer = (phase >> 16) & 31;
-		}
-		sample = interpolate(xv, n, phase, gain);
+		sample = interpolate(xv, n, phase, control);
 	}
+	if ((uint8_t)*mark < XV_COUNTED && ((consumer_of(phase) - *mark) & XV_CURSOR_MASK) < XV_MARK_REACH)
+		*mark = XV_COUNTED;
+	const bool counted = *mark == XV_COUNTED;
+	if (counted && one_shot(control) && fetching)
+		return 0;
 
-	uint32_t step = object_long(xv, n, XV_PITCH_STEP) & 0x3fffff;
-	if (v->scaled)
-		step = ((uint64_t)step * object_word(xv, n, XV_WAVE_SCALE + 1)) >> 15;
-	int64_t next = (int64_t)(phase & XV_PHASE_MASK) + step;
-	if (v->end_cell >= 0 && (next >> 16) - consumer >= ((v->end_cell - consumer) & 31))
-		next = (int64_t)v->end_cell << 16;
-	set_long(xv, n, XV_PHASE, ((uint32_t)next & XV_PHASE_MASK) | (phase & XV_PHASE_LAP));
+	const uint32_t scale = counted ? object_word(xv, n, XV_WAVE_SCALE + 1) : 0x8000;
+	const uint32_t step = ((uint64_t)(object_long(xv, n, XV_PITCH_STEP) & XV_STEP_MASK) * scale) >> 15;
+	set_long(xv, n, XV_PHASE, ((phase + step) & XV_PHASE_MASK) | (phase & XV_PHASE_LAP));
+	fill(xv, n);
 	return sample;
+}
+
+/* the hold of words 0x78/79: the sample counter stepped, and true while the voice is held */
+static inline __attribute__((always_inline)) bool hold(Xv *xv, int n)
+{
+	const uint32_t count = object_long(xv, n, XV_SAMPLE_COUNT);
+	if (!(count & XV_HOLD_COUNT))
+		return false;
+	const uint32_t next = (count + 1) & XV_SAMPLE_COUNT_MASK;
+	set_long(xv, n, XV_SAMPLE_COUNT, next & XV_HOLD_COUNT ? next : 0);
+	return true;
 }
 
 /* ---------------------------------------------------------------- the filter, the amplitude, the sends */
 
 static inline __attribute__((always_inline)) int32_t filter(Xv *xv, int n, int type, int32_t sample)
 {
-	Xv::Voice *v = &xv->voices[n];
+	enum { TAP_ZERO, TAP_INPUT, TAP_BAND, TAP_LOW, TAP_NEXT_BAND, TAP_HIGH, TAP_SUM, TAPS };
+	static constexpr uint8_t base[XV_FILTER_HIGH_POLE] = { TAP_LOW, TAP_NEXT_BAND, TAP_HIGH, TAP_LOW, TAP_SUM, TAP_INPUT, TAP_INPUT, TAP_INPUT };
+	static constexpr uint8_t scaled[XV_FILTER_HIGH_POLE] = { TAP_ZERO, TAP_ZERO, TAP_ZERO, TAP_HIGH, TAP_HIGH, TAP_LOW, TAP_BAND, TAP_HIGH };
+	static constexpr int16_t unity[XV_FILTER_HIGH_POLE] = { 0, 0, 0, -0x4000, 0x4000, 0, 0, 0 };
+
 	const int32_t f = object_word(xv, n, XV_CUTOFF);
 	const int32_t q = object_word(xv, n, XV_RESONANCE);
-	const int32_t band = v->filter_band;
+	const int32_t band = wrap24(object_long(xv, n, XV_FILTER_BAND));
 	int32_t out = sample;
 
-	if (type >= XV_FILTER_HIGH_POLE && type < XV_FILTER_TYPES)
+	if (type < XV_FILTER_HIGH_POLE)
+	{
+		const bool shelving = type >= XV_FILTER_LOW_SHELF;
+		int32_t tap[TAPS];
+		tap[TAP_ZERO] = 0;
+		tap[TAP_INPUT] = sample;
+		tap[TAP_BAND] = band;
+		tap[TAP_SUM] = wrap24(object_long(xv, n, XV_FILTER_LOW)) + (int32_t)(((int64_t)f * band) >> 15);
+		tap[TAP_LOW] = clamp24(tap[TAP_SUM]);
+		tap[TAP_HIGH] = clamp24((int64_t)sample - tap[TAP_SUM] - (shelving ? band : (int32_t)(((int64_t)q * band) >> 15)));
+		tap[TAP_NEXT_BAND] = clamp24(band + (((int64_t)f * tap[TAP_HIGH]) >> 15));
+		out = clamp24(tap[base[type]] + (((int64_t)(shelving ? q : (int32_t)unity[type]) * tap[scaled[type]]) >> 14));
+		set_long(xv, n, XV_FILTER_BAND, (uint32_t)tap[TAP_NEXT_BAND] & 0xffffff);
+		set_long(xv, n, XV_FILTER_LOW, (uint32_t)tap[TAP_LOW] & 0xffffff);
+	}
+	else if (type < XV_FILTER_TYPES)
 	{
 		const int32_t high = clamp24((int64_t)sample - band);
-		v->filter_band = clamp24(band + (((int64_t)f * high) >> 15));
 		const int32_t tap = type == XV_FILTER_HIGH_POLE ? band : high;
 		out = clamp24((type == XV_FILTER_HIGH_POLE ? high : band) + (((int64_t)q * tap) >> 15));
+		set_long(xv, n, XV_FILTER_BAND, (uint32_t)clamp24(band + (((int64_t)f * high) >> 15)) & 0xffffff);
 	}
-	else if (type < XV_FILTER_HIGH_POLE)
-	{
-		const int32_t damping = type < XV_FILTER_LOW_SHELF ? (int32_t)(((int64_t)q * band) >> 15) : band;
-		const int32_t low = clamp24(v->filter_low + (((int64_t)f * band) >> 15));
-		const int32_t high = clamp24((int64_t)sample - low - damping);
-		v->filter_low = low;
-		v->filter_band = clamp24(band + (((int64_t)f * high) >> 15));
-
-		switch (type)
-		{
-		case XV_FILTER_LPF: out = low; break;
-		case XV_FILTER_BPF: out = v->filter_band; break;
-		case XV_FILTER_HPF: out = high; break;
-		case XV_FILTER_PKG: out = clamp24((int64_t)low - high); break;
-		case XV_FILTER_NOTCH: out = clamp24((int64_t)sample - damping); break;
-		case XV_FILTER_LOW_SHELF: out = clamp24(sample + (((int64_t)q * low) >> 14)); break;
-		case XV_FILTER_PEAK: out = clamp24(sample + (((int64_t)q * v->filter_band) >> 14)); break;
-		default: out = clamp24(sample + ((q * ((int64_t)sample - low - band)) >> 14)); break;
-		}
-	}
-	set_long(xv, n, XV_FILTER_BAND, (uint32_t)v->filter_band & 0xffffff);
-	set_long(xv, n, XV_FILTER_LOW, (uint32_t)v->filter_low & 0xffffff);
 	set_long(xv, n, XV_FILTER_OUTPUT, (uint32_t)out & 0xffffff);
 	return out;
 }
@@ -1353,9 +1383,13 @@ static inline __attribute__((always_inline)) void service_ramps(Xv *xv, int n)
 {
 	for (int i = 0; i < 3; i++)
 		service_coefficient(xv, n, i);
+	service_pitch(xv, n);
+}
+
+static inline __attribute__((always_inline)) void service_sends(Xv *xv, int n)
+{
 	for (int i = 0; i < 2; i++)
 		service_send(xv, n, i);
-	service_pitch(xv, n);
 }
 
 static inline __attribute__((always_inline)) int32_t amplitude(Xv *xv, int n, int32_t sample)
@@ -1385,49 +1419,83 @@ static inline __attribute__((always_inline)) void emit(const Xv *xv, int n, int3
 	*claimed |= seen;
 }
 
-static void run_voice(Xv *xv, int n, int64_t *mix, uint64_t *claimed)
+static inline __attribute__((always_inline)) void run_voice(Xv *xv, int n, int64_t *mix, uint64_t *claimed)
 {
-	if (!xv->running(n))
+	if (hold(xv, n))
+	{
+		emit(xv, n, 0, mix, claimed);
 		return;
-	const int32_t input = source(xv, n, object_word(xv, n, XV_VOICE_CONTROL) & 0xf);
+	}
+	const int32_t input = step_source(xv, n);
 	service_ramps(xv, n);
-	emit(xv, n, amplitude(xv, n, filter(xv, n, object_word(xv, n, XV_FILTER_TYPE) & 0xf, input)), mix, claimed);
+	const int32_t previous = wrap24(object_long(xv, n, XV_FILTER_OUTPUT));
+	filter(xv, n, object_word(xv, n, XV_FILTER_TYPE) & 0xf, input);
+	emit(xv, n, amplitude(xv, n, previous), mix, claimed);
+	service_sends(xv, n);
 }
 
 /* ---------------------------------------------------------------- the paired structures */
 
-static inline __attribute__((always_inline)) int32_t pair_smooth(Xv::Voice *partner, int32_t rate, int32_t x)
+static inline __attribute__((always_inline)) int32_t pair_smooth(int32_t *state, int32_t rate, int32_t x)
 {
-	const int32_t d = clamp24((int64_t)x - partner->pair_smooth);
-	partner->pair_smooth = clamp24(partner->pair_smooth + ((int64_t)d * rate) / (1 << 15));
+	const int32_t d = clamp24((int64_t)x - *state);
+	*state = clamp24(*state + (((int64_t)d * rate) >> 15));
 	return d;
 }
 
-static inline __attribute__((always_inline)) int32_t pair_boost(int32_t gain, int32_t ceiling, int32_t x)
+static inline int pair_clip(int code)
 {
-	return (int32_t)clamp64(((int64_t)x * gain) / (1 << 8), -ceiling, ceiling);
+	switch (code)
+	{
+	case 0xc: return 14;
+	case 0xd: return 15;
+	case 0xe: return 16;
+	case 0xf: return 23;
+	default: return 19;
+	}
+}
+
+static inline __attribute__((always_inline)) int32_t pair_boost(int32_t gain, int clip, int32_t x)
+{
+	return (int32_t)clamp64(((int64_t)x * gain) >> 12, -((int64_t)1 << clip), ((int64_t)1 << clip) - 1);
 }
 
 static inline __attribute__((always_inline)) int32_t pair_ring(int32_t a, int32_t b)
 {
-	return clamp24(((int64_t)a * b) / (1 << 15));
+	return clamp24(((int64_t)(a >> 4) * b) >> 15);
 }
 
 static void run_pair(Xv *xv, int n, int kind, int64_t *mix, uint64_t *claimed)
 {
-	const int32_t w1 = source(xv, n, object_word(xv, n, XV_VOICE_CONTROL) & 7);
-	service_ramps(xv, n);
-	int32_t w2 = 0;
-	if (xv->running(n + 1))
+	if (hold(xv, n))
 	{
-		w2 = source(xv, n + 1, object_word(xv, n + 1, XV_VOICE_CONTROL) & 7);
+		emit(xv, n, 0, mix, claimed);
+		if (xv->running(n + 1))
+			run_voice(xv, n + 1, mix, claimed);
+		return;
+	}
+	const bool partner = xv->running(n + 1);
+	const bool stands = partner && hold(xv, n + 1);
+	const int32_t previous = wrap24(object_long(xv, n, XV_FILTER_OUTPUT));
+	const int32_t w1 = step_source(xv, n);
+	service_ramps(xv, n);
+	if (stands)
+	{
+		emit(xv, n, wrap24(object_long(xv, n, XV_VOICE_OUTPUT)), mix, claimed);
+		service_sends(xv, n);
+		return;
+	}
+	int32_t w2 = 0;
+	if (partner)
+	{
+		w2 = step_source(xv, n + 1);
 		service_ramps(xv, n + 1);
 	}
 
 	const uint16_t types = object_word(xv, n, XV_FILTER_TYPE);
 	const int type1 = types & 0xf, type2 = (types >> 4) & 0xf;
-	Xv::Voice *partner = &xv->voices[n + 1];
-	const int32_t ceiling = xv->voices[n].pair_ceiling;
+	int32_t state = wrap24(object_long(xv, n + 1, XV_PAIR_SMOOTH));
+	const int clip = pair_clip(types >> 12);
 	const int32_t rate = object_word(xv, n + 1, XV_PAIR_BOOST);
 	const int32_t gain = object_word(xv, n, XV_PAIR_BOOST);
 
@@ -1435,31 +1503,37 @@ static void run_pair(Xv *xv, int n, int kind, int64_t *mix, uint64_t *claimed)
 	switch (kind)
 	{
 	case XV_STRUCTURE_SUM:
-		out = filter(xv, n, type1, pair_smooth(partner, rate, clamp24((int64_t)amplitude(xv, n, w1) + w2)));
+		out = filter(xv, n, type1, pair_smooth(&state, rate, clamp24((int64_t)amplitude(xv, n, w1) + w2)));
 		break;
 	case XV_STRUCTURE_BOOST:
-		out = filter(xv, n, type1, pair_smooth(partner, rate, pair_boost(gain, ceiling, clamp24((int64_t)amplitude(xv, n, w1) + w2))));
+		out = filter(xv, n, type1, pair_smooth(&state, rate, pair_boost(gain, clip, clamp24((int64_t)amplitude(xv, n, w1) + w2))));
 		break;
 	case XV_STRUCTURE_BOOST_FILTERED:
-		out = pair_smooth(partner, rate, pair_boost(gain, ceiling, filter(xv, n, type1, clamp24((int64_t)amplitude(xv, n, w1) + w2))));
+		out = pair_smooth(&state, rate, pair_boost(gain, clip, filter(xv, n, type1, clamp24((int64_t)amplitude(xv, n, w1) + w2))));
 		break;
 	case XV_STRUCTURE_RING:
 	case XV_STRUCTURE_RING_CARRIER:
-		out = filter(xv, n, type1, pair_smooth(partner, rate, clamp24((int64_t)pair_ring(amplitude(xv, n, w1), w2) + (kind == XV_STRUCTURE_RING_CARRIER ? w2 : 0))));
+		out = filter(xv, n, type1, pair_smooth(&state, rate, clamp24((int64_t)pair_ring(amplitude(xv, n, w1), w2) + (kind == XV_STRUCTURE_RING_CARRIER ? w2 : 0))));
 		break;
 	case XV_STRUCTURE_RING_FILTERED:
 	case XV_STRUCTURE_RING_FILTERED_CARRIER:
-		out = pair_smooth(partner, rate, clamp24((int64_t)pair_ring(amplitude(xv, n, filter(xv, n, type1, w1)), w2) + (kind == XV_STRUCTURE_RING_FILTERED_CARRIER ? w2 : 0)));
+		out = pair_smooth(&state, rate, clamp24((int64_t)pair_ring(amplitude(xv, n, filter(xv, n, type1, w1)), w2) + (kind == XV_STRUCTURE_RING_FILTERED_CARRIER ? w2 : 0)));
 		break;
 	default:
 	{
 		const int32_t y2 = filter(xv, n + 1, type2, w2);
 		out = clamp24((int64_t)pair_ring(amplitude(xv, n, filter(xv, n, type1, w1)), y2) + (kind == XV_STRUCTURE_RING_BOTH_CARRIER ? y2 : 0));
-		emit(xv, n, amplitude(xv, n + 1, out), mix, claimed);
-		return;
+		break;
 	}
 	}
-	emit(xv, n, amplitude(xv, n + 1, filter(xv, n + 1, type2, out)), mix, claimed);
+	if (kind < XV_STRUCTURE_RING_BOTH)
+		out = filter(xv, n + 1, type2, out);
+	set_long(xv, n + 1, XV_PAIR_SMOOTH, (uint32_t)state & 0xffffff);
+	set_long(xv, n, XV_FILTER_OUTPUT, (uint32_t)out & 0xffffff);
+	const int32_t output = clamp24(((int64_t)previous * object_word(xv, n + 1, XV_AMPLITUDE)) >> 15);
+	set_long(xv, n, XV_VOICE_OUTPUT, (uint32_t)output & 0xffffff);
+	emit(xv, n, output, mix, claimed);
+	service_sends(xv, n);
 }
 
 /* ---------------------------------------------------------------- the DSP */
@@ -1496,7 +1570,7 @@ static void decode_row(Xv *xv, int n)
 	if (conditional)
 	{
 		control &= 0x3fff;
-		if (bit(r->w1, 12) && !bit(r->w1, 15))
+		if (bit(r->w1, 12) && (!bit(r->w1, 15) || predicated))
 			control |= 0x4000;
 		bus &= 0xe000;
 	}
@@ -1505,8 +1579,9 @@ static void decode_row(Xv *xv, int n)
 	r->mode2 = (r->operand >> 10) & 7;
 	r->address2 = r->operand & 0x3ff;
 	const bool immediate_memory = !conditional && bit(control, 14) && bit(bus, 15);
-	r->second = flow_memory || ((parameter || bit(control, 14)) && r->mode2 != XV_MEM_NONE);
-	const uint16_t literal = (flow_memory || immediate_memory || (r->second && parameter)) ? (r->operand & 0xe000) : r->second ? 0 : r->operand;
+	const bool second_tap = r->mode2 == XV_MEM_NONE && bit(r->address2, 9);
+	r->second = flow_memory || ((parameter || bit(control, 14)) && (r->mode2 != XV_MEM_NONE || second_tap));
+	const uint16_t literal = (flow_memory || immediate_memory || (r->second && (parameter || (predicated && bit(r->w1, 15))))) ? (r->operand & 0xe000) : r->second ? 0 : r->operand;
 	r->coefficient = (int32_t)(int16_t)literal * 256;
 	r->gated = predicated && (r->predicate == XV_PREDICATE_WRITE || r->predicate == XV_PREDICATE_SHIFT || r->predicate == XV_PREDICATE_SPECIAL);
 	r->special = predicated && (r->predicate == XV_PREDICATE_SHIFT || r->predicate == XV_PREDICATE_SPECIAL);
@@ -1573,8 +1648,40 @@ static void sort_transfers(Xv::Transfer *t, int count)
 
 static Xv::Transfer make_transfer(uint16_t slot, uint8_t kind, uint16_t cell, uint32_t offset)
 {
-	Xv::Transfer t = { slot, kind, cell, offset };
+	Xv::Transfer t = { slot, kind, cell, 0, offset };
 	return t;
+}
+
+/* a fixed write whose cell a fixed read also returns to: the slot of that return, where a tap's component reaches it first */
+static void share_returns(Xv *xv)
+{
+	const int lag = XV_SHARED_RETURN_LAG;
+	for (int w = 0; w < xv->transfer_count; w++)
+	{
+		Xv::Transfer &t = xv->transfers[w];
+		if (t.kind != XV_XFER_WRITE)
+			continue;
+		for (int r = 0; r < xv->transfer_count; r++)
+		{
+			const Xv::Transfer &e = xv->transfers[r];
+			if (e.kind == XV_XFER_RETURN && e.cell == t.cell && e.slot + lag > t.slot)
+			{
+				t.shared = e.slot;
+				break;
+			}
+		}
+	}
+}
+
+static int32_t forwarded(const Xv *xv, const Xv::Transfer &t, int32_t value)
+{
+	for (uint32_t n = 0; n < xv->dsp.tap_count; n++)
+	{
+		const int component = t.cell - xv->tap_cell[n];
+		if (component >= 0 && component < 3 && xv->tap_slot[n] < t.slot && xv->tap_slot[n] + 4 < t.shared)
+			value = component == 2 ? (xv->tap_delay[n] & 15) * 0x80000 : xv->tap_fetched[n][component];
+	}
+	return value;
 }
 
 static void decode_transfers(Xv *xv)
@@ -1597,14 +1704,15 @@ static void decode_transfers(Xv *xv)
 		else if (open && word)
 		{
 			const uint16_t slot = maxu32(fetch, ready);
+			const uint32_t offset = word & 0x7ffff;
 			if (bit(word, 19))
 			{
-				xv->transfers[xv->transfer_count++] = make_transfer(slot, XV_XFER_WRITE, write, word & 0x7ffff);
+				xv->transfers[xv->transfer_count++] = make_transfer(slot, XV_XFER_WRITE, write, offset);
 				write = XV_IBUS_STAGING | ((write + 1) & 0x7f);
 			}
 			else
 			{
-				xv->transfers[xv->transfer_count++] = make_transfer(slot, XV_XFER_READ, n, word & 0x7ffff);
+				xv->transfers[xv->transfer_count++] = make_transfer(slot, XV_XFER_READ, n, offset);
 				xv->transfers[xv->transfer_count++] = make_transfer(slot + 4, XV_XFER_RETURN, read, n);
 				read = XV_IBUS_STAGING | ((read + 1) & 0x7f);
 			}
@@ -1616,6 +1724,7 @@ static void decode_transfers(Xv *xv)
 			fetch++;
 	}
 	sort_transfers(xv->transfers, xv->transfer_count);
+	share_returns(xv);
 }
 
 uint32_t Xv::iram_r(uint16_t address) const
@@ -1633,7 +1742,7 @@ int32_t Xv::cell_r(uint16_t at) const
 		return bus[at - XV_IBUS_MIX];
 	if (at < XV_IBUS_BANK_END)
 		return bank_r(this, at - XV_IBUS_BANK);
-	return xv_high_cell(at);
+	return high_cells[(at - XV_IBUS_BANK_END) & (XV_HIGH_CELLS - 1)];
 }
 
 void Xv::cell_w(uint16_t at, int32_t value)
@@ -1677,8 +1786,11 @@ static void run_transfers(Xv *xv)
 		(&xv->return_order[0][0])[i] = -1;
 
 	int taps = 0;
+	int tapped_low = 0x10000, tapped_high = -1;
 	for (uint32_t n = 0; n < s->tap_count; n++)
 	{
+		tapped_low = min32(tapped_low, xv->tap_cell[n]);
+		tapped_high = max32(tapped_high, xv->tap_cell[n] + 2);
 		const uint16_t slot = xv->tap_slot[n];
 		const int32_t whole = xv->tap_delay[n] >> 4;
 		xv->tap_events[taps++] = make_transfer(slot, XV_XFER_TAP_FIRST, n, whole - (slot + 2) / XV_DSP_ROW_BUDGET);
@@ -1689,25 +1801,22 @@ static void run_transfers(Xv *xv)
 	}
 	sort_transfers(xv->tap_events, taps);
 
-	int fixed = 0, tap = 0;
-	while (fixed < xv->transfer_count || tap < taps)
+	const auto run = [&](const Xv::Transfer &t) __attribute__((always_inline))
 	{
-		const bool record = tap == taps || (fixed < xv->transfer_count && xv->transfers[fixed].slot <= xv->tap_events[tap].slot);
-		Xv::Transfer t = record ? xv->transfers[fixed++] : xv->tap_events[tap++];
 		switch (t.kind)
 		{
 		case XV_XFER_WRITE:
-			xv->eram[eram_index(xv, t.offset)] = xv->cell_r(t.cell);
+			xv->eram_cells[eram_index(xv, t.offset)] = t.shared && t.cell >= tapped_low && t.cell <= tapped_high ? forwarded(xv, t, xv->cell_r(t.cell)) : xv->cell_r(t.cell);
 			break;
 		case XV_XFER_READ:
-			xv->fetched[t.cell] = xv->eram[eram_index(xv, t.offset)];
+			xv->fetched[t.cell] = xv->eram_cells[eram_index(xv, t.offset)];
 			break;
 		case XV_XFER_RETURN:
 			return_w(xv, t.cell, xv->fetched[t.offset], 2 * (t.slot - 4), false);
 			break;
 		case XV_XFER_TAP_FIRST:
 		case XV_XFER_TAP_SECOND:
-			xv->tap_fetched[t.cell][t.kind - XV_XFER_TAP_FIRST] = xv->eram[eram_index(xv, t.offset)];
+			xv->tap_fetched[t.cell][t.kind - XV_XFER_TAP_FIRST] = xv->eram_cells[eram_index(xv, t.offset)];
 			break;
 		default:
 		{
@@ -1719,7 +1828,16 @@ static void run_transfers(Xv *xv)
 			break;
 		}
 		}
+	};
+	const Xv::Transfer *fixed = xv->transfers, *const fixed_end = fixed + xv->transfer_count;
+	for (const Xv::Transfer *tap = xv->tap_events, *const tap_end = tap + taps; tap != tap_end; tap++)
+	{
+		for ( ; fixed != fixed_end && fixed->slot <= tap->slot; fixed++)
+			run(*fixed);
+		run(*tap);
 	}
+	for ( ; fixed != fixed_end; fixed++)
+		run(*fixed);
 	s->tap_count = 0;
 }
 
@@ -1739,6 +1857,8 @@ void Xv::run_dsp(const int64_t *mix, uint64_t claimed)
 	ring.seek(s->cursor & (XV_RING_CELLS - 1));
 	if (recompiler)
 		xv_recompiler_run(recompiler.get());
+	if (host_any)
+		host_events(this);
 	s->cursor--;
 	ramp_phase++;
 }
@@ -1765,6 +1885,13 @@ static void get_iram(StateReader *r, void *user)
 static bool state_restored(void *user)
 {
 	Xv *xv = static_cast<Xv *>(user);
+	/* a stream from before the count register holds neither hint: every mark and the waiting place read zero */
+	if (xv->finished_waiting == 0 && std::ranges::all_of(xv->mark, [](int8_t m) { return m == 0; }))
+	{
+		for (int n = 0; n < XV_OBJECTS; n++)
+			xv->mark[n] = object_word(xv, n, XV_VOICE_CONTROL2) & XV_LOOP_COUNTED ? XV_COUNTED : XV_UNCOUNTED;
+		xv->finished_waiting = XV_NONE_WAITING;
+	}
 	xv->rows_end = -1;
 	for (int n = 0; n < XV_DSP_ROWS; n++)
 		decode_row(xv, n);
@@ -1795,7 +1922,6 @@ void Xv::state(StateRegistry *reg)
 	reg->var(15, irq_enable);
 	reg->var(16, irq_pending);
 	reg->array(17, irq_voice);
-	reg->array(18, irq_waiting);
 	reg->var(19, scan_select);
 	reg->var(20, scan_read);
 	reg->var(21, scan_write);
@@ -1808,16 +1934,10 @@ void Xv::state(StateRegistry *reg)
 	reg->var(28, scan_phase);
 	reg->flag(29, int_state);
 	reg->var(30, run_mask);
-	reg->flag_field(31, voices.data(), XV_OBJECTS, &voices[0].backward);
-	reg->flag_field(32, voices.data(), XV_OBJECTS, &voices[0].fetching);
-	reg->field(33, voices.data(), XV_OBJECTS, &voices[0].lap);
-	reg->field(34, voices.data(), XV_OBJECTS, &voices[0].region);
-	reg->flag_field(35, voices.data(), XV_OBJECTS, &voices[0].scaled);
-	reg->field(36, voices.data(), XV_OBJECTS, &voices[0].end_cell);
-	reg->field(37, voices.data(), XV_OBJECTS, &voices[0].filter_low);
-	reg->field(38, voices.data(), XV_OBJECTS, &voices[0].filter_band);
-	reg->field(39, voices.data(), XV_OBJECTS, &voices[0].pair_smooth);
-	reg->field(40, voices.data(), XV_OBJECTS, &voices[0].pair_ceiling);
+	for (unsigned id : { 18, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 74, 75, 76, 77, 78, 79, 80, 81, 82 })
+		reg->retired(id);
+	reg->array(state_hint(83), mark);
+	reg->var(state_hint(84), finished_waiting);
 	reg->field(41, rows.data(), XV_DSP_ROWS, &rows[0].w0);
 	reg->field(42, rows.data(), XV_DSP_ROWS, &rows[0].w1);
 	reg->field(43, rows.data(), XV_DSP_ROWS, &rows[0].operand);
@@ -1845,6 +1965,8 @@ void Xv::state(StateRegistry *reg)
 	reg->array(65, late_cell);
 	reg->var(66, dsp.late_count);
 	reg->array(67, out);
+	reg->array(state_hint(70), host_waiting);
+	reg->var(state_hint(71), host_row);
 	reg->after_load(state_restored, this);
 }
 }

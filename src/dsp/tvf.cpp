@@ -28,19 +28,39 @@ void Tvf::reset()
 	voices = {};
 	result = 0;
 	bus = 0;
+	readback = 0;
 }
 
 /* ---------------------------------------------------------------- the window */
 
 uint16_t Tvf::read(unsigned offset) const
 {
-	const unsigned word = offset & (TVF_WORDS - 1);
-	const Tvf::Voice *v = &voices[regs[TVF_READBACK_SELECT] & (TVF_VOICES - 1)];
-	switch (word)
+	return offset & 1 ? (uint16_t)((readback >> 16) & 0xff) : (uint16_t)readback;
+}
+
+static uint32_t ramp_word(const Tvf::Ramp *r, bool target)
+{
+	return (uint32_t)(target ? r->target : r->value) >> (TVF_COEFFICIENT_FRACTION_BITS - 18);
+}
+
+static void select_w(Tvf *tvf, unsigned word, uint16_t data)
+{
+	const Tvf::Voice *v = &tvf->voices[data & (TVF_VOICES - 1)];
+	if (word < TVF_SELECT_CURRENT)
 	{
-	case TVF_READBACK_LOW: return ((v->regs[TVF_DAMPING] & 0xff) << 8) | ((v->regs[TVF_FLAGS] >> 8) & 0x06);
-	case TVF_READBACK_HIGH: return (v->regs[TVF_DAMPING] >> 8) & 0x1f;
-	default: return 0;
+		if (((word >> 1) & 3) == ((TVF_READBACK_SELECT >> 1) & 3))
+			tvf->readback = ((v->regs[TVF_DAMPING] & 0xff) << 8) | ((v->regs[TVF_FLAGS] >> 8) & 0x06) | ((uint32_t)((v->regs[TVF_DAMPING] >> 8) & 0x1f) << 16);
+		return;
+	}
+	switch ((word >> 1) & 7)
+	{
+	case 0: tvf->readback = ramp_word(&v->cutoff, false); break;
+	case 1: tvf->readback = ramp_word(&v->amplitude, false); break;
+	case 4: tvf->readback = ramp_word(&v->cutoff, true); break;
+	case 5: tvf->readback = ramp_word(&v->amplitude, true); break;
+	case 6:
+	case 7: tvf->readback = 0x0fffff; break;
+	default: break;
 	}
 }
 
@@ -134,12 +154,16 @@ void Tvf::write(unsigned offset, uint16_t data)
 	case TVF_VOICES_IN_USE:
 	case TVF_SUMMING:
 	case TVF_COMMAND:
-	case TVF_SELECT:
-	case TVF_READBACK_SELECT:
 		regs[word] = data;
 		return;
 
 	default:
+		if (word >= TVF_SELECT)
+		{
+			regs[word] = data;
+			select_w(this, word, data);
+			return;
+		}
 		voice_w(this, regs[TVF_SELECT] & (TVF_VOICES - 1), word, data);
 		return;
 	}
@@ -327,5 +351,6 @@ void Tvf::state(StateRegistry *reg)
 	reg->field(21, voices.data(), TVF_VOICES, &voices[0].amplitude.shift);
 	reg->var(22, result);
 	reg->var(23, bus);
+	reg->var(state_hint(24), readback);
 }
 }

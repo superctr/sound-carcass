@@ -14,7 +14,7 @@ namespace scemu::dsp
 {
 
 static_assert(std::is_standard_layout_v<Xp>, "the JIT and the state address the fields in one class");
-static_assert(sizeof(std::unique_ptr<int32_t[]>) == sizeof(int32_t *) && std::is_standard_layout_v<std::unique_ptr<int32_t[]>>,
+static_assert(sizeof(core::Owned<int32_t[]>) == sizeof(int32_t *) && std::is_standard_layout_v<core::Owned<int32_t[]>>,
               "the compiled code loads eram as a plain pointer");
 using namespace scemu::core;
 

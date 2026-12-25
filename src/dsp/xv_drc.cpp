@@ -447,6 +447,7 @@ static void walk(xv_recompiler_t *rc, int page, int mode, sljit_compiler *block)
 static void walk_handback(xv_recompiler_t *rc, int page, int mode, sljit_compiler *block);
 static int emit_branch(sink_t *b, context_t *c, int n, int mode, int start, int end, bool *reachable);
 static void emit_any_row(sink_t *b, context_t *c, int n, int mode);
+static void emit_host_event(sink_t *b, context_t *c, const Xv::Row *r, int n);
 static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int predicate);
 static void emit_special(sink_t *b, context_t *c, const Xv::Row *r, const Xv::Fields *f, int n);
 static void emit_access(sink_t *b, context_t *c, int mode, uint16_t address, int bus_mode, uint8_t consumed, uint8_t *deferred);
@@ -685,7 +686,7 @@ void xv_recompiler_touched(xv_recompiler_t *rc, int n)
 static uint64_t signature(const xv_recompiler_t *rc, int page)
 {
 	uint64_t hash = 0xcbf29ce484222325ull;
-	for (int n = page * PAGE; n <= page * PAGE + PAGE && n < ROWS; n++)
+	for (int n = page ? page * PAGE - 1 : 0; n <= page * PAGE + PAGE && n < ROWS; n++)
 	{
 		const uint64_t key = rc->code_keys[n] | ((uint64_t)(n <= rc->rows_end) << 46) | ((uint64_t)rc->entry_row[n] << 47);
 		for (int byte = 0; byte < 8; byte++)
@@ -1007,6 +1008,8 @@ static void emit_any_row(sink_t *b, context_t *c, int n, int mode)
 {
 	xv_recompiler_t *rc = b->rc;
 	const Xv::Row *r = &rc->device->rows[n];
+	if (r->kind == XV_ROW_PREDICATED && r->predicate == XV_PREDICATE_HOST && xv_host_argument(r->w1))
+		emit_host_event(b, c, r, n);
 	if (r->kind != XV_ROW_PREDICATED || r->condition <= 1)
 		emit_row(b, c, n, mode, r->kind != XV_ROW_PREDICATED || r->condition == 1, 1);
 	else if (!same_fields(&r->fields[0], &r->fields[1]))
@@ -1041,6 +1044,23 @@ static void emit_any_row(sink_t *b, context_t *c, int n, int mode)
 		emit_row(b, c, n, mode, 1, 1);
 	rc->steps_pending++;
 	rc->counted++;
+}
+
+/* a mode-5 row of argument 2 or 6 whose condition holds, or is 0, marks itself for interrupt reason 10, raised when the
+   sample ends */
+static void emit_host_event(sink_t *b, context_t *c, const Xv::Row *r, int n)
+{
+	xv_recompiler_t *rc = b->rc;
+	const uint32_t skip = rc->label++;
+	if (r->condition > 1)
+	{
+		emit_flush(b, c);
+		forget(c);
+		UML_JMPc(b, emit_condition(b, c, r->condition ^ 1), skip);
+	}
+	UML_OR(b, DEV_AT(host_fired, n >> 5), DEV_AT(host_fired, n >> 5), imm(1u << (n & 31)));
+	UML_MOV(b, DEV(host_any), imm(1));
+	UML_LABEL(b, skip);
 }
 
 static bool same_fields(const Xv::Fields *a, const Xv::Fields *b)
@@ -1083,7 +1103,6 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 	const int field = predicate == 0 ? 1 : 0;
 	const Xv::Fields *f = &r->fields[field];
 	const int bus_mode = mode & 1;
-
 	if (r->inert)
 	{
 		emit_merge(b, c);
@@ -1395,7 +1414,6 @@ static void emit_row(sink_t *b, context_t *c, int n, int mode, int commit, int p
 			latch_set(b, c, latch, c->waits[latch]);
 			c->cell_wide[latch] = c->scratch_wide[latch];
 		}
-
 	emit_merge(b, c);
 	if (r->hold)
 		c->last_hold = HOLD_SET;
