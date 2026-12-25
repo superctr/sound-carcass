@@ -50,6 +50,8 @@ select, input[type=text], input[type=number] {
 .panel-glass .glass { width: 100%; height: 100%; border: none; border-radius: 0; }
 button:disabled { opacity: 0.4; cursor: default; border-color: var(--line2); }
 /* a button holding a glyph (icons.js) as tall as one holding a line of text, the glyph in its middle */
+button.ico { display: inline-flex; align-items: center; justify-content: center; padding: 3px 7px; line-height: 0; }
+button.ico > svg { display: block; flex: none; }
 select:disabled { opacity: 0.4; cursor: default; }
 /* the compact strip's keys, drawn as the panel's: the brushed face, the names printed above the keys, black caps with
    a lamp window at the top, grey domes lit from inside */
@@ -909,6 +911,36 @@ dialog.mediadlg { width: 520px; padding: 14px 16px; }
 .mediadlg .offer.choose.on .pill.other { border-color: var(--dim); color: var(--text); }
 .mediadlg .offer .what small.wrap { white-space: normal; }
 
+/* the samples' dialogs (FIND LOOP…, wavepic.js): the choices and what each is, the steps (done, now, to come), a bar */
+dialog.mediadlg.samplesdlg { width: 780px; }
+.samplesdlg .offer .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.samplesdlg .offer .what small { display: block; color: var(--dim); }
+.samplesdlg .offer .what small.made { color: var(--orange); }
+.samplesdlg .offer .to { color: var(--dim); font-size: 12px; text-align: right; white-space: nowrap; }
+.samplesdlg .offer.warn { border-color: var(--warm); }
+dialog.mediadlg.samplesdlg.loopdlg { width: 600px; }
+.loopdlg .offer.choose .pill { width: 22px; }
+.samplesdlg .offer.warn small { color: var(--orange); }
+.samplesdlg .steps { display: flex; flex-direction: column; gap: 6px; }
+.samplesdlg .step { display: flex; gap: 10px; align-items: center; background: var(--well); border: 1px solid var(--line); border-radius: 4px;
+	padding: 7px 8px; }
+.samplesdlg .step .mark { flex: none; width: 18px; height: 18px; border-radius: 9px; border: 1px solid var(--line2); color: var(--dim);
+	font: bold 10.5px var(--mono); display: flex; align-items: center; justify-content: center; }
+.samplesdlg .step.done .mark { background: var(--green-dim); border-color: var(--green-dim); color: var(--white); }
+.samplesdlg .step.now { border-color: var(--accent); }
+.samplesdlg .step.now .mark { background: var(--accent); border-color: var(--accent); color: var(--white); }
+.samplesdlg .step.later { opacity: 0.55; }
+.samplesdlg .step .what { flex: 1; min-width: 0; }
+.samplesdlg .step .what small { display: block; color: var(--dim); }
+.samplesdlg .step .what .key { display: inline-block; line-height: 15px; font: 11.5px var(--mono); color: var(--text); background: var(--pane2); border: 1px solid var(--line2); border-radius: 3px; padding: 0 4px; }
+.samplesdlg .bar { height: 6px; border-radius: 3px; background: var(--well); overflow: hidden; }
+.samplesdlg .bar i { display: block; height: 100%; background: var(--accent); }
+.samplesdlg .barline { display: flex; justify-content: space-between; color: var(--dim); font-size: 12px; }
+.samplesdlg .via { display: flex; gap: 8px; align-items: center; color: var(--dim); font-size: 12px; }
+.samplesdlg .hint.warn { color: var(--orange); }
+.samplesdlg .grid { display: flex; gap: 8px; }
+.samplesdlg label.line { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+
 /* the MONITOR page's remote keys and speeds: narrow buttons in even columns */
 .monitor-keys button { padding: 4px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -1430,7 +1462,10 @@ svg .over { pointer-events: none; }
 .tpic { flex: none; display: flex; flex-direction: column; gap: 7px; padding: 8px 10px 10px; box-sizing: border-box; }
 .tpic > .t { height: 18px; display: flex; align-items: center; gap: 12px; font-size: 10px; letter-spacing: 0.9px; color: var(--dim); text-transform: uppercase; white-space: nowrap; }
 .tpic > .t .tl { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.tpic > .t .wsel { text-transform: none; letter-spacing: 0.2px; }
 .tpic > .t .tg { display: flex; align-items: center; gap: 6px; }
+.tpic > .t .wlead .choice { align-self: center; border-radius: 4px; }
+.tpic > .t .wlead .choice span { font-size: inherit; padding: 4px 10px; }
 /* a title row that wraps its tools under its title where the picture is too narrow for both (tonepage.js p.wrap) */
 .tpic > .t.wrap { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: 6px; }
 .tpic .lg, .tpic .lg > div { display: flex; gap: 4px; }
