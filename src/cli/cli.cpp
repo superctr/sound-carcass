@@ -15,6 +15,7 @@
 #include "host/machine.h"
 #include "host/regions.h"
 #include "host/resample.h"
+#include "host/usb_disk.h"
 #include "host/remote_mode.h"
 #include "smf/smf.h"
 #include "smf/rcm.h"
@@ -104,6 +105,7 @@ typedef enum press_kind
 	PRESS_POINTER,      /* --pointer: the firmware's pointer placed */
 	PRESS_REMOTE,       /* --remote: an RC-100 key held */
 	PRESS_REMOTE_DIAL,
+	PRESS_USB,          /* --usb-in, --usb-out: the USB cable put in (button 1) or taken out */
 } press_kind_t;
 
 typedef struct press
@@ -145,6 +147,10 @@ static void press_down(scemu_t *m, const press_t *p, double now)
 		break;
 	case PRESS_REMOTE_DIAL:
 		scemu_remote_dial(m, p->x);
+		break;
+	case PRESS_USB:
+		if (!scemu_usb_plug(m, p->button != 0))
+			fprintf(stderr, "%.2f s: %s\n", now, scemu_error(m));
 		break;
 	}
 }
@@ -459,12 +465,386 @@ static bool ram_floppy_write(void *user, uint64_t block, uint32_t count, const v
 	return true;
 }
 
-/* ---------------------------------------------------------------- SCSI samples */
+/* ---------------------------------------------------------------- main */
+
+/* ---------------------------------------------------------------- USB storage */
+
+/* --usb-ls, --usb-put, --usb-get, --usb-mkdir, --usb-rm, --usb-eject, --usb-sysex, --usb-wait: done in order once the drive the
+ * machine lends is ready, the machine run meanwhile and not heard (its time is not in the WAV) */
+typedef enum usb_op_kind
+{
+	USB_LS,
+	USB_PUT,
+	USB_GET,
+	USB_MKDIR,
+	USB_RM,
+	USB_EJECT,
+	USB_SYSEX,
+	USB_WAIT
+} usb_op_kind_t;
+
+typedef struct usb_op
+{
+	usb_op_kind_t kind;
+	const char *a, *b;
+	double wait;
+} usb_op_t;
+
+#define MAX_USB_OPS 512
+#define USB_RUN_FRAMES 44u
+#define USB_LIST_MAX 4096u
+#define USB_SYSEX_MAX 4096u
+
+/* what the machine sends while the steps run: kept from the USB MIDI port, and passed on to --midi-out's log */
+typedef struct usb_heard
+{
+	int port;
+	uint8_t bytes[USB_SYSEX_MAX];
+	size_t count;
+	scemu_midi_out_fn chain;
+	void *chain_user;
+} usb_heard_t;
+
+typedef struct usb_run
+{
+	scemu_t *m;
+	uint64_t frames;
+} usb_run_t;
+
+static void usb_heard_out(int port, const uint8_t *bytes, size_t count, void *user)
+{
+	usb_heard_t *h = (usb_heard_t *)user;
+	if (port == h->port)
+		for (size_t n = 0; n < count && h->count < USB_SYSEX_MAX; n++)
+			h->bytes[h->count++] = bytes[n];
+	if (h->chain)
+		h->chain(port, bytes, count, h->chain_user);
+}
+
+static bool usb_run(void *user)
+{
+	usb_run_t *r = (usb_run_t *)user;
+	static int32_t buf[2 * USB_RUN_FRAMES];
+	int32_t *out[SCEMU_MAX_OUTPUTS] = { buf };
+	scemu_render(r->m, out, USB_RUN_FRAMES);
+	r->frames += USB_RUN_FRAMES;
+	return true;
+}
+
+/* hex bytes, spaces allowed; "xx" is the Roland checksum of the bytes after the command (11 or 12) up to it */
+static size_t usb_parse_sysex(const char *text, uint8_t *out, size_t size)
+{
+	size_t n = 0, sum_from = 0;
+	for (const char *p = text; *p && n < size;)
+	{
+		if (isspace((unsigned char)*p))
+		{
+			p++;
+			continue;
+		}
+		if ((p[0] == 'x' || p[0] == 'X') && (p[1] == 'x' || p[1] == 'X'))
+		{
+			unsigned sum = 0;
+			for (size_t k = sum_from; k < n; k++)
+				sum += out[k];
+			out[n++] = (uint8_t)(-(int)sum & 0x7f);
+			p += 2;
+			continue;
+		}
+		if (!isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1]))
+			return 0;
+		const char pair[3] = { p[0], p[1], 0 };
+		out[n] = (uint8_t)strtoul(pair, NULL, 16);
+		if (n >= 5 && n <= 6 && (out[n] == 0x11 || out[n] == 0x12) && !sum_from)
+			sum_from = n + 1;
+		n++;
+		p += 2;
+	}
+	return n;
+}
+
+static void usb_print_bytes(const char *what, const uint8_t *bytes, size_t count)
+{
+	printf("usb: %s", what);
+	for (size_t n = 0; n < count; n++)
+		printf(" %02X", bytes[n]);
+	printf("\n");
+}
+
+/* one exclusive message to the machine's USB MIDI port, and its replies until the first whole one or the wait */
+static bool usb_sysex(scemu_t *m, usb_run_t *run, usb_heard_t *heard, int port, const char *text, double wait)
+{
+	uint8_t msg[USB_SYSEX_MAX];
+	const size_t n = usb_parse_sysex(text, msg, sizeof(msg));
+	if (!n || msg[0] != 0xf0 || msg[n - 1] != 0xf7)
+	{
+		fprintf(stderr, "usb: sysex %s: not an exclusive message in hex\n", text);
+		return false;
+	}
+	usb_print_bytes("sysex ->", msg, n);
+	heard->count = 0;
+	while (!scemu_midi_write(m, port, msg, n, 0))
+		usb_run(run);
+	const uint32_t rate = scemu_sample_rate(m);
+	const uint64_t from = run->frames, until = from + (uint64_t)(wait * rate);
+	size_t start = 0;
+	bool whole = false;
+	while (run->frames < until && !whole)
+	{
+		usb_run(run);
+		for (size_t k = start; k < heard->count; k++)
+			if (heard->bytes[k] == 0xf7)
+			{
+				whole = true;
+				break;
+			}
+	}
+	for (size_t k = 0; k < heard->count; k++)
+	{
+		if (heard->bytes[k] != 0xf0)
+			continue;
+		size_t e = k;
+		while (e < heard->count && heard->bytes[e] != 0xf7)
+			e++;
+		char what[64];
+		snprintf(what, sizeof(what), "reply after %.3f s <-", (double)(run->frames - from) / rate);
+		usb_print_bytes(what, heard->bytes + k, e < heard->count ? e - k + 1 : e - k);
+		k = e;
+	}
+	if (!whole)
+		printf("usb: no reply in %.1f s\n", wait);
+	heard->count = 0;
+	return true;
+}
+
+
+/* a node by its path from the volume's root, each name matched without regard to case */
+static syfs_node usb_find(syfs_image *im, const char *path)
+{
+	static syfs_node kids[USB_LIST_MAX];
+	syfs_node at = SYFS_ROOT;
+	char name[256];
+	while (*path)
+	{
+		while (*path == '/')
+			path++;
+		if (!*path)
+			break;
+		const size_t len = strcspn(path, "/");
+		if (len >= sizeof(name))
+			return SYFS_NO_NODE;
+		memcpy(name, path, len);
+		name[len] = 0;
+		path += len;
+		const size_t count = syfs_list(im, at, SYFS_REL_CHILDREN, kids, USB_LIST_MAX);
+		syfs_node found = SYFS_NO_NODE;
+		for (size_t k = 0; k < count && k < USB_LIST_MAX && found == SYFS_NO_NODE; k++)
+		{
+			syfs_info info;
+			if (syfs_node_info(im, kids[k], &info) && info.name && !strcasecmp(info.name, name))
+				found = kids[k];
+		}
+		if (found == SYFS_NO_NODE)
+			return SYFS_NO_NODE;
+		at = found;
+	}
+	return at;
+}
+
+typedef struct usb_held
+{
+	const uint8_t *data;
+	size_t size;
+} usb_held_t;
+
+static size_t usb_held_read(void *user, uint64_t offset, void *buf, size_t n)
+{
+	const usb_held_t *h = (const usb_held_t *)user;
+	if (offset >= h->size)
+		return 0;
+	if (n > h->size - offset)
+		n = (size_t)(h->size - offset);
+	memcpy(buf, h->data + offset, n);
+	return n;
+}
+
+static void usb_ls(syfs_image *im, const char *path)
+{
+	static syfs_node kids[USB_LIST_MAX];
+	const syfs_node dir = usb_find(im, path);
+	if (dir == SYFS_NO_NODE)
+	{
+		printf("usb: no %s on the drive\n", path);
+		return;
+	}
+	const size_t n = syfs_list(im, dir, SYFS_REL_CHILDREN, kids, USB_LIST_MAX);
+	printf("usb: ls %s\n", path);
+	for (size_t i = 0; i < n && i < USB_LIST_MAX; i++)
+	{
+		syfs_info info;
+		if (syfs_node_info(im, kids[i], &info))
+			printf("  %c %10llu  %s\n", info.type == SYFS_TYPE_DIRECTORY ? 'd' : '-', (unsigned long long)info.size,
+			       info.name ? info.name : "");
+	}
+}
+
+static bool usb_put(syfs_image *im, const char *local, const char *path)
+{
+	size_t size = 0;
+	uint8_t *data = (uint8_t *)scemu_file_load(local, &size);
+	const char *slash = strrchr(path, '/');
+	char dir[1024];
+	snprintf(dir, sizeof(dir), "%.*s", slash ? (int)(slash - path) : 0, path);
+	const syfs_node parent = usb_find(im, dir);
+	const usb_held_t held = { data, size };
+	const syfs_io from = { (void *)&held, usb_held_read, NULL, size, NULL, NULL };
+	const char *why = !data ? "cannot read the file" : parent == SYFS_NO_NODE ? "no such directory" : NULL;
+	if (!why && syfs_import(im, parent, SYFS_TYPE_FILE, SYFS_AS_RAW, slash ? slash + 1 : path, &from) == SYFS_NO_NODE)
+		why = syfs_error(im);
+	if (why)
+		fprintf(stderr, "usb: put %s %s: %s\n", local, path, why);
+	else
+		printf("usb: put %s -> %s, %zu bytes\n", local, path, size);
+	free(data);
+	return !why;
+}
+
+static bool usb_mkdir(syfs_image *im, const char *path)
+{
+	const char *slash = strrchr(path, '/');
+	char dir[1024];
+	snprintf(dir, sizeof(dir), "%.*s", slash ? (int)(slash - path) : 0, path);
+	const syfs_node parent = usb_find(im, dir);
+	const char *why = parent == SYFS_NO_NODE ? "no such directory" : NULL;
+	if (!why && syfs_import(im, parent, SYFS_TYPE_DIRECTORY, SYFS_AS_RAW, slash ? slash + 1 : path, NULL) == SYFS_NO_NODE)
+		why = syfs_error(im);
+	if (why)
+		fprintf(stderr, "usb: mkdir %s: %s\n", path, why);
+	else
+		printf("usb: mkdir %s\n", path);
+	return !why;
+}
+
+static bool usb_rm(syfs_image *im, const char *path)
+{
+	const syfs_node n = usb_find(im, path);
+	const char *why = n == SYFS_NO_NODE ? "no such file" : !syfs_remove(im, n) ? syfs_error(im) : NULL;
+	if (why)
+		fprintf(stderr, "usb: rm %s: %s\n", path, why);
+	else
+		printf("usb: rm %s\n", path);
+	return !why;
+}
+
+static bool usb_get(syfs_image *im, const char *path, const char *local)
+{
+	const syfs_node n = usb_find(im, path);
+	const size_t size = n == SYFS_NO_NODE ? 0 : syfs_read(im, n, SYFS_AS_RAW, 0, NULL, 0);
+	uint8_t *data = (uint8_t *)malloc(size ? size : 1);
+	const bool ok = n != SYFS_NO_NODE && data && syfs_read(im, n, SYFS_AS_RAW, 0, data, size) == size
+		&& save_file(local, data, size);
+	if (ok)
+		printf("usb: get %s -> %s, %zu bytes\n", path, local, size);
+	else
+		fprintf(stderr, "usb: get %s %s failed\n", path, local);
+	free(data);
+	return ok;
+}
+
+/* each step with the drive's volume opened anew, so that what it reads is the drive's as it is */
+static bool usb_script(scemu_t *m, const usb_op_t *ops, int count, scemu_midi_out_fn chain, void *chain_user)
+{
+	usb_run_t run = { m, 0 };
+	/* the exclusive messages go to and come from the port named "usb" where the machine has one */
+	static usb_heard_t heard;
+	int ports;
+	const scemu_midi_port_t *in = scemu_midi_inputs(m, &ports);
+	int sysex_port = 0;
+	for (int k = 0; k < ports; k++)
+		if (!strcmp(in[k].key, "usb"))
+			sysex_port = k;
+	const scemu_midi_port_t *out = scemu_midi_outputs(m, &ports);
+	heard.port = 0;
+	for (int k = 0; k < ports; k++)
+		if (!strcmp(out[k].key, "usb"))
+			heard.port = k;
+	heard.count = 0;
+	heard.chain = chain;
+	heard.chain_user = chain_user;
+	scemu_set_midi_out(m, usb_heard_out, &heard);
+	const uint32_t rate = scemu_sample_rate(m);
+	scemu_usb_function_t f;
+	scemu_usb_function(m, &f);
+	static const char *const KIND[] = { "none", "storage", "MIDI", "other" };
+	printf("usb: %04x:%04x %s, \"%s\" \"%s\" serial \"%s\"\n", f.vendor, f.product, KIND[f.kind], f.manufacturer, f.name,
+	       f.serial);
+	if (f.kind != SCEMU_USB_STORAGE)
+	{
+		scemu_set_midi_out(m, chain, chain_user);
+		return true;
+	}
+	printf("usb: INQUIRY \"%s\", %llu blocks of %u bytes\n", f.inquiry, (unsigned long long)f.blocks, f.block_size);
+	scusb_disk_t d;
+	if (!scusb_disk_open(&d, m, usb_run, &run))
+	{
+		fprintf(stderr, "usb: no storage ready\n");
+		return false;
+	}
+	bool ok = true;
+	for (int k = 0; k < count && ok; k++)
+	{
+		const usb_op_t *op = &ops[k];
+		const uint64_t from = run.frames, moved = d.moved;
+		if (op->kind == USB_EJECT)
+		{
+			ok = scusb_disk_eject(&d);
+			printf("usb: eject %s\n", ok ? "done" : "refused");
+			continue;
+		}
+		if (op->kind == USB_SYSEX)
+		{
+			ok = usb_sysex(m, &run, &heard, sysex_port, op->a, op->wait);
+			continue;
+		}
+		if (op->kind == USB_WAIT)
+		{
+			const uint64_t until = run.frames + (uint64_t)(atof(op->a) * rate);
+			while (run.frames < until)
+				usb_run(&run);
+			printf("usb: waited %s s\n", op->a);
+			continue;
+		}
+		const syfs_io io = scusb_disk_io(&d);
+		char why[256];
+		syfs_image *im = syfs_open(&io, why, sizeof(why));
+		if (!im)
+		{
+			fprintf(stderr, "usb: the drive does not open: %s\n", why);
+			ok = false;
+			break;
+		}
+		if (op->kind == USB_LS)
+			usb_ls(im, op->a);
+		else if (op->kind == USB_PUT)
+			ok = usb_put(im, op->a, op->b);
+		else if (op->kind == USB_MKDIR)
+			ok = usb_mkdir(im, op->a);
+		else if (op->kind == USB_RM)
+			ok = usb_rm(im, op->a);
+		else
+			ok = usb_get(im, op->a, op->b);
+		syfs_close(im);
+		printf("usb:   %llu blocks in %.2f s of the machine's time\n", (unsigned long long)(d.moved - moved),
+		       (double)(run.frames - from) / rate);
+	}
+	scusb_disk_close(&d);
+	scemu_set_midi_out(m, chain, chain_user);
+	return ok;
+}
 
 /* --sample-receive, --sample-send: an S-760's sample by its Remote Mode over SCSI at a time of the run, the file the
  * record's 48 bytes and then its segments */
 #define MAX_REMOTE_OPS 16
-#define STEP_RUN_FRAMES 44u
 
 typedef struct remote_op
 {
@@ -474,27 +854,10 @@ typedef struct remote_op
 	const char *path;
 } remote_op_t;
 
-typedef struct step_run
-{
-	scemu_t *m;
-	uint64_t frames;
-} step_run_t;
-
-/* the machine a step on, unheard, while a transfer waits */
-static bool step_run(void *user)
-{
-	step_run_t *r = (step_run_t *)user;
-	static int32_t buf[2 * STEP_RUN_FRAMES];
-	int32_t *out[SCEMU_MAX_OUTPUTS] = { buf };
-	scemu_render(r->m, out, STEP_RUN_FRAMES);
-	r->frames += STEP_RUN_FRAMES;
-	return true;
-}
-
 static bool remote_step(scemu_t *m, const remote_op_t *op, int target)
 {
-	step_run_t run = { m, 0 };
-	const scremote_job_t job = { m, target, step_run, NULL, &run, 2000000u };
+	usb_run_t run = { m, 0 };
+	const scremote_job_t job = { m, target, usb_run, NULL, &run, 2000000u };
 	scremote_sample_t sample = {};
 	char err[300] = "";
 	bool ok;
@@ -536,8 +899,6 @@ static bool remote_step(scemu_t *m, const remote_op_t *op, int target)
 	return ok;
 }
 
-/* ---------------------------------------------------------------- main */
-
 static void usage(const char *argv0)
 {
 	fprintf(stderr, "usage: %s --board-contents BOARD.bin\n       %s --editor --run SCENARIO.js [MODEL|PROFILE] --temp DIR [--seconds LIMIT]   (DIR a scratch configuration: never the user's)\n"
@@ -559,6 +920,10 @@ static void usage(const char *argv0)
 		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--analog[=VARIANT]] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked] [--fix-dt1-dp]\n"
 		"       [--map sc55|sc88|sc88pro|sc8850] [--computer midi|pc1|pc2|usb] [--start-up midi|usb] [--midi-out FILE]\n"
 		"       [--dump-ram DIR BASE SIZE --dump-at SECONDS ...] [--program-id]\n"
+		"       [--usb-in SECONDS] [--usb-out SECONDS] (the USB cable put in or taken out then; --usb: in from power-on)\n"
+		"       [--usb [--usb-at SECONDS] [--usb-ls PATH] [--usb-put FILE PATH] [--usb-get PATH FILE] [--usb-mkdir PATH] [--usb-rm PATH] [--usb-eject]\n"
+		"              [--usb-sysex-wait SECONDS] [--usb-sysex HEX] [--usb-wait SECONDS] ...]\n"
+		"       (--usb-sysex: to the USB MIDI port where the machine has one, xx the Roland checksum; replies printed)\n"
 		"       [--scsi-host ID] [--sample-target ID] [--sample-receive SECONDS N FILE] [--sample-send SECONDS N FILE] ...\n"
 		"       (an S-760's sample N, 0-511, by its Remote Mode over SCSI, the unit put in it by the run's MIDI: FILE its record and segments)\n"
 		"buttons, by the editor's panels' names (host/keys.c):");
@@ -828,6 +1193,10 @@ int main(int argc, char **argv)
 	const char *floppy_path = NULL, *save_floppy_path = NULL, *system_disk_path = NULL;
 	const char *input_spec[SCEMU_MAX_INPUTS];
 	int input_spec_count = 0;
+	static usb_op_t usb_ops[MAX_USB_OPS];
+	int usb_op_count = 0;
+	bool usb_plug = false;
+	double usb_at = 0, usb_sysex_wait = 1.0;
 	static remote_op_t remote_ops[MAX_REMOTE_OPS];
 	int remote_op_count = 0, remote_next = 0, scsi_host_id = -1, sample_target = -1;
 
@@ -980,17 +1349,6 @@ int main(int argc, char **argv)
 			video_every = atof(argv[++n]);
 		else if (!strcmp(argv[n], "--video-png") && n + 1 < argc)
 			video_png = argv[++n];
-		else if (!strcmp(argv[n], "--scsi-host") && n + 1 < argc)
-			scsi_host_id = atoi(argv[++n]);
-		else if (!strcmp(argv[n], "--sample-target") && n + 1 < argc)
-			sample_target = atoi(argv[++n]);
-		else if ((!strcmp(argv[n], "--sample-receive") || !strcmp(argv[n], "--sample-send")) && n + 3 < argc
-		         && remote_op_count < MAX_REMOTE_OPS)
-		{
-			remote_ops[remote_op_count++] = (remote_op_t){ atof(argv[n + 1]), argv[n][9] == 's', (unsigned)strtoul(argv[n + 2], NULL, 10),
-			                                               argv[n + 3] };
-			n += 3;
-		}
 		else if (!strcmp(argv[n], "--option-board"))
 			option_board = true;
 		else if (!strcmp(argv[n], "--digital-input") && n + 1 < argc)
@@ -1060,6 +1418,14 @@ int main(int argc, char **argv)
 			p->x = atoi(argv[n + 2]);
 			n += 2;
 		}
+		else if ((!strcmp(argv[n], "--usb-in") || !strcmp(argv[n], "--usb-out")) && n + 1 < argc && press_count < MAX_PRESSES)
+		{
+			press_t *p = &presses[press_count++];
+			memset(p, 0, sizeof(*p));
+			p->kind = PRESS_USB;
+			p->button = argv[n][6] == 'i';
+			p->at = atof(argv[++n]);
+		}
 		else if ((!strcmp(argv[n], "--mouse") || !strcmp(argv[n], "--pointer")) && n + 3 < argc && press_count < MAX_PRESSES)
 		{
 			press_t *p = &presses[press_count++];
@@ -1098,6 +1464,40 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			press_count++;
+		}
+		else if (!strcmp(argv[n], "--usb"))
+			usb_plug = true;
+		else if (!strcmp(argv[n], "--usb-at") && n + 1 < argc)
+			usb_at = atof(argv[++n]);
+		else if (!strcmp(argv[n], "--scsi-host") && n + 1 < argc)
+			scsi_host_id = atoi(argv[++n]);
+		else if (!strcmp(argv[n], "--sample-target") && n + 1 < argc)
+			sample_target = atoi(argv[++n]);
+		else if ((!strcmp(argv[n], "--sample-receive") || !strcmp(argv[n], "--sample-send")) && n + 3 < argc
+		         && remote_op_count < MAX_REMOTE_OPS)
+		{
+			remote_ops[remote_op_count++] = (remote_op_t){ atof(argv[n + 1]), argv[n][9] == 's', (unsigned)strtoul(argv[n + 2], NULL, 10),
+			                                               argv[n + 3] };
+			n += 3;
+		}
+		else if (!strcmp(argv[n], "--usb-eject") && usb_op_count < MAX_USB_OPS)
+			usb_ops[usb_op_count++] = (usb_op_t){ USB_EJECT, NULL, NULL, 0 };
+		else if (!strcmp(argv[n], "--usb-ls") && n + 1 < argc && usb_op_count < MAX_USB_OPS)
+			usb_ops[usb_op_count++] = (usb_op_t){ USB_LS, argv[n + 1], NULL, 0 }, n++;
+		else if (!strcmp(argv[n], "--usb-mkdir") && n + 1 < argc && usb_op_count < MAX_USB_OPS)
+			usb_ops[usb_op_count++] = (usb_op_t){ USB_MKDIR, argv[n + 1], NULL, 0 }, n++;
+		else if (!strcmp(argv[n], "--usb-rm") && n + 1 < argc && usb_op_count < MAX_USB_OPS)
+			usb_ops[usb_op_count++] = (usb_op_t){ USB_RM, argv[n + 1], NULL, 0 }, n++;
+		else if (!strcmp(argv[n], "--usb-sysex") && n + 1 < argc && usb_op_count < MAX_USB_OPS)
+			usb_ops[usb_op_count++] = (usb_op_t){ USB_SYSEX, argv[n + 1], NULL, usb_sysex_wait }, n++;
+		else if (!strcmp(argv[n], "--usb-sysex-wait") && n + 1 < argc)
+			usb_sysex_wait = atof(argv[++n]);
+		else if (!strcmp(argv[n], "--usb-wait") && n + 1 < argc && usb_op_count < MAX_USB_OPS)
+			usb_ops[usb_op_count++] = (usb_op_t){ USB_WAIT, argv[n + 1], NULL, 0 }, n++;
+		else if ((!strcmp(argv[n], "--usb-put") || !strcmp(argv[n], "--usb-get")) && n + 2 < argc && usb_op_count < MAX_USB_OPS)
+		{
+			usb_ops[usb_op_count++] = (usb_op_t){ argv[n][6] == 'p' ? USB_PUT : USB_GET, argv[n + 1], argv[n + 2], 0 };
+			n += 2;
 		}
 		else if (!strcmp(argv[n], "--ext-port") && n + 1 < argc)
 		{
@@ -1271,6 +1671,12 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	/* the cable in from power-on, before the boot */
+	if (usb_plug && !scemu_usb_plug(m, true))
+	{
+		fprintf(stderr, "--usb: %s\n", scemu_error(m));
+		return 1;
+	}
 	if (!no_boot)
 	{
 		if (!scemu_build_start(m, &build, &built))
@@ -1310,6 +1716,7 @@ int main(int argc, char **argv)
 	free(state);
 	scemu_set_map(m, map);
 	scemu_set_midi_rate(m, midi_rate);
+	bool usb_done = !usb_op_count;
 	if (scsi_host_id >= 0 && !scemu_scsi_host_attach(m, scsi_host_id))
 	{
 		fprintf(stderr, "--scsi-host %d: %s\n", scsi_host_id, scemu_error(m));
@@ -1471,6 +1878,16 @@ int main(int argc, char **argv)
 		while (remote_next < remote_op_count && now >= remote_ops[remote_next].at)
 			if (!remote_step(m, &remote_ops[remote_next++], sample_target))
 				return 1;
+		if (!usb_done && now >= usb_at)
+		{
+			scemu_usb_function_t usb_function;
+			if (scemu_usb_function(m, &usb_function) && (usb_function.ready || usb_function.kind != SCEMU_USB_STORAGE))
+			{
+				usb_done = true;
+				if (!usb_script(m, usb_ops, usb_op_count, midi_log.f ? midi_log_out : NULL, &midi_log))
+					return 1;
+			}
+		}
 		while (next_event < smf.count && (double)(smf.events[next_event].frame + (uint64_t)midi_offset + late) < end)
 		{
 			const smf_event_t *e = &smf.events[next_event];
