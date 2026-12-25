@@ -5,6 +5,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "host/machine.h"
+#include "host/input_knobs.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -594,7 +595,12 @@ void scmachine_init(scmachine_t *mc, const scgui_settings_t *settings, const scm
 	pthread_mutex_init(&mc->card_lock, NULL);
 	pthread_cond_init(&mc->card_wake, NULL);
 	for (int c = 0; c < 2; c++)
+	{
 		atomic_store(&mc->in_gain[c], 1 << 16);
+		atomic_store(&mc->in_post[c], 1 << 16);
+		atomic_store(&mc->in_clip[c], (int64_t)0);
+		atomic_store(&mc->in_hold[c], (int64_t)0x7fffff);
+	}
 	for (int k = 0; k < SCEMU_MAX_OUTPUTS; k++)
 		atomic_store(&mc->out_gain[k], 1 << 16);
 	for (int k = 0; k < SCEMU_MAX_INPUTS; k++)
@@ -897,28 +903,68 @@ static void gains_apply(scmachine_t *mc)
 
 void scmachine_gains(scmachine_t *mc) { gains_apply(mc); }
 
+/* a word of the analog input through its gain, the input stage's clip and the last knob, held to hold (the A/D's 24
+ * bits) */
+static int32_t knob_word(int64_t word, int64_t gain, int64_t clip, int64_t post, int64_t hold)
+{
+	int64_t v = (word * gain) >> 16;
+	if (clip || post != 1 << 16)
+	{
+		v = clip && v > clip ? clip : clip && v < -clip ? -clip : v;
+		v = (v * post) >> 16;
+	}
+	return (int32_t)(v > hold ? hold : v < -hold - 1 ? -hold - 1 : v);
+}
+
+int32_t scmachine_input_word(scmachine_t *mc, int channel, int32_t word)
+{
+	const int c = channel & 1;
+	return knob_word(word, ((int64_t)atomic_load(&mc->pair_gain[0]) * atomic_load(&mc->in_gain[c])) >> 16, atomic_load(&mc->in_clip[c]),
+	                 atomic_load(&mc->in_post[c]), atomic_load(&mc->in_hold[c]));
+}
+
+/* a knob whose law is its circuit's (host/input_knobs.h) */
+static bool knob_by_law(const char *model, int k)
+{
+	return scemu_input_knob(model, SCGUI_LEVEL_KEYS[k]);
+}
+
+/* the host's gains on the analog input pair: the samplers' knobs by their circuits' laws (the S-760's REC LEVEL, the
+ * S-770's and S-750's L and R after SENS with the input stage's clip between) */
 static void levels_apply(scmachine_t *mc)
 {
 	const scgui_profile_t *p = &mc->profile;
-	double g[2] = { 1, 1 };
-	if (level_known(p->model, 0))
-		g[0] = g[1] = level_gain(p->levels[0]);
-	else if (level_known(p->model, 1))
-	{
-		g[0] = level_gain(p->levels[1]) * level_gain(p->levels[3]);
-		g[1] = level_gain(p->levels[2]) * level_gain(p->levels[3]);
-	}
+	scemu_input_path_t path[2] = { { 1, 0, 1, 1 }, { 1, 0, 1, 1 } };
+	if (knob_by_law(p->model, 0))
+		path[0] = path[1] = scemu_input_path(p->model, p->levels[0], -1);
+	else if (knob_by_law(p->model, 1))
+		for (int c = 0; c < 2; c++)
+			path[c] = scemu_input_path(p->model, p->levels[1 + c], p->levels[3]);
 	for (int c = 0; c < 2; c++)
-		atomic_store(&mc->in_gain[c], (int)(g[c] * 65536 + 0.5));
+	{
+		atomic_store(&mc->in_gain[c], (int)(path[c].pre * 65536 + 0.5));
+		atomic_store(&mc->in_post[c], (int)(path[c].post * 65536 + 0.5));
+		atomic_store(&mc->in_clip[c], (int64_t)(path[c].clip * 0x7fffff + 0.5));
+		atomic_store(&mc->in_hold[c], (int64_t)(path[c].hold * 0x7fffff + 0.5));
+	}
+}
+
+/* where a knob stands without the profile's key: where a full-scale host sine fills the A/D */
+static int level_default(const char *model, int k)
+{
+	if (knob_by_law(model, k))
+		return scemu_input_knob_rest(model, SCGUI_LEVEL_KEYS[k]);
+	return LEVEL_AS_IT_COMES;
 }
 
 /* a knob's place, its default where the profile has none */
 static int level_place(const scgui_profile_t *p, int k)
 {
-	return p->levels[k] >= 0 ? p->levels[k] : LEVEL_AS_IT_COMES;
+	return p->levels[k] >= 0 ? p->levels[k] : level_default(p->model, k);
 }
 
-/* "level NAME": a knob of the input's ({ level }, its place 0-127); "level NAME V" turns it */
+/* "level NAME": a knob of the input's ({ level }, its place 0-127); "level NAME V" turns it, "level NAME default" takes
+ * the profile's key away (its default: "levels") */
 static char *level_request(scmachine_t *mc, const char *name, const char *value)
 {
 	int k = 0;
@@ -929,11 +975,28 @@ static char *level_request(scmachine_t *mc, const char *name, const char *value)
 	if (value[0])
 	{
 		const int v = atoi(value);
-		mc->profile.levels[k] = v < 0 ? 0 : v > 127 ? 127 : v;
+		mc->profile.levels[k] = !strcmp(value, "default") ? -1 : v < 0 ? 0 : v > 127 ? 127 : v;
 		levels_apply(mc);
 	}
 	sctext_t t = { 0 };
 	sctext_put(&t, "{\"level\":%d}", level_place(&mc->profile, k));
+	return t.s;
+}
+
+/* "levels": the input's knobs the model has, each { name, level, default }: its place, and where it stands without the
+ * profile's key */
+static char *levels_request(scmachine_t *mc)
+{
+	sctext_t t = { 0 };
+	sctext_put(&t, "{\"knobs\":[");
+	for (int k = 0, n = 0; k < SCGUI_LEVELS; k++)
+		if (level_known(mc->profile.model, k))
+		{
+			sctext_put(&t, "%s{\"name\":", n++ ? "," : "");
+			sctext_str(&t, LEVEL_NAMES[k]);
+			sctext_put(&t, ",\"level\":%d,\"default\":%d}", level_place(&mc->profile, k), level_default(mc->profile.model, k));
+		}
+	sctext_put(&t, "]}");
 	return t.s;
 }
 
@@ -1775,13 +1838,13 @@ void scmachine_render(scmachine_t *mc, int32_t *const outs_at[SCEMU_MAX_OUTPUTS]
 		{
 			const int64_t g = atomic_load(&mc->pair_gain[p]);
 			const int64_t gc[2] = { p ? g : (g * atomic_load(&mc->in_gain[0])) >> 16, p ? g : (g * atomic_load(&mc->in_gain[1])) >> 16 };
-			if (!ins[p] || (gc[0] == 1 << 16 && gc[1] == 1 << 16))
+			const int64_t post[2] = { p ? 1 << 16 : atomic_load(&mc->in_post[0]), p ? 1 << 16 : atomic_load(&mc->in_post[1]) };
+			const int64_t clip[2] = { p ? 0 : atomic_load(&mc->in_clip[0]), p ? 0 : atomic_load(&mc->in_clip[1]) };
+			if (!ins[p] || (gc[0] == 1 << 16 && gc[1] == 1 << 16 && post[0] == 1 << 16 && post[1] == 1 << 16))
 				continue;
+			const int64_t hold[2] = { p ? 0x7fffff : atomic_load(&mc->in_hold[0]), p ? 0x7fffff : atomic_load(&mc->in_hold[1]) };
 			for (size_t n = 0; n < 2 * part; n++)
-			{
-				const int64_t v = (ins[p][n] * gc[n & 1]) >> 16;
-				mc->in_feed[p][n] = (int32_t)(v > 0x7fffff ? 0x7fffff : v < -0x800000 ? -0x800000 : v);
-			}
+				mc->in_feed[p][n] = knob_word(ins[p][n], gc[n & 1], clip[n & 1], post[n & 1], hold[n & 1]);
 			ins[p] = mc->in_feed[p];
 		}
 		if (mc->listen_buf && mc->listen_pair >= 0 && mc->listen_have < mc->listen_want)
@@ -3233,6 +3296,8 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 	}
 	if (!strcmp(word, "level"))
 		return level_request(mc, arg, arg2);
+	if (!strcmp(word, "levels"))
+		return levels_request(mc);
 	if (!strcmp(word, "mode"))
 	{
 		static const char *const MODES[] = { "null", "\"patch\"", "\"performance\"", "\"rhythm\"", "\"gm\"", "\"multitimbre\"" };

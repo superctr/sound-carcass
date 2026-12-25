@@ -866,7 +866,7 @@ static int shots(app_t *a, editor_window_t *w, const char *dir, int width, int h
 static char *op_machine_shown(void *user, const char *request)
 {
 	static const char *const READS[] = { "get", "library", "library-state", "library-view", "library-tree", "library-syx", "cd-in", "floppy-in", "card-in", "pcm-in",
-		"samples-state", "software-file", NULL };
+		"samples-state", "software-file", "levels", NULL };
 	char word[32] = "";
 	sscanf(request, "%31s", word);
 	/* where the player goes, asked without a place to send it */

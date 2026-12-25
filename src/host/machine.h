@@ -171,7 +171,11 @@ typedef struct scmachine
 	 * whoever waits to look at the display, every tenth of a second of the machine's time */
 	SCEMU_ATOMIC(bool) booting;
 	SCEMU_ATOMIC(int) lookers;
-	SCEMU_ATOMIC(int) in_gain[2];           /* the analog input's gain by channel, 1 << 16 as it comes (the input's knobs) */
+	/* the analog input's knobs by channel: a gain, the input stage's clip after it (0 none, else its level in the
+	 * words the gain gives), and the last knob's gain; 1 << 16 as it comes; the words then held to in_hold (the A/D's
+	 * 24 bits) */
+	SCEMU_ATOMIC(int) in_gain[2], in_post[2];
+	SCEMU_ATOMIC(int64_t) in_clip[2], in_hold[2];
 	/* the pairs' gains as the profile has them, and a CD-ROM drive's sound in the main output; 1 << 16 as it comes */
 	SCEMU_ATOMIC(int) out_gain[SCEMU_MAX_OUTPUTS], pair_gain[SCEMU_MAX_INPUTS], cd_gain;
 	int32_t in_feed[SCEMU_MAX_INPUTS][2 * SCMACHINE_PART];   /* an input as its gain leaves it, a render's part at a time */
@@ -288,6 +292,8 @@ bool scmachine_midi_hold(scmachine_t *mc, int port, const uint8_t *bytes, size_t
 /* The CD-ROM drive a transport acts on: the SCSI ID of one playing or paused, else -2 - ID of the first with an
  * audio disc in it, and -1 where there is none.  With the machine's lock held. */
 int scmachine_cd_drive(scmachine_t *mc);
+/* a word of the analog input pair's channel as its gain and the input's knobs leave it for the machine */
+int32_t scmachine_input_word(scmachine_t *mc, int channel, int32_t word);
 /* the pairs' gains taken from the profile again, after one was changed */
 void scmachine_gains(scmachine_t *mc);
 /* the key of the input pair a model's host player and auditions go to unless its profile says (player_to), or "card",

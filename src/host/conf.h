@@ -71,9 +71,11 @@
  *                                       #   pair's key or card (the sound card); a SCSI sampler's drive's disc too;
  *                                       #   without the key the model's own: a machine's without a SCSI bus its
  *                                       #   DIGITAL IN, else its first analog input; a SCSI sampler's the sound card
- *     rec_level = 100                   # the sampler's REC LEVEL knob, 0-127 (the S-770's rec_level_l and
- *                                       #   rec_level_r, and its sens): at 100 the input is taken as it comes, at 0
- *                                       #   silent, at 127 12 dB louder; kept as the panel turns it
+ *     rec_level = 14                    # the sampler's REC LEVEL knob, 0-127, its place along its travel: the
+ *                                       #   S-760's rec_level, the S-770's and S-750's rec_level_l, rec_level_r and
+ *                                       #   sens: each by its circuit's law with a full-scale host sine at +4 dBu at
+ *                                       #   the jack; without the key the input as it comes, the knob shown where
+ *                                       #   that is nearest (SENS at its least); kept as the panel turns it
  *     ext_port = "rc100+mouse"          # what the EXT CTRL port holds: none, mouse, rc100 or rc100+mouse; without
  *                                       #   the key the model's own (the mouse)
  *     scsi4 = "cd:disc.iso"             # the XV-5080's SCSI units by ID (0-6): a CD-ROM drive with a .iso of 2048-byte
