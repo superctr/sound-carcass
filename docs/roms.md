@@ -46,9 +46,10 @@ in the message.  scgui and the plugin keep them as `file_MODEL_ROLE` in `setting
 |---|---|
 | `program` | the program ROM or flash, in the byte order of the newest dump listed |
 | `cpu` | the CPU's internal ROM (the SC-55s, SC-8820, SC-8850, JVs, XVs); the SP-700's boot EPROM |
+| `even`, `odd` | the two halves of a program in two EPROMs (the M1R, the 01R/W) |
 | `wave1` and on | the wave chips, in the tables' order |
 | `wave` | the whole wave set in one file: descrambled and joined, or a JV's chips end to end |
-| `tone` | the SC-8850's tone flash |
+| `tone` | the SC-8850's tone flash; the M1R's table ROM |
 
 ## Images from a system update
 
@@ -235,6 +236,52 @@ high level.  The SC-8850 has no sub-CPU.
   Pages on the CRT and the LCD.
 - **EEPROM** (128 bytes): a fresh one has the mouse; F1, F2 or F3 at power-on sets the panel, the mouse, or the mouse
   and RC-100.  The panel works with every setting.
+
+## M1R
+
+| image | size | CRC32 |
+|---|---|---|
+| program ROM 1.06, the low EPROM (ic32; `even`) | 64 KiB | `ad3d3c21` |
+| program ROM 1.06, the high EPROM (ic23; `odd`) | 64 KiB | `c8b09803` |
+| EX program ROM 1.12, the low EPROM (ic32) | 64 KiB | `056112b2` |
+| EX program ROM 1.12, the high EPROM (ic23) | 64 KiB | `67059dc6` |
+| table ROM (ic20, ic26 and ic30, one part; `tone`) | 64 KiB | `8b23ba0f` |
+| wave ROMs ic36 to ic43 (`wave1` to `wave8`) | 512 KiB each | `5a3adc4c` `fe15f7ca` `14554a91` `ef8324c4` `77ac122b` `e0dce6ad` `bf404899` `77c39278` |
+| factory memory for 1.06, optional | 64 KiB | `9cf3e341` |
+| factory memory for EX 1.12, optional | 64 KiB | `d7983ab0` |
+
+- **Versions**: 1.06 where both are there; EX 1.12 by the profile's Program ROM version.
+- **Sounds**: none in the ROMs.  The factory memory fills a new machine and is what a factory reset puts back;
+  without it every program is *Init Prog*.  Others come as a battery memory file (64 KiB, `--nvram`) or as system
+  exclusive (GLOBAL › MIDI FILTERING, EXCL:ENA).  Load a dump into the version that made it: its drum kits point
+  into the program ROM.
+- **Slots**: a 32 KiB memory card (MCR-03), a PCM card up to 1 MiB (plain or `.m1`).
+- **Panel and outputs**: the VALUE knob; outputs 1/L and 2/R, 3 and 4.
+
+## 01R/W
+
+| image | size | CRC32 |
+|---|---|---|
+| program ROM 62, the low EPROM (ic31; `even`) | 256 KiB | `d9d2b9b0` |
+| program ROM 62, the high EPROM (ic32; `odd`) | 256 KiB | `e62f608e` |
+| program ROM 37, the low EPROM (ic31) | 256 KiB | `cdfbe53f` |
+| program ROM 37, the high EPROM (ic32) | 128 KiB | `843435b0` |
+| 01/W Pro wave ROMs ic5 to ic9 (`wave1` to `wave5`) | 2 MiB each | `3d6b7302` `3f595643` `22bf402e` `81b657ea` `500ea098` |
+| the display's character ROM, optional | 1 KiB | `547d118b` |
+| factory memory, optional | 64 KiB | `835226b7` |
+| factory sequencer memory, optional | 64 KiB | `6693f170` |
+
+- **Waves**: the 01/W Pro's five are the set to supply.  The rack holds the same waves on smaller chips (banks 3 and 4
+  eight bits wide, the fifth left out), and scemu makes that from the Pro's; the option *01/W Pro wave ROMs* (MACHINE
+  page, `--option-board`) plays them whole.  The rack's own chips have not been dumped; images of them made from the
+  Pro's (`6f9f9c80` `d835f5f5` `abc372d8` `7d90be09` `b8839a69` `3b083769`, 1 MiB each) are taken too, without the
+  option.
+- **Waveshaper**: its table ROM (ic43) is not dumped; scemu has its own, made from recordings.
+- **Sounds**: without the factory memory, a blank memory is filled by the panel's factory reset (GLOBAL page 7: the
+  program ROM's own set).  A battery memory file is 96 KiB, the system's 64 then the sequencer's 32.
+- **SysEx**: the factory setting refuses it (GLOBAL › MIDI Filter, EXCL); scemu turns it on at each start.
+- **Slots**: a memory card of 32 or 64 KiB (SRC-512), a PCM card up to 16 MiB.
+- **Panel and outputs**: the VALUE slider; outputs 1/L and 2/R, 3 and 4.
 
 ## The mouse and the RC-100 (S-760, S-770, S-750)
 

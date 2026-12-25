@@ -27,6 +27,8 @@ Families are not set against each other: their sounds differ too much for one to
 | JD-990 | JD-990 | −26.28 | 0 dB |
 | S-7xx samplers | S-760, SP-700 | −9.14 | 0 dB |
 | | S-770, S-750 | −15.30 | +6.02 dB |
+| Korg | M1R | −25.9 (programs' median, not a sine) | 0 dB |
+| | 01R/W | −17.6 | −8.34 dB |
 
 The JV-1080's own factory patches, sent to the XVs and the Fantom as JV-1080 patches, play a median 5.5 to 6.3 dB
 louder there than on the JV-1080, so the gap holds beyond the sine.
@@ -48,6 +50,9 @@ Each machine plays a sine on one part, at full level and velocity, with no rever
   (chorus, delay, reverb and group A).  The level is the same with the filter as a high-pass at 0 and with the
   velocity sensitivity at its top.  Eight-note chords on five factory patches peak between 0.46 and 1.00 of full
   scale, so the machine has no fixed gain.
+- **M1R, 01R/W**: rendered, with the analog stage on: every second program of the first bank of the factory memory plays C3, C4, E4 and
+  G4 at velocity 100, and the level is the mean square from 50 ms to 0.9 s after the notes, the median of the fifty.  At its own level the
+  01R/W's factory songs reach full scale, so its fixed gain is a cut.
 - **S-7xx samplers**: computed, not rendered, since they hold no wave of their own: a full-scale sine at the partial's
   top level (TVA `7FFF`), pan centre, through each board's word scales to its D/A, the S-760 at its power-on Digital
   Booster (−6 dB).  The S-770's D/A word is the MIX's 20 bits, its individual outputs 22/39 of the stereo pair as

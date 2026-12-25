@@ -1,4 +1,4 @@
-# scemu aka SoundCarcass
+# Sound Carcass
 
 An emulator of various samplers and sample playback synthesizer modules from the 90s and early 2000s.
 
@@ -28,6 +28,8 @@ scemu can emulate the following targets:
 - **XV-3080**
 - **XV-5080**
 - **Fantom** (FA-76)
+- **M1R**
+- **01R/W**
 
 ## Features
 
@@ -79,11 +81,12 @@ Thanks to:
 - [giulioz](https://theusualsuspects.io/) for reverse engineering the XP and LSP chips, and for help with the XV, SP, MEQ and TVF chips.
 - [nukeykt](https://github.com/nukeykt/) for reverse engineering the GP (SC-55 sound chip)
 - [kode54](https://github.com/TabulaSonora) for reverse engineering Sound Canvas VA and its synth engine which was used as a reference for the initial XP implementation.
+- omni for making 01/W hardware recordings
 - R. Belmont, AJR, Olivier Galibert, Juergen Buchmueller and David Haywood for MAME's H8/500, SH-2 and MCS-96 cores, the oracles the H8/500, SH-2 and 80C196KB cores were fuzz-tested against.
 - Jesus Ramos for MAME's SH7709S, whose cycle counts the SH-3 core takes.
 
 ### Disclaimers
 
-This project is not affiliated with Roland Corporation.
+This project is not affiliated with Roland Corporation or Korg Corporation.
 
 AI disclosure: Anthropic's Claude models were used in this project.

@@ -27,7 +27,7 @@ scemu_render(m, out, frames);
 state, the battery-backed memory and the cards can be saved and restored.
 
 The outputs are the D/A converters' words.  Where the library has a model of a machine's analog output stage (the
-JD-990, the JV-880, the JV-1080, the Sound Canvases, the XV racks, the SD-80, the Fantom, the S-7xx samplers, and the
+JD-990, the JV-880, the JV-1080, the Sound Canvases, the XV racks, the SD-80, the Fantom, the Korg racks, the S-7xx samplers, and the
 S-770, S-750 and S-760 with their input side as well), `scemu_set_analog` puts it after them: the hold, the
 filters and whatever the stage distorts, at the same rate and level.  A model's `scemu_model_info` names the variants
 of its stage, and `scemu-cli --analog[=VARIANT]` renders with it.  In the library and `scemu-cli` it is off unless
