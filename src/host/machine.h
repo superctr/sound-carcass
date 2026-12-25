@@ -10,6 +10,7 @@
 #define HOST_MACHINE_H
 
 #include <pthread.h>
+#include "host/regions.h"
 #include "host/atomic.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -111,9 +112,9 @@ struct scmachine_timed { uint64_t at; scemu_button_t button; bool down; };
 struct scmachine_card_file { bool there; int64_t mtime, nsec; uint64_t size, ino; };
 
 /* The settings a unit's battery memory keeps that its firmware reads as it starts (the samplers' Controller, the transmit
- * switch, the SDs' INST StartUp): one changed is only wanted until the machine starts again, by a restart or the power
- * switch, which writes it into the memory; each the value wanted plus one, zero where none is */
-#define SCMACHINE_WANTED 3
+ * switch, the SDs' INST StartUp and the SD-90's Sample Rate): one changed is only wanted until the machine starts again,
+ * by a restart or the power switch, which writes it into the memory; each the value wanted plus one, zero where none is */
+#define SCMACHINE_WANTED 4
 typedef struct scmachine_wanted
 {
 	int value[SCMACHINE_WANTED];
@@ -296,6 +297,13 @@ bool scmachine_midi_send(scmachine_t *mc, int port, const uint8_t *bytes, size_t
  * bytes as its image holds them (zero past its end, or with none in the slot) */
 #define SCMACHINE_SPACE_CARD 2
 void scmachine_read(scmachine_t *mc, int space, uint32_t address, uint8_t *buffer, size_t count, int width);
+/* the machine's memory by name (host/regions.h): `count` bytes of its region `name` from `offset` on; how many were
+ * read, and in *held the region as the machine holds it: nothing read and a size of 0 where it has no such region, its
+ * memory is not as the region expects, or it is not running */
+size_t scmachine_region(scmachine_t *mc, const char *name, uint32_t offset, uint8_t *buffer, size_t count,
+                        scemu::host::scemu_region_t *held);
+/* a number the machine holds, by name (host/regions.h); false where it holds none or is not running */
+bool scmachine_number(scmachine_t *mc, const char *name, int *value);
 bool scmachine_glass(scmachine_t *mc, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height);
 bool scmachine_video(scmachine_t *mc, int output, uint32_t *generation, uint8_t *rgba, size_t size, int *width, int *height);
 /* The MACHINE page's requests about the machine itself: "progress", "key NAME 1|0", "timeline", "dial N", "knob K N",
@@ -309,7 +317,8 @@ bool scmachine_video(scmachine_t *mc, int output, uint32_t *generation, uint8_t 
  * "state-rename PATH\nNAME"; "display" (the display as text: { kind: "character", lines: [two] }, or a graphic one's
  * { kind: "graphic", width, height, generation, hash }), "listen SECONDS" (the main pair from now on heard for so long,
  * at most 20 s) and "listen" ({ state: "listening" | "done" | "none", seconds, peak (dBFS, the louder channel's
- * sum's), f0 (Hz, the fundamental of the loudest stretch, 0 where none is found) }); NULL for any other. */
+ * sum's), f0 (Hz, the fundamental of the loudest stretch, 0 where none is found), rate (Hz, the frames' rate) }); NULL
+ * for any other. */
 char *scmachine_request(scmachine_t *mc, const char *request);
 /* "folder-show PATH": the folder opened in the desktop's file browser (files.h's scemu_open_folder); without a path
  * { can: true }, where this host opens one.  NULL for another request */

@@ -22,6 +22,7 @@
 #include <vector>
 #include "host/files.h"
 #include "host/glass.h"
+#include "host/regions.h"
 #include "host/combos.h"
 #include "host/keys.h"
 #include "host/build.h"
@@ -1794,6 +1795,29 @@ void scmachine_read(scmachine_t *mc, int space, uint32_t address, uint8_t *buffe
 }
 
 
+size_t scmachine_region(scmachine_t *mc, const char *name, uint32_t offset, uint8_t *buffer, size_t count,
+                        scemu_region_t *held)
+{
+	*held = scemu_region_t{};
+	if (!scmachine_ready(mc))
+		return 0;
+	pthread_mutex_lock(&mc->lock);
+	const bool has = mc->m && scemu_region_held(mc->m, scemu_model(mc->m), name, held);
+	const size_t n = has ? scemu_region_read(mc->m, scemu_model(mc->m), name, offset, buffer, count) : 0;
+	pthread_mutex_unlock(&mc->lock);
+	return n;
+}
+
+bool scmachine_number(scmachine_t *mc, const char *name, int *value)
+{
+	if (!scmachine_ready(mc))
+		return false;
+	pthread_mutex_lock(&mc->lock);
+	const bool has = mc->m && scemu_unit_number(mc->m, scemu_model(mc->m), name, value);
+	pthread_mutex_unlock(&mc->lock);
+	return has;
+}
+
 /* the unit's display for the editor's glass (host/glass.h), its cursor blinking every other 409 ms; drawn again only
  * where the display, the blink or the drawing asked for has changed since the picture the caller has */
 bool scmachine_glass(scmachine_t *mc, int pitch, bool clear, uint64_t *version, uint8_t *rgba, int *width, int *height)
@@ -1980,6 +2004,12 @@ static char *lamps_answer(scmachine_t *mc, const char *power)
 	uint8_t digits[32];
 	const uint32_t lamps = scemu_leds(mc->m) | mc->lamps_seen;
 	mc->lamps_seen = 0;
+	uint8_t levels[32] = {};
+	scemu_led_levels(mc->m, levels, 32);
+	uint32_t dim = 0;
+	for (int n = 0; n < 32; n++)
+		if (levels[n] && levels[n] < 15)
+			dim |= 1u << n;
 	scemu_glass_state(mc->m, mc->profile.model, &display_on, &marks);
 	const int n = scemu_segments(mc->m, digits, (int)sizeof(digits));
 	const scemu_model_info_t *info = scemu_model_info(mc->profile.model);
@@ -1993,6 +2023,8 @@ static char *lamps_answer(scmachine_t *mc, const char *power)
 	sctext_t t = { 0 };
 	sctext_put(&t, "{\"lamps\":%u,\"display\":%s,\"marks\":%s,\"power\":\"%s\"", (unsigned)lamps,
 	           display_on ? "true" : "false", marks ? "true" : "false", power);
+	if (dim)
+		sctext_put(&t, ",\"dim\":%u", (unsigned)dim);
 	if (port)
 		sctext_put(&t, ",\"remote\":%u", (unsigned)remote);
 	if (info && info->sockets.floppy_drives)
@@ -2487,7 +2519,7 @@ static char *cd_in_answer(scmachine_t *mc)
 
 /* the settings wanted for the next start by key, the Controller's first, and the highest value each takes */
 static const struct { const char *key; int max; } WANTED[SCMACHINE_WANTED] = {
-	{ "controller", 2 }, { "tx_edit", 1 }, { "inst_startup", 2 },
+	{ "controller", 2 }, { "tx_edit", 1 }, { "inst_startup", 2 }, { "sample_rate", 1 },
 };
 
 static int wanted_index(const char *key)
@@ -2880,8 +2912,8 @@ static char *listen_request(scmachine_t *mc, const char *arg)
 		sctext_put(&t, "{\"error\":\"the main pair is not rendered here: nothing is heard\"}");
 	}
 	else if (mc->listen_done)
-		sctext_put(&t, "{\"state\":\"done\",\"seconds\":%.3f,\"peak\":%.2f,\"f0\":%.2f}", (double)have / rate,
-		           mc->listen_peak > 0 ? 20 * log10(mc->listen_peak) : -200.0, mc->listen_f0);
+		sctext_put(&t, "{\"state\":\"done\",\"seconds\":%.3f,\"peak\":%.2f,\"f0\":%.2f,\"rate\":%u}", (double)have / rate,
+		           mc->listen_peak > 0 ? 20 * log10(mc->listen_peak) : -200.0, mc->listen_f0, rate);
 	else if (!mc->listen_buf)
 		sctext_put(&t, "{\"state\":\"none\"}");
 	else if (mc->listen_have < mc->listen_want)
@@ -2908,8 +2940,8 @@ static char *listen_request(scmachine_t *mc, const char *arg)
 		mc->listen_f0 = f0;
 	}
 	pthread_mutex_unlock(&mc->lock);
-	sctext_put(&t, "{\"state\":\"done\",\"seconds\":%.3f,\"peak\":%.2f,\"f0\":%.2f}", (double)have / rate,
-	           peak > 0 ? 20 * log10(peak) : -200.0, f0);
+	sctext_put(&t, "{\"state\":\"done\",\"seconds\":%.3f,\"peak\":%.2f,\"f0\":%.2f,\"rate\":%u}", (double)have / rate,
+	           peak > 0 ? 20 * log10(peak) : -200.0, f0, rate);
 	return t.s;
 }
 

@@ -65,8 +65,12 @@
  *     option_board = no                 # the S-760's OP-760-1 taken out (fitted unless the profile says)
  *     drive_sounds = yes                # the floppy drive heard, from the settings' mame_samples
  *     output_a_gain = 100               # a pair's gain (input_KEY_gain too): 0 silent, 100 as it comes, to 127 (+12 dB)
- *     cd_player = "disc.cue"            # the SD-90: the audio disc in a CD player wired to its digital input
- *     cd_gain = 100                     # a CD-ROM drive's sound in the main output, the same way
+ *     cd_player = "disc.cue"            # a machine without a SCSI bus: the audio disc in the host's CD player
+ *     cd_gain = 100                     # a CD-ROM drive's sound in the main output, and the CD player's, the same way
+ *     player_to = in                    # where the CD player, LIBRARY's previews and the keys' tones go: an input
+ *                                       #   pair's key or card (the sound card); a SCSI sampler's drive's disc too;
+ *                                       #   without the key the model's own: a machine's without a SCSI bus its
+ *                                       #   DIGITAL IN, else its first analog input; a SCSI sampler's the sound card
  *     rec_level = 100                   # the sampler's REC LEVEL knob, 0-127 (the S-770's rec_level_l and
  *                                       #   rec_level_r, and its sens): at 100 the input is taken as it comes, at 0
  *                                       #   silent, at 127 12 dB louder; kept as the panel turns it
@@ -234,7 +238,9 @@ typedef struct scgui_profile
 	bool no_analog;                  /* the analog output stage's model left out */
 	char analog_variant[24];         /* the stage's variant by name; "" the model's first */
 	bool drive_sounds;               /* the floppy drive heard (the settings' mame_samples) */
-	char cd_player[1024];            /* the disc in the host's CD player, on a machine with a digital input and no drive */
+	char cd_player[1024];            /* the disc in the host's CD player, on a machine with inputs and no SCSI bus */
+	char player_to[16];              /* where the player, the previews and the keys' tones go: a pair's key or "card";
+	                                  * "" the model's own */
 	int cd_gain;                     /* a CD-ROM drive's sound in the main output, as a pair's gain; -1 as it comes */
 	bool usb;                        /* a computer on the SD-80's and SD-90's USB; without the key, yes on them */
 	bool has_usb;
@@ -297,6 +303,10 @@ bool scgui_profile_parse(scgui_profile_t *p, const char *path, const char *text,
 bool scgui_profile_save(const scgui_profile_t *p);
 /* the text the file holds */
 void scgui_profile_text(const scgui_profile_t *p, char *out, size_t size);
+/* the keys a profile edited as the editor's MACHINE › Hardware page edits it does not carry, taken from the one played
+ * (`running`): the playlist's reset and map, active sensing, the USB, the analog stage, the audio pairs' routes and
+ * gains, where the player goes, the host's CD player and its disc's gain, the volume and the input's knobs */
+void scgui_profile_keep_played(scgui_profile_t *p, const scgui_profile_t *running);
 
 /* a path of the profile's made whole: "~/" in the home directory, a relative one in the profile's; "" stays "" */
 void scgui_profile_place(const scgui_profile_t *p, const char *value, char *out, size_t size);

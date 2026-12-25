@@ -1072,6 +1072,12 @@ static bool take_profile(void *target, const char *key, const char *value, char 
 		return fits(p->system_disk, sizeof(p->system_disk), value, why, why_size);
 	if (!strcmp(key, "cd_player"))
 		return fits(p->cd_player, sizeof(p->cd_player), value, why, why_size);
+	if (!strcmp(key, "player_to"))
+	{
+		if (!value[0] || strspn(value, "abcdefghijklmnopqrstuvwxyz0123456789") != strlen(value))
+			return snprintf(why, why_size, "card or an input pair's key"), false;
+		return fits(p->player_to, sizeof(p->player_to), value, why, why_size);
+	}
 	if (!strcmp(key, "cd_gain"))
 	{
 		char *end;
@@ -1274,6 +1280,23 @@ bool scgui_profile_load(scgui_profile_t *p, const char *path, char *err, size_t 
 	return profile_load(p, path, false, err, err_size);
 }
 
+void scgui_profile_keep_played(scgui_profile_t *p, const scgui_profile_t *running)
+{
+	snprintf(p->reset, sizeof(p->reset), "%s", running->reset);
+	snprintf(p->map, sizeof(p->map), "%s", running->map);
+	p->no_sensing = running->no_sensing;
+	p->usb = running->usb;
+	p->no_analog = running->no_analog;
+	snprintf(p->analog_variant, sizeof(p->analog_variant), "%s", running->analog_variant);
+	memcpy(p->route, running->route, sizeof(p->route));
+	p->route_count = running->route_count;
+	snprintf(p->player_to, sizeof(p->player_to), "%s", running->player_to);
+	snprintf(p->cd_player, sizeof(p->cd_player), "%s", running->cd_player);
+	p->cd_gain = running->cd_gain;
+	p->volume = running->volume;
+	memcpy(p->levels, running->levels, sizeof(p->levels));
+}
+
 bool scgui_profile_load_any(scgui_profile_t *p, const char *path, char *err, size_t err_size)
 {
 	return profile_load(p, path, true, err, err_size);
@@ -1328,6 +1351,8 @@ void scgui_profile_text(const scgui_profile_t *p, char *out, size_t size)
 		n += quoted(out + n, size - n, "cd_player", p->cd_player);
 	if (p->cd_gain >= 0 && p->cd_gain != SCGUI_GAIN_UNITY && n < size)
 		n += (size_t)snprintf(out + n, size - n, "cd_gain = %d\n", p->cd_gain);
+	if (p->player_to[0] && n < size)
+		n += (size_t)snprintf(out + n, size - n, "player_to = %s\n", p->player_to);
 	if (p->ext_port[0] && n < size)
 		n += quoted(out + n, size - n, "ext_port", p->ext_port);
 	char own[200];
