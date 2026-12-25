@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstddef>
 
+#include "core/owned.h"
+
 namespace scemu::core
 {
 class JitAlloc;
@@ -43,7 +45,8 @@ enum
 	H8500_IRQ0 = 0,
 	H8500_IRQ1,
 	H8500_IRQ2,
-	H8500_NMI
+	H8500_IRQ3,
+	H8500_NMI = 7
 };
 
 enum
@@ -320,7 +323,7 @@ public:
 	uint32_t bus_gen;
 
 	/* the dynamic translator (h8500_jit.c), when attached */
-	std::unique_ptr<h8500_jit, H8500JitFree> jit;
+	core::Owned<h8500_jit, H8500JitFree> jit;
 	bool jit_enabled;
 	bool irq_ready;
 	uint32_t jit_pending;

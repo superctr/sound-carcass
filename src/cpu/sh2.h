@@ -21,6 +21,7 @@
  * back.
  */
 
+#include "core/owned.h"
 #include "core/idle.h"
 #include "cpu/sh7042.h"
 #include "cpu/sh7034.h"
@@ -194,6 +195,11 @@ public:
 	 * 1 by default; data accesses are not charged.  Set before anything runs. */
 	void set_fetch_states(int area, int states);
 
+	/* The cycles a data access to an area (address bits 26 to 24) adds to its instruction, by width: a
+	 * byte, a word and a long, as the board's bus sets them.  0 by default.  For areas that hold memory;
+	 * set before anything runs. */
+	void set_data_states(int area, int byte, int word, int lng);
+
 	/* The DREQ0 and DREQ1 pins of the SH7042's, SH7034's and SH7709's DMAC, true while the request is
 	 * asserted: a request is its assertion (low level) or its falling edge as
 	 * the channel's DS bit says. */
@@ -322,6 +328,9 @@ public:
 	bool hold_enable;
 	uint8_t int_cycles;
 	uint8_t fetch_states[8];
+	uint8_t data_states[3][8];
+	bool data_timed;
+	uint32_t bus_extra;
 
 	/* interrupt controller */
 	uint16_t ipr[8];
@@ -377,7 +386,7 @@ public:
 	uint64_t cycles;
 
 	/* the dynamic translator (sh2_jit.c), when attached */
-	std::unique_ptr<sh2_jit, Sh2JitFree> jit;
+	core::Owned<sh2_jit, Sh2JitFree> jit;
 	bool jit_enabled;
 	bool irq_ready;
 	uint32_t jit_pending;

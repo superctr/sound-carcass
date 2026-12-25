@@ -1024,6 +1024,92 @@ static void dma_unit(Sh2 *cpu, int n)
 	}
 }
 
+/* ------------------------------------------------------------------ */
+/* the compare match timer, a request source of the DMAC              */
+/* ------------------------------------------------------------------ */
+
+constexpr int CMT_MATCHES = 32;
+constexpr unsigned CMT_REQUEST = 15;
+static const uint8_t cmt_div[4] = { 4, 8, 16, 64 };
+
+static bool cmt_channel(const Sh2 *cpu, int n)
+{
+	return dma_enabled(cpu, n) && dma_rs(&cpu->z.dma[n]) == CMT_REQUEST;
+}
+
+static void cmt_update(Sh2 *cpu)
+{
+	Sh7709 *z = &cpu->z;
+	bool requested = false;
+	for (int n = 0; n < 4; n++)
+		requested = requested || cmt_channel(cpu, n);
+	if (!(z->cmstr & 1) || !requested)
+	{
+		z->cmt_period = 0;
+		z->cmt_phase = 0;
+		return;
+	}
+	const uint64_t period = (uint64_t)cmt_div[z->cmcsr & 3] * ((uint64_t)z->cmcor + 1) * CMT_MATCHES * z->pfc;
+	if (period != z->cmt_period)
+	{
+		z->cmt_period = period;
+		z->cmt_phase = 0;
+	}
+}
+
+static void cmt_match(Sh2 *cpu)
+{
+	cpu->z.cmcsr |= 0x80;
+	for (int n = 0; n < 4; n++)
+		for (int m = 0; m < CMT_MATCHES && cmt_channel(cpu, n); m++)
+			dma_unit(cpu, n);
+	cmt_update(cpu);
+}
+
+static void cmt_tick(Sh2 *cpu, uint64_t units)
+{
+	Sh7709 *z = &cpu->z;
+	z->cmt_phase += units;
+	while (z->cmt_period && z->cmt_phase >= z->cmt_period)
+	{
+		z->cmt_phase -= z->cmt_period;
+		cmt_match(cpu);
+	}
+}
+
+static uint16_t *cmt_reg(Sh7709 *z, uint32_t off)
+{
+	switch (off & ~1u)
+	{
+	case 0x70: return &z->cmstr;
+	case 0x72: return &z->cmcsr;
+	case 0x74: return &z->cmcnt;
+	default:   return &z->cmcor;
+	}
+}
+
+static uint32_t cmt_read(Sh2 *cpu, uint32_t off, int width)
+{
+	const uint16_t v = *cmt_reg(&cpu->z, off);
+	return width == 1 ? (off & 1 ? v & 0xff : v >> 8) : v;
+}
+
+static void cmt_write(Sh2 *cpu, uint32_t off, int width, uint32_t data)
+{
+	Sh7709 *z = &cpu->z;
+	uint16_t *r = cmt_reg(z, off);
+	uint16_t v = width == 1 ? (off & 1 ? (*r & 0xff00) | (data & 0xff) : (*r & 0x00ff) | (data & 0xff) << 8) : (uint16_t)data;
+	switch (off & ~1u)
+	{
+	case 0x70: v &= 0x0003; break;
+	case 0x72: v = (v & 0x0043) | (z->cmcsr & v & 0x0080); break;
+	default: break;
+	}
+	*r = v;
+	if ((off & ~1u) != 0x74)
+		cmt_update(cpu);
+}
+
 /* the unit on the bus ends; in cycle steal mode the CPU has the next bus
  * cycle, in burst mode the next unit follows */
 static void dma_update(Sh2 *cpu, uint64_t units)
@@ -1119,6 +1205,7 @@ static void dma_reg_write(Sh2 *cpu, uint32_t off, int width, uint32_t data)
 		z->dmaor = (v & 0x0301) | (z->dmaor & 6 & ~cleared);
 		z->dmaor_read &= ~cleared;
 		dma_kick(cpu);
+		cmt_update(cpu);
 		return;
 	}
 	{
@@ -1159,6 +1246,7 @@ static void dma_reg_write(Sh2 *cpu, uint32_t off, int width, uint32_t data)
 				d->edge = false;
 			dma_irq(cpu, n);
 			dma_kick(cpu);
+			cmt_update(cpu);
 			break;
 		}
 		}
@@ -1500,6 +1588,8 @@ static uint32_t a1_read(Sh2 *cpu, uint32_t off, int width)
 		return dma_reg_read(cpu, off, width);
 	if (off >= 0x80 && off < 0x94)
 		return adc_read(cpu, off, width);
+	if (off >= 0x70 && off < 0x78 && width != 4)
+		return cmt_read(cpu, off, width);
 	if (off >= 0x140 && off < 0x160)
 	{
 		const int ch = off < 0x150 ? SH7709_IRDA : SH7709_SCIF;
@@ -1557,6 +1647,11 @@ static void a1_write(Sh2 *cpu, uint32_t off, int width, uint32_t data)
 	if (off >= 0x80 && off < 0x94)
 	{
 		adc_write(cpu, off, width, data);
+		return;
+	}
+	if (off >= 0x70 && off < 0x78 && width != 4)
+	{
+		cmt_write(cpu, off, width, data);
 		return;
 	}
 	if (off >= 0x140 && off < 0x160)
@@ -1656,6 +1751,8 @@ void sh7709_tick(Sh2 *cpu, uint32_t cycles)
 		adc_update(cpu, u);
 	if (z->dma_bus != SH7709_DMA_IDLE)
 		dma_update(cpu, u);
+	if (z->cmt_period)
+		cmt_tick(cpu, u);
 }
 
 uint32_t sh7709_horizon(Sh2 *cpu)
@@ -1675,6 +1772,8 @@ uint32_t sh7709_horizon(Sh2 *cpu)
 		h = cpu->z.adc_timer;
 	if (cpu->z.dma_bus != SH7709_DMA_IDLE && cpu->z.dma_timer < h)
 		h = cpu->z.dma_timer ? cpu->z.dma_timer : 1;
+	if (cpu->z.cmt_period && cpu->z.cmt_period - cpu->z.cmt_phase < h)
+		h = cpu->z.cmt_period - cpu->z.cmt_phase;
 	if (h == UINT64_MAX)
 		return UINT32_MAX;
 	h = to_cycles(cpu, h);
@@ -1714,6 +1813,7 @@ void sh7709_reset(Sh2 *cpu)
 	z->dreq_pins = 3;
 	z->dma_bus = SH7709_DMA_IDLE;
 	z->adtrg = true;
+	z->cmcor = 0xffff;
 	cpu->pending[0] = 0;
 	for (n = 0; n < SH7709_PORTS; n++)
 		port_written(cpu, n);
@@ -1812,5 +1912,11 @@ void sh7709_state(Sh2 *cpu, StateRegistry *reg)
 	reg->array(280, z->pdr);
 	reg->array(281, z->p4);
 	reg->array(282, z->a1);
+	reg->var(state_hint(283), z->cmstr);
+	reg->var(state_hint(284), z->cmcsr);
+	reg->var(state_hint(285), z->cmcnt);
+	reg->var(state_hint(286), z->cmcor);
+	reg->var(state_hint(287), z->cmt_period);
+	reg->var(state_hint(288), z->cmt_phase);
 }
 }

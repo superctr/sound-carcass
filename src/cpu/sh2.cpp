@@ -292,6 +292,7 @@ uint8_t Sh2::mem_read8(uint32_t addr)
 			return ram[addr - SH2_RAM_BASE];
 		return 0;
 	}
+	bus_extra += data_states[0][(addr >> 24) & 7];
 	if (region_find(this, addr, 1, &p))
 		return *p;
 	return bus.read8 ? bus.read8(bus.user, addr) : 0;
@@ -318,6 +319,7 @@ uint16_t Sh2::mem_read16(uint32_t addr)
 		}
 		return 0;
 	}
+	bus_extra += data_states[1][(addr >> 24) & 7];
 	if (region_find(this, addr, 2, &p))
 		return (p[0] << 8) | p[1];
 	return bus.read16 ? bus.read16(bus.user, addr) : 0;
@@ -346,9 +348,15 @@ uint32_t Sh2::mem_read32(uint32_t addr)
 		return 0;
 	}
 	if (region_find(this, addr, 4, &p))
+	{
+		bus_extra += data_states[2][(addr >> 24) & 7];
 		return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+	}
 	if (bus.read32)
+	{
+		bus_extra += data_states[2][(addr >> 24) & 7];
 		return bus.read32(bus.user, addr);
+	}
 	return ((uint32_t)mem_read16(addr) << 16) | mem_read16(addr + 2);
 }
 
@@ -376,6 +384,7 @@ void Sh2::mem_write8(uint32_t addr, uint8_t data)
 			ram[addr - SH2_RAM_BASE] = data;
 		return;
 	}
+	bus_extra += data_states[0][(addr >> 24) & 7];
 	switch (region_find(this, addr, 1, &p))
 	{
 	case 1: code_write(this, addr); *p = data; return;
@@ -414,6 +423,7 @@ void Sh2::mem_write16(uint32_t addr, uint16_t data)
 		}
 		return;
 	}
+	bus_extra += data_states[1][(addr >> 24) & 7];
 	switch (region_find(this, addr, 2, &p))
 	{
 	case 1: code_write(this, addr); p[0] = data >> 8; p[1] = data; return;
@@ -457,6 +467,7 @@ void Sh2::mem_write32(uint32_t addr, uint32_t data)
 	switch (region_find(this, addr, 4, &p))
 	{
 	case 1:
+		bus_extra += data_states[2][(addr >> 24) & 7];
 		code_write(this, addr);
 		p[0] = data >> 24; p[1] = data >> 16;
 		p[2] = data >> 8; p[3] = data;
@@ -466,6 +477,7 @@ void Sh2::mem_write32(uint32_t addr, uint32_t data)
 	}
 	if (bus.write32)
 	{
+		bus_extra += data_states[2][(addr >> 24) & 7];
 		bus.write32(bus.user, addr, data);
 		return;
 	}
@@ -2515,7 +2527,9 @@ bool sh2_irq_disabling(uint16_t op)
 
 int Sh2::exec_one()
 {
+	const uint32_t held = bus_extra;
 	uint16_t op = mem_read16(pc);
+	bus_extra = held;
 	irq_hold = hold_enable && sh2_irq_disabling(op);
 	if (delay)
 	{
@@ -2562,6 +2576,17 @@ void Sh2::set_interrupt_cycles(int count)
 void Sh2::set_fetch_states(int area, int states)
 {
 	fetch_states[area & 7] = states > 1 ? states : 0;
+}
+
+void Sh2::set_data_states(int area, int byte, int word, int lng)
+{
+	data_states[0][area & 7] = (uint8_t)byte;
+	data_states[1][area & 7] = (uint8_t)word;
+	data_states[2][area & 7] = (uint8_t)lng;
+	data_timed = false;
+	for (const auto &w : data_states)
+		for (uint8_t n : w)
+			data_timed |= n != 0;
 }
 
 void Sh2::set_dreq(int channel, bool state)
@@ -2730,6 +2755,7 @@ int Sh2::step()
 	}
 
 	const int states = fetch_states[(pc >> 24) & 7];
+	bus_extra = 0;
 	took = exec_one();
 	if (delay)
 		took += exec_one();
@@ -2737,6 +2763,7 @@ int Sh2::step()
 		took = 1;
 	if (states)
 		took *= states;
+	took += bus_extra;
 	cycles += took;
 	peripherals_tick(took);
 	return took;

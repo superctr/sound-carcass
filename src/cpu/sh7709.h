@@ -49,6 +49,8 @@ namespace scemu::cpu
  *  - sh7709_adtrg(cpu, level): ADTRG, true high; a falling edge starts the
  *    A/D converter when ADCR's TRGE bits are both set.  Each conversion asks
  *    Sh2::Bus.read_adc(user, channel) for AN0-AN7's ten bits.
+ *  - The compare match timer requests the transfers of the DMAC channels
+ *    whose request source is 1111, 32 compare matches at a time.
  */
 
 enum
@@ -172,6 +174,12 @@ struct Sh7709
 	int8_t dma_bus;
 	uint8_t dma_first;
 	uint64_t dma_timer;
+
+	/* the compare match timer: its registers, and while it runs (CMSTR's
+	 * STR set and a DMAC channel waiting on it) the time of 32 matches in
+	 * clock units and how far into them it is; zero while it stops */
+	uint16_t cmstr, cmcsr, cmcnt, cmcor;
+	uint64_t cmt_period, cmt_phase;
 
 	/* A/D: the data registers as the chip holds them (left-aligned), the
 	 * lower byte's latch, the channel converting and the time to its end */

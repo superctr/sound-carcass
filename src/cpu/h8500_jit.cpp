@@ -2379,7 +2379,7 @@ bool H8500::jit_attach(JitAlloc *alloc)
 {
 	uint32_t i;
 	jit_detach();
-	std::unique_ptr<h8500_jit, H8500JitFree> owned(new (std::nothrow) h8500_jit{});
+	core::Owned<h8500_jit, H8500JitFree> owned(new (std::nothrow) h8500_jit{});
 	h8500_jit *j = owned.get();
 	if (!j)
 		return false;

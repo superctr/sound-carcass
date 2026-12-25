@@ -177,6 +177,7 @@ static void interpret(Sh2 *cpu)
 	int cyc;
 	flush(cpu);
 	const int states = cpu->fetch_states[(cpu->pc >> 24) & 7];
+	cpu->bus_extra = 0;
 	cyc = cpu->exec_one();
 	if (cpu->delay)
 		cyc += cpu->exec_one();
@@ -184,6 +185,7 @@ static void interpret(Sh2 *cpu)
 		cyc = 1;
 	if (states)
 		cyc *= states;
+	cyc += cpu->bus_extra;
 	cpu->jit_pending = cyc;
 	recompute(cpu);
 }
@@ -1308,6 +1310,19 @@ static void mem_write_sh3(emitter_t *e, int width, sljit_s32 src)
 	bind(e, done);
 }
 
+/* the cycles an access of width at ADDR adds, where the board times data; clobbers R1 */
+static void data_charge(emitter_t *e, int width)
+{
+	if (!e->cpu->data_timed)
+		return;
+	op2(e, SLJIT_LSHR, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, 24);
+	op2(e, SLJIT_AND, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, 7);
+	op2(e, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM,
+		(sljit_sw)(offsetof(Sh2, data_states) + 8 * (width == 1 ? 0 : width == 2 ? 1 : 2)));
+	op1(e, SLJIT_MOV_U8, SLJIT_R1, 0, SLJIT_MEM2(CPU, SLJIT_R1), 0);
+	op2(e, SLJIT_ADD, PENDING, 0, PENDING, 0, SLJIT_R1, 0);
+}
+
 /* the value at ADDR into dst, zero extended; clobbers R0-R2 */
 static void mem_read(emitter_t *e, int width, sljit_s32 dst)
 {
@@ -1325,6 +1340,7 @@ static void mem_read(emitter_t *e, int width, sljit_s32 dst)
 	}
 	if (folds(e))
 		op2(e, SLJIT_AND, ADDR, 0, ADDR, 0, SLJIT_IMM, SH7034_ADDRESS_MASK);
+	data_charge(e, width);
 	onchip = sljit_emit_cmp(e->c, SLJIT_GREATER_EQUAL, ADDR, 0, SLJIT_IMM, onchip_base(e));
 
 	op2(e, SLJIT_LSHR, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, PAGE_SHIFT);
@@ -1370,6 +1386,7 @@ static void mem_write(emitter_t *e, int width, sljit_s32 src)
 	}
 	if (folds(e))
 		op2(e, SLJIT_AND, ADDR, 0, ADDR, 0, SLJIT_IMM, SH7034_ADDRESS_MASK);
+	data_charge(e, width);
 	onchip = sljit_emit_cmp(e->c, SLJIT_GREATER_EQUAL, ADDR, 0, SLJIT_IMM, onchip_base(e));
 
 	op2(e, SLJIT_LSHR, SLJIT_R1, 0, ADDR, 0, SLJIT_IMM, PAGE_SHIFT);
@@ -2651,7 +2668,7 @@ bool Sh2::jit_attach(JitAlloc *alloc)
 	uint32_t i;
 	const char *env;
 	jit_detach();
-	std::unique_ptr<sh2_jit, Sh2JitFree> owned(new (std::nothrow) sh2_jit{});
+	core::Owned<sh2_jit, Sh2JitFree> owned(new (std::nothrow) sh2_jit{});
 	sh2_jit *j = owned.get();
 	if (!j)
 		return false;
