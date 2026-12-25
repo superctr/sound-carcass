@@ -15,6 +15,7 @@
 #include "host/machine.h"
 #include "host/regions.h"
 #include "host/resample.h"
+#include "host/remote_mode.h"
 #include "smf/smf.h"
 #include "smf/rcm.h"
 #include "cli/run.h"
@@ -458,6 +459,83 @@ static bool ram_floppy_write(void *user, uint64_t block, uint32_t count, const v
 	return true;
 }
 
+/* ---------------------------------------------------------------- SCSI samples */
+
+/* --sample-receive, --sample-send: an S-760's sample by its Remote Mode over SCSI at a time of the run, the file the
+ * record's 48 bytes and then its segments */
+#define MAX_REMOTE_OPS 16
+#define STEP_RUN_FRAMES 44u
+
+typedef struct remote_op
+{
+	double at;
+	bool send;
+	unsigned number;
+	const char *path;
+} remote_op_t;
+
+typedef struct step_run
+{
+	scemu_t *m;
+	uint64_t frames;
+} step_run_t;
+
+/* the machine a step on, unheard, while a transfer waits */
+static bool step_run(void *user)
+{
+	step_run_t *r = (step_run_t *)user;
+	static int32_t buf[2 * STEP_RUN_FRAMES];
+	int32_t *out[SCEMU_MAX_OUTPUTS] = { buf };
+	scemu_render(r->m, out, STEP_RUN_FRAMES);
+	r->frames += STEP_RUN_FRAMES;
+	return true;
+}
+
+static bool remote_step(scemu_t *m, const remote_op_t *op, int target)
+{
+	step_run_t run = { m, 0 };
+	const scremote_job_t job = { m, target, step_run, NULL, &run, 2000000u };
+	scremote_sample_t sample = {};
+	char err[300] = "";
+	bool ok;
+	if (!op->send)
+	{
+		ok = scremote_receive(&job, op->number, &sample, err, sizeof(err));
+		FILE *f = ok ? fopen(op->path, "wb") : NULL;
+		ok = f && fwrite(sample.record, 1, SCREMOTE_RECORD, f) == SCREMOTE_RECORD
+		     && fwrite(sample.wave, SCREMOTE_SEGMENT, sample.segments, f) == sample.segments;
+		if (f && fclose(f))
+			ok = false;
+		if (!err[0] && !ok)
+			snprintf(err, sizeof(err), "%s cannot be written", op->path);
+	}
+	else
+	{
+		FILE *f = fopen(op->path, "rb");
+		long size = -1;
+		if (f && !fseek(f, 0, SEEK_END))
+			size = ftell(f), rewind(f);
+		ok = f && size >= (long)SCREMOTE_RECORD && (size - SCREMOTE_RECORD) % SCREMOTE_SEGMENT == 0;
+		sample.segments = ok ? (uint32_t)((size - SCREMOTE_RECORD) / SCREMOTE_SEGMENT) : 0;
+		sample.wave = ok ? (uint8_t *)malloc(sample.segments ? (size_t)sample.segments * SCREMOTE_SEGMENT : 1) : NULL;
+		ok = sample.wave && fread(sample.record, 1, SCREMOTE_RECORD, f) == SCREMOTE_RECORD
+		     && fread(sample.wave, SCREMOTE_SEGMENT, sample.segments, f) == sample.segments;
+		if (f)
+			fclose(f);
+		if (!ok)
+			snprintf(err, sizeof(err), "%s is not a record and whole segments", op->path);
+		else
+			ok = scremote_send(&job, op->number, &sample, err, sizeof(err));
+	}
+	if (ok)
+		printf("sample: %s %u, %u segments, %.2f s of the machine's time\n", op->send ? "sent" : "received", op->number,
+		       sample.segments, (double)run.frames / scemu_sample_rate(m));
+	else
+		fprintf(stderr, "sample: %s %u: %s\n", op->send ? "send" : "receive", op->number, err);
+	scremote_free(&sample);
+	return ok;
+}
+
 /* ---------------------------------------------------------------- main */
 
 static void usage(const char *argv0)
@@ -481,6 +559,8 @@ static void usage(const char *argv0)
 		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--analog[=VARIANT]] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked] [--fix-dt1-dp]\n"
 		"       [--map sc55|sc88|sc88pro|sc8850] [--computer midi|pc1|pc2|usb] [--start-up midi|usb] [--midi-out FILE]\n"
 		"       [--dump-ram DIR BASE SIZE --dump-at SECONDS ...] [--program-id]\n"
+		"       [--scsi-host ID] [--sample-target ID] [--sample-receive SECONDS N FILE] [--sample-send SECONDS N FILE] ...\n"
+		"       (an S-760's sample N, 0-511, by its Remote Mode over SCSI, the unit put in it by the run's MIDI: FILE its record and segments)\n"
 		"buttons, by the editor's panels' names (host/keys.c):");
 	for (int n = 0; scemu_key_at(n); n++)
 		fprintf(stderr, " %s", scemu_key_at(n));
@@ -748,6 +828,8 @@ int main(int argc, char **argv)
 	const char *floppy_path = NULL, *save_floppy_path = NULL, *system_disk_path = NULL;
 	const char *input_spec[SCEMU_MAX_INPUTS];
 	int input_spec_count = 0;
+	static remote_op_t remote_ops[MAX_REMOTE_OPS];
+	int remote_op_count = 0, remote_next = 0, scsi_host_id = -1, sample_target = -1;
 
 	for (int n = 3; n < argc; n++)
 	{
@@ -898,6 +980,17 @@ int main(int argc, char **argv)
 			video_every = atof(argv[++n]);
 		else if (!strcmp(argv[n], "--video-png") && n + 1 < argc)
 			video_png = argv[++n];
+		else if (!strcmp(argv[n], "--scsi-host") && n + 1 < argc)
+			scsi_host_id = atoi(argv[++n]);
+		else if (!strcmp(argv[n], "--sample-target") && n + 1 < argc)
+			sample_target = atoi(argv[++n]);
+		else if ((!strcmp(argv[n], "--sample-receive") || !strcmp(argv[n], "--sample-send")) && n + 3 < argc
+		         && remote_op_count < MAX_REMOTE_OPS)
+		{
+			remote_ops[remote_op_count++] = (remote_op_t){ atof(argv[n + 1]), argv[n][9] == 's', (unsigned)strtoul(argv[n + 2], NULL, 10),
+			                                               argv[n + 3] };
+			n += 3;
+		}
 		else if (!strcmp(argv[n], "--option-board"))
 			option_board = true;
 		else if (!strcmp(argv[n], "--digital-input") && n + 1 < argc)
@@ -1217,6 +1310,11 @@ int main(int argc, char **argv)
 	free(state);
 	scemu_set_map(m, map);
 	scemu_set_midi_rate(m, midi_rate);
+	if (scsi_host_id >= 0 && !scemu_scsi_host_attach(m, scsi_host_id))
+	{
+		fprintf(stderr, "--scsi-host %d: %s\n", scsi_host_id, scemu_error(m));
+		return 1;
+	}
 	if (editor_path)
 	{
 		/* the run's configuration as run.py writes it */
@@ -1370,6 +1468,9 @@ int main(int argc, char **argv)
 		const double now = pos / rate, end = pos + (double)n * rate / now_rate;
 		midi_log.at = now;
 		apply_presses(m, presses, press_count, pressed, released, now);
+		while (remote_next < remote_op_count && now >= remote_ops[remote_next].at)
+			if (!remote_step(m, &remote_ops[remote_next++], sample_target))
+				return 1;
 		while (next_event < smf.count && (double)(smf.events[next_event].frame + (uint64_t)midi_offset + late) < end)
 		{
 			const smf_event_t *e = &smf.events[next_event];
