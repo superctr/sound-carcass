@@ -14,8 +14,9 @@ namespace scemu::periph
 
 /* Fujitsu MB89352 SCSI protocol controller (the MB89351's single-ended twin) as the initiator of a bus of up to eight
  * targets: its sixteen registers, the eight-byte FIFO behind DREG, the 24-bit transfer counter, the Select and
- * Transfer commands and manual transfers through TEMP, INTR and DREQ.  Time is the board's clock, given at init, as
- * `now` on every call; the chip's own clock (CLK) times its selection; the targets keep their own pace. */
+ * Transfer commands and manual transfers through TEMP, INTR and DREQ.  As a target it answers a second initiator's
+ * selection (ScsiHost) and moves every byte by manual transfer.  Time is the board's clock, given at init, as `now` on
+ * every call; the chip's own clock (CLK) times its selection; the targets keep their own pace. */
 
 constexpr int MB89352_TARGETS = 8;
 constexpr int MB89352_FIFO = 8;
@@ -37,6 +38,10 @@ public:
 	void reset(uint64_t now);
 	/* a target at an ID, or none; the chip does not own it */
 	void attach(unsigned id, ScsiTarget *target);
+	/* a second initiator on the bus, or none; the chip does not own it */
+	void attach_host(ScsiHost *initiator);
+	/* the chip as the host reaches it */
+	ScsiHost::Port host_port();
 	uint8_t read(unsigned reg, uint64_t now);
 	void write(unsigned reg, uint8_t data, uint64_t now);
 	/* DACK: a byte of a DMA transfer */
@@ -82,6 +87,10 @@ public:
 	bool program;
 	bool padding;
 
+	/* selected as a target: BSY held, and REQ asserted by Set ACK/REQ until Reset ACK/REQ */
+	bool targ;
+	bool req_out;
+
 	bool intr;
 	bool dreq;
 	uint64_t last;
@@ -91,6 +100,7 @@ public:
 	uint32_t spc_clock;
 	Link link;
 	ScsiTarget *target[MB89352_TARGETS];
+	ScsiHost *host;
 };
 
 }

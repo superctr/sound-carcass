@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <cstddef>
+#include "core/owned.h"
 #include "core/media.h"
 
 namespace scemu::core
@@ -22,6 +23,8 @@ namespace scemu::periph
 
 constexpr uint32_t SMARTMEDIA_HEADER = 1024u;
 constexpr uint32_t SMARTMEDIA_PAGE_MAX = 528u;
+constexpr uint32_t SMARTMEDIA_PROGRAM_US = 200u;
+constexpr uint32_t SMARTMEDIA_ERASE_US = 2000u;
 
 class Smartmedia
 {
@@ -35,7 +38,8 @@ public:
 	void reset();
 	/* the whole image as the card holds it now, its size; 0 without a card, a buffer too small or a read that failed */
 	size_t get(void *out, size_t space) const;
-	void command(uint8_t data, bool write_enable);
+	/* the microseconds the card holds its R/B line low after the command: a page program, a block erase */
+	uint32_t command(uint8_t data, bool write_enable);
 	void address(uint8_t data);
 	void write(uint8_t data);
 	uint8_t read(bool write_enable);
@@ -43,7 +47,7 @@ public:
 
 	core::Media media;
 	bool present;
-	std::unique_ptr<uint8_t[]> copy;
+	core::Owned<uint8_t[]> copy;
 	uint8_t id[3];
 	size_t size;
 	uint32_t page_data;

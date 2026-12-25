@@ -725,6 +725,11 @@ static void execute(ScsiTarget *t)
 			check(t, KEY_UNIT_ATTENTION, 0x28, 0x00);
 		return;
 	}
+	if (t->stopped && c[0] != 0x12 && c[0] != 0x03 && c[0] != 0x1b && c[0] != 0x1e)
+	{
+		check(t, KEY_NOT_READY, 0x04, 0x02);
+		return;
+	}
 	if (t->drive && t->drive->command && t->drive->command(t))
 		return;
 	switch (c[0])
@@ -735,6 +740,8 @@ static void execute(ScsiTarget *t)
 	case 0x1e:
 		if (c[0] == 0x1b && !(c[4] & 1))
 			stop_audio(t);
+		if (c[0] == 0x1b && t->present && t->kind != ScsiTarget::Kind::CDROM)
+			t->stopped = !(c[4] & 1);
 		if (t->present || c[0] == 0x1e)
 			good(t);
 		else
@@ -1034,5 +1041,187 @@ void ScsiTarget::state(StateRegistry *reg)
 	reg->var(core::state_hint(27), kept);
 	reg->var(core::state_hint(28), logical);
 	reg->array(core::state_hint(29), mode);
+	reg->flag(core::state_hint(30), stopped);
+}
+
+/* ---------------------------------------------------------------- a second initiator */
+
+static_assert(std::is_standard_layout_v<ScsiHost> && std::is_trivially_copyable_v<ScsiHost>, "the host is plain data");
+
+constexpr uint8_t MSG_IDENTIFY = 0x80;
+constexpr uint8_t MSG_NOP = 0x08;
+constexpr unsigned SELECTION_MS = 250;
+constexpr unsigned BUS_FREE_US = 100;
+
+void ScsiHost::init(uint32_t clock_hz, const Port *chip_port)
+{
+	*this = ScsiHost{};
+	clock = clock_hz;
+	id = -1;
+	if (chip_port)
+		port = *chip_port;
+}
+
+static void host_start(ScsiHost *h)
+{
+	h->cdb_pos = 0;
+	h->out_pos = h->in_len = h->in_dropped = 0;
+	h->status = -1;
+	h->message = 0;
+	h->identified = false;
+	h->state = ScsiHost::WAITING;
+	h->since = UINT64_MAX;
+}
+
+bool ScsiHost::submit(int target_id, const uint8_t *command, size_t command_len, const uint8_t *data_out, size_t data_out_len,
+                      uint8_t *data_in, size_t data_in_cap, unsigned how)
+{
+	if (busy() || id < 0 || target_id < 0 || target_id > 7 || target_id == id || !command || !command_len || command_len > 16)
+		return false;
+	target = (uint8_t)target_id;
+	cdb = command;
+	cdb_len = (uint8_t)command_len;
+	out = data_out;
+	out_len = data_out ? data_out_len : 0;
+	in = data_in;
+	in_cap = data_in ? data_in_cap : 0;
+	flags = (uint8_t)how;
+	sensing = false;
+	sense_len = 0;
+	memset(sense, 0, sizeof(sense));
+	error = NONE;
+	host_start(this);
+	return true;
+}
+
+static void host_end(ScsiHost *h, uint8_t error)
+{
+	h->lines = ScsiLines{};
+	h->error = error;
+	h->state = ScsiHost::DONE;
+}
+
+void ScsiHost::service(uint64_t now)
+{
+	if (state != WAITING || !port.select)
+		return;
+	if (since == UINT64_MAX)
+		since = now;
+	if (now < freed + (uint64_t)clock * BUS_FREE_US / 1000000)
+		return;
+	if (!port.free || port.free(port.chip))
+	{
+		lines.data = (uint8_t)(1u << id | 1u << target);
+		lines.sel = true;
+		lines.atn = (flags & WITH_ATN) != 0;
+		port.select(port.chip, now);
+		lines.sel = false;
+		if (lines.bsy)
+		{
+			state = CONNECTED;
+			return;
+		}
+		lines = ScsiLines{};
+	}
+	if (now - since >= (uint64_t)clock * SELECTION_MS / 1000)
+		host_end(this, NO_TARGET);
+}
+
+/* the bus free after the status: the command done, or REQUEST SENSE after a CHECK CONDITION where it is asked for */
+static void host_free(ScsiHost *h)
+{
+	if (h->status < 0)
+	{
+		host_end(h, ScsiHost::BUS_FREE);
+		return;
+	}
+	if (h->sensing)
+	{
+		h->sense_len = h->in_len;
+		h->in_len = h->data_len;
+		h->status = 2;
+		host_end(h, ScsiHost::NONE);
+		return;
+	}
+	if (h->status == 2 && (h->flags & ScsiHost::AUTO_SENSE))
+	{
+		const uint8_t c[6] = { 0x03, 0x00, 0x00, 0x00, (uint8_t)sizeof(h->sense), 0x00 };
+		memcpy(h->sense_cdb, c, sizeof(c));
+		h->sensing = true;
+		h->cdb = h->sense_cdb;
+		h->cdb_len = sizeof(c);
+		h->out = nullptr;
+		h->out_len = 0;
+		h->in = h->sense;
+		h->in_cap = sizeof(h->sense);
+		h->data_len = h->in_len;
+		h->lines = ScsiLines{};
+		host_start(h);
+		return;
+	}
+	host_end(h, ScsiHost::NONE);
+}
+
+void ScsiHost::target_changed(uint64_t now)
+{
+	if (state != CONNECTED)
+		return;
+	if (!lines.bsy)
+	{
+		freed = now;
+		host_free(this);
+		return;
+	}
+	if (!lines.req)
+	{
+		lines.ack = false;
+		return;
+	}
+	if (lines.ack)
+		return;
+	switch (lines.phase)
+	{
+	case ScsiTarget::Phase::DATA_OUT:
+		lines.data = out_pos < out_len ? out[out_pos] : 0;
+		out_pos++;
+		break;
+	case ScsiTarget::Phase::COMMAND:
+		lines.data = cdb_pos < cdb_len ? cdb[cdb_pos] : 0;
+		cdb_pos++;
+		break;
+	case ScsiTarget::Phase::MESSAGE_OUT:
+		lines.data = (flags & WITH_ATN) && !identified ? MSG_IDENTIFY : MSG_NOP;
+		identified = true;
+		lines.atn = false;
+		break;
+	case ScsiTarget::Phase::DATA_IN:
+		if (in_len < in_cap)
+			in[in_len++] = lines.target_data;
+		else
+			in_dropped++;
+		break;
+	case ScsiTarget::Phase::STATUS:
+		status = lines.target_data;
+		break;
+	case ScsiTarget::Phase::MESSAGE_IN:
+		message = lines.target_data;
+		break;
+	default:
+		break;
+	}
+	lines.ack = true;
+}
+
+void ScsiHost::bus_reset()
+{
+	if (busy())
+		host_end(this, RESET);
+}
+
+void ScsiHost::abort()
+{
+	freed = 0;
+	if (busy())
+		host_end(this, ABORTED);
 }
 }

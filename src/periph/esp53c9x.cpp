@@ -18,12 +18,15 @@ enum
 	STATUS_COUNT_ZERO = 0x10,
 	STATUS_COUNT_TERMINATED = 0x08,
 	STATUS_INTERRUPT = 0x80,
+	STATUS_VALID_GROUP = 0x08,
 
 	INT_SCSI_RESET = 0x80,
 	INT_ILLEGAL = 0x40,
 	INT_DISCONNECT = 0x20,
 	INT_BUS_SERVICE = 0x10,
-	INT_FUNCTION = 0x08
+	INT_FUNCTION = 0x08,
+	INT_SELECTED_ATN = 0x02,
+	INT_SELECTED = 0x01
 };
 
 enum
@@ -32,6 +35,7 @@ enum
 	CMD_FLUSH_FIFO = 0x01,
 	CMD_RESET = 0x02,
 	CMD_RESET_BUS = 0x03,
+	CMD_TARGET_ABORT_DMA = 0x04,
 	CMD_TRANSFER = 0x10,
 	CMD_COMPLETE = 0x11,
 	CMD_ACCEPTED = 0x12,
@@ -44,13 +48,26 @@ enum
 	CMD_SELECT_ATN_STOP = 0x43,
 	CMD_ENABLE_SELECTION = 0x44,
 	CMD_DISABLE_SELECTION = 0x45,
-	CMD_SELECT_ATN3 = 0x46
+	CMD_SELECT_ATN3 = 0x46,
+	CMD_SEND_MESSAGE = 0x20,
+	CMD_SEND_STATUS = 0x21,
+	CMD_SEND_DATA = 0x22,
+	CMD_DISCONNECT_SEQUENCE = 0x23,
+	CMD_TERMINATE_SEQUENCE = 0x24,
+	CMD_COMPLETE_SEQUENCE = 0x25,
+	CMD_DISCONNECT = 0x27,
+	CMD_RECEIVE_MESSAGE = 0x28,
+	CMD_RECEIVE_COMMAND = 0x29,
+	CMD_RECEIVE_DATA = 0x2a,
+	CMD_RECEIVE_COMMAND_SEQUENCE = 0x2b
 };
 
 enum
 {
 	CONFIG1_RESET_INTERRUPT_DISABLE = 0x40,
-	CONFIG2_FEATURES = 0x40
+	CONFIG2_FEATURES = 0x40,
+	CONFIG2_SCSI2 = 0x08,
+	CONFIG3_GROUP2 = 0x20
 };
 
 enum
@@ -63,7 +80,8 @@ enum
 	PHASE_RELEASE,
 	PHASE_WAIT,
 	PHASE_ABORT,
-	PHASE_REQ
+	PHASE_REQ,
+	PHASE_TARGET
 };
 
 enum
@@ -75,6 +93,20 @@ enum
 	OP_COMPLETE,
 	OP_ACCEPTED
 };
+
+enum
+{
+	TOP_NONE,
+	TOP_SELECTION,
+	TOP_SEND,
+	TOP_RECEIVE,
+	TOP_COMMAND,
+	TOP_DISCONNECT,
+	TOP_TERMINATE,
+	TOP_COMPLETE
+};
+
+constexpr uint8_t CDB_FIRST = 0xff;
 
 constexpr uint32_t FAMILY_ID = 4u;
 constexpr uint32_t REVISION = 2u;
@@ -115,9 +147,28 @@ static void check_irq(Esp53c9x *e)
 }
 
 static void update_drq(Esp53c9x *e);
+static void target_lines(Esp53c9x *e);
+
+/* the target's connection ended by a reset: the lines released, the host's command ended */
+static void target_reset(Esp53c9x *e)
+{
+	e->target_op = 0;
+	e->target_req = false;
+	if (e->targ)
+	{
+		e->targ = false;
+		target_lines(e);
+	}
+	if (e->host)
+		e->host->bus_reset();
+}
 
 static void chip_reset(Esp53c9x *e)
 {
+	if (e->targ)
+		target_reset(e);
+	e->selectable = false;
+	e->locked = false;
 	e->config4 = 0;
 	e->config3 = 0;
 	e->config2 = 0;
@@ -205,6 +256,10 @@ static void update_drq(Esp53c9x *e)
 	bool want = false;
 	if (e->operation == OP_TRANSFER && e->dma_command && e->dma_moved < e->dma_length)
 		want = phase_in(e->transfer_phase) ? e->fifo_count > 0 : e->fifo_count < ESP53C9X_FIFO_SIZE;
+	else if (e->target_op == TOP_SEND && e->dma_command)
+		want = e->counter > 0 && e->fifo_count < ESP53C9X_FIFO_SIZE;
+	else if (e->target_op == TOP_RECEIVE && e->dma_command)
+		want = e->fifo_count > 0;
 	if (want != e->drq)
 	{
 		e->drq = want;
@@ -347,6 +402,345 @@ static void on_req(Esp53c9x *e)
 	}
 }
 
+/* ---------------------------------------------------------------- the target */
+
+static void target_lines(Esp53c9x *e)
+{
+	if (!e->host)
+		return;
+	ScsiLines *l = &e->host->lines;
+	l->bsy = e->targ;
+	l->req = e->targ && e->target_req;
+	l->phase = e->target_phase;
+	l->target_data = e->target_data;
+}
+
+static void target_tell(Esp53c9x *e)
+{
+	target_lines(e);
+	if (e->host)
+		e->host->target_changed(e->elapsed);
+}
+
+static bool host_atn(const Esp53c9x *e)
+{
+	return e->targ && e->host && e->host->lines.atn;
+}
+
+static void drive_phase(Esp53c9x *e, uint8_t phase)
+{
+	e->target_phase = phase;
+	e->status = (uint8_t)((e->status & ~7) | (phase & 7));
+}
+
+/* one REQ/ACK: the target's byte in an input phase of the initiator's, the initiator's into `data` in an output
+ * phase; false where no ACK came, REQ then left asserted */
+static bool handshake(Esp53c9x *e, uint8_t phase, uint8_t *data)
+{
+	drive_phase(e, phase);
+	if (phase_in(phase))
+		e->target_data = *data;
+	e->target_req = true;
+	target_tell(e);
+	if (!e->host || !e->host->lines.ack)
+		return false;
+	if (!phase_in(phase))
+		*data = e->host->lines.data;
+	e->target_req = false;
+	target_tell(e);
+	return true;
+}
+
+static void target_release(Esp53c9x *e)
+{
+	e->target_op = TOP_NONE;
+	e->target_req = false;
+	if (!e->targ)
+		return;
+	e->targ = false;
+	target_tell(e);
+}
+
+static unsigned cdb_length(const Esp53c9x *e, uint8_t first)
+{
+	switch (first >> 5)
+	{
+	case 1:
+	case 7:
+		return 10;
+	case 2:
+		return (e->config2 & CONFIG2_SCSI2) || (e->config3 & CONFIG3_GROUP2) ? 10 : 6;
+	case 5:
+		return 12;
+	default:
+		return 6;
+	}
+}
+
+static bool valid_group(const Esp53c9x *e, uint8_t first)
+{
+	const unsigned group = first >> 5;
+	return group == 0 || group == 1 || group == 5 || (group == 2 && cdb_length(e, first) == 10);
+}
+
+static void target_wait(Esp53c9x *e, unsigned bytes)
+{
+	set_timer(e, PHASE_TARGET, delay(e, bytes ? bytes : 1));
+}
+
+static void target_end(Esp53c9x *e, uint8_t interrupt)
+{
+	e->target_op = TOP_NONE;
+	e->phase = PHASE_IDLE;
+	update_drq(e);
+	e->interrupt |= interrupt;
+	check_irq(e);
+}
+
+static uint8_t atn_service(const Esp53c9x *e)
+{
+	return host_atn(e) ? INT_BUS_SERVICE : 0;
+}
+
+/* the command phase into the FIFO, its length from the first byte's group; false where it stalled */
+static bool take_cdb(Esp53c9x *e)
+{
+	uint8_t b = 0;
+	if (e->target_left == CDB_FIRST)
+	{
+		if (!handshake(e, ScsiTarget::Phase::COMMAND, &b))
+			return false;
+		fifo_push(e, b);
+		e->target_left = (uint8_t)(cdb_length(e, b) - 1);
+		if (valid_group(e, b))
+			e->status |= STATUS_VALID_GROUP;
+	}
+	while (e->target_left)
+	{
+		if (!handshake(e, ScsiTarget::Phase::COMMAND, &b))
+			return false;
+		fifo_push(e, b);
+		e->target_left--;
+	}
+	return true;
+}
+
+static void tick_selection(Esp53c9x *e)
+{
+	uint8_t b = 0;
+	if (e->target_step == 0)
+	{
+		if (!handshake(e, ScsiTarget::Phase::MESSAGE_OUT, &b))
+			return;
+		fifo_push(e, b);
+		e->target_step = 1;
+		target_wait(e, 1);
+		return;
+	}
+	if (e->target_step == 1)
+	{
+		if (host_atn(e) || !(e->fifo[1] & 0x80))
+		{
+			e->sequence = 0;
+			target_end(e, INT_SELECTED_ATN | atn_service(e));
+			return;
+		}
+		e->target_step = 2;
+		e->target_left = CDB_FIRST;
+	}
+	if (!take_cdb(e))
+		return;
+	e->sequence = 2;
+	target_end(e, (e->target_atn ? INT_SELECTED_ATN : INT_SELECTED) | atn_service(e));
+}
+
+static void tick_send(Esp53c9x *e)
+{
+	unsigned n = 0;
+	while (e->fifo_count && n < ESP53C9X_FIFO_SIZE)
+	{
+		uint8_t b = e->fifo[0];
+		if (!handshake(e, e->target_phase, &b))
+			return;
+		(void)fifo_pop(e);
+		n++;
+	}
+	update_drq(e);
+	if (n)
+		target_wait(e, n);
+	else if (!e->dma_command || !e->counter)
+		target_end(e, INT_FUNCTION | atn_service(e));
+}
+
+static void tick_receive(Esp53c9x *e)
+{
+	unsigned n = 0;
+	while ((e->dma_command ? e->counter : e->target_left) && e->fifo_count < ESP53C9X_FIFO_SIZE && n < ESP53C9X_FIFO_SIZE)
+	{
+		uint8_t b = 0;
+		if (!handshake(e, e->target_phase, &b))
+			return;
+		fifo_push(e, b);
+		n++;
+		if (!e->dma_command)
+			e->target_left--;
+		else if (!--e->counter)
+			e->status |= STATUS_COUNT_ZERO;
+	}
+	update_drq(e);
+	if (n)
+		target_wait(e, n);
+	else if (!(e->dma_command ? e->counter : e->target_left) && !(e->dma_command && e->fifo_count))
+		target_end(e, INT_FUNCTION | atn_service(e));
+}
+
+/* Disconnect, Terminate and Command Complete: a byte a step from the FIFO, stopping where ATN is raised */
+static void tick_sequence(Esp53c9x *e)
+{
+	if (e->target_step < 2)
+	{
+		const bool status = e->target_op != TOP_DISCONNECT && e->target_step == 0;
+		uint8_t b = e->fifo_count ? e->fifo[0] : 0;
+		if (!handshake(e, status ? ScsiTarget::Phase::STATUS : ScsiTarget::Phase::MESSAGE_IN, &b))
+			return;
+		(void)fifo_pop(e);
+		if (host_atn(e))
+		{
+			e->sequence = e->target_step;
+			target_end(e, INT_BUS_SERVICE | INT_FUNCTION);
+			return;
+		}
+		e->target_step++;
+		target_wait(e, 1);
+		return;
+	}
+	e->sequence = 2;
+	if (e->target_op == TOP_COMPLETE)
+	{
+		target_end(e, INT_FUNCTION);
+		return;
+	}
+	target_release(e);
+	target_end(e, INT_DISCONNECT | INT_FUNCTION);
+}
+
+static void target_tick(Esp53c9x *e)
+{
+	e->phase = PHASE_IDLE;
+	switch (e->target_op)
+	{
+	case TOP_SELECTION:
+		tick_selection(e);
+		break;
+	case TOP_SEND:
+		tick_send(e);
+		break;
+	case TOP_RECEIVE:
+		tick_receive(e);
+		break;
+	case TOP_COMMAND:
+		if (take_cdb(e))
+		{
+			e->sequence = 2;
+			target_end(e, INT_FUNCTION | atn_service(e));
+		}
+		break;
+	case TOP_DISCONNECT:
+	case TOP_TERMINATE:
+	case TOP_COMPLETE:
+		tick_sequence(e);
+		break;
+	default:
+		break;
+	}
+}
+
+/* a DMA byte moved: a transfer waiting on the FIFO goes on */
+static void target_kick(Esp53c9x *e)
+{
+	if ((e->target_op == TOP_SEND || e->target_op == TOP_RECEIVE) && e->phase == PHASE_IDLE)
+		target_wait(e, 1);
+}
+
+static void target_start(Esp53c9x *e, uint8_t op, uint8_t phase)
+{
+	e->target_op = op;
+	e->target_step = 0;
+	e->target_left = op == TOP_COMMAND ? CDB_FIRST : 1;
+	if (op == TOP_SEND || op == TOP_RECEIVE || op == TOP_COMMAND)
+		drive_phase(e, phase);
+	update_drq(e);
+	target_wait(e, 1);
+}
+
+static void target_command(Esp53c9x *e, uint8_t command)
+{
+	switch (command)
+	{
+	case CMD_SEND_MESSAGE: target_start(e, TOP_SEND, ScsiTarget::Phase::MESSAGE_IN); break;
+	case CMD_SEND_STATUS: target_start(e, TOP_SEND, ScsiTarget::Phase::STATUS); break;
+	case CMD_SEND_DATA: target_start(e, TOP_SEND, ScsiTarget::Phase::DATA_IN); break;
+	case CMD_DISCONNECT_SEQUENCE: target_start(e, TOP_DISCONNECT, 0); break;
+	case CMD_TERMINATE_SEQUENCE: target_start(e, TOP_TERMINATE, 0); break;
+	case CMD_COMPLETE_SEQUENCE: target_start(e, TOP_COMPLETE, 0); break;
+	case CMD_RECEIVE_MESSAGE: target_start(e, TOP_RECEIVE, ScsiTarget::Phase::MESSAGE_OUT); break;
+	case CMD_RECEIVE_COMMAND: target_start(e, TOP_RECEIVE, ScsiTarget::Phase::COMMAND); break;
+	case CMD_RECEIVE_DATA: target_start(e, TOP_RECEIVE, ScsiTarget::Phase::DATA_OUT); break;
+	case CMD_RECEIVE_COMMAND_SEQUENCE: target_start(e, TOP_COMMAND, ScsiTarget::Phase::COMMAND); break;
+	case CMD_DISCONNECT:
+	default:
+		target_release(e);
+		pop_and_chain(e);
+		break;
+	}
+}
+
+static bool port_free(void *chip)
+{
+	const Esp53c9x *e = static_cast<const Esp53c9x *>(chip);
+	return e->connected < 0 && !e->targ && e->phase == PHASE_IDLE && e->command_count == 0;
+}
+
+static int bits_set(uint8_t v)
+{
+	int n = 0;
+	for (; v; v &= v - 1)
+		n++;
+	return n;
+}
+
+/* a selection on the lines: answered with BSY where selection is enabled, the chip is free and its own ID is among
+ * no more than two set; the FIFO then takes the IDs, the message (or a null byte without ATN) and the CDB */
+static void port_select(void *chip, uint64_t)
+{
+	Esp53c9x *e = static_cast<Esp53c9x *>(chip);
+	const ScsiLines *l = e->host ? &e->host->lines : nullptr;
+	if (!l || !l->sel || !e->selectable || !port_free(e))
+		return;
+	if (!(l->data >> (e->config1 & 7) & 1) || bits_set(l->data) > 2)
+		return;
+	e->targ = true;
+	e->selectable = false;
+	e->locked = true;
+	e->fifo_count = 0;
+	fifo_push(e, l->data);
+	e->target_atn = l->atn;
+	e->target_op = TOP_SELECTION;
+	e->target_req = false;
+	if (l->atn)
+		e->target_step = 0;
+	else
+	{
+		fifo_push(e, 0x00);
+		e->target_step = 2;
+		e->target_left = CDB_FIRST;
+	}
+	drive_phase(e, l->atn ? ScsiTarget::Phase::MESSAGE_OUT : ScsiTarget::Phase::COMMAND);
+	target_lines(e);
+	update_drq(e);
+	target_wait(e, 1);
+}
+
 static void initiator_command(Esp53c9x *e, uint8_t command)
 {
 	ScsiTarget *t = current(e);
@@ -410,15 +804,17 @@ static bool valid_command(const Esp53c9x *e, uint8_t command)
 	const unsigned sub = command & 15;
 	switch ((command >> 4) & 7)
 	{
-	case 0: return sub <= 3;
-	case 1: return e->connected >= 0 && (sub <= 2 || sub == 8 || sub == 0xa || sub == 0xb);
-	case 4: return e->connected < 0 && sub <= 6;
+	case 0: return sub <= 3 || (sub == 4 && e->targ);
+	case 1: return e->connected >= 0 && !e->targ && (sub <= 2 || sub == 8 || sub == 0xa || sub == 0xb);
+	case 2: return e->targ && sub <= 0xb && sub != 6;
+	case 4: return e->connected < 0 && (e->targ ? sub == 5 : sub <= 6);
 	default: return false;
 	}
 }
 
 static void begin_selection(Esp53c9x *e)
 {
+	e->selectable = false;
 	e->sequence = 0;
 	set_timer(e, PHASE_ARBITRATE, delay(e, 11));
 }
@@ -459,17 +855,27 @@ static void start_command(Esp53c9x *e)
 	case CMD_SELECT_ATN3:
 		begin_selection(e);
 		break;
+	case CMD_TARGET_ABORT_DMA:
+		pop_and_chain(e);
+		break;
 	case CMD_ENABLE_SELECTION:
+		e->selectable = true;
 		pop_and_chain(e);
 		break;
 	case CMD_DISABLE_SELECTION:
-		e->interrupt |= INT_FUNCTION;
-		check_irq(e);
+		if (!e->targ)
+		{
+			e->selectable = false;
+			e->interrupt |= INT_FUNCTION;
+			check_irq(e);
+		}
 		pop_and_chain(e);
 		break;
 	default:
 		if ((command >> 4) == 1)
 			initiator_command(e, command);
+		else if ((command >> 4) == 2)
+			target_command(e, command);
 		break;
 	}
 }
@@ -480,6 +886,7 @@ static void phase_done(Esp53c9x *e)
 	{
 	case PHASE_BUS_RESET:
 		e->phase = PHASE_IDLE;
+		target_reset(e);
 		for (unsigned id = 0; id < ESP53C9X_TARGETS; id++)
 			if (e->target[id])
 				e->target[id]->reset();
@@ -509,6 +916,9 @@ static void phase_done(Esp53c9x *e)
 	case PHASE_REQ:
 		on_req(e);
 		break;
+	case PHASE_TARGET:
+		target_tick(e);
+		break;
 	case PHASE_RELEASE:
 		set_timer(e, PHASE_WAIT, e->fast_selection_timeout ? delay(e, 1) : delay(e, 8192u * e->select_timeout));
 		break;
@@ -533,6 +943,7 @@ static void pass(Esp53c9x *e, uint64_t clocks)
 	const uint64_t scaled = clocks * 1000000000u + e->ns_rest;
 	const uint64_t ns = scaled / e->clock;
 	e->ns_rest = scaled % e->clock;
+	e->elapsed += clocks;
 	for (int id = 0; id < ESP53C9X_TARGETS; id++)
 		if (e->target[id])
 			e->target[id]->advance(ns);
@@ -614,6 +1025,7 @@ uint8_t Esp53c9x::read(unsigned reg)
 	case 5:
 	{
 		const uint8_t data = interrupt;
+		locked = false;
 		if (irq)
 		{
 			status &= (uint8_t)~(STATUS_GROSS_ERROR | STATUS_PARITY | STATUS_COUNT_TERMINATED);
@@ -632,6 +1044,8 @@ uint8_t Esp53c9x::read(unsigned reg)
 
 void Esp53c9x::write(unsigned reg, uint8_t data)
 {
+	if (locked)
+		return;
 	switch (reg & 15)
 	{
 	case 0: transfer_count = (transfer_count & ~0xffu) | data; break;
@@ -649,6 +1063,17 @@ void Esp53c9x::write(unsigned reg, uint8_t data)
 		}
 		if ((data & 0x7f) == CMD_RESET || (data & 0x7f) == CMD_RESET_BUS)
 			command_count = 0;
+		if (data == CMD_TARGET_ABORT_DMA && command_count && (target_op == TOP_SEND || target_op == TOP_RECEIVE)
+		    && dma_command)
+		{
+			if (command_count == 2)
+			{
+				status |= STATUS_GROSS_ERROR;
+				command_count = 1;
+			}
+			target_end(this, INT_FUNCTION);
+			break;
+		}
 		command[command_count++] = data;
 		if (command_count == 1)
 			start_command(this);
@@ -692,6 +1117,8 @@ static void count_dma(Esp53c9x *e)
 uint8_t Esp53c9x::dma_read()
 {
 	const uint8_t data = fifo_pop(this);
+	if (target_op == TOP_RECEIVE)
+		target_kick(this);
 	count_dma(this);
 	return data;
 }
@@ -699,7 +1126,26 @@ uint8_t Esp53c9x::dma_read()
 void Esp53c9x::dma_write(uint8_t data)
 {
 	fifo_push(this, data);
+	if (target_op == TOP_SEND && dma_command && counter)
+	{
+		if (!--counter)
+			status |= STATUS_COUNT_ZERO;
+		target_kick(this);
+	}
 	count_dma(this);
+}
+
+void Esp53c9x::attach_host(ScsiHost *initiator)
+{
+	if (host && host != initiator)
+		host->bus_reset();
+	host = initiator;
+	target_lines(this);
+}
+
+ScsiHost::Port Esp53c9x::host_port()
+{
+	return ScsiHost::Port{ port_free, port_select, this };
 }
 
 void Esp53c9x::state(StateRegistry *reg)
@@ -738,5 +1184,15 @@ void Esp53c9x::state(StateRegistry *reg)
 	reg->var(32, dma_length);
 	reg->var(33, dma_moved);
 	reg->var(34, ns_rest);
+	reg->flag(state_hint(35), selectable);
+	reg->flag(state_hint(36), targ);
+	reg->flag(state_hint(37), locked);
+	reg->var(state_hint(38), target_op);
+	reg->var(state_hint(39), target_step);
+	reg->var(state_hint(40), target_left);
+	reg->var(state_hint(41), target_phase);
+	reg->var(state_hint(42), target_data);
+	reg->flag(state_hint(43), target_req);
+	reg->flag(state_hint(44), target_atn);
 }
 }

@@ -100,7 +100,7 @@ static const char *check(const uint8_t *header, uint64_t size, const device_t **
 }
 
 /* the card in, its copy the chip's to free where it keeps one */
-static const char *insert_medium(Smartmedia *sm, const Media *media, bool write_protected, std::unique_ptr<uint8_t[]> *copy)
+static const char *insert_medium(Smartmedia *sm, const Media *media, bool write_protected, core::Owned<uint8_t[]> *copy)
 {
 	uint8_t id[3];
 	if (media->block_size != 1 || !media->read || media->blocks < sizeof(id) || !media->read(media->user, 0, sizeof(id), id))
@@ -211,10 +211,11 @@ static bool may_write(const Smartmedia *sm, bool write_enable)
 	return write_enable && !sm->protected_;
 }
 
-void Smartmedia::command(uint8_t data, bool write_enable)
+uint32_t Smartmedia::command(uint8_t data, bool write_enable)
 {
+	uint32_t busy = 0;
 	if (!present)
-		return;
+		return 0;
 	switch (data)
 	{
 	case 0x00: pointer = AREA_A; mode = MODE_READ; address_count = 0; break;
@@ -240,6 +241,7 @@ void Smartmedia::command(uint8_t data, bool write_enable)
 					data[n] &= buffer[n];
 				fail = !put_pages(this, row, 1, data);
 			}
+			busy = SMARTMEDIA_PROGRAM_US;
 		}
 		mode = MODE_IDLE;
 		break;
@@ -256,11 +258,13 @@ void Smartmedia::command(uint8_t data, bool write_enable)
 				for (uint32_t n = 0; n < pages_per_block && !fail; n++)
 					fail = !put_pages(this, first + n, 1, erased);
 			}
+			busy = SMARTMEDIA_ERASE_US;
 		}
 		mode = MODE_IDLE;
 		break;
 	default: break;
 	}
+	return busy;
 }
 void Smartmedia::address(uint8_t data)
 {

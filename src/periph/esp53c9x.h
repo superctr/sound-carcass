@@ -13,8 +13,9 @@ namespace scemu::periph
 {
 
 /* The NCR 53C9x family's SCSI controller in the form of the SYM53CF92: sixteen byte registers, a 16-byte FIFO,
- * a 24-bit transfer counter, the interrupt line and the DMA request, as the initiator of a bus of targets.  Time is
- * the chip's own clock, which the board feeds it with esp53c9x_advance; the targets' pace is theirs. */
+ * a 24-bit transfer counter, the interrupt line and the DMA request, as the initiator of a bus of targets, and as a
+ * target a second initiator (ScsiHost) selects once Enable Selection is given.  Time is the chip's own clock, which
+ * the board feeds it with advance; the targets' pace is theirs. */
 
 #define ESP53C9X_FIFO_SIZE 16
 constexpr int ESP53C9X_TARGETS = 8;
@@ -31,6 +32,10 @@ public:
 	void set_drq(DrqFn on_drq);
 	/* a target at an ID, or none; the chip does not own it */
 	void attach(unsigned id, ScsiTarget *unit);
+	/* a second initiator on the bus, or none; the chip does not own it.  Its time is the chip's clocks (`elapsed`) */
+	void attach_host(ScsiHost *initiator);
+	/* the chip as the host reaches it */
+	ScsiHost::Port host_port();
 	uint8_t read(unsigned reg);
 	uint8_t peek(unsigned reg) const;
 	void write(unsigned reg, uint8_t data);
@@ -77,6 +82,22 @@ public:
 	uint32_t dma_length;
 	uint32_t dma_moved;
 	uint64_t ns_rest;
+
+	/* the target: selection enabled; selected, BSY held; register writes ignored from a selection until the interrupt
+	 * register is read; the target command under way, its step and the bytes it has left; the lines it drives */
+	bool selectable;
+	bool targ;
+	bool locked;
+	uint8_t target_op;
+	uint8_t target_step;
+	uint8_t target_left;
+	uint8_t target_phase;
+	uint8_t target_data;
+	bool target_req;
+	bool target_atn;
+	/* the clocks run since the chip was made: the host's time */
+	uint64_t elapsed;
+	ScsiHost *host;
 };
 
 }

@@ -151,6 +151,105 @@ public:
 	uint64_t format_start_ns;
 	uint64_t format_end_ns;
 	bool format_immediate;
+	bool stopped;
+};
+
+/* The lines of a bus between a second initiator and a chip that answers it as a target: the initiator's (its byte
+ * while it drives the data lines, SEL, ATN, ACK) and the target's (its byte, BSY, REQ, and MSG, C/D, I/O as a Phase) */
+struct ScsiLines
+{
+	uint8_t data;
+	bool sel, atn, ack;
+	uint8_t target_data;
+	bool bsy, req;
+	uint8_t phase;
+};
+
+/* A second initiator on a machine's bus, as a computer on its cable: it waits for the bus to be free, selects a target
+ * by its ID, sends the command's bytes, gives or takes the data the target asks for, keeps the status and the message,
+ * and is done when the target lets the bus go.  The chip that answers keeps its target's side of the lines and tells
+ * the host each change; the host answers within it.  The host asks for the bus at each of the board's slices, no
+ * sooner than 100 µs after it was last let go, as a computer's next command comes, until the target answers or the
+ * selection's time is out. */
+class ScsiHost
+{
+public:
+	/* the chip as the host reaches it: whether the bus is free of the chip's own work, and the selection put on the
+	 * lines, which the chip answers by raising BSY where it takes it */
+	struct Port
+	{
+		bool (*free)(void *chip);
+		void (*select)(void *chip, uint64_t now);
+		void *chip;
+	};
+
+	enum Flags
+	{
+		WITH_ATN = 1,    /* selection with ATN, IDENTIFY (LUN 0) in MESSAGE OUT */
+		AUTO_SENSE = 2   /* REQUEST SENSE after a CHECK CONDITION, into the sense bytes */
+	};
+
+	enum Error
+	{
+		NONE,
+		NO_TARGET,   /* no answer to the selection */
+		RESET,       /* the bus or the chip reset under the command */
+		ABORTED,     /* given up by the host: the machine reset, a state loaded */
+		BUS_FREE     /* the target let the bus go before its status */
+	};
+
+	/* `clock_hz` the board's time unit */
+	void init(uint32_t clock_hz, const Port *chip_port);
+	/* the host's ID, or none with -1 */
+	void set_id(int host_id) { id = (int8_t)host_id; }
+	/* a command for the target at an ID; the buffers stay the caller's until it is done.  False where one is under way
+	 * or the host has no ID */
+	bool submit(int target_id, const uint8_t *cdb, size_t cdb_len, const uint8_t *out, size_t out_len, uint8_t *in,
+	            size_t in_cap, unsigned flags);
+	/* at a slice's edge: the selection tried */
+	void service(uint64_t now);
+	/* the target's lines changed */
+	void target_changed(uint64_t now);
+	/* the bus reset, or the chip reset while it held it */
+	void bus_reset();
+	/* the command given up */
+	void abort();
+	bool busy() const { return state != IDLE && state != DONE; }
+	bool connected() const { return state == CONNECTED; }
+
+	enum State { IDLE, WAITING, CONNECTED, DONE };
+
+	ScsiLines lines;
+	int8_t id;
+	uint8_t state;
+	uint8_t target;
+	uint8_t flags;
+	bool sensing;
+	bool identified;
+	uint64_t since;
+	/* when the bus was last let go: the next selection waits out a bus free time after it */
+	uint64_t freed;
+
+	const uint8_t *cdb;
+	uint8_t cdb_len;
+	uint8_t cdb_pos;
+	const uint8_t *out;
+	size_t out_len, out_pos;
+	uint8_t *in;
+	size_t in_cap, in_len, in_dropped;
+	/* the data in's length while REQUEST SENSE runs */
+	size_t data_len;
+
+	/* the result */
+	int status;
+	uint8_t message;
+	uint8_t sense[18];
+	size_t sense_len;
+	uint8_t error;
+
+	uint32_t clock;
+	Port port;
+	uint8_t sense_cdb[6];
 };
 }
 

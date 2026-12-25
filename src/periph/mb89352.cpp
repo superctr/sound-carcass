@@ -15,7 +15,8 @@ enum { REG_BDID, REG_SCTL, REG_SCMD, REG_TMOD, REG_INTS, REG_PSNS, REG_SSTS, REG
 
 enum
 {
-	SCTL_RESET = 0x80, SCTL_CONTROL_RESET = 0x40, SCTL_DIAGNOSTIC = 0x20, SCTL_ARBITRATION = 0x10, SCTL_INT = 0x01
+	SCTL_RESET = 0x80, SCTL_CONTROL_RESET = 0x40, SCTL_DIAGNOSTIC = 0x20, SCTL_ARBITRATION = 0x10, SCTL_SELECT = 0x04,
+	SCTL_INT = 0x01
 };
 
 enum
@@ -28,12 +29,12 @@ enum { SCMD_RST = 0x10, SCMD_PROGRAM = 0x04, SCMD_PADDING = 0x01 };
 
 enum
 {
-	INT_DISCONNECTED = 0x20, INT_COMPLETE = 0x10, INT_SERVICE = 0x08, INT_TIME_OUT = 0x04, INT_HARDWARE = 0x02
+	INT_SELECTED = 0x80, INT_DISCONNECTED = 0x20, INT_COMPLETE = 0x10, INT_SERVICE = 0x08, INT_TIME_OUT = 0x04, INT_HARDWARE = 0x02
 };
 
 enum
 {
-	SSTS_INIT = 0x80, SSTS_BUSY = 0x20, SSTS_TRANSFER = 0x10, SSTS_RESET = 0x08, SSTS_TC_ZERO = 0x04, SSTS_FULL = 0x02,
+	SSTS_INIT = 0x80, SSTS_TARG = 0x40, SSTS_BUSY = 0x20, SSTS_TRANSFER = 0x10, SSTS_RESET = 0x08, SSTS_TC_ZERO = 0x04, SSTS_FULL = 0x02,
 	SSTS_EMPTY = 0x01
 };
 
@@ -137,6 +138,78 @@ static uint8_t fifo_pop(Mb89352 *m)
 	return data;
 }
 
+/* ---------------------------------------------------------------- the target */
+
+/* the target's side of the lines as the registers set them: BSY while selected, REQ, the phase from PCTL, TEMP */
+static void target_lines(Mb89352 *m)
+{
+	if (!m->host)
+		return;
+	ScsiLines *l = &m->host->lines;
+	l->bsy = m->targ;
+	l->req = m->targ && m->req_out;
+	l->phase = m->pctl & 7;
+	l->target_data = m->temp_out;
+}
+
+static void target_tell(Mb89352 *m, uint64_t now)
+{
+	target_lines(m);
+	if (m->host)
+		m->host->target_changed(now);
+}
+
+static void target_release(Mb89352 *m, uint64_t now)
+{
+	if (!m->targ)
+		return;
+	m->targ = m->req_out = false;
+	target_tell(m, now);
+}
+
+/* Set ACK/REQ and Reset ACK/REQ as the target: REQ, and TEMP taking the initiator's byte when it answers with ACK in
+ * an output phase */
+static void target_req(Mb89352 *m, bool on, uint64_t now)
+{
+	m->req_out = on;
+	target_tell(m, now);
+	if (on && m->host && m->host->lines.ack && !(m->pctl & 1))
+		m->temp_in = m->host->lines.data;
+}
+
+static bool port_free(void *chip)
+{
+	const Mb89352 *m = static_cast<const Mb89352 *>(chip);
+	return m->connected < 0 && !m->targ && (m->select == SEL_NONE || m->select == SEL_TIMED_OUT);
+}
+
+static int bits_set(uint8_t v)
+{
+	int n = 0;
+	for (; v; v &= v - 1)
+		n++;
+	return n;
+}
+
+/* a selection on the lines: answered with BSY where selection is enabled, the chip is free and its own ID is among
+ * no more than two set */
+static void port_select(void *chip, uint64_t now)
+{
+	Mb89352 *m = static_cast<Mb89352 *>(chip);
+	m->advance(now);
+	const ScsiLines *l = m->host ? &m->host->lines : nullptr;
+	if (!l || !l->sel || (m->sctl & (SCTL_RESET | SCTL_DIAGNOSTIC)) || !(m->sctl & SCTL_SELECT) || !port_free(m))
+		return;
+	if (!(l->data >> m->bdid & 1) || bits_set(l->data) > 2)
+		return;
+	m->targ = true;
+	m->req_out = false;
+	m->temp_in = l->data;
+	m->ints |= INT_SELECTED;
+	target_lines(m);
+	lines(m);
+}
+
 /* ---------------------------------------------------------------- reset */
 
 static void disconnect(Mb89352 *m)
@@ -149,6 +222,13 @@ static void disconnect(Mb89352 *m)
 
 static void chip_reset(Mb89352 *m)
 {
+	if (m->targ)
+	{
+		m->targ = m->req_out = false;
+		target_lines(m);
+		if (m->host)
+			m->host->bus_reset();
+	}
 	m->ints = 0;
 	m->serr = 0;
 	m->fifo_head = m->fifo_count = 0;
@@ -178,6 +258,19 @@ void Mb89352::reset(uint64_t now)
 	scmd = 0;
 	chip_reset(this);
 	lines(this);
+}
+
+void Mb89352::attach_host(ScsiHost *initiator)
+{
+	if (host && host != initiator)
+		host->bus_reset();
+	host = initiator;
+	target_lines(this);
+}
+
+ScsiHost::Port Mb89352::host_port()
+{
+	return ScsiHost::Port{ port_free, port_select, this };
 }
 
 void Mb89352::attach(unsigned id, ScsiTarget *t)
@@ -242,7 +335,7 @@ static void select_step(Mb89352 *m, uint64_t now)
 
 static void start_select(Mb89352 *m, uint64_t now)
 {
-	if (m->connected >= 0 || m->select != SEL_NONE)
+	if (m->connected >= 0 || m->targ || m->select != SEL_NONE)
 		return;
 	const uint64_t delay = m->sctl & SCTL_ARBITRATION ? 55u + (m->tc & 0xff) : 22u;
 	m->select = SEL_ARBITRATE;
@@ -376,6 +469,13 @@ static void reset_ack(Mb89352 *m, uint64_t now)
 
 static void bus_reset(Mb89352 *m)
 {
+	if (m->targ)
+	{
+		m->targ = m->req_out = false;
+		target_lines(m);
+	}
+	if (m->host)
+		m->host->bus_reset();
 	for (unsigned id = 0; id < MB89352_TARGETS; id++)
 		if (m->target[id])
 			m->target[id]->reset();
@@ -400,6 +500,7 @@ static void command(Mb89352 *m, uint8_t data, uint64_t now)
 	case CMD_BUS_RELEASE:
 		if (m->select == SEL_ARBITRATE)
 			m->select = SEL_NONE;
+		target_release(m, now);
 		break;
 	case CMD_SELECT:
 		start_select(m, now);
@@ -422,10 +523,16 @@ static void command(Mb89352 *m, uint8_t data, uint64_t now)
 	case CMD_TRANSFER_PAUSE:
 		break;
 	case CMD_RESET_ACK:
-		reset_ack(m, now);
+		if (m->targ)
+			target_req(m, false, now);
+		else
+			reset_ack(m, now);
 		break;
 	case CMD_SET_ACK:
-		set_ack(m, now);
+		if (m->targ)
+			target_req(m, true, now);
+		else
+			set_ack(m, now);
 		break;
 	}
 }
@@ -478,6 +585,8 @@ static uint8_t ssts(const Mb89352 *m, uint64_t now)
 	uint8_t s = 0;
 	if (m->connected >= 0 || m->select == SEL_WAIT || m->select == SEL_TIMED_OUT)
 		s |= SSTS_INIT;
+	if (m->targ)
+		s |= SSTS_TARG;
 	if (m->select != SEL_NONE || m->transfer || m->hold)
 		s |= SSTS_BUSY;
 	if (m->transfer || m->hold || requesting(m, now))
@@ -497,6 +606,18 @@ static uint8_t psns(const Mb89352 *m, uint64_t now)
 {
 	if (m->sctl & SCTL_DIAGNOSTIC)
 		return (m->sdgc & 0xc0) | (m->sdgc & 0x0f);
+	if (m->targ)
+	{
+		const ScsiLines *l = m->host ? &m->host->lines : nullptr;
+		uint8_t t = PSNS_BSY | (m->pctl & 7);
+		if (m->req_out)
+			t |= PSNS_REQ;
+		if (l && l->ack)
+			t |= PSNS_ACK;
+		if (l && l->atn)
+			t |= PSNS_ATN;
+		return t;
+	}
 	uint8_t p = m->atn ? PSNS_ATN : 0;
 	if (m->select == SEL_WAIT || m->select == SEL_TIMED_OUT)
 		return p | PSNS_SEL;
@@ -600,12 +721,14 @@ void Mb89352::write(unsigned reg, uint8_t data, uint64_t now)
 		break;
 	case REG_PCTL:
 		pctl = data;
+		target_lines(this);
 		break;
 	case REG_DREG:
 		host_write(this, data);
 		break;
 	case REG_TEMP:
 		temp_out = data;
+		target_lines(this);
 		break;
 	case REG_TCH:
 		tc = (tc & 0x00ffffu) | (uint32_t)data << 16;
@@ -671,5 +794,7 @@ void Mb89352::state(StateRegistry *reg)
 	reg->var(29, last);
 	reg->var(30, ns_rest);
 	reg->flag(31, message_ack);
+	reg->flag(state_hint(32), targ);
+	reg->flag(state_hint(33), req_out);
 }
 }
