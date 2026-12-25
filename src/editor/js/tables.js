@@ -104,7 +104,7 @@ export async function boards(model, cards, out, say, group, tag) {
 		if (srx && SRX_BANKS[model]) {
 			out.boards[sock] = srxBanks(c, model);
 			if (c.short && /^[\x20-\x7e]+$/.test(c.short))
-				out.boardNames[`2:${n}`] = `SRX-${String(c.number).padStart(2, '0')} ${c.short}`;
+				out.boardNames[`${group(srx)}:${n}`] = `SRX-${String(c.number).padStart(2, '0')} ${c.short}`;
 		}
 		const t = tag && tag(sock);
 		if (t)
