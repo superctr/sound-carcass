@@ -4,6 +4,7 @@
 
 import { noModes } from '../../machine_kit.js';
 import { unitParam } from '../../direct.js';
+import { leftInRemote, waveBusy } from './wave.js';
 
 // Whether an S-7xx's program takes MIDI (its Sampling page sets it off), where the emulated unit tells it (direct.js's
 // number 'midi-listening', of the programs the host knows it in): true, false, or null.  Other programs are told by
@@ -36,8 +37,8 @@ export const s7 = {
 	id: 's7',
 	...noModes,
 	tabFor: () => 'PERFORMANCE',
-	// it takes no message while its Sampling page is open
-	listens: { memory: listening, silence: true, why: 'its Sampling page is open' },
+	// it takes no message while its Sampling page is open, nor while an APPLY holds it in Remote Mode (not a reason)
+	listens: { memory: listening, silence: true, why: 'its Sampling page is open', busy: waveBusy },
 	partKinds: () => [],
 	// the block read to see the unit answer: the volume's name
 	sys: (map) => map.top('Volume'),
@@ -46,8 +47,10 @@ export const s7 = {
 	async connect(ctx) {
 		const { store, sys } = ctx;
 		for (let k = 0; k < 20; k++) {
-			if (await store.read(sys))
+			if (await store.read(sys)) {
+				await leftInRemote(ctx);
 				return true;
+			}
 			ctx.status(`Waiting for the unit to answer… (${k + 1})`);
 		}
 		ctx.status('The unit does not answer: check the ports, the device ID and that the unit takes system exclusive (on an S-770 or S-750 System › MIDI’s System Exclusive, on an SP-700 MIDI Volume Dump’s Exclusive RX).');

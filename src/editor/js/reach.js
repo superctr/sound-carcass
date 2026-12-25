@@ -10,7 +10,9 @@
 // null where the memory is not as it expects it, looked at every half second while the editor runs on the emulated
 // unit, nothing asked of the unit; with `silence`, two requests in a row left unanswered by a unit that has answered
 // before, and a request past the hold unanswered after them, tell it (said as not answering: some records do not
-// answer anyway), and one request every two seconds, past the hold, tells that it is over; `why` the few words for it.
+// answer anyway), and one request every two seconds, past the hold, tells that it is over; `why` the few words for it;
+// `busy()` true while the editor's own job keeps the unit from answering (an S-7xx in Remote Mode for an APPLY), when
+// neither tells anything.
 
 import { platform } from './platform.js';
 import { emulated } from './direct.js';
@@ -80,7 +82,7 @@ export function watchListens(ctx) {
 				seen = midi.answers;
 				misses = 0;
 			}
-			if (by || reach.held() || !midi.answers || ++misses < 2 || (await look()) != null)
+			if (by || reach.held() || !midi.answers || (L.busy && L.busy()) || ++misses < 2 || (await look()) != null)
 				return;
 			misses = 0;
 			if (await answers()) {
@@ -94,6 +96,8 @@ export function watchListens(ctx) {
 		};
 	if (L.memory && emulated(ctx)) {
 		const tick = async () => {
+			if (L.busy && L.busy())
+				return platform.timer(tick, LOOK);
 			const v = await look();
 			if (v != null)
 				deaf(v ? null : 'memory');

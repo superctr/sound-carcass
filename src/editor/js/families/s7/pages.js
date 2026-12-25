@@ -1,8 +1,8 @@
 // The S-700 samplers' pages (the S-760, S-770, S-750 and SP-700): the volume's records as the unit keeps them in
 // memory, each by its number, with no edit buffer between.  PERFORMANCE: a performance's 32 parts, and under a part
 // its patch; PATCH: a patch, its keys as runs of partials over the key strip, its own page and under a run its partial
-// on the tone page (tone.js); PARTIAL: any partial of the volume on the tone page.  A sample's own values (its
-// points, its loops) are left to the unit's panel and screen.  What a model lacks (the S-770's extended performance,
+// on the tone page (tone.js); PARTIAL: any partial of the volume on the tone page; SAMPLE (sample.js): any sample of
+// the volume, its values and its wave.  What a model lacks (the S-770's extended performance,
 // the SP-700's sub-samples) is left out.
 
 import { h, live, watchStore, watchSignal, signal, cell, stack, knob, select, toggle, nameField } from '../../ui.js';

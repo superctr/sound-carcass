@@ -3,6 +3,7 @@
 
 import { s7 as s7Family } from './family.js';
 import { s7PerfPage, s7PatchPage, s7PartialPage, s7Volume } from './pages.js';
+import { s7SamplePage } from './sample.js';
 import { monitorPage } from '../../monitor.js';
 
 // The S-7xx samplers: the volume's records by their numbers (pages.js), MACHINE, LIBRARY's MEDIA pages where the host
@@ -10,8 +11,8 @@ import { monitorPage } from '../../monitor.js';
 // full panel, and in place of a compact strip the CRT beside the RC-100 (crt: panel.js); their memory the EEPROM's settings;
 // device ID 1 as they leave the factory, since they do not answer the identity request; a record's answer in messages of
 // 256 bytes some 150 ms apart
-export const S7_SOUNDS = { PERFORMANCE: s7PerfPage, PATCH: s7PatchPage, PARTIAL: s7PartialPage };
-export const S7_MODES = ['PERFORMANCE', 'PATCH', 'PARTIAL', 'LIBRARY', 'MACHINE'];
+export const S7_SOUNDS = { PERFORMANCE: s7PerfPage, PATCH: s7PatchPage, PARTIAL: s7PartialPage, SAMPLE: s7SamplePage };
+export const S7_MODES = ['PERFORMANCE', 'PATCH', 'PARTIAL', 'SAMPLE', 'LIBRARY', 'MACHINE'];
 // MACHINE: the system disk they boot; a hard disk made no larger than the 579 MB their format uses.  A file's Data
 // Sets sent to the places they name in the loaded volume (dataSetsInPlace)
 export const S7_DISKS = [100, 250, 500];

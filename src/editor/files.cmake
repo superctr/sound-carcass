@@ -33,8 +33,10 @@ set(EDITOR_FILES
 	js/gm.js
 	js/gs.js
 	js/head.js
+	js/heard.js
 	js/headless.js
 	js/hostframe.js
+	js/icons.js
 	js/keys.js
 	js/keyruns.js
 	js/libfiles.js
@@ -84,6 +86,9 @@ set(EDITOR_FILES
 	js/ui.js
 	js/unit.js
 	js/view.js
+	js/wavepic.js
+	js/wavepage.js
+	js/wavesrc.js
 	js/web.js
 	js/words.js
 	js/write.js
@@ -279,7 +284,9 @@ set(EDITOR_FILES
 	js/families/s7/base.js
 	js/families/s7/family.js
 	js/families/s7/pages.js
+	js/families/s7/sample.js
 	js/families/s7/tone.js
+	js/families/s7/wave.js
 	panel/rc100.json
 	panel/rc100.png
 	panel/rc100_lamps.png
