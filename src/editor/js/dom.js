@@ -807,15 +807,16 @@ function control(n) {
 		e.style.gridTemplateColumns = `repeat(${n.cols}, 1fr)`;
 		const all = n.labels.map((l, i) => {
 			const s = el('span', '', { textContent: l });
-			s.addEventListener('click', () => { takeKeys(tokenFor(e, store, at, p)); store.set(at, p, p.min + i); });
+			s.addEventListener('click', () => { takeKeys(tokenFor(e, store, at, p)); store.set(at, p, n.values ? n.values[i] : p.min + i); });
 			e.append(s);
 			return s;
 		});
 		// the last row's gap filled
 		for (let i = n.labels.length; i < n.rows * n.cols; i++)
 			e.append(el('i'));
+		// (given the values the labels set: the one lit whose label is the value's text)
 		const upd = () => {
-			const k = store.get(at, p) - p.min;
+			const k = n.values ? n.labels.indexOf(store.text(at, p)) : store.get(at, p) - p.min;
 			all.forEach((c, i) => c.classList.toggle('on', i === k));
 		};
 		store.bind(at, upd);

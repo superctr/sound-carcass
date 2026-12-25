@@ -15,7 +15,7 @@
 //     tree()   the sidebar's rows [{ d (depth), pos, name, sel, open (true, false: a caret), empty, go() }], or
 //              tree null for a page with no sidebar; all: whether it has unassigned rows to show; side false: the
 //              sidebar left out while this sub-page is shown (it needs the width)
-//     heard(note, channel, port)  a played key, while the page follows the keys (its switch shown when given)
+//     heard(note, channel, port, velocity)  a played key, while the page follows the keys (its switch shown when given)
 //     switches [{ label, on, title, run }]: buttons beside the pages that open over others, the page's own switches
 //              (PALETTE)
 
@@ -40,7 +40,8 @@ export function framePage(ctx, F, o, body) {
 	const crumbs = h('div', { class: 'crumbs' },
 		F.tree && F.side !== false ? h('button', { class: `side${o.side ? ' on' : ''}`, title: 'Show or hide the sounds (the sidebar)', onclick: o.toggleSide }, '☰') : null,
 		F.crumbs.map((c, i) => [i ? h('span', { class: 'sep' }, '›') : null,
-			h('div', { class: `crumb${i === F.crumbs.length - 1 ? ' here' : ''}${o.over ? ' left' : ''}`, onclick: () => o.goto(o.mode, c.sub) },
+			// (a crumb with a picker opens it: what the page edits chosen)
+			h('div', { class: `crumb${i === F.crumbs.length - 1 ? ' here' : ''}${o.over ? ' left' : ''}`, onclick: () => (c.pick ? c.pick() : o.goto(o.mode, c.sub)), title: c.pick ? c.pickTitle || null : null },
 				c.pos ? h('span', { class: 'pos' }, c.pos) : null, h('span', {}, c.name || '—'),
 				c.list ? h('span', { class: 'dd', title: 'Its neighbours', onclick: drop(c) }, '▾') : null)]),
 		o.over ? [h('span', { class: 'sep' }, '›'), h('div', { class: 'crumb over', title: 'Back to the page under it', onclick: () => o.goto(o.mode, o.base) },

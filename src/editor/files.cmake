@@ -34,6 +34,7 @@ set(EDITOR_FILES
 	js/gs.js
 	js/head.js
 	js/headless.js
+	js/hostframe.js
 	js/keys.js
 	js/keyruns.js
 	js/libfiles.js
@@ -59,6 +60,7 @@ set(EDITOR_FILES
 	js/ports.js
 	js/records.js
 	js/reach.js
+	js/reload.js
 	js/rowpick.js
 	js/scripting.js
 	js/shell.js

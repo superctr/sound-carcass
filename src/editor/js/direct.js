@@ -1,52 +1,90 @@
 // What the editor reads and sets straight in the machine it runs on, rather than asks of the unit by MIDI.  Every
 // reach of the emulated machine but MIDI and the host's own pages (the panel, MACHINE, the library) goes through here.
 // The host calls it makes, the whole of what a host offers the editor beyond MIDI for it:
-//   platform.read(reqs)                  the machine's memory, [[space, address, count, width]] -> bytes each
-//   platform.panel.mode()                the unit's sound mode as the firmware keeps it ('patch', 'performance', ...)
-//   platform.panel.slot(kind)            the patch, performance or rhythm set the firmware is on, as a number
+//   platform.unit.param(name)            a fact of the unit's state by name: its sound mode, the sound it is on,
+//                                        its channel
+//   platform.unit.region(name, offset, count)
+//                                        a part of the unit's memory by name, where the host knows the firmware
 //   platform.board(socket)               a fitted board's image read: its waves and banks
 //   platform.machine('unit-setting KEY [VALUE]')
 //                                        a setting the emulated unit keeps in its memory, read or set
 //
-// A family says what it can read as a thing: { reads(ctx) -> [[space, address, count, width]], take(bytes, ctx) ->
-// its value, or null where the memory is not as the family expects it }, the spaces the host's ('cpu', 'wave',
-// 'card').  get(ctx, thing, midi) answers it from the memory where the editor runs on the emulated unit and take
-// holds, else by midi() (the family's way over MIDI; null without one).
+// The editor holds no address of a machine's memory: what it reads there has a name, and the host knows where a
+// firmware keeps it.
 
 import { platform } from './platform.js';
 
-// whether the editor runs on the emulated unit, whose memory it may read (ctx.midiOnly: a scenario's, as for a unit
-// that is not)
-export const emulated = (ctx) => !ctx.midiOnly && !!platform.read && !!ctx.run && ctx.run.model === ctx.model;
+// whether the editor runs on the emulated unit, which tells it things beside MIDI (ctx.midiOnly: a scenario's, as for
+// a unit that is not)
+export const emulated = (ctx) => !ctx.midiOnly && !!platform.unit && !!ctx.run && ctx.run.model === ctx.model;
 
-// the bytes of each read, or null where the editor runs on no emulated unit or the host could not read them
-export async function memory(ctx, reqs) {
-	if (!emulated(ctx))
+// A fact of the unit's state by its name, as the host tells it where it runs the unit (platform.unit.param), null
+// where it does not or does not know the unit's firmware: what the unit reports none of over MIDI.
+//   'play-mode'            the sound mode: 'patch', 'performance', 'rhythm', 'gm', 'multitimbre'
+//   'patch-number', 'performance-number', 'rhythm-number'
+//                          the sound each mode is on, as a number from 0 (a JV's: 64 a bank)
+//   'omni', 'receive-channel'
+//                          whether the unit takes every channel (0 or not), and the channel it takes (from 0)
+// unitTells: whether a host tells the sound mode (the editor then follows the unit's mode without asking it).
+// With a context, only where the editor runs on that emulated unit (a number read from its memory is this unit's).
+export const unitTells = () => !!(platform.unit && platform.unit.modes);
+export const unitParam = (name, ctx = null) => (platform.unit && platform.unit.param && (!ctx || emulated(ctx)) ? platform.unit.param(name) : null);
+
+// A part of the unit's memory by its name, as the host gives it (platform.unit.region).  The host knows where a
+// firmware keeps a region and how long it is; the editor its name and its layout, and so how long it takes the region
+// to be: `size`, the whole region's bytes as the reader's layout has them.  Answered are `count` bytes from `offset`
+// on (the whole region without them), exactly; or null where the editor runs on no emulated unit, the unit has no
+// such region, or its memory is not as the host expects it (a firmware it does not know).
+//   'user-programs', 'user-patches', 'preset-patches'
+//                          what the unit keeps of that kind, one after the other in its own order
+// Where the host has the region at another size than the reader's, the two disagree on the layout: nothing is given
+// (bytes cut at the wrong places would pass for values), and the disagreement is kept as a fault (regionFaults),
+// said in the status line once and failing every scenario run on that unit (scripting.js).
+// Raw memory (a region whose size is no layout's) is read with a `size` of null, a stretch at a time; its base
+// (unitRegionAt) is what the unit's own pointers call its first byte.  A layout's region asked for as raw, or a raw
+// one by a size, is a fault too.
+export const regionFaults = [];
+function fault(ctx, said) {
+	if (regionFaults.includes(said))
+		return;
+	regionFaults.push(said);
+	if (ctx.status)
+		ctx.status(said);
+}
+async function held(ctx, name, offset, count) {
+	if (!emulated(ctx) || !platform.unit || !platform.unit.region)
 		return null;
 	try {
-		return await platform.read(reqs);
+		const got = await platform.unit.region(name, offset, count);
+		return got && got.size ? got : null;
 	} catch (err) {
 		return null;
 	}
 }
-
-// (a take that throws, on memory not as it expects, is taken as null: MIDI's way then)
-export async function get(ctx, thing, midi = null) {
-	const got = thing ? await memory(ctx, thing.reads(ctx)) : null;
-	let v = null;
-	try {
-		v = got ? thing.take(got, ctx) : null;
-	} catch (err) {
-		v = null;
+export async function unitRegion(ctx, name, size, offset = 0, count = size - offset) {
+	const got = await held(ctx, name, offset, count);
+	if (!got)
+		return null;
+	if ((size == null) === got.fixed) {
+		fault(ctx, `The unit’s memory '${name}' is ${got.fixed ? 'laid out in records' : 'raw memory'} and the editor reads it as ${got.fixed ? 'raw memory' : 'records'}: not read from it.`);
+		return null;
 	}
-	return v != null ? v : midi ? midi() : null;
+	if (size != null && got.size !== size) {
+		fault(ctx, `The unit’s memory '${name}' is ${got.size} bytes and the editor takes it for ${size}: not read from it.`);
+		return null;
+	}
+	return got.bytes && got.bytes.length === count ? got.bytes : null;
 }
-
-// The unit's sound mode and the sound it is on, as the firmware keeps them in its RAM, where the host reads them
-// (null where it does not): what a unit that reports neither over MIDI is on
-export const readsMode = () => !!(platform.panel && platform.panel.mode);
-export const ramMode = () => (readsMode() ? platform.panel.mode() : null);
-export const ramSlot = (kind) => (platform.panel && platform.panel.slot ? platform.panel.slot(kind) : null);
+// a raw region whole as text, cut at a zero (a title the unit keeps), or null
+export async function unitText(ctx, name) {
+	const at = await unitRegionAt(ctx, name), b = at ? await unitRegion(ctx, name, null, 0, at.size) : null;
+	return b ? String.fromCharCode(...b).replace(/\0[^]*$/, '') : null;
+}
+// a raw region's { size, base }, or null where the unit holds none
+export async function unitRegionAt(ctx, name) {
+	const got = await held(ctx, name, 0, 0);
+	return got ? { size: got.size, base: got.base } : null;
+}
 
 // a fitted board's image as the host reads it (its waves, its banks), or null where it has none to give
 export const board = async (socket) => (platform.board ? platform.board(socket) : null);

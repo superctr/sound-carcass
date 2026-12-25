@@ -45,6 +45,7 @@ struct editor_host
 	JSContext *ctx;
 	editor_host_ops_t ops;
 	const char *const *files;
+	unsigned char *disk;         /* the file last read from ops.source, until the next */
 	double now;
 	JSValue started;
 	qdom_t *dom;
@@ -81,7 +82,38 @@ struct editor_host
 	int input_count;
 };
 
-static const unsigned char *find(const editor_host_t *h, const char *name, size_t *size)
+/* a file of the editor's sources read whole into h->disk: `name` under the source folder, a map that is not there from
+ * synthfs's maps beside it, as files.cmake lists them */
+static const unsigned char *find_on_disk(editor_host_t *h, const char *name, size_t *size)
+{
+	if (!h->ops.source || !*h->ops.source || name[0] == '/' || strstr(name, ".."))
+		return NULL;
+	char path[2048];
+	FILE *f = NULL;
+	if (snprintf(path, sizeof(path), "%s/%s", h->ops.source, name) < (int)sizeof(path))
+		f = fopen(path, "rb");
+	if (!f && !strncmp(name, "maps/", 5) && snprintf(path, sizeof(path), "%s/../../thirdparty/synthfs/maps/%s", h->ops.source, name + 5) < (int)sizeof(path))
+		f = fopen(path, "rb");
+	if (!f)
+		return NULL;
+	long n = -1;
+	unsigned char *data = NULL;
+	if (!fseek(f, 0, SEEK_END) && (n = ftell(f)) >= 0 && !fseek(f, 0, SEEK_SET) && (data = (unsigned char *)malloc((size_t)n + 1))
+	    && fread(data, 1, (size_t)n, f) != (size_t)n)
+	{
+		free(data);
+		data = NULL;
+	}
+	fclose(f);
+	if (!data)
+		return NULL;
+	free(h->disk);
+	h->disk = data;
+	*size = (size_t)n;
+	return data;
+}
+
+static const unsigned char *find(editor_host_t *h, const char *name, size_t *size)
 {
 	for (const char *const *f = h->files; f && f[0]; f += 2)
 		if (!strcmp(f[0], name))
@@ -89,6 +121,8 @@ static const unsigned char *find(const editor_host_t *h, const char *name, size_
 			*size = strlen(f[1]);
 			return (const unsigned char *)f[1];
 		}
+	if (const unsigned char *data = find_on_disk(h, name, size))
+		return data;
 	for (size_t n = 0; n < editor_bundle_count; n++)
 		if (!strcmp(editor_bundle[n].name, name))
 		{
@@ -237,26 +271,51 @@ static JSValue js_load(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
 	return JS_NewStringLen(ctx, (const char *)data, size);
 }
 
-/* read(space, address, count, width): the machine's memory as an ArrayBuffer */
-static JSValue js_read(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+/* region(name, offset, count): the machine's region of that name, { size, base, fixed, bytes }: the whole region's
+ * size, what the unit's pointers call its first byte, whether its size is a layout's, and an ArrayBuffer of as many of
+ * the bytes asked for as it has there; null where it has no such region */
+static JSValue js_region(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
 	editor_host_t *h = host_of(ctx);
-	int32_t space, width;
-	uint32_t address, count;
-	if (JS_ToInt32(ctx, &space, argv[0]) || JS_ToUint32(ctx, &address, argv[1]) || JS_ToUint32(ctx, &count, argv[2])
-		|| JS_ToInt32(ctx, &width, argv[3]))
+	uint32_t offset, count;
+	if (JS_ToUint32(ctx, &offset, argv[1]) || JS_ToUint32(ctx, &count, argv[2]))
 		return JS_EXCEPTION;
-	if (width != 8 && width != 16)
-		return JS_ThrowRangeError(ctx, "read: width %d is not 8 or 16", (int)width);
-	const size_t bytes = (size_t)count * (width / 8);
-	uint8_t *buffer = (uint8_t *)calloc(bytes ? bytes : 1, 1);
+	const char *name = JS_ToCString(ctx, argv[0]);
+	if (!name)
+		return JS_EXCEPTION;
+	uint8_t *buffer = (uint8_t *)calloc(count ? count : 1, 1);
 	if (!buffer)
+	{
+		JS_FreeCString(ctx, name);
 		return JS_ThrowOutOfMemory(ctx);
-	if (h->ops.read)
-		h->ops.read(h->ops.user, space, address, buffer, count, width);
-	JSValue out = JS_NewArrayBufferCopy(ctx, buffer, bytes);
+	}
+	editor_region_t held = { 0, 0, false };
+	const size_t got = h->ops.region ? h->ops.region(h->ops.user, name, offset, buffer, count, &held) : 0;
+	JS_FreeCString(ctx, name);
+	JSValue out = JS_NULL;
+	if (held.size)
+	{
+		out = JS_NewObject(ctx);
+		JS_SetPropertyStr(ctx, out, "size", JS_NewInt64(ctx, (int64_t)held.size));
+		JS_SetPropertyStr(ctx, out, "base", JS_NewInt64(ctx, (int64_t)held.base));
+		JS_SetPropertyStr(ctx, out, "fixed", JS_NewBool(ctx, held.fixed));
+		JS_SetPropertyStr(ctx, out, "bytes", JS_NewArrayBufferCopy(ctx, buffer, got));
+	}
 	free(buffer);
 	return out;
+}
+
+/* number(name): a number the machine holds by that name, or null */
+static JSValue js_number(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+	editor_host_t *h = host_of(ctx);
+	const char *name = JS_ToCString(ctx, argv[0]);
+	if (!name)
+		return JS_EXCEPTION;
+	int value = 0;
+	const bool has = h->ops.number && h->ops.number(h->ops.user, name, &value);
+	JS_FreeCString(ctx, name);
+	return has ? JS_NewInt32(ctx, value) : JS_NULL;
 }
 
 /* midiSend(bytes, port): a message to the machine's MIDI IN A (0, without one) to D; whether it was taken */
@@ -679,7 +738,6 @@ static const JSCFunctionListEntry KEEP_FUNCS[] = {
 
 static const JSCFunctionListEntry HOST_FUNCS[] = {
 	JS_CFUNC_DEF("load", 2, js_load),
-	JS_CFUNC_DEF("read", 4, js_read),
 	JS_CFUNC_DEF("midiSend", 1, js_midi_send),
 	JS_CFUNC_DEF("now", 0, js_now),
 	JS_CFUNC_DEF("log", 1, js_log),
@@ -687,6 +745,8 @@ static const JSCFunctionListEntry HOST_FUNCS[] = {
 	JS_CFUNC_DEF("video", 2, js_video),
 	JS_CFUNC_DEF("machine", 1, js_machine),
 	JS_CFUNC_DEF("board", 1, js_board),
+	JS_CFUNC_DEF("region", 3, js_region),
+	JS_CFUNC_DEF("number", 1, js_number),
 	JS_CFUNC_DEF("resizeWindow", 2, js_resize_window),
 	JS_CFUNC_DEF("browse", 1, js_browse),
 	JS_CFUNC_DEF("readFile", 1, js_read_file),
@@ -807,6 +867,7 @@ void editor_host_destroy(editor_host_t *h)
 	if (h->rt)
 		JS_FreeRuntime(h->rt);
 	free(h->result);
+	free(h->disk);
 	free(h->keep_path);
 	free(h->keep_text);
 	free(h->errors);

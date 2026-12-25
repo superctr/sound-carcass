@@ -52,7 +52,7 @@
 // Its layout options (perf.mixer, perf.cols, perf.body, perf.sections, rhythm.own and .master's lines) are listed with
 // the rest in machine_kit.js.
 
-import { h, knob, select, toggle, nameField, live, watchStore } from './ui.js';
+import { h, knob, select, toggle, nameField, live, watchStore, paneHint } from './ui.js';
 import { soundPicker } from './soundbrowser.js';
 import { soundTools } from './head.js';
 import { range, modeName } from './pagekit.js';
@@ -308,6 +308,15 @@ function readsRhythm(ctx, D, s = subNow(ctx)) {
 
 // ------------------------------------------------------------------ PATCH
 
+// the patch mode on a GM2 sound (the family's gmPlayed names it): no edit buffer holds it, so nothing is edited
+const gmOn = (ctx) => { const F = ctx.machine.family; return F.gmPlayed && ctx.part == null ? F.gmPlayed(ctx) : null; };
+function gmIdle(ctx) {
+	const name = gmOn(ctx);
+	return name == null ? null : [h('div', {}), paneHint(`The patch mode plays the GM2 sound “${name}”, which has no edit buffer to edit.`)];
+}
+// (its frame the sound's name alone: the edit buffer's tones and pages are not what plays)
+const gmFrame = (ctx, F) => (gmOn(ctx) == null ? F : { ...F, crumbs: F.crumbs.slice(0, 1), strip: null, tabs: null, switches: null });
+
 export function patchPage(D) {
 	const views = viewsOf(tonesOf(D), D);
 	return {
@@ -316,11 +325,11 @@ export function patchPage(D) {
 		mapSub: paletteSubOf(tonesOf(D), D),
 		over: () => [['Effects', 'EFFECTS']],
 		frame(ctx, sub) {
-			const F = patchFrame(ctx, sub, '', [], { part: ctx.part, pos: D.patch.pos ? D.patch.pos(ctx) : '' }, D);
+			const F = gmFrame(ctx, patchFrame(ctx, sub, '', [], { part: ctx.part, pos: D.patch.pos ? D.patch.pos(ctx) : '' }, D));
 			return { ...F, tree: () => [{ d: 0, pos: F.crumbs[0].pos, name: F.crumbs[0].name, sel: true }] };
 		},
-		build(ctx) { return buildPatch(ctx, ctx.state.sub.PATCH || 'Common', '', D); },
-		reads: (ctx) => readsPatch(ctx, D, ctx.state.sub.PATCH || 'Common'),
+		build(ctx) { return gmIdle(ctx) || buildPatch(ctx, ctx.state.sub.PATCH || 'Common', '', D); },
+		reads: (ctx) => (gmOn(ctx) != null ? [] : readsPatch(ctx, D, ctx.state.sub.PATCH || 'Common')),
 		// EFFECTS with each of its blocks chosen, for the page tours
 		views: (ctx) => (ctx.state.sub.PATCH === 'Effects' ? D.patch.effects.views(ctx, patchAt(ctx, D)) : views(ctx)),
 		title(ctx) { return ctx.store.name(patchAt(ctx, D).common); },
@@ -523,10 +532,12 @@ export function rhythmPage(D) {
 		views: E ? (ctx) => (ctx.state.sub.RHYTHM === 'Effects' ? E.views(ctx, rhythmAt(ctx, D), rhythmOpen(ctx, D)) : views(ctx)) : views,
 		frame(ctx, sub) {
 			const F = keysOf(ctx, sub, '', [], { part: ctx.part, pos: D.rhythm.pos ? D.rhythm.pos(ctx) : '' }, D);
+			if (gmOn(ctx) != null)
+				return gmFrame(ctx, { ...F, tree: null });
 			return { ...F, tree: () => [{ d: 0, pos: F.crumbs[0].pos, name: F.crumbs[0].name, sel: F.crumbs.length === 1, open: true, go: () => ctx.goto('RHYTHM', 'Common') }, ...F.keys(1)] };
 		},
-		build(ctx) { return buildRhythm(ctx, ctx.state.sub.RHYTHM || keyFirst(ctx, D), '', D); },
-		reads: (ctx) => readsRhythm(ctx, D, ctx.state.sub.RHYTHM || keyFirst(ctx, D)),
+		build(ctx) { return gmIdle(ctx) || buildRhythm(ctx, ctx.state.sub.RHYTHM || keyFirst(ctx, D), '', D); },
+		reads: (ctx) => (gmOn(ctx) != null ? [] : readsRhythm(ctx, D, ctx.state.sub.RHYTHM || keyFirst(ctx, D))),
 		title(ctx) { return setName(ctx, D, rhythmAt(ctx, D)); },
 	};
 }

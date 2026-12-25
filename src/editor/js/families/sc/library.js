@@ -18,7 +18,7 @@ import { toAddr } from '../../map.js';
 import { view } from '../../view.js';
 import * as syx from '../../syx.js';
 import { platform } from '../../platform.js';
-import { readsMode, ramMode } from '../../direct.js';
+import { unitTells, unitParam } from '../../direct.js';
 import { isReset } from '../../midi.js';
 import { singular } from '../../unit.js';
 import { gmGroups } from '../../banks.js';
@@ -262,7 +262,7 @@ function memoryBanks(ctx, kind) {
 // reads from RAM, or else of the tab shown, where blank is asked for.  { kind, g (0 preset, 1 user), k (-1 the blank) }
 const SC880_BANKS = { 0x50: ['PATCHES', 0], 0x01: ['PATCHES', 0], 0x51: ['PATCHES', 1], 0x40: ['PATCHES', 1], 0x60: ['PERFORMANCES', 0], 0x61: ['PERFORMANCES', 1] };
 const KIND_OF_MODE = { patch: 'PATCHES', performance: 'PERFORMANCES' };
-export const ramKind = () => (readsMode() ? KIND_OF_MODE[ramMode()] || null : null);
+export const ramKind = () => (unitTells() ? KIND_OF_MODE[unitParam('play-mode')] || null : null);
 export function current(ctx, blank = false) {
 	const L = loaded(ctx);
 	if (!ctx.machine.perfBanks) {

@@ -42,6 +42,9 @@ void editor_window_receive(editor_window_t *w, int port, const uint8_t *bytes, s
 void editor_window_heard(editor_window_t *w, int port, const uint8_t *bytes, size_t count);
 void editor_window_advance(editor_window_t *w, double ms);
 void editor_window_pump(editor_window_t *w, double timeout);
+/* with the ops' source, the reload Ctrl+R asked for since the last call: the start options' page as JSON ({ mode, sub }),
+ * malloc'd, or NULL; the caller restarts the editor once the pump has returned */
+char *editor_window_take_reload(editor_window_t *w);
 /* the user closed it, or a script asked it to (the window operation "quit") */
 bool editor_window_closed(const editor_window_t *w);
 

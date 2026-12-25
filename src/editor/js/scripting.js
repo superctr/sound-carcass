@@ -10,6 +10,7 @@ import { platform } from './platform.js';
 import { parseValue } from './ui.js';
 import { toAddr, fromAddr } from './map.js';
 import './control.js';
+import { regionFaults } from './direct.js';
 
 const H = globalThis.__host || null;
 const ctx = () => {
@@ -369,6 +370,9 @@ function mapPlaces(c) {
 	if (c.__places)
 		return c.__places;
 	const map = c.map, out = new Map();
+	// (a machine without a map: no place but the page's own)
+	if (!map)
+		return out;
 	const walk = (id, base, path) => {
 		const b = map.blocks[id];
 		if (!b)
@@ -595,8 +599,6 @@ async function turn(steps) {
 	return true;
 }
 async function knob(which, v) {
-	if (typeof which === 'number' && typeof v === 'number' && P().control(which, null) != null)
-		return P().control(which, v);
 	const a = P().knob(which, v);
 	if (a && a.error)
 		throw new Error(`knob ${which}: ${a.error}`);
@@ -640,8 +642,9 @@ async function lamps() {
 
 // ------------------------------------------------------------------ sound, coarsely
 
-async function listen(seconds = 1) {
-	const a = machineAsk(`listen ${seconds}`);
+// the main pair, or with { input: KEY } what an input pair is given
+async function listen(seconds = 1, { input } = {}) {
+	const a = machineAsk(`listen ${seconds}${input ? ` input ${input}` : ''}`);
 	if (!a || a.error)
 		throw new Error(`nothing to listen to: ${a ? a.error : 'the host does not tell'}`);
 	const got = await until(() => {
@@ -650,7 +653,7 @@ async function listen(seconds = 1) {
 			throw new Error(`nothing heard: ${s.error}`);
 		return s && s.state === 'done' ? s : null;
 	}, seconds + 30, 'the sound');
-	return { peak: got.peak, f0: got.f0 };
+	return { peak: got.peak, f0: got.f0, rate: got.rate };
 }
 
 // ------------------------------------------------------------------ files and dialogs
@@ -874,6 +877,21 @@ function box(text, o = {}) {
 	return { x, y, width: w, height: h, cx: x + w / 2, cy: y + h / 2 };
 }
 
+// the emulated unit's memory by name, as the host gives it (direct.js's regions and numbers), for a check against the
+// unit itself: `count` bytes of a region from `offset` on (a 16-bit one's two a word, the high one first), and a number
+function unitBytes(name, offset, count) {
+	const got = H && H.region ? H.region(name, offset, count) : null;
+	if (!got || !got.bytes || got.bytes.byteLength !== count)
+		throw new Error(`the unit gives no ${count} bytes of '${name}' at ${offset}`);
+	return new Uint8Array(got.bytes);
+}
+function unitNumber(name) {
+	const v = H && H.number ? H.number(name) : null;
+	if (v == null)
+		throw new Error(`the unit gives no number '${name}'`);
+	return v;
+}
+
 // ------------------------------------------------------------------ checks
 
 class Skip extends Error {}
@@ -906,13 +924,14 @@ controls  app.press(text, {n, double})  app.find(text, {contains})  app.text(wha
           app.controls()  app.set(name, value, {in, n})  app.value(name, {in, n})  app.shown(name, {in, n})
           a control's name is its label, else the map's name for its parameter; {in} a heading over it or its block
 the unit  app.unit.read(addr, size)  app.unit.write(addr, bytes)  app.unit.dump(place)
+          app.unit.region(name, offset, count) -> bytes of the emulated unit's memory by name   app.unit.number(name)
           app.unit.param('Performance/Part 1/Level')  app.unit.text(place)  app.unit.set(place, value)
           app.unit.control(name, {in, n}) -> { value, text }: what the unit holds for a control on the page
           app.midi.send(bytes, port)  app.midi.note(key, velocity, ms, channel, port)
 the panel app.panel.key(name, [ms])  app.panel.turn(steps)  app.panel.knob(n, value)  app.panel.lamps()
           app.panel.display({save}) -> lines, or a graphic one's { hash, picture } (its dots kept as a PGM)
           app.panel.video([output]) -> a video output's { width, height, hash } (the CRT)
-sound     app.audio.listen(seconds) -> { peak (dBFS), f0 (Hz) }
+sound     app.audio.listen(seconds, { input }) -> { peak (dBFS), f0 (Hz) }: the main pair, or what an input pair is given
 files     app.browse(paths)  app.file.temp(name)  app.file.wav({hz, seconds, rate, channels, amp, decay, key, tempo})
           app.file.read(path)  app.file.write(path, bytes)  app.hash(bytes)  app.diff(a, b) -> [[offset, a, b]]
 machine   app.machine.restart()  app.machine.card(path, {blank})  app.machine.state.save(path)  app.machine.state.load(path)
@@ -937,7 +956,7 @@ export const app = {
 		host: (request) => { const a = machineAsk(request); if (a && a.error) throw new Error(a.error); return a; },
 		click, drag, release, wheel, shot, size, quit, box, boxes,
 	}),
-	unit: wrap('app.unit.', { read, write, dump, param, text: paramText, set: setParam, control: ofControl }),
+	unit: wrap('app.unit.', { read, write, dump, param, text: paramText, set: setParam, control: ofControl, region: unitBytes, number: unitNumber }),
 	midi: wrap('app.midi.', { send: midiOut, note: playNote }),
 	panel: wrap('app.panel.', { key, turn, knob, display, video, lamps }),
 	audio: wrap('app.audio.', { listen }),
@@ -982,16 +1001,30 @@ globalThis.__answer = (id) => {
 	return a;
 };
 
-// A scenario's header: its first comment lines' "key: value" pairs (machine, needs, host, ...)
+// A scenario's header: its first comment lines' "key: value" pairs, a value running to the next of the header's own
+// keys, so that it may hold colons ("profile: scsi4 = hd:disk.img"); the keys are tests/e2e/run.py's
+const HEADER_KEYS = ['machine', 'system', 'needs', 'host', 'share', 'tier', 'profile', 'make', 'timeout', 'frame'];
+const HEADER_KEY = new RegExp(`(?:^|(?<=\\s))(${HEADER_KEYS.join('|')}):\\s*(.*?)(?=\\s+(?:${HEADER_KEYS.join('|')}):|$)`, 'g');
 export function header(text) {
 	const out = {};
 	for (const line of text.split('\n')) {
 		if (!/^\s*\/\//.test(line))
 			break;
-		for (const m of line.replace(/^\s*\/\/\s*/, '').matchAll(/(\w+):\s*(.*?)(?=\s+\w+:|$)/g))
+		for (const m of line.replace(/^\s*\/\/\s*/, '').matchAll(HEADER_KEY))
 			out[m[1]] = m[2].trim();
 	}
 	return out;
+}
+
+// the header of the first scenario the editor was started to run (scemu-cli --editor --run), {} where it was not: what
+// of it the editor's own start goes by (app.js: `frame: none`, the shell with no host's frame round it)
+export function firstHeader() {
+	const first = ((platform.options && platform.options.scenarios) || [])[0];
+	try {
+		return first ? header(utf8(readFile(first))) : {};
+	} catch {
+		return {};
+	}
 }
 
 // A scenario run: the file at `path` (its own folder for its files, else the host's), the editor's time it took; a
@@ -1006,6 +1039,9 @@ export async function runScenario(path, o = {}) {
 	const t0 = now();
 	// (an exception a page's handler threw, here or since the last scenario, fails it: the page broke under it)
 	const thrown = () => {
+		// (and a part of the unit's memory the host and the editor take for different sizes: direct.js)
+		if (regionFaults.length)
+			return regionFaults[0];
 		const e = H && H.errors ? H.errors() : null;
 		return e ? `the page threw${e.count > 1 ? ` ${e.count} times, first` : ''}: ${oneLine(e.first.trim())}` : null;
 	};

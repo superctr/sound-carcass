@@ -269,6 +269,9 @@ const ctl = (kind, store, at, p, o, extra = {}) => ({ tag: 'ctl', kind, store, a
 // keeps its size.
 export const value = (store, at, p, o = {}) => ctl('value', store, at, p, o);
 
+// a pane's line in place of a page not drawn yet or with nothing to draw ("Reading…")
+export const paneHint = (text) => h('div', { class: 'hint', style: { padding: '14px' } }, text);
+
 export function num(store, at, name, o = {}) {
 	const p = store.param(at, name);
 	if (p.absent)
@@ -438,7 +441,22 @@ export function choice(store, at, name, o = {}) {
 		return null;
 	const labels = o.labels || p.fmt.labels;
 	const cols = o.cols || (labels.length <= 4 ? 1 : 2);
-	return h('div', { class: 'ctl' }, labelOf(name, o), ctl('choice', store, at, p, o, { labels, cols, rows: Math.ceil(labels.length / cols) }));
+	return h('div', { class: 'ctl' }, labelOf(name, o), ctl('choice', store, at, p, o, { labels, values: o.values, cols, rows: Math.ceil(labels.length / cols) }));
+}
+
+// (no leaf of a store: a place for the controls' list)
+const WAYS_AT = { base: -1, id: '' };
+// A switch of ways that are no one parameter's values (a unit's modes, each set by a message of its own): labels the
+// ways, on() the one on (an index, or -1), go(i) one chosen, bind(fn) fn told when the one on may have changed; o.name
+// what the controls' list calls it.  A line's item, sized as kit()'s switches are
+export function ways(labels, on, go, bind, o = {}) {
+	const p = { name: o.name || o.label || '', min: 0, max: labels.length - 1, fmt: { labels, text: (v) => labels[v] || '' } };
+	const src = { param: () => p, get: () => on(), text: () => labels[on()] || '', set: (at, q, v) => go(Math.max(0, Math.min(labels.length - 1, Math.round(v)))),
+		bind: (at, fn) => bind(fn), begin: () => {}, end: () => {} };
+	const cols = o.cols || (labels.length <= 4 ? 1 : 2);
+	const px = cols * (Math.max(1, ...labels.map((l) => l.length)) * 6.5 + 12);
+	return { node: choice(src, WAYS_AT, p.name, { label: o.label || '', cols }), cols: Math.max(1, Math.ceil((px + 16) / 68)),
+		h: (o.label ? 26 : 10) + 17 * Math.ceil(labels.length / cols) };
 }
 
 // whether a parameter's choices fit a switch: up to four of any length short of a line, up to eight short ones
@@ -1079,8 +1097,10 @@ export function waveField(store, at, typeName, idName, numberName, ctx, o = {}) 
 		// (o.box: its group and number small before its name)
 		if (o.box) {
 			const g = ctx.waveGroups().find((x) => x.type === typeOf() && x.id === idOf(typeOf()));
+			// (a group the machine has no names for, by its own label: a board not fitted, a sample memory not read)
+			const label = g ? g.label : ctx.groupLabel ? ctx.groupLabel(typeOf(), idOf(typeOf())) : '';
 			return h('button', { class: 'wavebtn wbox', title: 'Choose the wave in the wave browser', onclick: open },
-				off && v === 0 ? h('span', { class: 'none' }, 'OFF') : [h('small', {}, `${g ? g.label : ''} ${String(n).padStart(4, '0')}`.trim()),
+				off && v === 0 ? h('span', { class: 'none' }, 'OFF') : [h('small', {}, `${label} ${String(n).padStart(4, '0')}`.trim()),
 					h('span', {}, names && names[n - 1] ? names[n - 1] : '')], h('span', { class: 'dd' }, '▾'));
 		}
 		return h('button',{ class: 'wavebtn', title: 'Choose the wave in the wave browser', onclick: open },
@@ -1134,15 +1154,19 @@ export function tri(store, at, name, o = {}) {
 
 // An effect parameter of the type in use: the block's "Parameter n" (a value 32768 above the type's own), with
 // the type's name for it, its range and how it reads, as the effect tables give them (maps/fx_<model>.json): its texts,
-// a list of them to choose from where they name choices, its middle where it has one.
+// a list of them to choose from where they name choices, its middle where it has one, its sign taken from another parameter of the block where it has `sign`; a range whose texts are its
+// numbers and a unit gives the unit alone.
 export function fxParam(store, at, blockName, def, Z = 32768) {
 	const bp = store.param(at, blockName);
 	// (a table's "note 1" … read as the note value it is)
 	const notes = def.values ? def.values.filter((x) => /^note \d+$/.test(x)).length : 0;
-	const text = (raw) => {
+	const bare = (raw) => {
 		const t = def.values && def.values[raw - Z - def.min], m = t != null && notes && /^note (\d+)$/.exec(t);
-		return m ? noteValue(Number(m[1]), notes) || t : t != null ? t : String(raw - Z);
+		return m ? noteValue(Number(m[1]), notes) || t : t != null ? t : def.unit ? `${raw - Z} ${def.unit}` : String(raw - Z);
 	};
+	// (`sign`: negative while the block's parameter number `by` has the value `is`: a Presence with an amp of type 2)
+	const sibling = def.sign && blockName.replace(/\d+$/, def.sign.by);
+	const text = def.sign ? (raw) => { const t = bare(raw); return t !== '0' && store.get(at, sibling) - Z === def.sign.is ? `-${t}` : t; } : bare;
 	const n = def.max - def.min + 1;
 	const labels = def.list && n <= 64 ? Array.from({ length: n }, (_, i) => text(def.min + i + Z)) : null;
 	return { ...bp, name: def.name, min: def.min + Z, max: def.max + Z, fallback: def.init != null ? def.init + Z : null,

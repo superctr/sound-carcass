@@ -158,7 +158,8 @@ const waveBoxOf = (ctx, at, label, x, pre = '') => waveField(ctx.store, at, grou
 const structureOf = (S, M) => ({ watch: watchStore(S, M, (q) => !q || /^(Structure Type|Booster)|Tone Switch$/.test(q.name)),
 	type: (a) => S.get(M, `Structure Type ${a} & ${a + 1}`) + 1, on: (t) => !!S.get(M, `TMT${t + 1} Tone Switch`) });
 
-export const xvTones = toneBlocks({
+// the description itself, for a family that builds on it
+export const XV_TONE = {
 	envelope: (id, ctx, at) => envNames(ctx, at, id),
 	own: OWN,
 	keyParams: KEY_OWN,
@@ -376,4 +377,5 @@ export const xvTones = toneBlocks({
 		return { own: [[G('Key', name), vel]], narrow: [[G('Key', name)], [vel]],
 			more: [{ id: 'PLAYING', title: 'PLAYING', forms: [{ lines: lines([voices, env, bend, rx]) }, { lines: lines([voices, env], [bend, rx]) }] }] };
 	},
-});
+};
+export const xvTones = toneBlocks(XV_TONE);

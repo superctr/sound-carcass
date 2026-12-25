@@ -6,14 +6,14 @@
 // whatever is marked as needing the unit is greyed.  Once the last reason clears, `again` reads the page anew, unless
 // whoever cleared it reads it itself (`read: false`: the ports' and the power switch's reconnect).
 //
-// family.listens = { memory, silence, why }: `memory` a direct.js thing whose take gives true (listening), false, or
+// family.listens = { memory, silence, why }: `memory(ctx)` gives true (listening), false, or
 // null where the memory is not as it expects it, looked at every half second while the editor runs on the emulated
 // unit, nothing asked of the unit; with `silence`, two requests in a row left unanswered by a unit that has answered
 // before, and a request past the hold unanswered after them, tell it (said as not answering: some records do not
 // answer anyway), and one request every two seconds, past the hold, tells that it is over; `why` the few words for it.
 
 import { platform } from './platform.js';
-import { emulated, get } from './direct.js';
+import { emulated } from './direct.js';
 
 // the reasons in the order their words are shown
 const ORDER = ['none', 'power', 'ports', 'listens'];
@@ -57,7 +57,7 @@ export function watchListens(ctx) {
 		by = how;
 		reach.set('listens', how ? words[how] : null);
 	};
-	const look = async () => (L.memory && emulated(ctx) ? get(ctx, L.memory) : null);
+	const look = async () => (L.memory && emulated(ctx) ? L.memory(ctx) : null);
 	// one request past the hold: any answer will do.  The system block whole, where the store keeps blocks: some
 	// units answer no part of one
 	const answers = async () => { const S = ctx.store, leaf = S.leaf(ctx.sys); return !!(await midi.request(leaf.base, S.runs ? 1 : leaf.bytes.length)); };

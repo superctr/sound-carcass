@@ -72,18 +72,27 @@ export const gainText = (v) => {
 	return v <= 0 ? 'off' : `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
 };
 
+// a level's slider, 0-127, its default marked under the track and its value dimmed there: send(v) as it moves, and with
+// the default (or o.back, what puts it back, such as 'default') on a double click or a click on the mark; o.text the
+// value's words (its place), o.title
+export function levelSlider(value, def, send, o = {}) {
+	const back = () => send(o.back != null ? o.back : def);
+	return h('div', { class: `gain${value === def ? ' dflt' : ''}`, title: o.title || '' },
+		h('div', { class: 'gain-track' },
+			h('input', { type: 'range', min: 0, max: 127, step: 1, value, oninput: (e) => send(Number(e.value)), ondblclick: back }),
+			h('div', { class: 'gain-marks' }, h('b', { style: { left: `${(def * 100) / 127}%` }, title: 'Back to the default', onclick: back }))),
+		h('span', { class: 'gain-v' }, o.text ? o.text(value) : `${value}`));
+}
+
 // the disc's level in the main output, sent as the slider moves (the host's gain cd, MACHINE's Audio page's too); a
-// double click puts it back as it comes
+// double click or the mark puts it back as it comes
 function monitorLevel(d) {
 	const send = (v) => {
 		try { platform.machine(`gain cd ${v}`); } catch { /* none */ }
 		ask('');
 	};
 	return h('div', { class: 'cdp-level', title: 'How loud the disc is in the main output: all the way down is silent, and it still feeds DIGITAL IN' },
-		h('label', {}, 'Monitor'),
-		h('div', { class: 'gain' },
-			h('input', { type: 'range', min: 0, max: 127, step: 1, value: d.gain, oninput: (e) => send(Number(e.value)), ondblclick: () => send(100) }),
-			h('span', { class: 'gain-v' }, gainText(d.gain))));
+		h('label', {}, 'Monitor'), levelSlider(d.gain, 100, send, { text: gainText }));
 }
 
 const hasAudio = (d) => !!(d && (d.drive >= 0 || d.player) && d.tracks.some((t) => t.audio));

@@ -50,15 +50,20 @@
 //                                   analog(on) the analog output stage's model ({ on, variant, variants, forced_off },
 //                                   null on a machine without one), switched where on is given; analogVariant(name) puts it at
 //                                   one of its variants;
-//                                   mode() the sound mode as the firmware keeps it in RAM: 'patch', 'performance',
-//                                   'rhythm', 'gm', 'multitimbre', or null where the emulator does not know the
-//                                   firmware; slot(kind) the patch mode's patch ('patch'), the performance
-//                                   mode's performance ('performance') or the rhythm mode's set ('rhythm') as the
-//                                   firmware keeps it in RAM, where the unit reports none over MIDI (the JV-880's,
-//                                   0-255, 64 a bank), else null
 //   resizeWindow(w, h)              the window asked to take that size (scgui's), or null where the page cannot
-//   read(reqs)                      the machine's memory: reqs [[space, address, count, width]], space 'program',
-//                                   'wave' or 'card' (the memory card's bytes as its image holds them), width 8 or 16 bits a read; a promise of the bytes of each
+//   unit                            what the emulated unit tells beside MIDI, by name, where the host runs it,
+//                                   else absent.  modes: whether it tells the unit's sound mode.  param(name) a
+//                                   fact of its state, read where the emulator knows the firmware, else null:
+//                                   'play-mode' the sound mode ('patch', 'performance', 'rhythm', 'gm',
+//                                   'multitimbre'); 'patch-number', 'performance-number' and 'rhythm-number' the
+//                                   sound it is on where the unit reports none over MIDI (from 0); 'omni' and
+//                                   'receive-channel' where they are in no block the unit answers for.
+//                                   region(name, offset, count) a promise of a named part of its memory ('edit' an
+//                                   effects unit's edit program, 'user-programs', 'user-patches', 'preset-patches'):
+//                                   { size, base, fixed, bytes }, the whole region's size, what the unit's own
+//                                   pointers call its first byte, whether its size is a layout's, and as many of the
+//                                   bytes asked for as it has there; null where it has no such region or its memory
+//                                   is not as the host expects it
 //   board(socket)                   what the board in a socket ('a'-'d' SR-JV80, 'e'-'h' SRX) lists, as the host reads
 //                                   it through synthfs: a promise of { waves, number, short, banks: [{ tag, name,
 //                                   kind, select, names, categories }] }, or null where none is known

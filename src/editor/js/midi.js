@@ -93,6 +93,21 @@ export class Midi {
 		this.views = [];
 		this.identified = null;       // the identity request's answer awaited (askIdentity)
 		this.collecting = null;       // a bulk dump being taken (collect)
+		this.listeners = new Set();   // those told of the traffic beside the hooks above (listen)
+	}
+
+	// L told of the traffic, beside the editor's own hooks, until the function given back is called; each member is
+	// optional: sent(bytes, port) a message the editor sent, wrote(addr, data, view) a data set it sent, data(addr,
+	// bytes, asOf, own, view) a data set that arrived, heard(message, port) a message the unit's inputs heard from
+	// elsewhere
+	listen(L) {
+		this.listeners.add(L);
+		return () => this.listeners.delete(L);
+	}
+	tell(what, ...a) {
+		for (const L of this.listeners)
+			if (L[what])
+				L[what](...a);
 	}
 
 	// the same ports under another model ID: dt1, rq1 and onData as the Midi's own; a view of port groups (a Studio
@@ -174,7 +189,9 @@ export class Midi {
 			this.onDropped();
 			return false;
 		}
-		return this.out(bytes, port);
+		const r = this.out(bytes, port);
+		this.tell('sent', bytes, port);
+		return r;
 	}
 	out(bytes, port = 0) {
 		return !!this.output && port < Math.max(1, this.reach) && this.output.send(bytes, port) !== false;
@@ -193,6 +210,7 @@ export class Midi {
 			this.onDropped();
 			return false;
 		}
+		this.tell('wrote', addr, data, v);
 		const body = [...fromAddr(addr, v ? v.alen : this.alen), ...data];
 		this.writes++;
 		const bytes = [...this.header(0x12, v), ...body, checksum(body), 0xf7], port = this.portOf(addr, v);
@@ -399,6 +417,7 @@ export class Midi {
 		// an answer continues where the answer so far ends; a data set elsewhere is the unit's own (a panel edit sent
 		// under Transmit Edit Data), even one inside the range asked for
 		const answer = q && q.v === v && addr === q.addr + q.have && q.have < q.size;
+		this.tell('data', addr, data, answer ? q.asOf : null, !answer, v);
 		(v || this).onData(addr, data, answer ? q.asOf : null, !answer);
 		if (answer) {
 			this.answeredAt = platform.now();
@@ -437,8 +456,10 @@ export class Midi {
 		const mode = modeSwitch(d);
 		if (mode)
 			this.onModeSwitch(mode);
+		this.tell('heard', d, port);
 		const set = this.dataSet(d, port);
 		if (set) {
+			this.tell('data', set.addr, set.data, null, undefined, set.v);
 			(set.v || this).onData(set.addr, set.data, null);
 			return;
 		}

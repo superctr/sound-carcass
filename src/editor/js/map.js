@@ -236,8 +236,8 @@ export function makeFormat(p) {
 		const pan = s.match(/^L(\d+) - (\d+)R$/);
 		if (pan)
 			return { pan: true, lo: -+pan[1], hi: +pan[2], count: +pan[1] + +pan[2] + 1 };
-		if (/^(C-1|LOWER|1) - (G9|UPPER|127)$/.test(s) || /^C-1 - /.test(s))
-			return { notes: !/^1 -/.test(s) && !/127$/.test(s), range: true, lo: 0, hi: 127, raw: true };
+		if (/^(C-1|LOWER|1) - (G9|UPPER|127)$/.test(s) || /^C-1 - /.test(s) || s === '0 - UPPER')
+			return { notes: !/^[01] -/.test(s) && !/127$/.test(s), range: true, lo: 0, hi: 127, raw: true };
 		// keys named by their raw numbers ("A0 - C8" over 21-108)
 		if (/^[A-G]#?\d - [A-G]#?\d$/.test(s))
 			return { notes: true, range: true, lo: 0, hi: 127, raw: true };

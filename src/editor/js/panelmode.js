@@ -3,7 +3,7 @@
 // family that shares it, which says which it takes.
 
 import { platform } from './platform.js';
-import { readsMode, ramMode } from './direct.js';
+import { unitTells, unitParam } from './direct.js';
 
 // A performance's parts: a part's patch always has its edit buffer; a part plays a patch, or the rhythm part its
 // rhythm set; no tab chooses a sound by the sound mode; no category kept with a USER patch
@@ -17,27 +17,27 @@ export const rhythmPart = {
 };
 
 // Panel mode: patch mode (1) for PATCH, performance mode (0) for PERFORMANCE and RHYTHM.  RHYTHM and PERFORM are one
-// Panel mode, which the firmware's play screens tell apart: where the emulator reads them (direct.js, ramMode), the
+// Panel mode, which the firmware's play screens tell apart: where the emulator reads them (direct.js, unitParam), the
 // mode key the tab asks for pressed once the Panel mode is sent, and again while the firmware has not taken it (a unit
 // that drops keys while its glass says it transmits)
 export const panelMode = {
 	soundMode: { PATCH: 1, PERFORMANCE: 0, RHYTHM: 0 },
 	async entered(ctx, tab) {
 		const P = platform.panel;
-		if (!readsMode() || !P.keys || !['RHYTHM', 'PERFORMANCE'].includes(tab))
+		if (!unitTells() || !P.keys || !['RHYTHM', 'PERFORMANCE'].includes(tab))
 			return;
-		let ram = ramMode();
+		let ram = unitParam('play-mode');
 		for (let t = 0; ram === 'patch' && t < 8; t++) {
 			await platform.sleep(125);
-			ram = ramMode();
+			ram = unitParam('play-mode');
 		}
 		const key = tab === 'RHYTHM' && ram === 'performance' ? 'rhythm' : tab === 'PERFORMANCE' && ram === 'rhythm' ? 'perform' : null;
 		if (!key)
 			return;
 		const want = tab === 'RHYTHM' ? 'rhythm' : 'performance';
-		for (let tries = 0; tries < 8 && ramMode() !== want; tries++) {
+		for (let tries = 0; tries < 8 && unitParam('play-mode') !== want; tries++) {
 			P.keys([[0, key, 1], [80, key, 0]]);
-			for (let t = 0; t < 4 && ramMode() !== want; t++)
+			for (let t = 0; t < 4 && unitParam('play-mode') !== want; t++)
 				await platform.sleep(125);
 		}
 	},

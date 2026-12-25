@@ -113,7 +113,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	// digit, segments a to g in bits 0 to 6 and the point in bit 7)
 	// and the RC-100's lamps, whether a disk is in the drive, a card in the card slot with its switch at PROTECT and a
 	// PCM card in its slot, where the machine has them
-	let lamps = 0, display = true, marks = false, power = 'on', segments = '', remote = 0, floppy = false;
+	let lamps = 0, dim = 0, display = true, marks = false, power = 'on', segments = '', remote = 0, floppy = false;
 	let card = false, protect = false, pcm = false;
 	if (P) {
 		const poll = () => {
@@ -129,9 +129,10 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			const fl = off ? floppy : !!(v && v.floppy);
 			// and the cards in their slots
 			const cd = off ? card : !!(v && v.card), pr = off ? protect : !!(v && v.protect), pc = off ? pcm : !!(v && v.pcm);
-			if (v != null && (v.lamps !== lamps || v.display !== display || v.marks !== marks || v.power !== power || segs !== segments || fl !== floppy
+			if (v != null && (v.lamps !== lamps || (v.dim || 0) !== dim || v.display !== display || v.marks !== marks || v.power !== power || segs !== segments || fl !== floppy
 				|| cd !== card || pr !== protect || pc !== pcm)) {
 				({ lamps, display, marks, power } = v);
+				dim = v.dim || 0;
 				floppy = fl;
 				card = cd;
 				protect = pr;
@@ -146,6 +147,8 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	}
 	// a lamp's bit lit
 	const lampOn = (n) => n != null && n < 32 && ((lamps >>> n) & 1) === 1;
+	// a lit lamp the firmware drives below full, drawn at half
+	const lampAlpha = (n) => n != null && n < 32 && ((dim >>> n) & 1) === 1 ? 0.45 : 1;
 	const lit = (name) => {
 		const k = keys[name];
 		return lampOn(k && k.lamp ? k.lamp.led : null);
@@ -332,10 +335,10 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	// A Sound Canvas's panel is a picture with what changes on it as sprites of an atlas (tools/panel_bake.py
 	// --editor): each [x, y, w, h] in the atlas and [x, y] on the panel, in the picture's pixels, which are k of the
 	// page's; a key held, and the knob or the dial while its push is, from the darkened atlas
-	function sprite(t, k, pressed = false, file = pressed ? 'pressed' : 'atlas', size = map.atlas, who = model) {
+	function sprite(t, k, pressed = false, file = pressed ? 'pressed' : 'atlas', size = map.atlas, who = model, alpha = 1) {
 		const [ax, ay, w, hh, x, y] = t, [AW, AH] = size;
 		return h('div', { style: { position: 'absolute', left: `${x * k}px`, top: `${y * k}px`, width: `${w * k}px`, height: `${hh * k}px`,
-			overflow: 'hidden', pointerEvents: 'none' } },
+			overflow: 'hidden', pointerEvents: 'none', opacity: alpha } },
 		h('img', { src: `panel/${who}_${file}.png`, alt: '',
 			style: { position: 'absolute', left: `${-ax * k}px`, top: `${-ay * k}px`, width: `${AW * k}px`, height: `${AH * k}px`, maxWidth: 'none' } }));
 	}
@@ -355,7 +358,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 		else if (marks && map.mark_l)
 			out.push(sprite(map.mark_l, k), sprite(map.mark_r, k));
 		for (const l of shownLamps(on))
-			out.push(sprite(l.sprite, k));
+			out.push(sprite(l.sprite, k, false, undefined, undefined, undefined, l.leds ? 1 : lampAlpha(l.led)));
 		for (const key of map.keys)
 			if (key.sprite && shownDown(key.name))
 				out.push(sprite(key.sprite, k, true));
@@ -374,10 +377,10 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 	const drawnLamps = (k, m, on, who, own = who === model) => {
 		const out = [], covered = coveredBy(m, on);
 		for (const l of shownLamps(on, m))
-			out.push(sprite(l.sprite, k, false, 'lamps', m.lamp_atlas, who));
+			out.push(sprite(l.sprite, k, false, 'lamps', m.lamp_atlas, who, l.leds ? 1 : lampAlpha(l.led)));
 		for (const key of m.keys)
 			if (key.lamp && key.lamp.sprite && on(key.lamp.led) && !covered.has(key.lamp.led))
-				out.push(sprite(key.lamp.sprite, k, false, 'lamps', m.lamp_atlas, who));
+				out.push(sprite(key.lamp.sprite, k, false, 'lamps', m.lamp_atlas, who, lampAlpha(key.lamp.led)));
 		if (own && m.disk && m.disk.sprite && floppy)
 			out.push(sprite(m.disk.sprite, k, false, 'lamps', m.lamp_atlas, who));
 		for (const c of (own && m.cards) || [])

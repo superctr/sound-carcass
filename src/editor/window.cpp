@@ -20,6 +20,10 @@ static const char ENTRY[] =
 	"import './native.js';\n"
 	"import './dom.js';\n"
 	"import './app.js';\n";
+/* the same run from the editor's sources: its modules imported by js/reload.js, which takes Ctrl+R */
+static const char SOURCE_ENTRY[] =
+	"import { start } from './reload.js';\n"
+	"await start(['./native.js', './dom.js', './app.js']);\n";
 
 #ifdef EDITOR_BROWSE
 /* a file dialog open on a thread of its own, as the desktop's block until they are answered: the window takes the
@@ -63,11 +67,16 @@ static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t coun
 	return w->outer.midi_send && w->outer.midi_send(w->outer.user, port, bytes, count);
 }
 
-static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
+static size_t op_region(void *user, const char *name, uint32_t offset, uint8_t *buffer, size_t count, editor_region_t *held)
 {
 	editor_window_t *w = (editor_window_t *)user;
-	if (w->outer.read)
-		w->outer.read(w->outer.user, space, address, buffer, count, width);
+	return w->outer.region ? w->outer.region(w->outer.user, name, offset, buffer, count, held) : 0;
+}
+
+static bool op_number(void *user, const char *name, int *value)
+{
+	editor_window_t *w = (editor_window_t *)user;
+	return w->outer.number && w->outer.number(w->outer.user, name, value);
 }
 
 static char *op_board(void *user, int socket)
@@ -416,7 +425,7 @@ static bool start(editor_window_t *w, const char *options, const char *const *fi
 		editor_host_keep(w->host, path, !w->entry);
 	editor_host_windowed(w->host);
 	qdom_window_attach(w->win, editor_host_dom(w->host));
-	return editor_host_start(w->host, "js/scemu_window.js", w->entry ? w->entry : ENTRY);
+	return editor_host_start(w->host, "js/scemu_window.js", w->entry ? w->entry : w->mine.source ? SOURCE_ENTRY : ENTRY);
 }
 
 editor_window_t *editor_window_create(const editor_host_ops_t *ops, const char *options, const char *const *files,
@@ -427,7 +436,7 @@ editor_window_t *editor_window_create(const editor_host_ops_t *ops, const char *
 	if (!w)
 		return NULL;
 	w->outer = *ops;
-	const editor_host_ops_t mine = { op_midi_send, op_read, op_log, w, op_glass, op_machine, op_resize,
+	const editor_host_ops_t mine = { op_midi_send, op_log, w, op_glass, op_machine, op_resize,
 #ifdef EDITOR_BROWSE
 	                                 op_browse,
 #else
@@ -437,8 +446,11 @@ editor_window_t *editor_window_create(const editor_host_ops_t *ops, const char *
 	w->mine = mine;
 	w->mine.video = op_video;
 	w->mine.board = op_board;
+	w->mine.region = op_region;
+	w->mine.number = op_number;
 	w->mine.window = op_window;
 	w->mine.scripting = ops->scripting;
+	w->mine.source = ops->source;
 	w->entry = entry;
 	const qdom_window_options_t o = { .title = title ? title : "scemu", .class_name = "scemu", .width = width, .height = height,
 	                                  .min_width = 640, .min_height = 120, .parent = parent };
@@ -557,6 +569,11 @@ void editor_window_pump(editor_window_t *w, double timeout)
 		free(rgba);
 		w->shots_done = w->shots_asked;
 	}
+}
+
+char *editor_window_take_reload(editor_window_t *w)
+{
+	return w->host && w->mine.source && !w->entry ? editor_host_take(w->host, "__reload") : NULL;
 }
 
 editor_host_t *editor_window_host(editor_window_t *w)

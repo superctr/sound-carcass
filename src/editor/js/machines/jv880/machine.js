@@ -2,14 +2,14 @@
 // its keys and its layout options) and its ways.  Panel mode chooses patch or performance, the rhythm set is part 8's, and a part plays a
 // patch by its number alone (I01-I64 the internal ones, C the card's, A and B the presets).  It has no GM mode and
 // reports neither the patch mode's patch nor the performance mode's performance over MIDI: the emulator reads them
-// from the firmware's RAM (direct.js, ramSlot).
+// from the firmware's RAM (direct.js, unitParam).
 //
 // Its banks over MIDI: bank select MSB 81 reaches the presets, any other the internal memory and the card; the
 // program then chooses within them, 0-63 the internal memory's or preset A's, 64-127 the card's or preset B's.  A
 // performance is chosen on the control channel the same way, sixteen to a bank (a program taken modulo 16); a rhythm
 // set, one to a bank, on part 8's channel.  The bank select's LSB is ignored.
 
-import { ramSlot } from '../../direct.js';
+import { unitParam } from '../../direct.js';
 import { rhythmPart, panelMode, chooseInMode } from '../../panelmode.js';
 import { own, boards, load, empty } from '../../tables.js';
 import { jv880PatchPage, jv880PerfPage, jv880RhythmPage } from './pages.js';
@@ -19,12 +19,12 @@ import { jv880 as strip } from './strip.js';
 // performance, the patch mode's patch and the performance mode's performance where the emulator reads them
 function soundNumber(ctx, kind, part) {
 	if (kind === 'PERFORMANCES')
-		return ramSlot('performance');
+		return unitParam('performance-number');
 	if (kind === 'RHYTHM SETS')
 		part = ctx.map.rhythmPart;
 	if (part != null)
 		return ctx.store.get(ctx.map.child(ctx.map.tempPerformance(), `Performance Part (Part ${part + 1})`), 'Patch number');
-	return ramSlot('patch');
+	return unitParam('patch-number');
 }
 
 const half = (kind) => ({ PATCHES: 64, PERFORMANCES: 16, 'RHYTHM SETS': 1 }[kind]);

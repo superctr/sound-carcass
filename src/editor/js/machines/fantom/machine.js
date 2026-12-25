@@ -6,12 +6,16 @@
 
 import { xv } from '../../families/xv/family.js';
 import { GM2_MSB } from '../../banks.js';
-import { readNamed } from '../../tables.js';
+import { readNamed, boards } from '../../tables.js';
 import { XV, XV_KINDS, XV_PATCH_RANKS } from '../../families/xv/base.js';
+import { boardBanks } from '../../families/xv/family.js';
 import { mtPage } from '../../families/xv/pages.js';
 
 // the bank selects (MSB) of rhythm sets: USER and the preset, the boards', GM2's; a patch's are one above, GM2's 121
 const RHYTHM_MSB = [86, 88, 90, 92, 120];
+// a board's tag by its socket: EXP A holds an SR-JV80, B and C an SRX
+const XP_TAGS = ['XP-A', 'XP-B', 'XP-C'];
+const xpTag = (sock) => XP_TAGS['aef'.indexOf(sock)] || `XP-${sock.toUpperCase()}`;
 // a bank select's LSB: USER, the patches' preset groups (the rhythm sets' one, 71, is PRST)
 const GROUPS = { 0: 'USER', 71: 'PR-A', 72: 'PR-B', 73: 'PR-C', 74: 'PR-D', 75: 'PR-E' };
 const SEL = (pre) => [`${pre} Bank Select MSB (CC# 0)`, `${pre} Bank Select LSB (CC# 32)`, `${pre} Program Number (PC)`];
@@ -95,15 +99,18 @@ export const fantom = {
 			g.sel.forEach((s, i) => { if (s[2] === pc && g.gs[i] <= msb && (k < 0 || g.gs[i] > g.gs[k])) k = i; });
 		return { rhythm: false, name: k >= 0 ? g.names[k] : '' };
 	},
-	boardGroup: () => 2,
+	// the wave group of a board in a socket: an SR-JV80's 1, an SRX's 2 (group 3 plays nothing)
+	groupName: (type, id) => (type === 0 ? 'INT' : type === 3 ? 'NONE' : `XP-${'ABC'[type - 1]} ${id}`),
 	partKinds: () => ['PATCHES', 'RHYTHM SETS'],
 	// the presets, each a bank of the sounds its names file lists (maps/names/fantom.json: their bank selects and
-	// names, as the unit gives them); GM2's on a part
-	banks(ctx, kind) {
+	// names, as the unit gives them); GM2's on a part; then the fitted boards' (XP-A the SR-JV80's, XP-B and XP-C the
+	// SRX's), named from what the host lists of their images
+	banks(ctx, kind, K, cardNumber) {
 		const known = (ctx.soundNames || {})[kind] || {};
-		// GM2's is the browser's own bank
-		return Object.keys(known).filter((id) => id !== 'GM2').map((id) => ({ id, label: id, count: known[id].names.length,
+		// GM2's is the browser's own bank, a board's is the board's
+		const presets = Object.keys(known).filter((id) => id !== 'GM2' && !XP_TAGS.includes(id)).map((id) => ({ id, label: id, count: known[id].names.length,
 			sel: (k) => known[id].sel[k], names: () => known[id].names }));
+		return [...presets, ...boardBanks(ctx, kind, cardNumber, xpTag)];
 	},
 	currentSlot(ctx, kind, part) {
 		const S = ctx.store;
@@ -143,8 +150,14 @@ export const fantom = {
 	patchChannel: (ctx) => ctx.store.get(ctx.common, 'Patch Receive Channel'),
 };
 
-// the Fantom's effects are the XV-5080's with GM2's chorus and reverb (make_fx.py fantom), their controls the same
-export const readFantom = (model) => readNamed('fantom', model, 'xv5080');
+// the Fantom's effects are the XV-5080's with GM2's chorus and reverb (make_fx.py fantom), their controls the same; the
+// fitted boards' waves and sounds are read off their images (an SR-JV80's waves in group 1, an SRX's in group 2)
+export async function readFantom(model, cards, say = () => {}) {
+	const out = await readNamed('fantom', model, 'xv5080');
+	out.names = Object.fromEntries(Object.entries(out.names).map(([k, v]) => [k, { ...v }]));
+	await boards('fantom', cards, out, say, (srx) => (srx ? 2 : 1), xpTag);
+	return out;
+}
 
 // its default keys (keys.js): the lines of its section, over the keys of every model
 const KEYS = `

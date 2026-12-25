@@ -263,6 +263,11 @@ body.unreachable .unit { pointer-events: none; opacity: 0.45; }
 .gain { display: grid; grid-template-columns: minmax(0, 1fr) 62px; gap: 8px; align-items: center; }
 .gain input { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
 .gain-v { font-size: 12px; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+.gain.dflt .gain-v { color: var(--faint); }
+.gain-track { position: relative; min-width: 0; }
+.gain-marks { position: absolute; left: 8px; right: 8px; bottom: -3px; height: 5px; }
+.gain-marks > b { position: absolute; top: 0; width: 3px; height: 5px; margin-left: -1px; background: var(--dim); border-radius: 1px; cursor: pointer; }
+.gain-marks > b:hover { background: var(--accent); }
 .route-line select { min-width: 0; width: 100%; }
 .route-line .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .route-list { margin-bottom: 8px; }
@@ -1465,7 +1470,7 @@ svg .over { pointer-events: none; }
 .carryov.keys { border-radius: 3px; }
 .carryov.keys > .kat { position: absolute; top: 0; bottom: 0; border: 2px solid var(--orange); border-radius: 2px; background: #e0952533; box-sizing: border-box; }
 .carryov.keys > .lab { position: absolute; top: 4px; padding: 3px 8px; border-radius: 3px; background: var(--orange); color: var(--ink); font-weight: bold; font-size: 11px; letter-spacing: 0.5px; white-space: nowrap; }
-.tchip { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 0 10px; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: hidden; box-sizing: border-box; }
+.tchip { flex: 1 1 130px; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 0 10px; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: hidden; box-sizing: border-box; }
 .tchip:hover { border-color: var(--line2); }
 .tchip.sel { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
 .tchip > b { font-size: 11px; letter-spacing: 0.7px; white-space: nowrap; flex: none; }
@@ -1474,7 +1479,7 @@ svg .over { pointer-events: none; }
 .tchip > .krange { flex: none; }
 .tchip.off > b, .tchip.off > .wv { color: var(--faint); }
 .tchip.off > .krange { opacity: 0.4; }
-.tchip.own { flex: 0 1 230px; margin-right: 8px; background: var(--pane2); }
+.tchip.own { flex: 0 4 230px; margin-right: 8px; background: var(--pane2); }
 .tchip.own > .wv { color: var(--text); }
 .tchip > .sw { flex: none; display: flex; }
 .tchip .toggle { padding: 0; }

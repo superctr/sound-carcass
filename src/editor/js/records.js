@@ -7,6 +7,14 @@
 //   where        where the records are, in a few words ('in memory' where not given)
 //   kinds        { kind: { count, word, words (its name, its plural), top(n) the map's entry of record n, num(n) its
 //                number as shown, name(leaf) its name ('' where it has none: an unused record), bytes (a name's read) } }
+//   program()    where given, the program the unit runs, told afresh at each read of names: a promise of { id, names }
+//                (names false: a program that keeps none, of which nothing is asked), or null where it is not known (a
+//                unit not emulated, an unknown program, none loaded); where it changes, every record read under the one
+//                before is taken as unread again (and changed() told)
+//   names(kind, program)
+//                where given, every name of a kind read another way than a request each (the emulated unit's memory,
+//                where program() knows the program): a promise of whether they were (the leaves given their bytes), else
+//                the requests are made; read again as a list opens
 
 import { h } from './ui.js';
 import { soundBox } from './strips.js';
@@ -39,12 +47,37 @@ export function records(ctx, R) {
 	// a kind's records as a crumb's list: [{ pos, name, sel, go }]
 	const listOf = (kind, cur, go) => used(kind, cur).map((n) => ({ pos: K[kind].num(n), name: nameOf(kind, n) || '—', sel: n === cur, go: () => go(n) }));
 
-	// The names of every record of a kind read once, a record a request.  One pass of a kind at a time, which a second
-	// asker joins (alive() whether it still wants it, step() told as names come); the pass ends early once none does,
-	// and a record that did not answer is not asked again.  -> whether every name has been asked for
-	function readNames(kind, alive = () => true, step = null) {
-		const got = mine('names', () => ({})), scans = mine('scans', () => ({})), failed = mine('failed', () => new Set());
-		if (got[kind] || !ctx.midi.connected())
+	// The program the unit runs, as R.program() tells it; a change takes every record read under the one before as
+	// unread (blank), and its lists to be read again
+	async function program() {
+		if (!R.program)
+			return null;
+		const p = await R.program(), id = p ? p.id : null, was = own[`${k}program`];
+		own[`${k}program`] = id;
+		if (was !== undefined && was !== id) {
+			for (const kind of Object.keys(K))
+				for (let n = 0; n < K[kind].count; n++) {
+					const at = rec(kind, n), l = at && S.leaf(at);
+					if (l) {
+						l.bytes.fill(0);
+						l.seen = l.known = l.named = false;
+					}
+				}
+			delete own[`${k}names`];
+			delete own[`${k}failed`];
+			if (R.changed)
+				R.changed();
+		}
+		return p;
+	}
+
+	// The names of every record of a kind read once, a record a request (from the emulated unit's memory where R.names
+	// reads them: each time, where `fresh`).  One pass of a kind at a time, which a second asker joins (alive() whether
+	// it still wants it, step() told as names come); the pass ends early once none does, and a record that did not
+	// answer is not asked again.  -> whether every name has been asked for
+	function readNames(kind, alive = () => true, step = null, fresh = false) {
+		const scans = mine('scans', () => ({}));
+		if (!ctx.midi.connected())
 			return Promise.resolve(true);
 		const run = scans[kind] || (scans[kind] = { alive: [], step: [], p: null });
 		run.alive.push(alive);
@@ -52,6 +85,20 @@ export function records(ctx, R) {
 			run.step.push(step);
 		if (!run.p)
 			run.p = (async () => {
+				const p = await program();
+				// (after program(), which may have dropped them)
+				const got = mine('names', () => ({})), failed = mine('failed', () => new Set());
+				if (p && !p.names)
+					return (got[kind] = true);
+				if (got[kind] && !(fresh && p))
+					return true;
+				if (p && R.names && (await R.names(kind, p))) {
+					got[kind] = true;
+					run.step.forEach((f) => f());
+					return true;
+				}
+				if (got[kind])
+					return true;
 				const todo = range(K[kind].count).map((n) => rec(kind, n)).filter((at) => at && !S.leaf(at).seen && !failed.has(at.base));
 				for (let i = 0; i < todo.length; i++) {
 					if (!run.alive.some((f) => f()))
@@ -99,13 +146,13 @@ export function records(ctx, R) {
 				h('div', { class: 'grid', style: { marginTop: '10px' } }, h('span', { style: { flex: 1 } }), h('button', { onclick: () => d.close() }, 'Close'))];
 		};
 		const d = view.dialog(build, { cls: 'wide', onClose: () => { open = false; } });
-		readNames(kind, () => open, () => d.update()).then(() => { if (open) d.update(); });
+		readNames(kind, () => open, () => d.update(), true).then(() => { if (open) d.update(); });
 	}
 	// a record's number and name in the mixer's name box, opening the list
 	const box = (kind, n, take, o = {}) => soundBox(n < 0 ? '' : K[kind].num(n), n < 0 ? o.offLabel || 'OFF' : nameOf(kind, n) || '—', false,
 		(e) => pick(e, kind, n, take, o), o.boxTitle || `Choose the ${K[kind].word}`);
 
-	return { rec, nameOf, used, listOf, readNames, named, pick, box };
+	return { rec, nameOf, used, listOf, readNames, named, pick, box, program };
 }
 
 // A record's bytes written whole, in DT1s of 128 bytes gap ms apart: the values it changes, as a step to undo ([]

@@ -27,8 +27,9 @@ const rstrip = (s) => s.replace(/[ \t\n\v\f\r\x1c-\x1f\x85\xa0]+$/, '');
 // an SRX board's patch and rhythm-set banks each host reads, by their class and type: its bank select and count from
 // the first, its sounds from the first there is (the XV-5080 takes the XV-3080's patches where a board has none of
 // its own)
-const SRX_BANKS = { xv3080: ['4:6', '5:5'], xv5080: ['4:7', '5:6'] };
-const SRX_SOUNDS = { xv3080: [['4:6'], ['5:5']], xv5080: [['4:7', '4:6'], ['5:6', '5:5']] };
+// (the Fantom takes the XV-5080's banks first and the XV-3080's where a board has none, sounds and bank select alike)
+const SRX_BANKS = { xv3080: [['4:6'], ['5:5']], xv5080: [['4:7'], ['5:6']], fantom: [['4:7', '4:6'], ['5:6', '5:5']] };
+const SRX_SOUNDS = { xv3080: [['4:6'], ['5:5']], xv5080: [['4:7', '4:6'], ['5:6', '5:5']], fantom: [['4:7', '4:6'], ['5:6', '5:5']] };
 
 const bankOf = (c, tags) => tags.map((t) => c.banks.find((b) => b.tag === t)).find(Boolean);
 
@@ -67,7 +68,7 @@ function srxSounds(c, model) {
 function srxBanks(c, model) {
 	const out = {};
 	[['patch', 'patches'], ['rhythm', 'rhythms']].forEach(([k, count], i) => {
-		const b = bankOf(c, [SRX_BANKS[model][i]]);
+		const b = bankOf(c, SRX_BANKS[model][i]);
 		if (b && b.select != null) {
 			out[k] = b.select;
 			out[count] = b.names.length;
@@ -128,8 +129,48 @@ export async function own(model, out, say) {
 
 export const empty = () => ({ waves: {}, boards: {}, boardNames: {}, names: {}, fx: {}, curves: {} });
 
+const UNITS = {
+	freq: (s) => (/^\d+$/.test(s) ? (+s >= 10000 ? `${(+s / 1000).toFixed(1)}kHz` : `${s}Hz`) : s),
+	dB: (s) => (/^-?\d+$/.test(s) ? `${s}dB` : s),
+};
+// a list a file spells out: numbers from to (each with its unit), then the 22 note values where it has them
+const spelled = (g) => [...Array.from({ length: g.to - g.from + 1 }, (_, i) => `${g.from + i}${g.unit || ''}`),
+	...(g.notes ? Array.from({ length: 22 }, (_, i) => `note ${i + 1}`) : [])];
+
+// The texts a unit gives its effects' values where they are not the base's (`pans`: L64 to R63 where the base has
+// 63R; `fix`: a parameter of a kind and type (one or several) by its number or numbers, given a `name`, `values` (a
+// list, or { from, to, unit, notes }), `edit` ({ index: text }), `sign` ({ by, is }: negative while the block's parameter `by` is `is`) or `unit` (freq, dB) for the numbers it shows bare)
+function retext(fx, sd) {
+	const each = (kind, fn) => {
+		fx[kind] = (fx[kind] || []).map((defs, t) => (defs ? defs.map((d) => fn(d, t)) : defs));
+	};
+	if (sd.pans)
+		for (const kind of ['mfx', 'chorus', 'reverb'])
+			each(kind, (d) => (d.values && d.values[0] === 'L64' ? { ...d, values: d.values.map((s) => s.replace(/^(\d+)R$/, 'R$1')) } : d));
+	const list = (x) => (Array.isArray(x) ? x : [x]);
+	for (const f of sd.fix || []) {
+		const types = list(f.type), ns = list(f.n);
+		each(f.kind, (d, t) => {
+			if (!types.includes(t) || !ns.includes(d.n))
+				return d;
+			const out = { ...d };
+			if (f.name)
+				out.name = f.name;
+			if (f.values)
+				out.values = Array.isArray(f.values) ? f.values : spelled(f.values);
+			if (f.sign)
+				out.sign = f.sign;
+			if (f.unit)
+				out.values = out.values.map(UNITS[f.unit]);
+			for (const [i, s] of Object.entries(f.edit || {}))
+				out.values = out.values.map((v, k) => (k === +i ? s : v));
+			return out;
+		});
+	}
+}
+
 // a machine whose tables are files alone: its effects (maps/fx_<fx>.json, whole or as another model's with its own
-// types added and initial values changed) and its sounds' names
+// types added and initial values changed, its texts laid over) and its sounds' names
 export async function readNamed(file, model, controlsOf = null) {
 	let sd = null;
 	try {
@@ -146,6 +187,8 @@ export async function readNamed(file, model, controlsOf = null) {
 	for (const [kind, types] of Object.entries(sd.init || {}))
 		for (const [t, inits] of Object.entries(types))
 			fx[kind][+t] = fx[kind][+t].map((d) => (inits[d.n] != null ? { ...d, init: inits[d.n] } : d));
+	if (sd.pans || sd.fix)
+		retext(fx, sd);
 	const controls = await platform.load('maps/mfx_controls.json');
 	// the types a second and third MFX take, where the unit limits them (the Fantom's)
 	if (sd.mfx_bc)

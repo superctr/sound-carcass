@@ -78,8 +78,8 @@
 //                (ctx, tab) puts it there, follow (ctx) takes the tab of the mode it is in, readMode (ctx) asks it.
 //                Default none: the parameter's way above, or no mode at all.  Two ways, not one hook set: the first
 //                is a parameter the shell sets, the second a family's own messages.
-//   follows      context.js into store.follows: (ctx, at, param, value) [[param, value], ...] what an edit brings
-//                with it, kept as one step to undo (an effect type's initial values); default none.
+//   follows      context.js into store.follows: (ctx, at, param, value, old) [[param, value], ...] what an edit brings
+//                with it, kept as one step to undo (an effect type's values, a range's other end); default none.
 //
 // ctx.own (context.js, empty): what a machine's or family's own code keeps for the session, each under a key of its
 // own; the shell reads none of it.

@@ -45,7 +45,7 @@ const panel = H.machine && ask('volume') ? {
 	knob: (n, steps) => ask(`knob ${n} ${steps}`),
 	lamps: () => {
 		const a = ask('lamps');
-		return a && a.lamps != null ? { lamps: a.lamps >>> 0, display: a.display !== false, marks: !!a.marks, power: a.power || 'on', segments: a.segments || null,
+		return a && a.lamps != null ? { lamps: a.lamps >>> 0, dim: (a.dim || 0) >>> 0, display: a.display !== false, marks: !!a.marks, power: a.power || 'on', segments: a.segments || null,
 			remote: a.remote != null ? a.remote >>> 0 : null, floppy: a.floppy == null ? null : !!a.floppy,
 			card: a.card == null ? null : !!a.card, protect: !!a.protect, pcm: a.pcm == null ? null : !!a.pcm } : null;
 	},
@@ -77,9 +77,30 @@ const panel = H.machine && ask('volume') ? {
 	// null on a machine without one; analogVariant puts it at one of its variants by name
 	analog: (on) => { const a = ask(on == null ? 'analog' : `analog ${on ? 1 : 0}`); return (a && a.analog) || null; },
 	analogVariant: (name) => { const a = ask(`analog-variant ${name}`); return (a && a.analog) || null; },
-	mode: () => { const a = ask('mode'); return (a && a.mode) || null; },
-	slot: (kind) => { const a = ask('mode'); return a && a[kind] != null ? a[kind] : null; },
 } : null;
+
+// what the emulated unit tells beside MIDI, by name (platform.js): its state as the emulator reads it where it knows
+// the firmware, and its memory's named regions
+const NUMBER = /^(patch|performance|rhythm)-number$/;
+const unit = {
+	// (whether the host tells the unit's sound mode: where it plays the unit's panel)
+	modes: !!panel,
+	param: (name) => {
+		// the sound mode and the sound each mode is on, by the emulator's table of firmwares
+		const a = panel && (name === 'play-mode' || NUMBER.test(name)) ? ask('mode') : null, kind = NUMBER.exec(name);
+		if (name === 'play-mode')
+			return (a && a.mode) || null;
+		if (a && kind && a[kind[1]] != null)
+			return a[kind[1]];
+		// else a number the host reads from the unit's memory
+		const v = H.number ? H.number(name) : null;
+		return v == null ? null : v;
+	},
+	region: async (name, offset, count) => {
+		const got = H.region ? H.region(name, offset, count) : null;
+		return got ? { size: got.size, base: got.base, fixed: got.fixed, bytes: new Uint8Array(got.bytes) } : null;
+	},
+};
 
 // the desktop's file dialogs, where the host opens them (scgui's window): each answer comes to __browsed by its id
 const asked = new Map();
@@ -243,5 +264,5 @@ install({
 	},
 	resizeWindow: H.resizeWindow ? (w, h) => H.resizeWindow(Math.round(w), Math.round(h)) : null,
 	panel,
-	read: async (reqs) => reqs.map(([space, a, n, w = 8]) => new Uint8Array(H.read({ wave: 1, card: 2 }[space] || 0, a, n, w))),
+	unit,
 });

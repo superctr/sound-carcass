@@ -1,5 +1,5 @@
 // The browser's platform: the query string, fetch, Web MIDI, localStorage, the browser's dialogs, a download
-// and a file input, run.py's glass, memory reads and boards' contents under /run/.
+// and a file input, run.py's glass and boards' contents under /run/.
 
 import { install } from './platform.js';
 
@@ -108,26 +108,12 @@ async function glass() {
 	};
 }
 
-// run.py's reads of the machine's memory
-async function read(reqs) {
-	const r = await fetch('/run/read', { method: 'POST', body: JSON.stringify(reqs) });
-	if (!r.ok)
-		throw new Error(`memory read: ${r.status}`);
-	const all = new Uint8Array(await r.arrayBuffer());
-	let o = 0;
-	return reqs.map(([, , count, width = 8]) => {
-		const n = count * width / 8;
-		const b = all.slice(o, o + n);
-		o += n;
-		return b;
-	});
-}
 // a board's contents, where run.py lists them (scemu-cli --board-contents)
 const board = (sock) => load(`run/board/${sock}`);
 
 install({
 	options: Object.fromEntries(query),
-	load, storage, midi, saveFile, openFile, glass, read, board,
+	load, storage, midi, saveFile, openFile, glass, board,
 	// a test replaces window.confirm, so it is looked up at each call
 	confirm: async (text) => window.confirm(text),
 	timer: (fn, ms) => setTimeout(fn, ms),

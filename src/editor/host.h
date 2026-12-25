@@ -32,12 +32,18 @@ typedef struct editor_browse
 	const char *filters[EDITOR_BROWSE_FILTERS][2];
 } editor_browse_t;
 
+/* a region as the machine holds it (host/regions.h's scemu_region_t) */
+typedef struct editor_region
+{
+	size_t size;
+	uint32_t base;
+	bool fixed;
+} editor_region_t;
+
 typedef struct editor_host_ops
 {
 	/* bytes to the machine's MIDI IN A (port 0) to D (3), a whole message at a time; false where it was not taken */
 	bool (*midi_send)(void *user, int port, const uint8_t *bytes, size_t count);
-	/* the machine's memory: space 0 the CPU's, 1 the wave space, 2 the memory card's; `count` reads of `width` bits into buffer */
-	void (*read)(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width);
 	/* a line the editor logs */
 	void (*log)(void *user, const char *text);
 	void *user;
@@ -65,6 +71,11 @@ typedef struct editor_host_ops
 	/* what the board in socket `socket` (0-3 SR-JV80 A-D, 4-7 SRX E-H) lists, JSON (scmachine_board_contents),
 	 * malloc'd; NULL without one */
 	char *(*board)(void *user, int socket);
+	/* the machine's memory by name (host/regions.h): `count` bytes of its region `name` from `offset` on into `buffer`;
+	 * how many were read, and in *held the region as the machine holds it, its size 0 where it has no such region */
+	size_t (*region)(void *user, const char *name, uint32_t offset, uint8_t *buffer, size_t count, editor_region_t *held);
+	/* a number the machine holds, by name (host/regions.h); false where it holds none */
+	bool (*number)(void *user, const char *name, int *value);
 	/* a window's: a script's request of the window itself (js/scripting.js's): "size" its size in the page's pixels
 	 * (WxH), "shot PATH" a picture of it as it is next drawn, written as a PPM (its number answered), "shots" the count
 	 * of those written, "quit" the window closed; malloc'd, NULL for another */
@@ -72,6 +83,9 @@ typedef struct editor_host_ops
 	/* whether scripting was asked for (scgui's --control and --eval, scemu-cli --editor --run): only then does the page
 	 * get __host.input (the pointer and keys put into the document), __host.midiAt and __host.window */
 	bool scripting;
+	/* the editor's source folder (src/editor), its files read from there before the built-in ones, or NULL for those
+	 * alone; the caller's, for as long as the host */
+	const char *source;
 } editor_host_ops_t;
 
 #define EDITOR_GLASS_MAX (1 << 21)

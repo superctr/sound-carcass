@@ -3,21 +3,14 @@
 // the record's at once and there is nothing to choose again or to write: the unit's own Disk Save keeps a volume.
 
 import { noModes } from '../../machine_kit.js';
+import { unitParam } from '../../direct.js';
 
-// Where an S-7xx's program, loaded into its memory, keeps whether it takes MIDI (its Sampling page sets it off), by
-// the program's own title at a place in it: a byte 1 while it listens, 0 while it does not.  Other programs are told
-// by their silence (reach.js)
-const LISTENS = [{ title: 'S-760 System  Ver. 2.24', at: 0x92e65, flag: 0x82ba5 }];
-const listening = {
-	reads: () => LISTENS.flatMap((x) => [['cpu', x.at, x.title.length], ['cpu', x.flag, 1]]),
-	take: (got) => {
-		for (let i = 0; i < LISTENS.length; i++) {
-			const [title, flag] = [got[2 * i], got[2 * i + 1]];
-			if (title && String.fromCharCode(...title) === LISTENS[i].title && flag && flag[0] <= 1)
-				return flag[0] === 1;
-		}
-		return null;
-	},
+// Whether an S-7xx's program takes MIDI (its Sampling page sets it off), where the emulated unit tells it (direct.js's
+// number 'midi-listening', of the programs the host knows it in): true, false, or null.  Other programs are told by
+// their silence (reach.js)
+const listening = (ctx) => {
+	const v = unitParam('midi-listening', ctx);
+	return v == null || v > 1 ? null : v === 1;
 };
 
 // The S-760's remote over MIDI (machine.remote, MONITOR): its keys as the RC-760 sends them, a DT1 to 01 00 00 10, the

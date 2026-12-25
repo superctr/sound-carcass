@@ -6,7 +6,7 @@
 // What a page edits is the patch mode's temporary patch or rhythm set, or, under a tab of parts' PART pages, that
 // part's (ctx.part).
 
-import { h, section, num, select, toggle, knob, auto, nameField, cell, band, line, stack, filterGraph, rangeBar, live, picture, watchStore, watchSignal, signal, heldNote, holdHandlers, PREVIEW_MS } from '../../ui.js';
+import { h, section, num, select, ways, toggle, knob, auto, nameField, cell, band, line, stack, filterGraph, rangeBar, live, picture, watchStore, watchSignal, signal, heldNote, holdHandlers, PREVIEW_MS } from '../../ui.js';
 import { noteName } from '../../map.js';
 import { slotLabel } from '../../library.js';
 import { xvEffects, xvEffectsPage } from './fx.js';
@@ -16,7 +16,7 @@ import { curvePick } from '../../strips.js';
 import { runsOf, runStrip, runAt, runPos } from '../../keyruns.js';
 import { ownPage } from '../../tonepage.js';
 import { platform } from '../../platform.js';
-import { copyLeads, kit, toneOf, TONE_BLOCKS, KEY_BLOCKS, waveSub, waveOf } from '../../tonekit.js';
+import { copyLeads, kit, toneOf, TONE_BLOCKS, KEY_BLOCKS, waveSub, waveOf, valueGrid } from '../../tonekit.js';
 import { range, perfAt, partName } from '../../pagekit.js';
 import { patchPage as soundPatchPage, rhythmPage as soundRhythmPage, perfPage as soundPerfPage } from '../../soundpages.js';
 import { readPartials } from './family.js';
@@ -360,23 +360,22 @@ const rxShort = (n) => RX_SHORT.reduce((s, [a, b]) => s.replace(a, b), n.replace
 function perfSections(ctx, C) {
 	const S = ctx.store, F = ctx.machine.family;
 	const { has, L, T, G } = kit(ctx);
-	const modes = F.multiModes && ctx.multi === 'Multitimbre' ? { id: 'MODE', title: 'MODE', forms: [{ lines: [[{ title: 'The unit’s mode', cols: 4, h: 30,
-		node: h('div', { class: 'grid' }, F.multiModes(ctx).map((m) => h('button', { class: m.on ? 'on' : '',
-			title: 'GM1, GM2 and GS load the GM2 Template; MULTI loads the multitimbre the unit had chosen again',
-			onclick: () => {
-				m.send();
-				ctx.status(`${m.label} mode set.`);
-				ctx.unitReset();
-				ctx.modeSent(m.kind);
-			} }, m.label))) }]] }] } : null;
+	const M = F.multiModes && ctx.multi === 'Multitimbre' ? F.multiModes(ctx) : null;
+	const modes = M ? { id: 'MODE', title: 'MODE', forms: [{ lines: [[G('The unit’s mode', ways(M.map((m) => m.label), () => F.multiModes(ctx).findIndex((m) => m.on),
+		(i) => {
+			M[i].send();
+			ctx.status(`${M[i].label} mode set.`);
+			ctx.unitReset();
+			ctx.modeSent(M[i].kind);
+		}, (fn) => S.bind(ctx.sys, fn), { name: 'The unit’s mode' }))]] }] } : null;
 	// the channel that controls the MFX (an XV-5080's on its MIDI 1 and 2), or each MFX's on its port (a Studio Canvas:
 	// the three side by side in one box)
 	const mfxs = [1, 2, 3].filter((m) => has(C, `MFX${m} Control Channel`));
 	const master = { id: 'MASTER', title: 'MASTER', forms: [{ lines: [[G('Solo', L(C, 'Solo Part Select', 'Part', 64)),
 		G('MFX control', L(C, 'MFX Control Channel', 'Channel', 64), T(C, 'MFX Control MIDI1', 'MIDI 1'), T(C, 'MFX Control MIDI2', 'MIDI 2')),
-		mfxs.length ? G('MFX control', { cols: mfxs.length, h: 72, node: h('div', { class: 'hsl', style: { gridTemplateColumns: `max-content ${mfxs.map(() => '64px').join(' ')}`, columnGap: '6px' }, title: 'The channel and the port each MFX is controlled on' },
-			h('span', {}), mfxs.map((m) => h('label', {}, `MFX ${m}`)),
-			[['Channel', 'Ch'], ['PORT', 'Port']].map(([x, t]) => [h('label', {}, t), mfxs.map((m) => select(S, C, `MFX${m} Control ${x}`, { label: '', w: 64, labels: (l) => String(l).replace(/^PORT ?/, '') }))])) }) : null].filter(Boolean)] }] };
+		mfxs.length ? G('MFX control', { cols: mfxs.length, h: 72, node: valueGrid(mfxs.map((m) => `MFX ${m}`),
+			[['Channel', 'Ch'], ['PORT', 'Port']].filter(([x]) => has(C, `MFX${mfxs[0]} Control ${x}`)).map(([x, t]) => [t, mfxs.map((m) => select(S, C, `MFX${m} Control ${x}`, { label: '', w: 64, labels: (l) => String(l).replace(/^PORT ?/, '') }))]),
+			64, 'The channel and the port each MFX is controlled on') }) : null].filter(Boolean)] }] };
 	return [modes, master];
 }
 
@@ -538,6 +537,8 @@ XV.perf = {
 	},
 };
 export const perfPage = soundPerfPage(XV, 'PERFORMANCE');
+// the description itself, for a family that builds on it
+export const XV_PAGES = XV;
 export const mtPage = soundPerfPage(XV, 'MULTITIMBRE');
 
 // ------------------------------------------------------------------ the rhythm set

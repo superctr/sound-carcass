@@ -16,7 +16,7 @@ export class Store {
 		this.flushTimer = null;
 		this.onEdit = () => {};
 		this.linked = null;             // (at, param) -> more leaves an edit goes to as well, or [leaf, name]s
-		this.follows = null;            // (at, param, value) -> [[param, value], ...] an edit's consequences in its leaf
+		this.follows = null;            // (at, param, value, old) -> [[param, value], ...] an edit's consequences in its leaf
 		// the history: every step, each on the edit buffers it changed (keys); a buffer's history is its steps
 		this.undoStack = [];
 		this.redoStack = [];
@@ -166,7 +166,7 @@ export class Store {
 			if (pp.offset < (this.nameLen || 12))
 				l.shown = null;
 			// what the edit brings with it that the unit does not do itself, in the same step and sent with it
-			const more = (history && pp === p && a === at && this.follows && this.follows(a, pp, v)) || [];
+			const more = (history && pp === p && a === at && this.follows && this.follows(a, pp, v, old)) || [];
 			const was = more.map(([q]) => this.decode(l.bytes, q));
 			for (const [q, w] of more)
 				this.encode(l.bytes, q, w);

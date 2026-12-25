@@ -9,7 +9,6 @@ import { editing, singular, readSelection } from './unit.js';
 import { view } from './view.js';
 import * as syx from './syx.js';
 import { platform } from './platform.js';
-import { get } from './direct.js';
 import { isHeld } from './midi.js';
 import { cardNumber } from './tables.js';
 import { GM2_MSB } from './banks.js';
@@ -122,6 +121,17 @@ function favoritesBank(ctx, kind, gm) {
 		num: (k) => items[k].slot + 1, names, gm };
 }
 
+// a kind's selection as the editor last read it, its bank select and program ([msb, lsb, pc]: the system's, or a part's);
+// null where nothing there chooses one (a Studio Canvas's system, which has no patch mode)
+export function selectionOf(ctx, kind, part) {
+	const at = whole(kind) || part == null ? ctx.sys : ctx.partAt(part);
+	const pre = { PERFORMANCES: 'Performance', MULTITIMBRES: 'Multitimbre' }[kind] || 'Patch';
+	const names = [`${pre} Bank Select MSB (CC# 0)`, `${pre} Bank Select LSB (CC# 32)`, `${pre} Program Number (PC)`];
+	if (!at || !names.every((n) => ctx.map.has(at.id, n)))
+		return null;
+	return names.map((n) => ctx.store.get(at, n));
+}
+
 // the sound a kind's selection is on, as a bank and a number in it (the XV's: the system's, or a part's)
 export function currentSound(ctx, kind, part, gm = false) {
 	const F = ctx.machine.family;
@@ -129,20 +139,16 @@ export function currentSound(ctx, kind, part, gm = false) {
 		return F.currentSound(ctx, kind, part, banks(ctx, kind, gm));
 	if (F.reportsSlot)
 		return null;
-	const S = ctx.store;
-	const at = whole(kind) || part == null ? ctx.sys : ctx.partAt(part);
-	const pre = { PERFORMANCES: 'Performance', MULTITIMBRES: 'Multitimbre' }[kind] || 'Patch';
-	const names = [`${pre} Bank Select MSB (CC# 0)`, `${pre} Bank Select LSB (CC# 32)`, `${pre} Program Number (PC)`];
-	// (none where nothing there chooses one: a Studio Canvas's system, which has no patch mode)
-	if (!at || !names.every((n) => ctx.map.has(at.id, n)))
+	const want = selectionOf(ctx, kind, part);
+	if (!want)
 		return null;
-	const want = names.map((n) => S.get(at, n));
-	for (const b of banks(ctx, kind, gm))
+	for (const b of banks(ctx, kind, gm)) {
 		for (let k = 0; k < b.count; k++) {
 			const s = b.sel(k);
 			if (s && s[0] === want[0] && s[1] === want[1] && s[2] === want[2])
 				return { bank: b, k };
 		}
+	}
 	return null;
 }
 
@@ -158,10 +164,11 @@ export function soundSlot(ctx, kind, part, gm = false) {
 
 // the slot a sound being edited came from, as READ chooses it again and WRITE stores it: "USER:012", a bank by its
 // short tag ("XP-B", not the board's name after it), USER as the machine calls it, a bank of one sound by its tag alone
-// (the JV-880's rhythm sets); null where it is in no bank
+// (the JV-880's rhythm sets), a GM2 sound by GM2's (which a patch mode may play too, the XV-5080's group GM); null where
+// it is in no bank
 export function slotLabel(ctx, kind, part) {
 	const num = (n) => String(n).padStart(3, '0');
-	const at = currentSound(ctx, kind, part, part != null);
+	const at = currentSound(ctx, kind, part, true);
 	if (at) {
 		const own = ownSlot(ctx, kind, at.bank, at.k);
 		if (own != null)
@@ -195,7 +202,7 @@ export function categoryOf(ctx, kind, bank, k) {
 	const rc = romCategories(ctx, kind, bank);
 	return rc ? rc[k] : null;
 }
-export const hasCategories = (ctx, kind, bank) => !!bank.category || kind === 'PATCHES' && (ctx.map.names.categories || []).length > 0
+export const hasCategories = (ctx, kind, bank) => !!bank.category || kind === 'PATCHES' && categoryNames(ctx, kind).abbr.length > 0
 	&& (bank.user ? ctx.machine.family.userCategories : !!romCategories(ctx, kind, bank));
 
 // USER's names (and any bank's with an address), read once and kept: the store holds them; a write or an import
@@ -220,7 +227,7 @@ export async function readUserNames(ctx, kind, alive, progress, bank = banksOf(c
 	const read = readSlots(kind, bank.id);
 	// (a bank whose names the emulated unit's memory holds: all of them from there, each time asked, with no port open
 	// too)
-	const F = ctx.machine.family, names = F.storedNames ? await get(ctx, F.storedNames(ctx, kind, bank)) : null;
+	const F = ctx.machine.family, names = F.storedNames ? await F.storedNames(ctx, kind, bank) : null;
 	if (names) {
 		names.forEach((b, k) => {
 			ctx.store.apply(ctx.store.leaf(entryAt(ctx, kind, k, bank)).base, b, false);

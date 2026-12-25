@@ -255,7 +255,8 @@ const pk = { kind: null, source: null, search: '' };
 export function soundPicker(ctx, part, only = null, o = {}) {
 	const C = o.catalog || null;
 	const kindsHere = C ? C.kinds : only ? [only] : ctx.machine.family.partKinds(ctx, part);
-	const gm = part != null;
+	// (the GM2 sounds: a part's, and the patch mode's where the family's plays them)
+	const gm = part != null || !!ctx.machine.family.patchGm;
 	// (a file's sound is heard from the edit buffer of its kind: none where the kind has none, a Sound Canvas's)
 	// (a copy reads a file's sound from the file: o.files lists them)
 	const noFiles = (k) => !!o.noFiles || (o.copy ? !o.files : !(kinds(ctx) || {})[k] || !kinds(ctx)[k].temp);

@@ -135,6 +135,11 @@ export function kit(ctx, H = null) {
 export const sliderRows = (n, list) => ({ node: h('div', { class: 'hsl', style: { gridTemplateColumns: Array(n).fill('max-content 104px').join(' ') } },
 	list.map(([label, s]) => [h('label', {}, label), s])), cols: Math.ceil(n * 2.4), h: 20 + 26 * (Math.ceil(list.length / n) - 1) });
 
+// values of one kind for several things in one box, a thing a column (heads, each w px wide) and a value a row: rows
+// [[label, [a node a column]]...]; title the box's
+export const valueGrid = (heads, rows, w, title = null) => h('div', { class: 'hsl', style: { gridTemplateColumns: `max-content ${heads.map(() => `${w}px`).join(' ')}`, columnGap: '6px' }, ...(title ? { title } : {}) },
+	h('span', {}), heads.map((t) => h('label', {}, t)), rows.map(([label, nodes]) => [h('label', {}, label), nodes]));
+
 // like things as rows of a group's grid (template its columns), a value a column: heads its headings ('' an empty
 // cell, null none), rows each row's cells in turn
 export const gridRows = (title, cols, hh, template, heads, rows) => ({ title, cols, h: hh, node: h('div', { class: 'assigns wrows', style: { gridTemplateColumns: template } },

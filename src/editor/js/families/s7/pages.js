@@ -12,6 +12,7 @@ import { PART, KEY, tabOf, stripOf, partsFrame, partList, midiTable, splitsTable
 import { noteName } from '../../map.js';
 import { platform } from '../../platform.js';
 import { isHeld } from '../../midi.js';
+import { unitRegion, unitText } from '../../direct.js';
 import { soundTools } from '../../head.js';
 import { records, writeRecord, recordStep } from '../../records.js';
 import { initData, hasInit } from '../../library.js';
@@ -30,17 +31,55 @@ const KINDS = { perf: ['Performance', 2, 64], ext: ['Extended Performance', 2, 6
 	sample: ['Sample', 3, 512], extp: ['Extended Partial', 3, 256] };
 const WORD = { perf: 'performance', patch: 'patch', partial: 'partial', sample: 'sample' };
 const WORDS = { perf: 'performances', patch: 'patches', partial: 'partials', sample: 'samples' };
-const num0 = (kind, n) => (kind === 'perf' ? `P${String(n + 1).padStart(2, '0')}` : String(n + 1).padStart(3, '0'));
+export const num0 = (kind, n) => (kind === 'perf' ? `P${String(n + 1).padStart(2, '0')}` : String(n + 1).padStart(3, '0'));
+
+// The programs that keep the volume's records in memory, byte for byte as an RQ1 gives them (a nibble pair a byte),
+// told by the title of the system that runs (direct.js's region 'system-title'): each kind's records are a region of
+// the emulated unit's ('memory-performances', 'memory-patches', 'memory-partials', 'memory-samples'); `partials` how
+// many of the partials' places a program keeps (the last is no partial's on some)
+const RECORDS = [
+	{ title: 'S-760 System  Ver. 2.24', partials: 255 },
+	...['2.21', '2.23', '2.24', '2.25'].map((v) => ({ title: `S-772 System Disk  Ver. ${v}`, partials: 255 })),
+	{ title: 'S-772 System Disk  Ver. 1.12', partials: 256 },
+];
+const REGION = { perf: 'memory-performances', patch: 'memory-patches', partial: 'memory-partials', sample: 'memory-samples' };
+// a record's size in memory, by its leaf (two nibbles a byte); a kind's records as the emulated unit keeps them
+const sizeOf = (ctx, kind) => ctx.store.leaf(rec(ctx, kind, 0)).bytes.length / 2;
+const countIn = (R, kind) => (kind === 'partial' ? R.partials : KINDS[kind][2]);
+const stored = (ctx, R, kind) => unitRegion(ctx, REGION[kind], countIn(R, kind) * sizeOf(ctx, kind));
+// the program the emulated unit runs, by its title: { id, names, R }, or null
+async function program(ctx) {
+	const title = await unitText(ctx, 'system-title');
+	const R = title && RECORDS.find((x) => x.title === title);
+	return R ? { id: R.title, names: true, R } : null;
+}
+const nibbles = (b) => Array.from(b).flatMap((x) => [x >> 4, x & 15]);
+// a kind's names read at once from the emulated unit's memory: whether they were
+async function namesOf(ctx, kind, { R }) {
+	if (!REGION[kind])
+		return false;
+	const size = sizeOf(ctx, kind), n = countIn(R, kind);
+	const got = await stored(ctx, R, kind);
+	if (!got)
+		return false;
+	for (let i = 0; i < n; i++) {
+		const at = rec(ctx, kind, i);
+		if (at)
+			ctx.store.apply(at.base, nibbles(got.subarray(i * size, i * size + 16)), true);
+	}
+	return true;
+}
 
 // the volume's records (records.js): a record's leaf, or null where the model has no such record (or n is none)
-const recs = (ctx) => ctx.own.s7R || (ctx.own.s7R = records(ctx, { key: 's7', where: 'in the volume', kinds: Object.fromEntries(Object.entries(KINDS).map(([kind, [word, digits, count]]) =>
+const recs = (ctx) => ctx.own.s7R || (ctx.own.s7R = records(ctx, { key: 's7', where: 'in the volume', program: () => program(ctx), names: (kind, p) => namesOf(ctx, kind, p),
+	changed: () => { delete ctx.own.s7keys; delete ctx.own.s7failed; ctx.s7keysAll = false; }, kinds: Object.fromEntries(Object.entries(KINDS).map(([kind, [word, digits, count]]) =>
 	[kind, { count, word: WORD[kind] || word.toLowerCase(), words: WORDS[kind] || `${word.toLowerCase()}s`, top: (n) => `${word} (${String(n + 1).padStart(digits, '0')})`,
 		num: (n) => num0(kind, n), name: (at) => nameOf(ctx.store, at), bytes: 32 }])) }));
-const rec = (ctx, kind, n) => recs(ctx).rec(kind, n);
+export const rec = (ctx, kind, n) => recs(ctx).rec(kind, n);
 
 // a record's name: 16 characters, a nibble pair each (bit 7 of one is not the name's); 7FH reads as a blank, and
 // an unused record's name (7FH, blanks and the colon after its category) as none
-function nameOf(S, at) {
+export function nameOf(S, at) {
 	if (!at)
 		return '';
 	const b = S.leaf(at).bytes;
@@ -68,21 +107,32 @@ const names = (S) => ({
 		}));
 	},
 });
-const nameBox = (S, at) => nameField(names(S), at, 'Name', 16);
+export const nameBox = (S, at) => nameField(names(S), at, 'Name', 16);
 
 // what the editor is on: a performance, a patch and a partial by their numbers (state.s7)
-const sel = (ctx) => ctx.state.s7 || (ctx.state.s7 = { perf: 0, patch: 0, partial: 0 });
+export const sel = (ctx) => ctx.state.s7 || (ctx.state.s7 = { perf: 0, patch: 0, partial: 0 });
 
-// The names of every record of a kind read once, a record a request: what the lists choose from (records.js)
-const readNames = (ctx, kind, alive, step) => recs(ctx).readNames(kind, alive, step);
-// Every named patch's key assignments read, a patch a request, after the patches' names: what tells where else a
-// partial is played.  A patch read whole, or its keys once, is not asked again; the pass stops where alive() says
-// the page no longer wants it (a picker opened, another page), and goes on from there the next time.  -> whether every
-// named patch's keys are known
+// The names of every record of a kind read once, a record a request (or from the emulated unit's memory): what the lists
+// choose from (records.js)
+export const readNames = (ctx, kind, alive, step) => recs(ctx).readNames(kind, alive, step);
+// Every named patch's key assignments read, a patch a request (at once from the emulated unit's memory where its
+// program is known, each time), after the patches' names: what tells where else a partial is played.  A patch read
+// whole, or its keys once, is not asked again; the pass stops where alive() says the page no longer wants it (a picker
+// opened, another page), and goes on from there the next time.  -> whether every named patch's keys are known
 const KEY_NAMES = range(HI - LO + 1).map((i) => `Partial Select Key # ${LO + i}`);
 async function readKeys(ctx, alive) {
+	if (!ctx.midi.connected())
+		return true;
+	// (from the emulated unit's memory each time, where it is known)
+	const p = await recs(ctx).program();
 	const S = ctx.store, done = ctx.own.s7keys || (ctx.own.s7keys = new Set()), failed = ctx.own.s7failed || (ctx.own.s7failed = new Set());
-	if (ctx.s7keysAll || !ctx.midi.connected())
+	if (p) {
+		if (!(await readNames(ctx, 'patch', alive)) || !alive())
+			return false;
+		if (await keysOf(ctx, p, done))
+			return (ctx.s7keysAll = true);
+	}
+	if (ctx.s7keysAll)
 		return true;
 	if (!(await readNames(ctx, 'patch', alive)) || !alive())
 		return false;
@@ -103,16 +153,33 @@ async function readKeys(ctx, alive) {
 	ctx.status('');
 	return (ctx.s7keysAll = alive());
 }
+// the named patches' key assignments read at once from the emulated unit's memory (the bytes of their span alone):
+// whether they were
+async function keysOf(ctx, { R }, done) {
+	const S = ctx.store, todo = used(ctx, 'patch', -1).map((n) => [n, rec(ctx, 'patch', n)]).filter(([, at]) => !S.leaf(at).known);
+	if (!todo.length)
+		return true;
+	const ps = KEY_NAMES.map((name) => ctx.map.param(todo[0][1].id, name)), lo = Math.min(...ps.map((x) => x.offset)) & ~1;
+	const hi = Math.max(...ps.map((x) => x.offset + x.size)), size = sizeOf(ctx, 'patch');
+	const got = await stored(ctx, R, 'patch');
+	if (!got)
+		return false;
+	for (const [n, at] of todo) {
+		S.apply(at.base + lo, nibbles(got.subarray(n * size + lo / 2, n * size + Math.ceil(hi / 2))), true);
+		done.add(at.base);
+	}
+	return true;
+}
 // whether a patch's key assignments are known (read whole, or by readKeys)
 const keysKnown = (ctx, at) => ctx.store.leaf(at).known || !!(ctx.own.s7keys && ctx.own.s7keys.has(at.base));
 
 // a page's own scan of names wanted while its mode is shown
-const here = (ctx) => { const mode = ctx.state.mode; return () => ctx.state.mode === mode; };
+export const here = (ctx) => { const mode = ctx.state.mode; return () => ctx.state.mode === mode; };
 // the records of a kind that have a name, and the one chosen whatever it has; a kind's records as a crumb's list
 const used = (ctx, kind, cur) => recs(ctx).used(kind, cur);
-const listOf = (ctx, kind, cur, go) => recs(ctx).listOf(kind, cur, go);
+export const listOf = (ctx, kind, cur, go) => recs(ctx).listOf(kind, cur, go);
 // a record chosen from the volume's records of its kind (pick(n), n -1 for none where o.off), and its box opening that
-const pickRecord = (ctx, e, kind, cur, pick, o = {}) => recs(ctx).pick(e, kind, cur, pick, o);
+export const pickRecord = (ctx, e, kind, cur, pick, o = {}) => recs(ctx).pick(e, kind, cur, pick, o);
 const recBox = (ctx, kind, n, pick, o = {}) => recs(ctx).box(kind, n, pick, o);
 
 // ------------------------------------------------------------------ INIT and COPY FROM

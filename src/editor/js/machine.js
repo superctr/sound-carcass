@@ -20,7 +20,7 @@ import { MACHINES } from './machines/index.js';
 import { describe } from './machine_kit.js';
 import { word } from './pagekit.js';
 import { askShared, mediaPages, useMachine } from './media.js';
-import { gainText } from './cdplayer.js';
+import { gainText, levelSlider } from './cdplayer.js';
 import { bindingsOf, setLine, captureChord, chordLabel, keysChanged, keyCapture } from './keys.js';
 
 // a model's title: scemu's player names its own, the browser's page the machines it knows
@@ -945,6 +945,25 @@ function instStartup(ctx) {
 		h('div', { class: 'hint' }, 'The unit’s own INST StartUp (SYSTEM), kept in its memory; a change takes effect when the machine starts again.'));
 }
 
+// The SD-90's Sample Rate: the rate its audio clock runs at, every output and USB's audio with it, kept in its memory and
+// taken as it starts, so only wanted until the machine starts again, as INST StartUp
+const SAMPLE_RATES = ['44.1 kHz', '48.0 kHz'];
+function sampleRate(ctx) {
+	const d = M.draft, info = M.info;
+	if (!info.running || info.profile.model !== d.model)
+		return null;
+	const now = setting(ctx, 'sample_rate');
+	if (!now || now.error || now.value == null)
+		return null;
+	const rate = now.wanted ?? now.value;
+	return section('SAMPLE RATE', SAMPLE_RATES[rate] || '',
+		h('div', { class: 'ctl' }, h('label', {}, 'Sample Rate'),
+			h('select', { title: 'The rate the unit runs at, its outputs and the computer’s audio with it: its own Sample Rate (SYSTEM); a change takes effect when the machine starts again',
+				onchange: (e) => wantSetting(ctx, 'sample_rate', e.value) },
+			SAMPLE_RATES.map((t, i) => h('option', { value: i, selected: rate === i }, t)))),
+		h('div', { class: 'hint' }, 'The unit’s own Sample Rate (SYSTEM), kept in its memory; a change takes effect when the machine starts again.'));
+}
+
 // The floppy drive's disk: an image of 720 KB or 1.44 MB, written in place
 function floppy(ctx) {
 	const d = M.draft, hw = hardware(d.model);
@@ -1346,8 +1365,8 @@ function audio(ctx) {
 	a.inputs && a.inputs.length ? routes(ctx, true) : null];
 }
 
-// a gain's slider, sent as it moves (`request` with the value after it; `keep` notes it in what the page shows); a
-// double click puts it back as it comes
+// a gain's slider, sent as it moves (`request` with the value after it; `keep` notes it in what the page shows); its
+// default, as it comes, marked, and a double click or the mark puts it back there
 function gainSlider(ctx, value, request, keep, title) {
 	const send = (v) => {
 		const r = ask(`${request} ${v}`);
@@ -1356,9 +1375,7 @@ function gainSlider(ctx, value, request, keep, title) {
 			keep(v);
 		ctx.render();
 	};
-	return h('div', { class: 'gain', title },
-		h('input', { type: 'range', min: 0, max: 127, step: 1, value, oninput: (e) => send(Number(e.value)), ondblclick: () => send(100) }),
-		h('span', { class: 'gain-v' }, gainText(value)));
+	return levelSlider(value, 100, send, { text: gainText, title });
 }
 
 // the pairs one way: each one's device and channels, and where it plays now
@@ -1817,7 +1834,7 @@ export const machinePage = {
 				'The unit is in a GM mode, where it answers no requests: what is shown was read before. A sound tab other than GM takes it out.') : null,
 				systemPage(ctx)];
 		return [problem(ctx), banner(ctx), note(),
-			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), txEdit(ctx), instStartup(ctx), firmware(ctx), profileRoms(ctx)),
+			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), txEdit(ctx), instStartup(ctx), sampleRate(ctx), firmware(ctx), profileRoms(ctx)),
 			(MACHINES[M.draft.model] || {}).toCome ? h('div', { class: 'hint' }, MACHINES[M.draft.model].toCome) : null];
 	},
 	reads(ctx) { return hasSystem(ctx) && (!M.info || (!ctx.noMachine && sub(ctx) === 'System')) ? systemReads(ctx) : []; },

@@ -221,6 +221,10 @@ export async function makeContext() {
 		waveNames: (type, id) => waveLists[`${type}:${id}`] || null,
 		waveGroups,
 		groupLabel,
+		// wave names the machine learns as it runs (a sampler's samples, by group), beside the firmware's
+		wavesKnown(lists) {
+			waveLists = { ...waveLists, ...lists };
+		},
 		// the firmware's tables in: the wave names, the boards' names, the effects, the curves and the sounds' names
 		tablesRead(t) {
 			// a map's own wave names kept (a Studio Canvas's), the firmware's added
@@ -254,6 +258,6 @@ export async function makeContext() {
 		wireChannels(ctx);
 	// (a family's own: what an edit brings with it, as one step to undo)
 	if (store && machine.family && machine.family.follows)
-		store.follows = (at, p, v) => machine.family.follows(ctx, at, p, v);
+		store.follows = (at, p, v, old) => machine.family.follows(ctx, at, p, v, old);
 	return ctx;
 }
