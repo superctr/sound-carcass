@@ -733,6 +733,83 @@ void scemu_cd_stop(scemu_t *m, int drive);
 /* a SCSI CD-ROM drive's speed, a multiple of 150 kB/s: 2 when it is attached */
 void scemu_set_cd_speed(scemu_t *m, int drive, unsigned speed);
 
+//! The class of the function on a machine's USB port.
+typedef enum scemu_usb_class
+{
+	SCEMU_USB_NONE,        //!< nothing enumerated
+	SCEMU_USB_STORAGE,     //!< mass storage over the bulk-only transport
+	SCEMU_USB_MIDI,        //!< USB MIDI, the class's or Roland's own
+	SCEMU_USB_OTHER
+} scemu_usb_class_t;
+
+//! The function on a machine's USB port, as the library's host found it.
+typedef struct scemu_usb_function
+{
+	scemu_usb_class_t kind;   //!< SCEMU_USB_NONE until it is enumerated.
+	uint16_t vendor;          //!< The device descriptor's idVendor.
+	uint16_t product;         //!< Its idProduct.
+	uint16_t release;         //!< Its bcdDevice.
+	char manufacturer[64];    //!< The string descriptors in ASCII, '?' for other characters; "" where there is none.
+	char name[64];            //!< The product string.
+	char serial[64];          //!< The serial number string.
+	bool ready;               //!< Storage: a medium there, as TEST UNIT READY (asked each second) and READ CAPACITY say.
+	bool removable;           //!< Storage: INQUIRY's RMB.
+	char inquiry[29];         //!< Storage: INQUIRY's vendor, product and revision as sent, 28 characters.
+	uint32_t block_size;      //!< Storage: READ CAPACITY's block length.
+	uint64_t blocks;          //!< Storage: READ CAPACITY's last block plus one.
+	uint32_t sense;           //!< Storage: the last REQUEST SENSE, its key << 16 | ASC << 8 | ASCQ.
+} scemu_usb_function_t;
+
+//! A storage job's state.
+typedef enum scemu_usb_job
+{
+	SCEMU_USB_IDLE,        //!< none asked since the function was enumerated
+	SCEMU_USB_BUSY,
+	SCEMU_USB_DONE,
+	SCEMU_USB_FAILED       //!< refused by the function, cancelled, or the function gone
+} scemu_usb_job_t;
+
+//! Whether the library models the machine's USB port, so that scemu_usb_plug takes the cable.
+bool scemu_usb_port(const scemu_t *m);
+//! Puts the cable between the machine's USB port and the library's host in (true) or takes it out, at any time.
+/*!
+ * Out as every machine starts.  In, the host powers the bus, and once the machine's program connects its function it
+ * resets and enumerates it and starts a storage function (INQUIRY, TEST UNIT READY until it is ready, READ CAPACITY),
+ * all in the machine's time as scemu_process runs it: a full-speed bus, about 1.2 MB/s of bulk data at most.  A MIDI
+ * function's event packets go out on its bulk OUT as the machine's USB MIDI port gives them, sixteen at most a
+ * transaction, and its bulk IN is asked again at once after data and each millisecond after a NAK.  Put in
+ * or taken out while the machine runs, the machine sees Vbus change; put in before its first frame after
+ * scemu_create or scemu_reset, the cable was in at power-on, and the machine sees Vbus present with no change.  The
+ * cable stays in across scemu_reset (in at power-on again) and a state loaded, after which the link starts anew; a
+ * state holds no part of the host.
+ *
+ * \return false, with scemu_error, on a machine whose USB port the library does not model (scemu_usb_port).
+ */
+bool scemu_usb_plug(scemu_t *m, bool in);
+//! Whether the cable is in.
+bool scemu_usb_plugged(const scemu_t *m);
+//! The function on the port.
+/*!
+ * \return false while none is enumerated: the cable out, the machine's program not connected, or enumeration under way.
+ */
+bool scemu_usb_function(const scemu_t *m, scemu_usb_function_t *out);
+//! Starts reading `count` blocks from `block` of a ready storage function into `data`.
+/*!
+ * The job runs as the machine runs, one at a time; `data` must stay until it ends (scemu_usb_job).  A host that wants
+ * the transfer quick runs the machine unheard meanwhile.
+ *
+ * \return false where no storage function is ready or a job is under way.
+ */
+bool scemu_usb_storage_read(scemu_t *m, uint64_t block, uint32_t count, void *data);
+//! Starts writing `count` blocks from `data` at `block`, as scemu_usb_storage_read.
+bool scemu_usb_storage_write(scemu_t *m, uint64_t block, uint32_t count, const void *data);
+//! Starts an eject, as a computer's: PREVENT ALLOW MEDIUM REMOVAL allowing it, then START STOP UNIT with LoEj.
+bool scemu_usb_storage_eject(scemu_t *m);
+//! The job's state, and the blocks it has moved in *blocks_done (NULL for none).
+scemu_usb_job_t scemu_usb_job(const scemu_t *m, uint32_t *blocks_done);
+//! Ends the job once the command under way is done; it then reads SCEMU_USB_FAILED.
+void scemu_usb_cancel(scemu_t *m);
+
 //! How a command on the SCSI host ended.
 typedef enum scemu_scsi_error
 {

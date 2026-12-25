@@ -4,6 +4,7 @@
 #include "scemu/scemu_internal.h"
 #include "periph/lcd.h"
 #include "analog/analog.h"
+#include "periph/usb_host.h"
 #include "periph/scsi.h"
 #include "periph/smartmedia.h"
 #include "cpu/sh2.h"
@@ -845,6 +846,74 @@ void scemu_set_boot_hook(scemu_t *m, void (*hook)(void *user), void *user)
 {
 	m->boot_hook = hook;
 	m->boot_user = user;
+}
+
+/* ---------------------------------------------------------------- USB */
+
+bool scemu_usb_port(const scemu_t *m)
+{
+	return m->board->usb_port() != nullptr;
+}
+
+bool scemu_usb_plug(scemu_t *m, bool in)
+{
+	UsbHost *h = m->board->usb_port();
+	m->error = h ? nullptr : "the machine has no USB port the library models";
+	if (h)
+		h->plug(in);
+	return h != nullptr;
+}
+
+bool scemu_usb_plugged(const scemu_t *m)
+{
+	const UsbHost *h = m->board->usb_port();
+	return h && h->plugged();
+}
+
+bool scemu_usb_function(const scemu_t *m, scemu_usb_function_t *out)
+{
+	const UsbHost *h = m->board->usb_port();
+	if (!h || h->function().kind == SCEMU_USB_NONE)
+		return false;
+	if (out)
+		*out = h->function();
+	return true;
+}
+
+bool scemu_usb_storage_read(scemu_t *m, uint64_t block, uint32_t count, void *data)
+{
+	UsbHost *h = m->board->usb_port();
+	return h && h->storage_read(block, count, data);
+}
+
+bool scemu_usb_storage_write(scemu_t *m, uint64_t block, uint32_t count, const void *data)
+{
+	UsbHost *h = m->board->usb_port();
+	return h && h->storage_write(block, count, data);
+}
+
+bool scemu_usb_storage_eject(scemu_t *m)
+{
+	UsbHost *h = m->board->usb_port();
+	return h && h->storage_eject();
+}
+
+scemu_usb_job_t scemu_usb_job(const scemu_t *m, uint32_t *blocks_done)
+{
+	const UsbHost *h = m->board->usb_port();
+	if (!h)
+	{
+		if (blocks_done)
+			*blocks_done = 0;
+		return SCEMU_USB_IDLE;
+	}
+	return h->job(blocks_done);
+}
+
+void scemu_usb_cancel(scemu_t *m)
+{
+	if (UsbHost *h = m->board->usb_port())
+		h->cancel();
 }
 
 /* ---------------------------------------------------------------- the SCSI host */

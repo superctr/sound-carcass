@@ -13,7 +13,7 @@
 namespace scemu
 {
 namespace core { class StateRegistry; }
-namespace periph { class ScsiTarget; class ScsiHost; }
+namespace periph { class ScsiTarget; class ScsiHost; class UsbHost; }
 namespace analog { struct Stage; }
 
 namespace board
@@ -243,6 +243,7 @@ public:
 	virtual Drives *drives() { return nullptr; }
 	virtual Inputs *inputs() { return nullptr; }
 	virtual Video *video() { return nullptr; }
+	virtual periph::UsbHost *usb_port() { return nullptr; }
 	//! A second initiator on the machine's SCSI bus, which its controller answers as a target: none by default.
 	virtual periph::ScsiHost *scsi_host() { return nullptr; }
 	virtual ExtPort *ext_port() { return nullptr; }
