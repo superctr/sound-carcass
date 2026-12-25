@@ -6,6 +6,8 @@
 #include <cstring>
 #include <memory>
 
+#include "core/owned.h"
+
 namespace scemu::core
 {
 
@@ -309,11 +311,11 @@ private:
 	bool active_ = false;
 	bool watching_ = false;
 	Record rec_[RECORDS] = {};
-	std::unique_ptr<uint8_t[]> regs_;
-	std::unique_ptr<Access[]> log_;
-	std::unique_ptr<Byte[]> seen_;
-	std::unique_ptr<Byte[]> watch_;
-	std::unique_ptr<uint8_t[]> watch_regs_;
+	Owned<uint8_t[]> regs_;
+	Owned<Access[]> log_;
+	Owned<Byte[]> seen_;
+	Owned<Byte[]> watch_;
+	Owned<uint8_t[]> watch_regs_;
 	int used_ = 0;
 	int logged_ = 0;
 	int steps_ = 0;

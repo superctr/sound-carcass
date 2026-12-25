@@ -29,33 +29,34 @@ void MidiQueue::reset()
 
 void MidiQueue::push(int port, uint8_t byte, uint32_t frame)
 {
-	port &= ports - 1;
+	port = slot(port);
 	if (count[port] >= MIDI_QUEUE_SIZE)
 	{
 		drops++;
 		return;
 	}
-	const uint32_t slot = (head[port] + count[port]) % MIDI_QUEUE_SIZE;
-	events[port][slot].frame = frame;
-	events[port][slot].byte = byte;
+	const uint32_t at = (head[port] + count[port]) % MIDI_QUEUE_SIZE;
+	events[port][at].frame = frame;
+	events[port][at].byte = byte;
 	count[port]++;
 }
 
 uint32_t MidiQueue::room(int port) const
 {
-	return MIDI_QUEUE_SIZE - count[port & (ports - 1)];
+	return MIDI_QUEUE_SIZE - count[slot(port)];
 }
 
 bool MidiQueue::empty(int port) const
 {
-	return !count[port & (ports - 1)];
+	return !count[slot(port)];
 }
 
 uint32_t MidiQueue::backlog(int port) const
 {
+	port = slot(port);
 	if (!baud || unpaced)
 		return 0;
-	return (uint32_t)((uint64_t)count[port & (ports - 1)] * byte_units / baud);
+	return (uint32_t)((uint64_t)count[port] * byte_units / baud);
 }
 
 void MidiQueue::deliver(uint32_t frame, TakeFn take, void *user)

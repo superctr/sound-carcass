@@ -38,6 +38,8 @@ public:
 	uint32_t backlog(int port) const;
 	void deliver(uint32_t frame, TakeFn take, void *user);
 	void state(StateRegistry *reg);
+	/* a port's slot: a port past the last wraps round, as a host's port groups do on a board with fewer */
+	int slot(int port) const { return (int)((unsigned)port % (unsigned)ports); }
 
 	int ports;
 	Event events[MIDI_QUEUE_PORTS][MIDI_QUEUE_SIZE];
