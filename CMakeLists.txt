@@ -63,6 +63,8 @@ add_library(scemu_core STATIC
 	src/cpu/sh7034.cpp
 	src/cpu/sh7709.cpp
 	src/cpu/sh2_jit.cpp
+	src/cpu/necv.cpp
+	src/cpu/v50.cpp
 	src/dsp/xp.cpp
 	src/dsp/xv.cpp
 	src/dsp/xv_drc.cpp
@@ -75,6 +77,12 @@ add_library(scemu_core STATIC
 	src/dsp/sp.cpp
 	src/dsp/tvf.cpp
 	src/dsp/ep.cpp
+	src/dsp/korg_tg.cpp
+	src/dsp/korg_vdf.cpp
+	src/dsp/korg_mde.cpp
+	src/dsp/korg_tg88.cpp
+	src/dsp/korg_ws89.cpp
+	src/dsp/korg_df88.cpp
 	src/analog/analog.cpp
 	src/analog/jd990_out.cpp
 	src/analog/jv880_out.cpp
@@ -85,6 +93,7 @@ add_library(scemu_core STATIC
 	src/analog/sc88_out.cpp
 	src/analog/s770_out.cpp
 	src/analog/s7_in.cpp
+	src/analog/korg_out.cpp
 	src/periph/uipc.cpp
 	src/periph/sc88_hle.cpp
 	src/periph/sc55_hle.cpp
@@ -113,6 +122,8 @@ add_library(scemu_core STATIC
 	src/periph/ee93c46.cpp
 	src/periph/mb89352.cpp
 	src/periph/cs8427.cpp
+	src/periph/korg_mute.cpp
+	src/periph/korg_ksp_hle.cpp
 	src/core/state.cpp
 	src/core/midi_queue.cpp
 	src/core/jit.cpp
@@ -167,6 +178,19 @@ if(PUGL_FOUND)
 endif()
 
 # the library: every machine's board on the shared CPUs, chips and peripherals
+# the waveshaper's table for the 01R/W, built in until its ROM is dumped
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ws89_bundle.cpp
+	COMMAND ${CMAKE_COMMAND} -DBASE=${CMAKE_CURRENT_SOURCE_DIR}/src/board -DFILES=w01r_ws89.bin -DNAME=ws89_bundle -DNAMESPACE=scemu::board
+	        -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/ws89_bundle.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+	DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/board/w01r_ws89.bin ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+	VERBATIM)
+# the Korgs' new memory cards, as each unit's own format of a card leaves it on a blank memory
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/card_bundle.cpp
+	COMMAND ${CMAKE_COMMAND} -DBASE=${CMAKE_CURRENT_SOURCE_DIR}/src/board
+	        "-DFILES=m1r=${CMAKE_CURRENT_SOURCE_DIR}/src/board/m1r_card.bin,01rw=${CMAKE_CURRENT_SOURCE_DIR}/src/board/w01r_card.bin"
+	        -DNAME=card_bundle -DNAMESPACE=scemu::board -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/card_bundle.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+	DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/board/m1r_card.bin ${CMAKE_CURRENT_SOURCE_DIR}/src/board/w01r_card.bin ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/bundle.cmake
+	VERBATIM)
 add_library(scemu STATIC src/scemu/scemu.cpp src/scemu/midi_map.cpp src/scemu/modes.cpp src/board/models.cpp src/periph/wave_rom.cpp src/periph/tc160g22af.cpp
 	src/board/sc88.cpp
 	src/board/sc8850.cpp
@@ -187,6 +211,10 @@ add_library(scemu STATIC src/scemu/scemu.cpp src/scemu/midi_map.cpp src/scemu/mo
 	src/board/s760.cpp
 	src/board/s770.cpp
 	src/board/fantom.cpp
+	src/board/m1r.cpp
+	src/board/w01r.cpp
+	${CMAKE_CURRENT_BINARY_DIR}/ws89_bundle.cpp
+	${CMAKE_CURRENT_BINARY_DIR}/card_bundle.cpp
 )
 target_include_directories(scemu PUBLIC src)
 scemu_library_options(scemu)
