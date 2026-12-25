@@ -599,6 +599,8 @@ async function turn(steps) {
 	return true;
 }
 async function knob(which, v) {
+	if (typeof which === 'number' && typeof v === 'number' && P().control && P().control(which, null) != null)
+		return P().control(which, v);
 	const a = P().knob(which, v);
 	if (a && a.error)
 		throw new Error(`knob ${which}: ${a.error}`);

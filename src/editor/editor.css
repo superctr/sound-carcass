@@ -552,7 +552,7 @@ svg.wheels { display: block; flex: none; }
 .keys-ctl { display: flex; flex-direction: column; justify-content: center; gap: 2px; flex: none; width: 92px; padding: 0 4px; }
 .keys-ctl select { font-size: 10.5px; padding: 0 2px; height: 16px; width: 100%; }
 .keys-ctl-row { display: flex; align-items: center; gap: 2px; }
-.keys-ctl-row button { font-size: 11px; padding: 0 6px; height: 16px; line-height: 14px; }
+.keys-ctl-row button, .wsstep button { font-size: 11px; padding: 0 6px; height: 16px; line-height: 14px; }
 .keys-oct { flex: 1; text-align: center; font-size: 10px; color: var(--dim); }
 #status {
 	display: flex; justify-content: space-between; gap: 12px; align-items: center; background: var(--pane);
@@ -991,6 +991,19 @@ dialog.mediadlg.samplesdlg.loopdlg { width: 600px; }
 .drop .crow.sel .pos { color: var(--white); }
 .drop .crow.sep { border-top: 1px solid var(--line2); }
 .drop .crow.curve { height: 32px; gap: 10px; }
+/* waveshaping tables dropped as a grid, each drawn */
+.drop.wsdrop { padding: 6px; }
+.wsgrid { display: grid; }
+/* WS's table between its − and +, which take the box's height wherever it stands */
+.wsstep { display: flex; align-items: stretch; gap: 3px; }
+.wsstep > .ctl { flex: 1; min-width: 0; }
+.wsstep button { height: auto; line-height: 12px; flex: none; }
+.wscell { display: flex; flex-direction: column; align-items: center; height: 86px; padding-top: 3px; border-radius: 4px; cursor: pointer; }
+.wscell:hover { background: var(--line); }
+.wscell.sel, .wscell.sel:hover { background: var(--sel); color: var(--white); }
+.wscell .wsn { display: flex; gap: 5px; width: 104px; justify-content: center; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.wscell .wsn b { color: var(--accent); font: 10px var(--mono); padding-top: 1px; }
+.wscell.sel .wsn b { color: var(--white); }
 
 /* row 2: what the page edits, on a strip of one height whatever the width */
 .kstrip { display: flex; gap: 6px; align-items: stretch; }

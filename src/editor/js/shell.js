@@ -874,6 +874,8 @@ export async function startShell(ctx, hostFrame = null) {
 		// LIBRARY's page of the card slot's and the floppy drive's media
 		library: (page) => goto('LIBRARY', page),
 		monitor: () => state.mode === 'MONITOR',
+		// what switching off loses, asked first where it is something
+		switchingOff: () => (ctx.machine && ctx.machine.restartLoss ? ctx.machine.restartLoss(ctx) : ''),
 		// switched off and on, the same machine booted again: the unit found and read as at the start
 		switchedOn: () => { if (machine.switchedOn) machine.switchedOn(ctx); return ports ? ports.reconnect() : null; },
 		// the emulated unit switched off or starting: out of reach; on again, read by switchedOn where the switch is

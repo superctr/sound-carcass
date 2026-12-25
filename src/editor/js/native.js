@@ -43,6 +43,9 @@ const panel = H.machine && ask('volume') ? {
 	dial: (steps) => ask(`dial ${steps}`),
 	// an encoder beside the glass turned (the SD-90's V1-V3, 0-2)
 	knob: (n, steps) => ask(`knob ${n} ${steps}`),
+	// a panel control that stands where it is put (the Korgs' VALUE), by its number: where it stands, 0-1023, put at v
+	// where given; null where the machine has no such control
+	control: (n, v) => { const a = ask(v == null ? `control ${n}` : `control ${n} ${Math.round(v)}`); return a && a.value != null ? a.value : null; },
 	lamps: () => {
 		const a = ask('lamps');
 		return a && a.lamps != null ? { lamps: a.lamps >>> 0, dim: (a.dim || 0) >>> 0, display: a.display !== false, marks: !!a.marks, power: a.power || 'on', segments: a.segments || null,

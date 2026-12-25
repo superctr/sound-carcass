@@ -105,6 +105,9 @@ export async function makeContext() {
 	const machine = machineOf(model);
 	// a machine without an address map yet has its panel and MACHINE alone
 	const map = machine.map === null ? null : await AddressMap.load(machine.map || model);
+	// what a machine's pages read of its map under names of their own (a Korg's)
+	if (map && machine.family.mapMade)
+		await machine.family.mapMade(map, machine);
 	const midi = new Midi(map ? map.modelId : [], map ? map.addrBytes : 4);
 	// a unit whose own pace between an answer's messages is longer than the default's (machine.pace.gap, ms)
 	if (machine.pace && machine.pace.gap)
@@ -123,7 +126,8 @@ export async function makeContext() {
 		midi.ring = { ...machine.pace.ring, pad: toAddr(machine.pace.ring.pad) };
 	if (machine.universalAll)
 		midi.universalAll = true;
-	const store = map ? new Store(map, midi) : null;
+	// (a family whose unit is reached another way than by addresses makes its own: a Korg's)
+	const store = map ? (machine.family.makeStore ? machine.family.makeStore(map, midi, machine) : new Store(map, midi)) : null;
 	if (store)
 		store.runs = machine.runs || null;
 	// a name's characters where a machine's are not twelve

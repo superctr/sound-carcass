@@ -18,6 +18,7 @@ import { setting } from './direct.js';
 import { view } from './view.js';
 import { MACHINES } from './machines/index.js';
 import { describe } from './machine_kit.js';
+import { sendingCut, sendingLoss } from './dumps.js';
 import { word } from './pagekit.js';
 import { askShared, mediaPages, useMachine } from './media.js';
 import { showButton } from './storage.js';
@@ -43,7 +44,8 @@ const PAGES = ['Hardware', 'System', 'States', 'ROM sets', LIBRARY_PATHS, 'MIDI'
 const GROUPS = [['PROFILE', ['Hardware', 'System', 'States']], ['SETTINGS', ['ROM sets', LIBRARY_PATHS, 'MIDI', 'Audio', 'Keys']],
 	['ABOUT', ['About']]];
 // the system settings of system.js: an XV's or a JV's, by its address map (a Sound Canvas's are on its PATCH)
-const hasSystem = (ctx) => !!ctx.map && ctx.machine.system !== false;
+// (or a page of the machine's own: a Korg's global data)
+const hasSystem = (ctx) => (!!ctx.map || !!ctx.machine.systemPage) && ctx.machine.system !== false;
 // an XV or a JV in a GM mode, which MACHINE leaves it in and which answers no reads
 const quietInGm = (ctx) => {
 	const F = ctx.machine.family;
@@ -375,7 +377,8 @@ export function switchedOn() {
 
 // another profile played: the machine started again with it
 async function play(ctx, name) {
-	if (edited() && !(await platform.confirm('Drop the changes not written, and play the other profile?')))
+	const loss = sendingLoss();
+	if ((edited() || loss) && !(await platform.confirm(`${edited() ? 'Drop the changes not written, and play' : 'Play'} the other profile?${loss}`)))
 		return;
 	act(ctx.render, `switch ${name}${again(ctx)}`);
 }
@@ -530,8 +533,18 @@ function banner(ctx) {
 			h('span', {}, edited() ? `${plugin() ? 'The instrument’s settings have' : 'The profile has'} changes that take effect when they are applied: APPLY ${plugin() ? 'keeps' : 'writes'} them and starts the machine again${orPower(ctx)}.`
 				: `Changes are written that take effect when they are applied: APPLY starts the machine again with them${orPower(ctx)}.`),
 			edited() || wanting() ? h('button', { title: 'Back to the profile as its file has it', onclick: () => { before(null); if (wanting()) ask('wanted drop'); fetchInfo(); changed.emit(); ctx.render(); bar(); } }, 'REVERT') : null,
-			h('button', { class: 'warm', title: 'Write the changes and start the machine again with them', onclick: () => apply(ctx) }, 'APPLY'));
+			h('button', { class: 'warm', title: 'Write the changes and start the machine again with them', onclick: () => askApply(ctx) }, 'APPLY'));
 	});
+}
+
+// what a restart loses of the machine's own (a Korg's sounds still on their way to it), said; '' for nothing
+export const restartLoss = (ctx) => (ctx.machine && ctx.machine.restartLoss ? ctx.machine.restartLoss(ctx) : '');
+// APPLY, asked first where the restart loses something
+async function askApply(ctx) {
+	const loss = restartLoss(ctx);
+	if (loss && !(await platform.confirm(`Apply the changes and start the machine again?${loss}`)))
+		return;
+	apply(ctx);
 }
 
 // a sentence ended
@@ -549,7 +562,8 @@ function overview(ctx) {
 			platform.browse ? h('div', { class: 'grid' },
 				h('button', { title: 'Bring in a profile of the player’s (its file, its battery memory and its card beside it): the machine starts again with it',
 					onclick: async () => {
-						if (edited() && !(await platform.confirm('Drop the changes not kept, and bring in a profile?')))
+						const loss = sendingLoss();
+						if ((edited() || loss) && !(await platform.confirm(`${edited() ? 'Drop the changes not kept, and bring' : 'Bring'} in a profile?${loss}`)))
 							return;
 						const path = await platform.browse({ kind: 'open', title: 'Import a profile', start: '~', filters: [['Profiles', 'conf']] });
 						if (path)
@@ -584,8 +598,9 @@ function overview(ctx) {
 }
 
 // a board as the page names it: Roland's by label and title (by its header's name where that starts with the label and
-// there is no title), another by the name in its header
-const boardName = (b) => (b.label && b.title ? `${b.label}: ${b.title}`
+// there is no title), a Korg card, whose label is its series, and another by the name in its header
+const boardName = (b) => (b.label === 'M1' || b.label === '01/W' ? b.name || `${b.label} PCM card without a name`
+	: b.label && b.title ? `${b.label}: ${b.title}`
 	: b.label && !(b.name || '').startsWith(b.label) ? b.label : b.name || '?');
 const fileOf = (path) => path.split('/').pop();
 
@@ -866,7 +881,7 @@ function samplerPage(ctx) {
 		h('div', { class: 'hint' }, 'Booted from directly and never written, leaving the drive free.'),
 	] : null;
 	const board = hw.option_board ? h('div', { class: 'ctl' }, h('label', {}, hw.option_board),
-		h('select', { title: `Whether the ${hw.option_board} is fitted (its CRT and EXT CTRL port); the firmware looks for it at power-on`,
+		h('select', { title: hw.option_board_out ? 'The 01/W Pro’s wave ROMs in place of the rack’s: the third and fourth banks at their full 16 bits, and a fifth' : `Whether the ${hw.option_board} is fitted (its CRT and EXT CTRL port); the firmware looks for it at power-on`,
 			onchange: (e) => edit(null, () => { d.option_board = e.value === 'yes'; }) },
 		h('option', { value: 'no', selected: !d.option_board }, 'Not fitted'),
 		h('option', { value: 'yes', selected: !!d.option_board }, 'Fitted'))) : null;
@@ -1621,9 +1636,11 @@ async function loadState(ctx, path) {
 		M.note = c ? c.error || c.refuse : 'Not loaded.';
 		return ctx.render();
 	}
-	if (c.warn && !(await platform.confirm(`${c.warn} Load the state anyway?`)))
+	const loss = sendingLoss();
+	if ((c.warn || loss) && !(await platform.confirm(`${c.warn ? `${c.warn} ` : ''}Load the state${c.warn ? ' anyway' : ''}?${loss}`)))
 		return;
 	if (act(ctx.render, `state-load ${path}`)) {
+		sendingCut();
 		ctx.status(`Loaded: ${stemOf(path)}.`);
 		ctx.render();
 	}
@@ -1778,7 +1795,7 @@ function shown(ctx) {
 			section('UNIT', ctx.machine.title, h('div', { class: 'grid' }, cards.length
 				? cards.map(([s, c]) => h('span', {}, h('b', { style: { color: 'var(--accent)' } }, s.toUpperCase()), ` ${c}`))
 				: h('span', { class: 'hint' }, 'No boards fitted.')))),
-		hasSystem(ctx) ? systemPage(ctx) : null,
+		hasSystem(ctx) ? (ctx.machine.systemPage ? ctx.machine.systemPage(ctx, {}) : systemPage(ctx)) : null,
 	];
 }
 
@@ -1866,7 +1883,7 @@ export const machinePage = {
 		if (sub(ctx) === 'System')
 			return [problem(ctx), banner(ctx), quietInGm(ctx) ? h('div', { class: 'hint' },
 				'The unit is in a GM mode, where it answers no requests: what is shown was read before. A sound tab other than GM takes it out.') : null,
-				systemPage(ctx)];
+				ctx.machine.systemPage ? ctx.machine.systemPage(ctx, { want: (key, value) => wantSetting(ctx, key, value) }) : systemPage(ctx)];
 		return [problem(ctx), banner(ctx), note(),
 			h('div', { class: 'machine' }, overview(ctx), memory(ctx), boards(ctx), samplerPage(ctx), storage(ctx), floppy(ctx), analogStage(ctx), txEdit(ctx), instStartup(ctx), sampleRate(ctx), firmware(ctx), profileRoms(ctx)),
 			(MACHINES[M.draft.model] || {}).toCome ? h('div', { class: 'hint' }, MACHINES[M.draft.model].toCome) : null];

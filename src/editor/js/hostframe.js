@@ -10,7 +10,7 @@
 //   above(o)            what stands above the page, a promise of it: the unit's panel (panel.js) in one of its views
 //                       or put away, and the editor under it shown or put away, the window sized to the panel then.
 //                       o is the shell's part of it: textGlass, midiLamp, controllers, library(page), monitor(),
-//                       switchedOn(), powered(power, hard), showSoon(), resumed().  It answers
+//                       switchingOff(), switchedOn(), powered(power, hard), showSoon(), resumed().  It answers
 //                       { panel, changed (a signal: the view changed), view() the view kept, shown() the view drawn,
 //                       editor() whether the editor is shown, button() the mode bar's button for it, node() its
 //                       element, show() its first drawing, showEditor(on, kept), keyDown(e), keyUp(e), blur(),
@@ -90,6 +90,7 @@ async function above(ctx, o) {
 		media: platform.machine ? { ...panelMedia(ctx), library: (page) => { if (!ui.editor) showEditor(true, true); o.library(page); },
 			pages: () => mediaPages(ctx) } : null,
 		monitor: () => o.monitor() && ui.editor, switchingOn: () => switchingOn(ctx),
+		switchingOff: o.switchingOff,
 		switchedOn: () => { switchedOn(); return o.switchedOn(); },
 		powered: o.powered }) : null;
 	// the view asked for or kept, where the machine has it; else the full panel, or the compact one without

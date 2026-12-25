@@ -158,3 +158,18 @@ export const noModes = {
 	playsRhythm: () => false,
 	reportsSlot: false,
 };
+
+// the family of a unit without pages of its own yet: the panel, LIBRARY's MEDIA pages (library.js) and MACHINE, the
+// unit reached through its keys and its MIDI
+export const fx = {
+	id: 'fx',
+	...noModes,
+	tabFor: () => 'MACHINE',
+	partKinds: () => [],
+	channel: () => 0,
+	async connect() { return false; },
+};
+
+// the description such a unit's starts from: the panel, LIBRARY's MEDIA pages and MACHINE, no address map yet
+export const FX = { family: fx, map: null, modes: ['LIBRARY', 'MACHINE'], sounds: {}, strip: null, tables: null, gs: null, system: false,
+	device: 0, systemControls: [], names: {}, mameNvram: false, compact: false };

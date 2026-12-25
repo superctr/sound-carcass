@@ -6,6 +6,8 @@
 //   platform.unit.region(name, offset, count)
 //                                        a part of the unit's memory by name, where the host knows the firmware
 //   platform.board(socket)               a fitted board's image read: its waves and banks
+//   platform.panel.lamps(), platform.machine('card-in'), ('pcm-in')
+//                                        the cards in the unit's slots
 //   platform.machine('unit-setting KEY [VALUE]')
 //                                        a setting the emulated unit keeps in its memory, read or set
 //
@@ -98,6 +100,40 @@ function ask(request) {
 	} catch {
 		return null;
 	}
+}
+
+// The emulated unit's card slots as the host has them: { card, pcm }, each the image's path in it where the host
+// gives it, else 'in' for a card in the slot as its lamps' answer tells it; '' an empty slot, null where the machine
+// has no such slot.  null where the editor runs on no emulated unit
+export function slots(ctx) {
+	if (!emulated(ctx) || !platform.panel || !platform.panel.lamps)
+		return null;
+	const l = platform.panel.lamps() || {};
+	const held = (slot, request) => {
+		if (l[slot] == null)
+			return null;
+		const a = platform.machine ? ask(request) : null;
+		return a && typeof a.path === 'string' ? a.path : l[slot] ? 'in' : '';
+	};
+	return { card: held('card', 'card-in'), pcm: held('pcm', 'pcm-in') };
+}
+// fn(now, was) told as a card goes into or out of a slot of the emulated unit (slots), looked at every SLOTS_MS; nothing
+// is told over MIDI alone.  Answers a function that stops it
+const SLOTS_MS = 250;
+export function watchSlots(ctx, fn) {
+	let was = slots(ctx), timer = null, on = true;
+	const look = () => {
+		timer = null;
+		if (!on)
+			return;
+		const now = slots(ctx);
+		if (now && was && (now.card !== was.card || now.pcm !== was.pcm))
+			fn(now, was);
+		was = now || was;
+		timer = platform.timer(look, SLOTS_MS);
+	};
+	timer = platform.timer(look, SLOTS_MS);
+	return () => { on = false; if (timer) platform.cancel(timer); };
 }
 
 // whether the host keeps the emulated unit's settings: the editor on the emulated unit, and a host that answers

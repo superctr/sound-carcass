@@ -93,6 +93,8 @@ export class Midi {
 		this.views = [];
 		this.identified = null;       // the identity request's answer awaited (askIdentity)
 		this.collecting = null;       // a bulk dump being taken (collect)
+		this.answered = null;         // (message): a Korg's answers, while one is awaited (dumps.js)
+		this.foreign = null;          // (message): another maker's exclusive messages, where the editor speaks them (families/korg_ai/store.js)
 		this.listeners = new Set();   // those told of the traffic beside the hooks above (listen)
 	}
 
@@ -400,6 +402,16 @@ export class Midi {
 		if (this.ring)
 			this.ringAt = (this.ringAt + d.length) % this.ring.size;
 		this.onActivity(d);
+		// (a Korg's answers are seen by both who wait for them: LIBRARY's sends and the editor's requests)
+		if (this.answered && d[0] === 0xf0 && d[1] === 0x42) {
+			this.answered(d);
+			if (!this.foreign)
+				return;
+		}
+		if (this.foreign && d[0] === 0xf0 && d[1] !== 0x41 && d[1] < 0x7e) {
+			this.foreign(d);
+			return;
+		}
 		// an identity reply, which names the unit's device ID
 		if (d[0] === 0xf0 && d[1] === 0x7e && d[3] === 0x06 && d[4] === 0x02) {
 			if (this.identified)

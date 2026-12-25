@@ -23,6 +23,7 @@ set(EDITOR_FILES
 	js/direct.js
 	js/dom.js
 	js/draw.js
+	js/dumps.js
 	js/envpoints.js
 	js/frame.js
 	js/fx_diagrams.js
@@ -318,4 +319,32 @@ set(EDITOR_FILES
 	panel/s750.json
 	panel/s750.png
 	panel/s750_lamps.png
+
+	# the M1R and 01R/W: Korg's AI synthesis
+	js/families/korg_ai/base.js
+	js/families/korg_ai/family.js
+	js/families/korg_ai/store.js
+	js/families/korg_ai/pages.js
+	js/families/korg_ai/tone.js
+	js/families/korg_ai/fx.js
+	js/families/korg_ai/copy.js
+	## m1r: the M1R
+	js/machines/m1r/machine.js
+	maps/fx_m1r.json
+	maps/init_m1r.json
+	maps/m1r.json=${EDITOR_SYNTHFS_MAPS}/m1r.json
+	maps/names/m1r.json
+	panel/m1r.json
+	panel/m1r.png
+	panel/m1r_lamps.png
+	## 01rw: the 01R/W
+	js/machines/01rw/machine.js
+	maps/01rw.json=${EDITOR_SYNTHFS_MAPS}/01rw.json
+	maps/fx_01rw.json
+	maps/init_01rw.json
+	maps/names/01rw.json
+	maps/ws_01rw.json
+	panel/01rw.json
+	panel/01rw.png
+	panel/01rw_lamps.png
 )

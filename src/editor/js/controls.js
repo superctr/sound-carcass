@@ -24,7 +24,7 @@ const PAIRS = { inc: 'dec', dec: 'inc', left: 'right', right: 'left', up: 'down'
 // point of the window, `switchingOn()` called as the power switch goes on (the MACHINE page's edits written), the
 // tab the editor starts on again should the machine be made anew, `switchedOn()` once the same machine has booted
 // again (the unit found and read anew)
-export function makeControls({ model, map, P, changed, dial, menu, switchingOn = () => '', switchedOn = () => {}, powered = () => {} }) {
+export function makeControls({ model, map, P, changed, dial, menu, switchingOn = () => '', switchedOn = () => {}, switchingOff = () => '', powered = () => {} }) {
 	const keys = map ? Object.fromEntries(map.keys.map((k) => [k.name, k])) : {};
 
 	// ---------------------------------------------------------------- who holds each key
@@ -200,11 +200,23 @@ export function makeControls({ model, map, P, changed, dial, menu, switchingOn =
 		if (power === 'on' && was !== 'on' && hardPower)
 			switchedOn();
 	}
-	// off, and on again with the keys latched held through the boot, which come up as it ends
+	// off (asked first where switching off loses something: switchingOff's sentence), and on again with the keys
+	// latched held through the boot, which come up as it ends
+	let asking = false;
 	async function switchPower() {
-		if (!hardPower || power === 'booting')
+		if (!hardPower || power === 'booting' || asking)
 			return;
 		if (power !== 'off') {
+			const loss = switchingOff();
+			if (loss) {
+				asking = true;
+				try {
+					if (!(await platform.confirm(`Switch the unit off?${loss}`)) || power === 'off')
+						return;
+				} finally {
+					asking = false;
+				}
+			}
 			P.power(false);
 			power = 'off';
 			tell();

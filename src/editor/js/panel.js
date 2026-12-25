@@ -20,7 +20,7 @@ import { describe } from './machine_kit.js';
 import { view } from './view.js';
 
 
-export async function makePanel({ model, name, strip, compact, crt = false, lcd, textGlass, midiLamp, editor, controllers = null, media = null, monitor = () => false, switchingOn, switchedOn, powered }) {
+export async function makePanel({ model, name, strip, compact, crt = false, lcd, textGlass, midiLamp, editor, controllers = null, media = null, monitor = () => false, switchingOn, switchedOn, switchingOff, powered }) {
 	const P = platform.panel || null;
 	const map = await platform.load(`panel/${model}.json`, 'json');
 	const keys = map ? Object.fromEntries(map.keys.map((k) => [k.name, k])) : {};
@@ -106,7 +106,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 
 	// ---------------------------------------------------------------- the unit's keys, lamps, dial and knob
 	// the keys, whoever presses them (controls.js), and the combinations of one asked for in a menu at the pointer
-	const controls = makeControls({ model, map, P, changed, dial: (steps) => turn(steps), menu: (name, at) => comboMenu(name, at), switchingOn, switchedOn, powered });
+	const controls = makeControls({ model, map, P, changed, dial: (steps) => turn(steps), menu: (name, at) => comboMenu(name, at), switchingOn, switchedOn, switchingOff, powered });
 	const shownDown = controls.shown;
 	// the lamps, of the glass whether the display is on and the Sound Canvases' L and R marks are lit, whether
 	// the machine is switched on (on, off or booting), and a glass's row of segment digits (the SC-880's: a byte a
@@ -326,6 +326,36 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 		};
 	}
 
+	// the controls that stand where they are put (the Korgs' VALUE, the map's `analog`): where each stands, 0-1023, as
+	// the machine has it, asked once it answers; dragged up and down, a knob's whole travel in KNOB_DRAG pixels and a
+	// slider's along its slot, or the wheel a step of the map's `steps` (127 across the travel where it gives none: a
+	// 0-127 parameter's)
+	const controlAt = {};
+	const KNOB_DRAG = 300, CONTROL_STEPS = 127;
+	function controlOf(n) {
+		if (controlAt[n] == null && P && P.control) {
+			const v = P.control(n);
+			if (v != null)
+				controlAt[n] = v;
+		}
+		return controlAt[n] != null ? controlAt[n] : 512;
+	}
+	function controlSet(n, v) {
+		v = Math.max(0, Math.min(1023, Math.round(v)));
+		if (v === controlOf(n))
+			return;
+		controlAt[n] = P.control(n, v) ?? v;
+		changed.dial.emit();
+	}
+	function controlOn(k, travel) {
+		const n = k.analog, step = 1023 / (k.steps || CONTROL_STEPS);
+		let from = 0;
+		return {
+			down: () => { from = controlOf(n); },
+			move: (e) => controlSet(n, from - e.dy * 1023 / travel),
+			wheel: (e) => (wheelStep(e) ? controlSet(n, (Math.round(controlOf(n) / step) + wheelStep(e)) * step) : false),
+		};
+	}
 	// a slider's cap: where it is drawn at the top of its travel and how far it travels (the map's `travel`, the cap's
 	// top at either end; else the cap as drawn is at the top, as far from the slot's end as it can go at the bottom)
 	const capTravel = (sl) => (sl.travel ? [sl.travel[0], sl.travel[1] - sl.travel[0]]
@@ -521,8 +551,11 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 				for (const sl of map.sliders || []) {
 					const [sx, sy, sw, sh] = sl.slot, [, , cw] = sl.cap;
 					if (Math.abs(x - (sx + sw / 2)) <= cw / 2 && y >= sy && y <= sy + sh)
-						return sl.name === 'volume' ? sliderOn().wheel(e) : false;
+						return sl.name === 'volume' ? sliderOn().wheel(e) : sl.analog != null && P.control ? controlOn(sl, 1).wheel(e) : false;
 				}
+				for (const k of (map.knobs || []).filter((x) => x.analog != null))
+					if (P.control && Math.hypot(x - k.centre[0], y - k.centre[1]) <= k.r + 2)
+						return controlOn(k, 1).wheel(e);
 				// over the display the wheel is the VALUE dial: what is chosen there is what it turns
 				const scr = map.screen || map.glass;
 				if (map.dial && scr && x >= scr[0] && x <= scr[0] + scr[2] && y >= scr[1] && y <= scr[1] + scr[3])
@@ -579,7 +612,7 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 				// the other knobs' pointers: an encoder's where it has been turned to, a realtime knob's where it stands,
 				// the rest at the top; the map's pointer its own start (mm from the centre), colour and width
 				for (const k of map.knobs || []) {
-					const at = k.name in realtimeAt ? realtimeAt[k.name] : levelAt[k.name];
+					const at = k.analog != null ? controlOf(k.analog) * 127 / 1023 : k.name in realtimeAt ? realtimeAt[k.name] : levelAt[k.name];
 					// a knob's own sweep where its map gives one, centred on the top
 					const from = k.sweep ? 90 + k.sweep / 2 : KNOB_FROM, travel = k.sweep || KNOB_TRAVEL;
 					const a = at != null ? ((from - travel * at / 127) * Math.PI) / 180
@@ -602,13 +635,16 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 					g.circle(k.centre[0], k.centre[1], k.r, { fill: '#00000000', cursor: 'ns-resize' }).on = realtimeOn(k.name);
 				for (const k of levels.filter((x) => !ringOf(x)))
 					g.circle(k.centre[0], k.centre[1], k.r, { fill: '#00000000', cursor: 'ns-resize' }).on = levelOn(k.name);
+				if (P && P.control)
+					for (const k of (map.knobs || []).filter((x) => x.analog != null))
+						g.circle(k.centre[0], k.centre[1], k.r, { fill: '#00000000', cursor: 'ns-resize' }).on = controlOn(k, KNOB_DRAG);
 				// the sliders' caps where they stand, VOLUME where the volume does: ribbed, a white line across the middle
 				for (const sl of map.sliders || []) {
 					const own = sl.name === 'volume';
-					if (!own)
+					if (!own && (sl.analog == null || !P || !P.control))
 						continue;
 					const [, sy, , sh] = sl.slot, [cx, , cw, ch] = sl.cap, [cy0, travel] = capTravel(sl);
-					const cy = cy0 + travel * (1 - volume / 127);
+					const cy = cy0 + travel * (1 - (own ? volume / 127 : controlOf(sl.analog) / 1023));
 					g.rect(cx + 0.5, cy + 0.8, cw, ch, { fill: '#00000066', rx: 0.9 });
 					g.rect(cx, cy, cw, ch, { fill: '#33363b', stroke: '#5d6268', width: 0.25, rx: 0.9 });
 					const ribs = sl.plain ? 0 : Math.min(9, Math.floor((ch - 2) / 1.1));
@@ -616,10 +652,11 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 						g.line(cx + 0.6, cy + (ch - (ribs - 1) * 1.1) / 2 + i * 1.1, cx + cw - 0.6, cy + (ch - (ribs - 1) * 1.1) / 2 + i * 1.1, { stroke: '#00000073', width: 0.24 });
 					const mark = sl.plain ? 0.4 : 0.7;
 					g.rect(cx + 0.5, cy + ch / 2 - mark / 2, cw - 1, mark, { fill: '#e4e5e2' });
-					if (P) {
+					if (P && own) {
 						const on = sliderOn();
 						g.rect(cx, sy, cw, sh, { fill: '#00000000', cursor: 'ns-resize' }).on = { down: on.down, move: (e) => on.move(e, s) };
-					}
+					} else if (P)
+						g.rect(cx, sy, cw, sh, { fill: '#00000000', cursor: 'ns-resize' }).on = controlOn(sl, s * travel);
 				}
 				// the drive's slot: a disk chosen and put in
 				if (P && P.floppy && map.disk) {

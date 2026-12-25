@@ -12,6 +12,7 @@ import { platform } from './platform.js';
 import { describe } from './machine_kit.js';
 import { view } from './view.js';
 import { cdBar, cdChanged, cdPlay } from './cdplayer.js';
+import { sendDumps } from './dumps.js';
 import { importFile } from './library.js';
 import * as syx from './syx.js';
 import { listedFiles, fileOf, contentsText, pins, setPinned, recentFiles, usedFile, addFile, filesHere, newFileDialog, sendAll,
@@ -93,10 +94,40 @@ async function sendSyx(ctx, name, index, path) {
 	const bytes = new Uint8Array(r.hex.length / 2);
 	for (let k = 0; k < bytes.length; k++)
 		bytes[k] = parseInt(r.hex.substr(2 * k, 2), 16);
-	if (sampler(ctx))
+	if (ctx.machine.dumps)
+		sendDumps(ctx, name, bytes);
+	else if (sampler(ctx))
 		sendToPlaces(ctx, name, bytes);
 	else
 		await importFile(ctx, name, bytes);
+}
+
+// an image read and its entries listed, or null where it cannot be
+async function entriesOf(path) {
+	for (let k = 0; k < 100; k++) {
+		const s = contentsOf(path);
+		if (s.state === 'error')
+			return null;
+		if (s.state !== 'reading')
+			return CV.entries;
+		await platform.sleep(50);
+	}
+	return null;
+}
+
+// a floppy's sounds into a machine with no drive: its one file's, or the one chosen, since each fills the whole memory
+async function sendDisk(ctx, row) {
+	const viewed = CV.path, entries = await entriesOf(row.path);
+	const files = (entries || []).map((e, i) => ({ e, i })).filter(({ e }) => e.k === 'volume' && (e.x || '').split(' ').includes('syx'));
+	if (viewed !== row.path && !pageState(ctx, 'Floppies').view)
+		ask('library-view');
+	if (!files.length)
+		return ctx.status(`${row.name}: no sounds in it to send.`);
+	const send = ({ e, i }) => sendSyx(ctx, files.length > 1 ? `${row.name}, ${e.n}` : row.name, i, row.path);
+	if (files.length === 1)
+		return send(files[0]);
+	return ask3(`${row.name} holds ${files.length} files`, 'Each is a whole memory of sounds: the one sent replaces the machine’s.',
+		files.map((f) => ({ pill: 'FILE', what: f.e.n, label: 'SEND…', run: () => send(f) })), []);
 }
 
 // a size as the list says it
@@ -301,6 +332,10 @@ function actionOf(ctx, page, row, bays, names) {
 		ctx.status(said);
 		ctx.render();
 	};
+	// a Korg's file or floppy: its dumps into the machine's memory
+	if (ctx.machine.dumps && (page === 'Sysex' || page === 'Floppies'))
+		return { label: 'SEND…', cls: 'cool', disabled: !M.info.running, title: M.info.running ? 'Its sounds into the machine’s memory, in place of those there' : 'The machine is not running',
+			run: () => (page === 'Floppies' ? sendDisk(ctx, row) : sendSyx(ctx, row.name, -1, row.path)) };
 	// a sampler's file: its Data Sets to the places they name; another machine's opened in the sound browser
 	if (page === 'Sysex')
 		return sampler(ctx) ? { label: 'SEND…', cls: 'cool', disabled: !M.info.running, title: M.info.running ? 'Every data set to the place it names' : 'The machine is not running',
