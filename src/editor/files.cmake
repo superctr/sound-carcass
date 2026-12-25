@@ -68,6 +68,7 @@ set(EDITOR_FILES
 	js/songs.js
 	js/soundbrowser.js
 	js/soundpages.js
+	js/storage.js
 	js/store.js
 	js/stripkit.js
 	js/strips.js

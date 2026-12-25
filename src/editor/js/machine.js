@@ -20,6 +20,7 @@ import { MACHINES } from './machines/index.js';
 import { describe } from './machine_kit.js';
 import { word } from './pagekit.js';
 import { askShared, mediaPages, useMachine } from './media.js';
+import { showButton } from './storage.js';
 import { gainText, levelSlider } from './cdplayer.js';
 import { bindingsOf, setLine, captureChord, chordLabel, keysChanged, keyCapture } from './keys.js';
 
@@ -76,15 +77,6 @@ const ask = (request) => {
 	try { return got ? JSON.parse(got) : null; } catch { return null; }
 };
 const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
-// a small button opening a folder in the file browser, where the host can; disabled without a path
-let showing = null;
-const canShowFolder = () => (showing != null ? showing : (showing = !!(platform.machine && (ask('folder-show') || {}).can)));
-const showButton = (path, status, label = 'OPEN') => (canShowFolder() ? h('button', { class: 'showdir', disabled: !path,
-	title: path ? `Open ${path} in the file browser` : 'No folder', onclick: () => {
-		const r = ask(`folder-show ${path}`), why = !r ? 'no answer' : r.error || null;
-		if (why && status)
-			status(`The folder is not opened: ${why}.`);
-	} }, label) : null);
 // the profile's keys as edited, and the settings' ROM set keys
 const KEYS = ['model', 'rom', 'roms', 'boards_dir', 'boards', 'pcm_card', 'data_card', 'data_card_protect', 'simm', 'scsi', 'cd_speed', 'floppy', 'nvram', 'nvram_format', 'fix_timer_relink', 'fix_xfer_masked', 'files', 'program_version',
 	'system_disk', 'option_board', 'ext_port', 'drive_sounds'];
@@ -1378,6 +1370,39 @@ function gainSlider(ctx, value, request, keep, title) {
 	return levelSlider(value, 100, send, { text: gainText, title });
 }
 
+// the input's knobs' names on the panels
+const KNOB_NAMES = { 'rec-level': 'REC LEVEL', 'rec-level-l': 'REC LEVEL L', 'rec-level-r': 'REC LEVEL R', sens: 'SENS' };
+const knobName = (name) => KNOB_NAMES[name] || name;
+
+// the input's knobs (`levels`): each one's place 0-127, its default marked where a full-scale host signal fills the A/D,
+// a double click or the mark taking the profile's key away
+function knobRows(ctx, levels) {
+	return levels.knobs.map((k) => {
+		const send = (v) => {
+			const r = ask(`level ${k.name} ${v}`);
+			M.note = r && r.error ? r.error : '';
+			ctx.render();
+		};
+		const name = knobName(k.name);
+		return h('div', { class: 'route-line' },
+			h('div', {}, h('b', {}, name)),
+			h('div', { class: 'hint' }, 'The panel’s knob'), h('div', {}),
+			levelSlider(k.level, k.default, send, { back: 'default',
+				title: `${name} before the A/D: all the way down is silent; at the mark a full-scale signal from the computer fills the A/D` }),
+			h('div', { class: 'hint' }, k.level === k.default ? 'Full scale at the A/D' : ''));
+	});
+}
+
+// where a SCSI sampler's drive's disc goes besides its main output: where the player goes, or with the sound card chosen
+// DIGITAL IN where there is one
+function driveHint(pl) {
+	if (!pl.drive)
+		return '';
+	const main = M.info.audio.outputs[0].name, digital = pl.choices.find((c) => c.key === 'digital');
+	return pl.to !== 'card' ? ` A CD-ROM drive’s disc goes there too, and is heard on ${main}.`
+		: ` A CD-ROM drive’s disc is heard on ${main}${digital ? ` and feeds ${digital.name}` : ''}.`;
+}
+
 // the pairs one way: each one's device and channels, and where it plays now
 function routes(ctx, input) {
 	const a = M.info.audio, pairs = input ? a.inputs : a.outputs;
@@ -1417,15 +1442,24 @@ function routes(ctx, input) {
 			h('div', { class: 'hint', title: 'Where it plays now, and how often its device has run short' },
 				p.off ? '' : `${p.now || ''}${p.dropouts ? ` · ${p.dropouts} dropout${p.dropouts === 1 ? '' : 's'}` : ''}`));
 	};
-	// a CD-ROM drive's sound, which goes to the main output and the digital input: its level in the output
-	const cd = !input && a.cd_gain != null ? h('div', { class: 'route-line' },
-		h('div', {}, h('b', {}, 'CD PLAYER')),
-		h('div', { class: 'hint', style: { gridColumn: 'span 2' } },
-			`A disc playing is heard on ${pairs[0].name}${(a.inputs || []).some((x) => x.key === 'digital') ? ' and feeds DIGITAL IN' : ''}`),
-		gainSlider(ctx, a.cd_gain, 'gain cd', (v) => { a.cd_gain = v; }, 'How loud a disc playing is in the main output: all the way down is silent'),
-		h('div', {})) : null;
+	// where the host's player and LIBRARY's previews go: the sound card or one of the inputs, with the CD player's level
+	// (a SCSI sampler's drive's disc goes there too, and to the main output)
+	const pl = input ? ask('player-to') : null;
+	const player = pl && !pl.error ? [h('div', { class: 'route-line' },
+		h('div', {}, 'Player and previews go to'),
+		h('select', { title: 'Where LIBRARY’s previews and the CD player are heard',
+			onchange: (e) => act(ctx.render, `player-to ${e.value}`, () => { refresh(); ctx.render(); }) },
+			pl.choices.map((c) => h('option', { value: c.key, selected: c.key === pl.to }, c.name))),
+		h('div', {}),
+		a.cd_gain != null ? gainSlider(ctx, a.cd_gain, 'gain cd', (v) => { a.cd_gain = v; },
+			`How loud the CD player is${pl.drive ? `, and a disc playing in a drive in ${M.info.audio.outputs[0].name}` : ''}: all the way down is silent`) : h('div', {}),
+		h('div', {})),
+	h('div', { class: 'hint', style: { marginLeft: '144px' } }, `Where LIBRARY’s previews and the CD player are heard.${driveHint(pl)}`)] : null;
+	// the input's knobs
+	const levels = input ? ask('levels') : null;
+	const knob = levels && levels.knobs && levels.knobs.length ? knobRows(ctx, levels) : null;
 	return section(input ? 'INPUTS' : 'OUTPUTS', `${pairs.length} ${pairs.length === 1 ? 'pair' : 'pairs'}`,
-		h('div', { class: 'route-list' }, pairs.map(line), cd),
+		h('div', { class: 'route-list' }, pairs.map(line), knob, player),
 		h('div', { class: 'hint' }, input
 			? 'Takes effect at once.'
 			: 'Outputs on the same channels are mixed. Takes effect at once.'));

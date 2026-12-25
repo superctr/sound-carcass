@@ -1,7 +1,7 @@
 // A CD-ROM drive's transport, for a machine whose firmware plays no disc itself (and beside the S-760's own CD Player,
 // which drives the same drive): the host's cd-player request, asked while a transport is shown.  The disc is heard on
-// the main output and feeds the DIGITAL IN, so a track playing can be sampled; the host's own player (the SD-90's) feeds the
-// DIGITAL IN alone.  MONITOR shows it for whatever audio disc is in a drive,
+// the main output and feeds the DIGITAL IN, so a track playing can be sampled; the host's own player (the SD-90's)
+// feeds the DIGITAL IN or the INPUT alone.  MONITOR shows it for whatever audio disc is in a drive,
 // with the disc's level in the main output under the keys; LIBRARY's contents pane for the disc it lists when that one
 // is in.
 
