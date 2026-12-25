@@ -13,6 +13,7 @@
 #include "editor/host.h"
 #include "host/glass.h"
 #include "host/machine.h"
+#include "host/regions.h"
 #include "host/resample.h"
 #include "smf/smf.h"
 #include "smf/rcm.h"
@@ -217,10 +218,19 @@ static void editor_midi_out(int port, const uint8_t *bytes, size_t count, void *
 	}
 }
 
-static void editor_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
+static size_t editor_region(void *user, const char *name, uint32_t offset, uint8_t *buffer, size_t count, editor_region_t *held)
 {
 	editor_run_t *e = (editor_run_t *)user;
-	scemu_read(e->m, space ? SCEMU_SPACE_WAVE : SCEMU_SPACE_PROGRAM, address, buffer, count, width);
+	scemu_region_t r;
+	scemu_region_held(e->m, scemu_model(e->m), name, &r);
+	*held = { r.size, r.base, r.fixed };
+	return scemu_region_read(e->m, scemu_model(e->m), name, offset, buffer, count);
+}
+
+static bool editor_number(void *user, const char *name, int *value)
+{
+	editor_run_t *e = (editor_run_t *)user;
+	return scemu_unit_number(e->m, scemu_model(e->m), name, value);
 }
 
 static char *editor_board(void *user, int socket)
@@ -359,6 +369,9 @@ static const char BOXES_ENTRY[] =
 	"const only = globalThis.__host.options.only;\n"
 	"globalThis.__result = JSON.stringify(await pageBoxes(globalThis.xv, only ? only.split(',') : null));\n";
 
+/* --editor-source DIR, else SCEMU_EDITOR_SOURCE: the editor's files read from its sources before the built-in ones */
+static const char *editor_source;
+
 static int run_editor(scemu_t *m, const char *model, const char *config_json, const char *out_path, double limit,
                       bool boxes, bool tables, bool media, const char *only, const press_t *presses, int press_count,
                       const scemu_board_file_t *boards, int board_count)
@@ -375,8 +388,11 @@ static int run_editor(scemu_t *m, const char *model, const char *config_json, co
 	for (int n = 0; n < 2 * editor_module_count; n++)
 		files[2 + n] = editor_modules[n];
 	files[2 + 2 * editor_module_count] = NULL;
-	editor_host_ops_t ops = { editor_midi_send, editor_read, editor_log, &e, editor_glass, media ? editor_machine : NULL };
+	editor_host_ops_t ops = { editor_midi_send, editor_log, &e, editor_glass, media ? editor_machine : NULL };
 	ops.board = editor_board;
+	ops.region = editor_region;
+	ops.number = editor_number;
+	ops.source = editor_source;
 	char options[4096];
 	snprintf(options, sizeof(options), "{\"run\":\"1\"%s%s%s}", only ? ",\"only\":\"" : "", only ? only : "", only ? "\"" : "");
 	editor_host_t *h = editor_host_create(&ops, options, files);
@@ -458,7 +474,7 @@ static void usage(const char *argv0)
 		"       [--board srjv80:A..D=FILE | srx:E..H=FILE | srjv80:A..H=FILE (jv2080)] [--pcm-card FILE] [--data-card FILE [--data-card-protect]] [--save-data-card FILE]\n"
 		"       [--simm A|B|C=MB] [--scsi ID=[cd:|hd:]IMAGE | ID=cd] [--cd-speed N] [--writable-disks] [--floppy IMAGE] [--save-floppy FILE] [--system-disk IMAGE]\n"
 		"       [--press SECONDS BUTTON [HOLD]] [--dial SECONDS STEPS]\n"
-		"       [--editor TREES.json [--editor-boxes | --editor-tables --editor-module NAME=FILE ...] [--editor-only MODE/PAGE,...] [--editor-media]]\n"
+		"       [--editor TREES.json [--editor-boxes | --editor-tables --editor-module NAME=FILE ...] [--editor-only MODE/PAGE,...] [--editor-media] [--editor-source SRC]]\n"
 		"       [--option-board] [--digital-input [KEY=]RATE[+emphasis]] [--video-every SECONDS [--video-png PREFIX]]\n"
 		"       [--ext-port none|mouse|rc100|rc100+mouse] [--mouse SECONDS DX DY] [--click SECONDS left|right [HOLD]]\n"
 		"       [--pointer SECONDS X Y] [--remote SECONDS KEY [HOLD]] [--remote-dial SECONDS STEPS]\n"
@@ -690,6 +706,8 @@ int main(int argc, char **argv)
 		usage(argv[0]);
 		return 2;
 	}
+	if (!editor_source)
+		editor_source = getenv("SCEMU_EDITOR_SOURCE");
 	const char *midi_path = NULL, *state_path = NULL, *save_state_path = NULL, *raw_path = NULL;
 	const char *nvram_path = NULL, *save_nvram_path = NULL, *rompath = NULL;
 	const char *pcm_card_path = NULL, *data_card_path = NULL, *save_data_card_path = NULL, *editor_path = NULL, *editor_only = NULL;
@@ -761,6 +779,8 @@ int main(int argc, char **argv)
 			editor_modules[2 * editor_module_count + 1] = whole;
 			editor_module_count++;
 		}
+		else if (!strcmp(argv[n], "--editor-source") && n + 1 < argc)
+			editor_source = argv[++n];
 		else if (!strcmp(argv[n], "--editor-media"))
 			editor_media = true;
 		else if (!strcmp(argv[n], "--editor-only") && n + 1 < argc)

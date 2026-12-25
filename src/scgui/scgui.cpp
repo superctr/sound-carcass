@@ -715,9 +715,17 @@ static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t coun
 	return scmachine_midi_send(&((app_t *)user)->mc, port, bytes, count);
 }
 
-static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
+static size_t op_region(void *user, const char *name, uint32_t offset, uint8_t *buffer, size_t count, editor_region_t *held)
 {
-	scmachine_read(&((app_t *)user)->mc, space, address, buffer, count, width);
+	scemu::host::scemu_region_t r;
+	const size_t n = scmachine_region(&((app_t *)user)->mc, name, offset, buffer, count, &r);
+	*held = { r.size, r.base, r.fixed };
+	return n;
+}
+
+static bool op_number(void *user, const char *name, int *value)
+{
+	return scmachine_number(&((app_t *)user)->mc, name, value);
 }
 
 static char *op_board(void *user, int socket)
@@ -865,13 +873,14 @@ static char *op_machine_shown(void *user, const char *request)
 }
 
 static int snapshot(app_t *a, const char *model, const scemu_board_file_t *boards, int count, const char *options,
-                    const char *path, double after, int width, int height, const char *dir)
+                    const char *path, double after, int width, int height, const char *dir, const char *source)
 {
 	char run[1024], err[256];
 	scemu_editor_config(model, boards, count, run, sizeof(run));
 	const char *files[] = { "run/config.json", run, NULL, NULL };
 	/* every page drawn, the machine's requests that change nothing answered */
-	const editor_host_ops_t ops = { .midi_send = op_midi_send, .read = op_read, .log = op_log, .user = a, .glass = op_glass, .machine = dir ? op_machine_shown : op_machine, .video = op_video, .board = op_board };
+	const editor_host_ops_t ops = { .midi_send = op_midi_send, .log = op_log, .user = a, .glass = op_glass, .machine = dir ? op_machine_shown : op_machine, .video = op_video, .board = op_board, .region = op_region, .number = op_number,
+	                                .source = source };
 	editor_window_t *w = editor_window_create(&ops, options, files, PRODUCT_GUI, width, height, 0, dir ? SHOTS_ENTRY : NULL, err, sizeof(err));
 	if (!w)
 	{
@@ -2254,17 +2263,8 @@ static char *op_machine(void *user, const char *request)
 			return sctext_answer("a profile keeps its model: its battery SRAM is no other model's");
 		if (err[0])
 			return sctext_answer(err);
-		/* the reset before each song and the instrument map are the playlist's to change: kept as they are */
-		snprintf(p.reset, sizeof(p.reset), "%s", a->mc.profile.reset);
-		snprintf(p.map, sizeof(p.map), "%s", a->mc.profile.map);
-		p.no_sensing = a->mc.profile.no_sensing;
-		p.usb = a->mc.profile.usb;
-		/* the analog output stage is the panel's and the Hardware page's own control, taken at once */
-		p.no_analog = a->mc.profile.no_analog;
-		snprintf(p.analog_variant, sizeof(p.analog_variant), "%s", a->mc.profile.analog_variant);
-		/* and the audio pairs' routes, the Audio page's */
-		memcpy(p.route, a->mc.profile.route, sizeof(p.route));
-		p.route_count = a->mc.profile.route_count;
+		/* what the playlist, the panel and the Audio page change, each taken at once, kept as they are */
+		scgui_profile_keep_played(&p, &a->mc.profile);
 		if (!scgui_profile_save(&p))
 			return sctext_answer("the profile could not be written");
 		return sctext_answer(NULL);
@@ -2281,7 +2281,7 @@ static char *op_machine(void *user, const char *request)
 	}
 	if (!strcmp(word, "create"))
 	{
-		scgui_profile_t p = { 0 };
+		scgui_profile_t p = {};
 		if (!scgui_profile_name_ok(arg))
 			return sctext_answer("a profile's name is letters, digits, '-', '_' and '.'");
 		const scemu_model_info_t *info = scemu_model_info(arg2);
@@ -2475,7 +2475,7 @@ static void usage(const char *argv0)
 {
 	char settings[1024], dir[1024];
 	fprintf(stderr, "usage: %s [PROFILE] [--page MODE/PAGE] [--panel full|sb55|compact|crt|none] [--shot FILE.ppm [--after SECONDS]] [--shots DIR [--only MODE/PAGE,...]] [--size WxH]\n"
-	                "       [--control DIR] [--eval LINE]... [--slow-boot] [--no-analog]\n"
+	                "       [--control DIR] [--eval LINE]... [--slow-boot] [--no-analog] [--editor-source DIR]\n"
 	                "PROFILE is NAME for %s/NAME.conf, or a file; by default the one %s names.\n"
 	                "--control DIR drives the window from DIR/cmd for tests, each command answered in DIR/out: press TEXT, find TEXT, wait idle|boot|text TEXT,\n"
 	                "  shot NAME, click X Y, dbl X Y, wheel X Y DY, text STRING, key NAME, req REQUEST, quit (src/scgui/control.h); any other\n"
@@ -2485,6 +2485,8 @@ static void usage(const char *argv0)
 	                "--slow-boot lets the machine boot as it plays, from power on, rather than restoring its state or booting it ahead.\n"
 	                "--no-analog leaves the analog output stages' models out whatever a profile says: the outputs are the D/A's words.\n"
 	                "--size WxH draws a test window at that size (1600x1000 by default).\n"
+	                "--editor-source DIR runs the editor from its sources (src/editor) instead of the built-in copy, and Ctrl+R in\n"
+	                "  its window starts it again on the same page with the machine playing on; SCEMU_EDITOR_SOURCE=DIR does the same.\n"
 	                "A profile's keys are in src/host/conf.h; the editor's MACHINE page changes it and makes others.\n",
 	        argv0, scgui_profiles_dir(dir, sizeof(dir)) ? dir : "~/.config/scemu/profiles",
 	        scgui_settings_path(settings, sizeof(settings)) ? settings : "~/.config/scemu/settings.conf");
@@ -2512,6 +2514,38 @@ static void make_options(char *options, size_t size, const char *page, const cha
 	if (only)
 		snprintf(options + strlen(options), size - strlen(options), ",\"only\":\"%s\"", only);
 	snprintf(options + strlen(options), size - strlen(options), "}");
+}
+
+/* Ctrl+R with the editor's sources: the editor made again on the page it was on (`page` its { mode, sub }; none where
+ * it did not start, and then the one before), the machine playing on; the notes the old one held let go, nothing while
+ * a drive's job is under way */
+static void reload_editor(app_t *a, editor_window_t *w, const char *page, const char *panel, const char *const *files)
+{
+	static char last[512] = "{}";
+	char why[300] = "", options[4096], err[512];
+	if (page[0] == '{' && page[1] && page[1] != '}')
+		snprintf(last, sizeof(last), "%s", page);
+	page = last;
+	if (control_busy(a, why, sizeof(why)))
+	{
+		fprintf(stderr, "no reload: %s\n", why);
+		return;
+	}
+	for (int port = 0; port < EDITOR_PORTS; port++)
+		for (int ch = 0; ch < 16; ch++)
+		{
+			const uint8_t off[3] = { (uint8_t)(0xb0 | ch), 123, 0 };
+			scmachine_midi_send(&a->mc, port, off, sizeof(off));
+		}
+	uint8_t buf[4096];
+	for (int port = 0; port < EDITOR_PORTS; port++)
+		while (scmachine_queue_take(&a->mc.from_machine[port], buf, sizeof(buf)) || scmachine_queue_take(&a->mc.heard[port], buf, sizeof(buf)))
+			;
+	make_options(options, sizeof(options), NULL, NULL, panel);
+	if (page[0] == '{' && page[1] && page[1] != '}')
+		snprintf(options + strlen(options) - 1, sizeof(options) - strlen(options) + 1, ",%s", page + 1);
+	if (!editor_window_restart(w, options, files, NULL, err, sizeof(err)))
+		fprintf(stderr, "no editor: %s\n", err);
 }
 
 /* the window without a machine, the editor's model the one given: the editor on its ROM sets, saying why */
@@ -2549,7 +2583,7 @@ int main(int argc, char **argv)
 	atomic_store(&a.speed, 1);
 	const char *profile = NULL, *shot = NULL, *page = NULL, *shot_dir = NULL, *only = NULL;
 	double after = 10;
-	const char *panel = NULL, *control_dir = NULL;
+	const char *panel = NULL, *control_dir = NULL, *source = getenv("SCEMU_EDITOR_SOURCE");
 	const char *evals[64];
 	int eval_count = 0;
 	int size_w = 1600, size_h = 1000;
@@ -2575,6 +2609,8 @@ int main(int argc, char **argv)
 			control_dir = argv[++n];
 		else if (!strcmp(argv[n], "--eval") && more && eval_count < 64)
 			evals[eval_count++] = argv[++n];
+		else if (!strcmp(argv[n], "--editor-source") && more)
+			source = argv[++n];
 		else if (!strcmp(argv[n], "--no-analog"))
 			no_analog = true;
 		else if (!strcmp(argv[n], "--slow-boot"))
@@ -2589,6 +2625,10 @@ int main(int argc, char **argv)
 	}
 	char err[4096], options[4096];
 	const bool tests = shot || shot_dir;
+	if (source && !*source)
+		source = NULL;
+	if (source)
+		fprintf(stderr, "the editor from its sources in %s (Ctrl+R reloads it)\n", source);
 	scgui_settings_load(&a.settings, err, sizeof(err));
 	roms_found_take(a.settings.rom_found);
 	fputs(err, stderr);
@@ -2674,7 +2714,7 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	{
-		const int rc = snapshot(&a, a.mc.profile.model, a.mc.boards, a.mc.board_count, options, shot, after, a.settings.width, a.settings.height, shot_dir);
+		const int rc = snapshot(&a, a.mc.profile.model, a.mc.boards, a.mc.board_count, options, shot, after, a.settings.width, a.settings.height, shot_dir, source);
 		scmedia_destroy(a.media);
 		sclib_destroy(a.library);
 		return rc;
@@ -2693,8 +2733,8 @@ int main(int argc, char **argv)
 	control_t *control = control_dir || eval_count ? control_open(control_dir, &control_ops) : NULL;
 	for (int n = 0; control && n < eval_count; n++)
 		control_add(control, evals[n]);
-	const editor_host_ops_t ops = { .midi_send = op_midi_send, .read = op_read, .log = op_log, .user = &a, .glass = op_glass, .machine = op_machine, .video = op_video, .board = op_board,
-		                            .scripting = control_dir || eval_count };
+	const editor_host_ops_t ops = { .midi_send = op_midi_send, .log = op_log, .user = &a, .glass = op_glass, .machine = op_machine, .video = op_video, .board = op_board, .region = op_region, .number = op_number,
+		                            .scripting = control_dir || eval_count, .source = source };
 	static const char *files[] = { "run/config.json", NULL, NULL, NULL };
 	uint8_t buf[4096];
 	bool reset = false;
@@ -2798,6 +2838,11 @@ int main(int argc, char **argv)
 			editor_window_pump(w, 1.0 / 120);
 			if (control)
 				control_run(control, w, a.list_window);
+			if (char *reload = editor_window_take_reload(w))
+			{
+				reload_editor(&a, w, reload, panel, files);
+				free(reload);
+			}
 			/* what the MACHINE page asks waits for the load */
 			if (!loaded)
 				continue;

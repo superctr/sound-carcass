@@ -11,7 +11,9 @@
  * Copyright (c) 2026 ian karlsson
  * SPDX-License-Identifier: BSD-3-Clause
  */
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include <assert.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -1697,7 +1699,7 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 	scgui_profile_t running, kept;
 	bool has_running = false, has_kept = false, has_drive = false;
 	char drive[1024] = "";
-	board_ids_t ids = { 0 };
+	board_ids_t ids = {};
 	char err[2048];
 	/* a state of another model's is refused, the instrument left as it is */
 	for (size_t at = 8; at + 8 <= size;)
@@ -2236,9 +2238,17 @@ static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t coun
 	return scmachine_midi_send(((instance_t *)user)->mc, port, bytes, count);
 }
 
-static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
+static size_t op_region(void *user, const char *name, uint32_t offset, uint8_t *buffer, size_t count, editor_region_t *held)
 {
-	scmachine_read(((instance_t *)user)->mc, space, address, buffer, count, width);
+	scemu::host::scemu_region_t r;
+	const size_t n = scmachine_region(((instance_t *)user)->mc, name, offset, buffer, count, &r);
+	*held = { r.size, r.base, r.fixed };
+	return n;
+}
+
+static bool op_number(void *user, const char *name, int *value)
+{
+	return scmachine_number(((instance_t *)user)->mc, name, value);
 }
 
 static void op_log(void *user, const char *text)
@@ -2280,7 +2290,7 @@ static bool window_open(instance_t *in)
 {
 	if (in->window)
 		return true;
-	const editor_host_ops_t ops = { op_midi_send, op_read, op_log, in, op_glass, op_machine, op_resize, NULL, op_kept, op_video, NULL };
+	const editor_host_ops_t ops = { op_midi_send, op_log, in, op_glass, op_machine, op_resize, NULL, op_kept, op_video, NULL, op_region, op_number };
 	char err[512];
 	snprintf(in->run, sizeof(in->run), "%s", in->mc->run[0] ? in->mc->run : "{}");
 	if (!in->mc->run[0])

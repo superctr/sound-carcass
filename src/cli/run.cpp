@@ -47,9 +47,17 @@ static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t coun
 	return scmachine_midi_send(&((run_t *)user)->mc, port, bytes, count);
 }
 
-static void op_read(void *user, int space, uint32_t address, uint8_t *buffer, size_t count, int width)
+static size_t op_region(void *user, const char *name, uint32_t offset, uint8_t *buffer, size_t count, editor_region_t *held)
 {
-	scmachine_read(&((run_t *)user)->mc, space, address, buffer, count, width);
+	scemu::host::scemu_region_t r;
+	const size_t n = scmachine_region(&((run_t *)user)->mc, name, offset, buffer, count, &r);
+	*held = { r.size, r.base, r.fixed };
+	return n;
+}
+
+static bool op_number(void *user, const char *name, int *value)
+{
+	return scmachine_number(&((run_t *)user)->mc, name, value);
 }
 
 /* the editor's lines: the scenario's steps and answers among them, on standard output */
@@ -256,7 +264,7 @@ static int scratch(const char *dir, const char **profile)
 
 int run_scenario(int argc, char **argv)
 {
-	const char *files[64], *profile = NULL, *temp = NULL;
+	const char *files[64], *profile = NULL, *temp = NULL, *source = getenv("SCEMU_EDITOR_SOURCE");
 	int file_count = 0;
 	bool bad = false;
 	double limit = 600;
@@ -267,6 +275,8 @@ int run_scenario(int argc, char **argv)
 			limit = atof(argv[++n]);
 		else if (!strcmp(argv[n], "--temp") && n + 1 < argc)
 			temp = argv[++n];
+		else if (!strcmp(argv[n], "--editor-source") && n + 1 < argc)
+			source = argv[++n];
 		else if (len > 3 && !strcmp(argv[n] + len - 3, ".js") && file_count < 64)
 			files[file_count++] = argv[n];
 		else if (!profile && argv[n][0] != '-')
@@ -276,7 +286,7 @@ int run_scenario(int argc, char **argv)
 	}
 	if (!file_count || bad || !temp)
 	{
-		fprintf(stderr, "usage: scemu-cli --editor --run FILE.js... [MODEL|PROFILE] --temp DIR [--seconds LIMIT]\n"
+		fprintf(stderr, "usage: scemu-cli --editor --run FILE.js... [MODEL|PROFILE] --temp DIR [--seconds LIMIT] [--editor-source SRC]\n"
 		                "Each FILE.js a scenario (js/scripting.js: app.help() lists what it can do), run in turn in one boot of the machine\n"
 		                "MODEL (or the user's PROFILE's model) makes, on the machine's time, at most LIMIT seconds of it (600) in all.\n"
 		                "DIR is the run's scratch configuration, and --temp is not optional: its settings (DIR/cfg, made there from the\n"
@@ -285,7 +295,8 @@ int run_scenario(int argc, char **argv)
 		                "no profile, project, battery file or editor's keeping; no file browser is opened (SCEMU_OPEN_FOLDER, else\n"
 		                "true, stands in for it).  Each step and its answer are written as they come, and\n"
 		                "each scenario's last line \"e2e: pass|fail|skip ...\".  The exit status: 0 none failed, 1 one did, %d every one\n"
-		                "skipped (or the machine cannot be made here).\n", SKIPPED);
+		                "skipped (or the machine cannot be made here).  SRC (else SCEMU_EDITOR_SOURCE) is the editor's sources\n"
+		                "(src/editor), read before the built-in copy.\n", SKIPPED);
 		return 2;
 	}
 	if (const int rc = scratch(temp, &profile))
@@ -315,9 +326,9 @@ int run_scenario(int argc, char **argv)
 		printf("e2e: skip: %s\n", err);
 		return SKIPPED;
 	}
-	const editor_host_ops_t ops = { .midi_send = op_midi_send, .read = op_read, .log = op_log, .user = &r, .glass = op_glass,
-	                                .machine = op_machine, .browse = op_browse, .video = op_video, .board = op_board,
-		                            .scripting = true };
+	const editor_host_ops_t ops = { .midi_send = op_midi_send, .log = op_log, .user = &r, .glass = op_glass,
+	                                .machine = op_machine, .browse = op_browse, .video = op_video, .board = op_board, .region = op_region, .number = op_number,
+		                            .scripting = true, .source = source && *source ? source : NULL };
 	static const char *texts[] = { "run/config.json", NULL, NULL };
 	texts[1] = r.mc.run;
 	sctext_t options = { 0 };
