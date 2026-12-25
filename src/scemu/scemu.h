@@ -509,12 +509,14 @@ bool scemu_set_controller(scemu_t *m, int controller);
 
 /* A setting the unit's battery memory keeps that no message reaches, by key: "tx_edit" (0 or 1), the switch that has the
  * unit send its panel's edits as data sets: the XV-5080's and XV-3080's in their battery SRAM, the JV-1080's and
- * JV-2080's likewise, the SD-80's and SD-90's Control Output in their flash's newest settings record (the SD-90's factory record written
- * where it has none yet, the SD-80's refused), the Fantom's in its system record (the factory record written where it
- * has none yet; read as the factory's until then); the SD-80's and SD-90's "inst_startup" (0 GM2, 1 native, 2 GS),
- * the sound mode they start in, in the same record.  The firmware reads them as it starts, so a change takes effect at
- * scemu_reset.  -1 from scemu_unit_setting, and false with scemu_error from scemu_set_unit_setting, where the model
- * keeps no such setting or the value is out of its range. */
+ * JV-2080's likewise, the SD-80's and SD-90's Control Output in their flash's newest settings record (the SD-90's factory
+ * record written where it has none yet, the SD-80's refused), the Fantom's in its system record (the factory record
+ * written where it has none yet; read as the factory's until then); the SD-80's and SD-90's "inst_startup" (0 GM2,
+ * 1 native, 2 GS), the sound mode they start in, in the same record; the SD-90's "sample_rate" (0 44.1 kHz, 1 48 kHz),
+ * the rate its audio clock runs at and scemu_sample_rate gives once the machine has started, in the same record.
+ * The firmware reads them as it starts, so a change takes effect at scemu_reset.  -1 from scemu_unit_setting, and
+ * false with scemu_error from scemu_set_unit_setting, where the model keeps no such setting or the value is out of its
+ * range. */
 int scemu_unit_setting(const scemu_t *m, const char *key);
 bool scemu_set_unit_setting(scemu_t *m, const char *key, int value);
 
@@ -731,6 +733,65 @@ void scemu_cd_stop(scemu_t *m, int drive);
 /* a SCSI CD-ROM drive's speed, a multiple of 150 kB/s: 2 when it is attached */
 void scemu_set_cd_speed(scemu_t *m, int drive, unsigned speed);
 
+//! How a command on the SCSI host ended.
+typedef enum scemu_scsi_error
+{
+	SCEMU_SCSI_OK,           //!< the target gave its status and let the bus go
+	SCEMU_SCSI_NO_TARGET,    //!< nothing answered the selection within 250 ms
+	SCEMU_SCSI_RESET,        //!< the bus, or the controller holding it, reset under the command
+	SCEMU_SCSI_ABORTED,      //!< given up: the machine reset, a state loaded, the host's ID taken away
+	SCEMU_SCSI_BUS_FREE      //!< the target let the bus go before its status
+} scemu_scsi_error_t;
+
+//! A command's result on the SCSI host.
+typedef struct scemu_scsi_result
+{
+	bool done;                //!< ended, the bus free
+	int status;               //!< the status byte, -1 where none came
+	uint8_t message;          //!< the last MESSAGE IN byte
+	uint8_t sense[18];        //!< REQUEST SENSE's bytes after a CHECK CONDITION, with SCEMU_SCSI_SENSE
+	size_t sense_len;
+	size_t in_len;            //!< the data-in bytes kept; past `in_cap` they are taken and dropped
+	scemu_scsi_error_t error;
+} scemu_scsi_result_t;
+
+#define SCEMU_SCSI_ATN 1u     //!< select with ATN and send IDENTIFY (LUN 0) in MESSAGE OUT
+#define SCEMU_SCSI_SENSE 2u   //!< REQUEST SENSE after a CHECK CONDITION, into the result's sense
+
+//! Whether the library puts a second initiator, the host's, on the machine's SCSI bus (the S-760's, the XV-5080's).
+/*!
+ * The host is a computer on the cable: it selects a target by its ID (with no arbitration against the machine, which
+ * it waits for to leave the bus free), sends the command, gives the data out or takes the data in that the target
+ * asks for, and keeps the status and the message.  The machine's own controller answers it where the machine's
+ * program has selection enabled and its ID is selected; the machine's SCSI units are the controller's, not the
+ * host's.  The host runs in the machine's time as scemu_process runs it: the selection is tried at each of the
+ * board's slices until it is answered or 250 ms have passed, and the bytes go at the target's pace.  A state holds no
+ * part of the host: scemu_state_size and scemu_state_save refuse (0) while a command is under way, and a state loaded
+ * or a reset ends one with SCEMU_SCSI_ABORTED.
+ */
+bool scemu_scsi_host(const scemu_t *m);
+//! Puts the host at an ID (0-7), or takes it off the bus with -1; its ID stays across resets and states.
+/*!
+ * \return false, with scemu_error, where the machine has no host, the ID is out of range or a unit of the machine's
+ * is at it, or a command is under way.
+ */
+bool scemu_scsi_host_attach(scemu_t *m, int id);
+//! The host's ID, -1 for none.
+int scemu_scsi_host_id(const scemu_t *m);
+//! Starts a command for the target at `target`: its CDB, the data out (NULL for none) and room for the data in.
+/*!
+ * The buffers must stay until the command ends (scemu_scsi_host_poll).  Data out past `out_len` goes as zeros; data
+ * in past `in_cap` is taken and dropped.  `flags` SCEMU_SCSI_ATN, SCEMU_SCSI_SENSE.
+ *
+ * \return false where the host has no ID, a command is under way, or the target is the host's own ID.
+ */
+bool scemu_scsi_host_submit(scemu_t *m, int target, const uint8_t *cdb, size_t cdb_len, const void *out, size_t out_len,
+                            void *in, size_t in_cap, unsigned flags);
+//! The command's result so far; true once it has ended.
+bool scemu_scsi_host_poll(const scemu_t *m, scemu_scsi_result_t *r);
+//! Runs the machine unheard until the command ends or `seconds` of its time have passed: true where it ended.
+bool scemu_scsi_host_run(scemu_t *m, double seconds, scemu_scsi_result_t *r);
+
 /* Power-on reset, then optionally run the firmware until it has settled on a page
  * of the display.  scemu_boot runs as fast as the host allows and returns the
  * number of frames it took. */
@@ -830,6 +891,10 @@ void scemu_button(scemu_t *m, scemu_button_t button, bool down);
  * SYSTEM SETUP and EFFECTS ON/OFF, 7 the MIDI MESSAGE bar, 8-11 USER INT, USER CARD, PRESET A and PRESET B, 12-15
  * TONE SWITCH 1 to 4, 16-19 TONE SELECT 1 to 4. */
 uint32_t scemu_leds(const scemu_t *m);
+/* Each lamp's brightness, 0-15, for lamp n (bit n of scemu_leds) in levels[n], n below count (at most 32): zero where the
+ * lamp's bit is clear, 15 where a machine's lamp is lit or only on and off, the firmware's own level where it drives
+ * one, the Fantom's REC 7 while it is dim. */
+void scemu_led_levels(const scemu_t *m, uint8_t *levels, int count);
 
 /* The Sound Canvases' lamps, as bits of scemu_leds. */
 typedef enum scemu_sc_led
@@ -1065,8 +1130,9 @@ bool scemu_memory_damaged(const scemu_t *m);
 bool scemu_factory_reset(scemu_t *m);
 /* The save memory as a blank part holds it, for the next boot: a battery SRAM zeroed (scemu_nvram_set's), the SD-90's
  * flash with its parameter blocks erased, which with no settings saved starts in USB mode as a factory unit does;
- * the SD-80 keeps its settings in ROM and has nothing to clear.  On the SD-80 and SD-90 scemu_factory_reset is this
- * and a boot from it (7 s of machine time on the SD-90).  False where the machine has no save memory. */
+ * the SD-80 keeps its settings in ROM and has nothing to clear.  On the SD-90 scemu_factory_reset is this and a boot
+ * from it (7 s of machine time); on the SD-80 it erases the settings and user records and runs the SYSTEM page's
+ * Factory Reset from the panel (about 36 s).  False where the machine has no save memory. */
 bool scemu_clear_memory(scemu_t *m);
 /* The SD-90's SYSTEM MIDI Start Up saved into its memory as the machine saves it: a settings record appended, its
  * other settings the newest record's (the factory's with none), read as the machine next starts.  With no record

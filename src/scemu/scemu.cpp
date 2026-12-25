@@ -709,9 +709,14 @@ uint32_t scemu_leds(const scemu_t *m)
 	return m->board->leds();
 }
 
+void scemu_led_levels(const scemu_t *m, uint8_t *levels, int count)
+{
+	m->board->led_levels(levels, count > 64 ? 64 : count);
+}
+
 const scemu_lcd_t *scemu_lcd(scemu_t *m)
 {
-	static const scemu_lcd_t none = { 0 };
+	static const scemu_lcd_t none = {};
 	const scemu_lcd_t *lcd = m->board->lcd();
 	return lcd ? lcd : &none;
 }
@@ -842,6 +847,81 @@ void scemu_set_boot_hook(scemu_t *m, void (*hook)(void *user), void *user)
 	m->boot_user = user;
 }
 
+/* ---------------------------------------------------------------- the SCSI host */
+
+bool scemu_scsi_host(const scemu_t *m)
+{
+	return m->board->scsi_host() != nullptr;
+}
+
+bool scemu_scsi_host_attach(scemu_t *m, int id)
+{
+	ScsiHost *h = m->board->scsi_host();
+	if (!h)
+		m->error = "the machine has no SCSI bus the library's host reaches";
+	else if (id < -1 || id >= SCEMU_SCSI_IDS)
+		m->error = "a SCSI ID is 0 to 7";
+	else if (h->busy())
+		m->error = "a command is under way";
+	else if (id >= 0 && drives_of(m).medium(id) != SCEMU_MEDIUM_NONE)
+		m->error = "a unit of the machine's is at that ID";
+	else
+	{
+		h->set_id(id);
+		m->error = nullptr;
+		return true;
+	}
+	return false;
+}
+
+int scemu_scsi_host_id(const scemu_t *m)
+{
+	const ScsiHost *h = m->board->scsi_host();
+	return h ? h->id : -1;
+}
+
+bool scemu_scsi_host_submit(scemu_t *m, int target, const uint8_t *cdb, size_t cdb_len, const void *out, size_t out_len,
+                            void *in, size_t in_cap, unsigned flags)
+{
+	ScsiHost *h = m->board->scsi_host();
+	return h && h->submit(target, cdb, cdb_len, (const uint8_t *)out, out_len, (uint8_t *)in, in_cap, flags);
+}
+
+bool scemu_scsi_host_poll(const scemu_t *m, scemu_scsi_result_t *r)
+{
+	const ScsiHost *h = m->board->scsi_host();
+	scemu_scsi_result_t got = {};
+	got.status = -1;
+	if (h && h->state != ScsiHost::IDLE)
+	{
+		got.done = h->state == ScsiHost::DONE;
+		got.status = h->status;
+		got.message = h->message;
+		memcpy(got.sense, h->sense, sizeof(got.sense));
+		got.sense_len = h->sense_len;
+		got.in_len = h->in_len;
+		got.error = (scemu_scsi_error_t)h->error;
+	}
+	if (r)
+		*r = got;
+	return got.done;
+}
+
+bool scemu_scsi_host_run(scemu_t *m, double seconds, scemu_scsi_result_t *r)
+{
+	const uint32_t rate = scemu_sample_rate(m);
+	uint64_t left = (uint64_t)(seconds * (rate ? rate : 44100));
+	int32_t *const none[SCEMU_MAX_OUTPUTS] = { nullptr };
+	ScsiHost *h = m->board->scsi_host();
+	while (h && h->busy() && left)
+	{
+		const size_t n = left < 64 ? (size_t)left : 64;
+		scemu_render(m, none, n);
+		left -= n;
+	}
+	return scemu_scsi_host_poll(m, r);
+}
+
 static bool video_output(const scemu_t *m, int output)
 {
 	return output >= 0 && output < scemu_video_count(m);
@@ -920,14 +1000,25 @@ static std::unique_ptr<StateRegistry> registry(const scemu_t *m)
 	return reg;
 }
 
+/* a state holds no part of the SCSI host: none is taken while it has a command under way */
+static bool host_quiet(const scemu_t *m)
+{
+	const ScsiHost *h = m->board->scsi_host();
+	return !h || !h->busy();
+}
+
 size_t scemu_state_size(const scemu_t *m)
 {
+	if (!host_quiet(m))
+		return 0;
 	std::unique_ptr<StateRegistry> reg = registry(m);
 	return reg ? reg->size() : 0;
 }
 
 size_t scemu_state_save(const scemu_t *m, void *buffer, size_t size)
 {
+	if (!host_quiet(m))
+		return 0;
 	std::unique_ptr<StateRegistry> reg = registry(m);
 	return reg ? reg->save(buffer, size) : 0;
 }
@@ -938,6 +1029,9 @@ bool scemu_state_load(scemu_t *m, const void *buffer, size_t size)
 	if (!reg)
 		return false;
 	const bool ok = reg->load(buffer, size);
+	if (ok)
+		if (ScsiHost *h = m->board->scsi_host())
+			h->abort();
 	analog_rest(m);
 	if (ok && m->map.map)
 		scemu_set_map(m, (scemu_map_t)m->map.map);
