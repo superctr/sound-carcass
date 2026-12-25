@@ -190,6 +190,46 @@ static bool identify_sojd80(const char *path, scemu_board_info_t *info)
 	return true;
 }
 
+/* a Korg PCM card: KORG, 0F (the M1's) or 1F (the 01/W's) and 0, then the name.  An M1's file may have a one-byte mask
+ * over it; a 01/W's has its header in the words' upper halves.  The label is the series' */
+static bool identify_korg(const char *path, scemu_board_info_t *info)
+{
+	constexpr size_t HEAD = 16, KEY = 6;
+	constexpr long M1_MAX = 0x100000, W01_MAX = 0x1000000;
+	static const uint8_t M1[KEY] = { 'K', 'O', 'R', 'G', 0x0f, 0 }, W01[KEY] = { 'K', 'O', 'R', 'G', 0x1f, 0 };
+	uint8_t file[2 * HEAD], m1[HEAD], w01[HEAD];
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return false;
+	const bool read = fread(file, 1, sizeof(file), f) == sizeof(file) && !fseek(f, 0, SEEK_END);
+	const long size = read ? ftell(f) : -1;
+	fclose(f);
+	if (size < 0)
+		return false;
+	for (size_t i = 0; i < HEAD; i++)
+	{
+		m1[i] = file[i] ^ file[0] ^ 'K';
+		w01[i] = file[2 * i + 1];
+	}
+	const bool is_m1 = size <= M1_MAX && !memcmp(m1, M1, KEY), is_w01 = !is_m1 && size <= W01_MAX && !memcmp(w01, W01, KEY);
+	if (!is_m1 && !is_w01)
+		return false;
+	memset(info, 0, sizeof(*info));
+	info->kind = SCEMU_SLOT_PCM;
+	snprintf(info->label, sizeof(info->label), "%s", is_m1 ? "M1" : "01/W");
+	size_t n = 0;
+	for (size_t i = KEY; i < HEAD; i++)
+	{
+		const uint8_t c = (is_m1 ? m1 : w01)[i];
+		info->name[n++] = c >= 0x20 && c < 0x7f ? (char)c : ' ';
+	}
+	while (n && info->name[n - 1] == ' ')
+		n--;
+	info->name[n] = 0;
+	snprintf(info->title, sizeof(info->title), "%s", info->name);
+	return true;
+}
+
 static bool roland_size(uint64_t size)
 {
 	return size == 0x100000 || size == 0x200000 || size == 0x400000 || size == 0x800000 || size == 0x2000000;
@@ -197,22 +237,29 @@ static bool roland_size(uint64_t size)
 
 bool scemu_board_candidate(const char *path, uint64_t size)
 {
-	(void)path;
-	return roland_size(size);
+	const char *ext = strrchr(path, '.');
+	return roland_size(size)
+		|| (size <= 0x1000000 && ext && (!strcasecmp(ext, ".bin") || !strcasecmp(ext, ".rom") || !strcasecmp(ext, ".m1")));
 }
 
 bool scemu_board_of_candidate(const char *path, uint64_t size, scemu_board_info_t *info)
 {
-	return roland_size(size) && scemu_board_identify_file(path, info);
+	return roland_size(size) ? scemu_board_identify_file(path, info) : identify_korg(path, info);
 }
 
 bool scemu_board_fits(const char *model, const char *label)
 {
+	const scemu_model_info_t *m = scemu_model_info(model);
+	const bool korg_card = !strcmp(label, "M1") || !strcmp(label, "01/W");
+	if (korg_card || (m && m->maker && !strcmp(m->maker, "Korg")))
+		return m && !strcmp(m->series, label);
 	return strncmp(label, "SO-JD80", 7) || !strcmp(model, "jd990");
 }
 
 bool scemu_board_identify_file(const char *path, scemu_board_info_t *info)
 {
+	if (identify_korg(path, info))
+		return true;
 	memset(info, 0, sizeof(*info));
 	syfs_image *im = syfs_open_path(path, NULL, 0);
 	if (!im)

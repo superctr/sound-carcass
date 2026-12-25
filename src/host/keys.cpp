@@ -72,6 +72,11 @@ static const key_name_t KEYS[] = {
 	{ "mark", SCEMU_BUTTON_MARK }, { "index", SCEMU_BUTTON_INDEX }, { "graphic", SCEMU_BUTTON_GRAPHIC },
 	{ "sound", SCEMU_BUTTON_SOUND }, { "sound-play", SCEMU_BUTTON_SOUND_PLAY },
 	{ "reverb", SCEMU_BUTTON_REVERB },
+	{ "0", SCEMU_BUTTON_0 }, { "1", SCEMU_BUTTON_1 }, { "2", SCEMU_BUTTON_2 }, { "3", SCEMU_BUTTON_3 }, { "4", SCEMU_BUTTON_4 },
+	{ "5", SCEMU_BUTTON_5 }, { "6", SCEMU_BUTTON_6 }, { "7", SCEMU_BUTTON_7 }, { "8", SCEMU_BUTTON_8 }, { "9", SCEMU_BUTTON_9 },
+	{ "int", SCEMU_BUTTON_INT }, { "combi", SCEMU_BUTTON_COMBI }, { "prog", SCEMU_BUTTON_PROG }, { "seq", SCEMU_BUTTON_SEQ },
+	{ "edit-combi", SCEMU_BUTTON_EDIT_COMBI }, { "edit-prog", SCEMU_BUTTON_EDIT_PROG }, { "global", SCEMU_BUTTON_GLOBAL },
+	{ "bank-hold", SCEMU_BUTTON_BANK_HOLD }, { "compare", SCEMU_BUTTON_COMPARE }, { "bank", SCEMU_BUTTON_BANK }, { "start-stop", SCEMU_BUTTON_START_STOP },
 };
 
 /* the keys whose names mean another button on a model's panel: the Studio Canvases' EFFECTS and the SD-90's PAGE
@@ -113,9 +118,25 @@ typedef struct model_keys
 
 #define KEYS(series, model, keys) { series, model, keys, COUNT(keys) }
 
+static const key_name_t M1_KEYS[] = {
+	{ "a", SCEMU_BUTTON_PART_1 }, { "b", SCEMU_BUTTON_PART_2 }, { "c", SCEMU_BUTTON_PART_3 }, { "d", SCEMU_BUTTON_PART_4 },
+	{ "e", SCEMU_BUTTON_PART_5 }, { "f", SCEMU_BUTTON_PART_6 }, { "g", SCEMU_BUTTON_PART_7 }, { "h", SCEMU_BUTTON_PART_8 },
+	{ "page-minus", SCEMU_BUTTON_PAGE_DOWN }, { "page-plus", SCEMU_BUTTON_PAGE_UP }, { "up", SCEMU_BUTTON_INC },
+	{ "down", SCEMU_BUTTON_DEC },
+};
+
+static const key_name_t W01_KEYS[] = {
+	{ "a", SCEMU_BUTTON_PART_1 }, { "b", SCEMU_BUTTON_PART_2 }, { "c", SCEMU_BUTTON_PART_3 }, { "d", SCEMU_BUTTON_PART_4 },
+	{ "e", SCEMU_BUTTON_PART_5 }, { "f", SCEMU_BUTTON_PART_6 }, { "g", SCEMU_BUTTON_PART_7 }, { "h", SCEMU_BUTTON_PART_8 },
+	{ "page-minus", SCEMU_BUTTON_PAGE_DOWN }, { "page-plus", SCEMU_BUTTON_PAGE_UP }, { "value-up", SCEMU_BUTTON_INC },
+	{ "value-down", SCEMU_BUTTON_DEC }, { "cursor-up", SCEMU_BUTTON_CURSOR_UP }, { "cursor-down", SCEMU_BUTTON_CURSOR_DOWN }, { "int-card", SCEMU_BUTTON_CARD }, { "tens-hold", SCEMU_BUTTON_BANK_HOLD },
+	{ "rec-write", SCEMU_BUTTON_REC },
+};
+
 static const model_keys_t OWN_KEYS[] =
 {
 	KEYS("SD", NULL, SD_KEYS), KEYS("SC-", NULL, SC_KEYS), KEYS(NULL, "jd990", JD_KEYS),
+	KEYS("M1", NULL, M1_KEYS), KEYS("01/W", NULL, W01_KEYS),
 };
 
 static const model_keys_t ALIASES[] =

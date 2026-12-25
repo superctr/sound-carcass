@@ -2174,7 +2174,8 @@ static char *lamps_answer(scmachine_t *mc, const char *power)
 	return t.s;
 }
 
-/* "key", "timeline", "dial", "knob", "lamps" */
+/* "key", "timeline", "dial", "knob", "lamps"; "control N" where a panel control stands ({ value }, scemu_panel_control_value) and
+ * "control N V" puts it there */
 static char *panel_request(scmachine_t *mc, const char *request, const char *word, const char *arg, const char *arg2)
 {
 	if (word[0] == 'l' && (!scmachine_ready(mc) || atomic_load(&mc->power) != SCMACHINE_ON) && look_begin(mc, false))
@@ -2218,6 +2219,19 @@ static char *panel_request(scmachine_t *mc, const char *request, const char *wor
 		scemu_knob(mc->m, atoi(arg), atoi(arg2));
 		pthread_mutex_unlock(&mc->lock);
 		return sctext_answer(NULL);
+	}
+	if (!strcmp(word, "control"))
+	{
+		pthread_mutex_lock(&mc->lock);
+		if (arg2[0])
+			scemu_panel_control(mc->m, atoi(arg), atoi(arg2));
+		const int v = scemu_panel_control_value(mc->m, atoi(arg));
+		pthread_mutex_unlock(&mc->lock);
+		if (v < 0)
+			return sctext_answer("the machine has no such control");
+		sctext_t t = { 0 };
+		sctext_put(&t, "{\"value\":%d}", v);
+		return t.s;
 	}
 	const int button = scemu_key_named(mc->profile.model, arg);
 	if (button < 0)
@@ -3241,7 +3255,8 @@ char *scmachine_request(scmachine_t *mc, const char *request)
 		return display_request(mc, request_rest(request, 1));
 	if (!strcmp(word, "power"))
 		return power_request(mc, request, arg);
-	if (!strcmp(word, "key") || !strcmp(word, "timeline") || !strcmp(word, "dial") || !strcmp(word, "knob") || !strcmp(word, "lamps"))
+	if (!strcmp(word, "key") || !strcmp(word, "timeline") || !strcmp(word, "dial") || !strcmp(word, "knob") || !strcmp(word, "lamps")
+	    || !strcmp(word, "control"))
 		return panel_request(mc, request, word, arg, arg2);
 	if (!strcmp(word, "video") || !strcmp(word, "video-hash") || !strcmp(word, "pointer") || !strcmp(word, "mouse") || !strcmp(word, "remote") || !strcmp(word, "remote-dial"))
 		return ext_request(mc, request, word);

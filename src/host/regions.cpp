@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <vector>
 
 namespace scemu::host
 {
@@ -38,6 +39,8 @@ struct entry_t
 };
 
 #define CPU SCEMU_SPACE_PROGRAM
+/* not a space of the machine's: the image of the card in its slot, as long as the card is */
+#define CARD scemu_space_t(-1)
 #define WAVE SCEMU_SPACE_WAVE
 
 /* an S-7xx system, known by its title at a place in it: from `records` on its 64 performances and 128 patches of 256
@@ -71,6 +74,16 @@ const entry_t ENTRIES[] =
 	{ "xv5080", "sample-index", FIXED, 0x356d75dd1e4e9822ull, CPU, 0x01045d30, 1024 * 4 },
 	{ "xv5080", "sample-index", FIXED, 0xe0ac5fe3a497579bull, CPU, 0x01045d30, 1024 * 4 },
 	{ "xv5080", "sample-memory", RAW | WORDS, 0, WAVE, 0x0c000000, 2 * 0x04000000, 0x0c000000 },
+	/* the Korgs (either OS of each): the M1R's 100 combinations of 124 bytes and 100 programs of 143 at their places
+	 * under its usual memory allocation; the 01R/W's battery memory, its banks A and B in its even and its odd bytes,
+	 * each led by "KORG"; the card in the slot; the PCM card's window in the wave space, as the voices read it */
+	{ "m1r", "user-combinations", FIXED, 0, CPU, 0x97b0, 100 * 124 },
+	{ "m1r", "user-programs", FIXED, 0, CPU, 0xc820, 100 * 143 },
+	{ "m1r", "card", RAW, 0, CARD },
+	{ "m1r", "pcm-card", RAW | WORDS, 0, WAVE, 0x380000, 2 * 0x80000 },
+	{ "01rw", "user-memory", RAW, 0, CPU, 0x50000, 0x10000, 0, 0x50000, "KKOORRGG" },
+	{ "01rw", "card", RAW, 0, CARD },
+	{ "01rw", "pcm-card", RAW | WORDS, 0, WAVE, 0x800000, 2 * 0x800000 },
 };
 
 /* whether the running machine is what the entry is for: its firmware, and the mark in its memory */
@@ -78,6 +91,8 @@ bool holds(scemu_t *m, const entry_t &e)
 {
 	if (e.program && e.program != scemu_program_id(m))
 		return false;
+	if (e.space == CARD)
+		return scemu_data_card_size(m) != 0;
 	if (!e.mark)
 		return true;
 	char held[48] = { 0 };
@@ -125,7 +140,7 @@ bool scemu_region_held(scemu_t *m, const char *model, const char *name, scemu_re
 	*out = scemu_region_t{};
 	if (!e)
 		return false;
-	out->size = e->size;
+	out->size = e->space == CARD ? scemu_data_card_size(m) : e->size;
 	out->base = e->base;
 	out->fixed = (e->kind & FIXED) != 0;
 	out->words = (e->kind & WORDS) != 0;
@@ -137,6 +152,16 @@ size_t scemu_region_read(scemu_t *m, const char *model, const char *name, size_t
 	const entry_t *e = find(m, model, name, false);
 	if (!e)
 		return 0;
+	if (e->space == CARD)
+	{
+		const size_t size = scemu_data_card_size(m);
+		std::vector<uint8_t> card(size);
+		if (offset >= size || scemu_data_card_get(m, card.data(), size) != size)
+			return 0;
+		const size_t n = std::min(count, size - offset);
+		memcpy(buffer, card.data() + offset, n);
+		return n;
+	}
 	if (offset >= e->size)
 		return 0;
 	const size_t n = std::min(count, size_t(e->size) - offset);

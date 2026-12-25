@@ -27,16 +27,17 @@ bool scemu_same_file(const char *a, const char *b);
 /* a model's own name ("XV-3080") by its set's (xv3080), the set's name where the library knows no such model */
 const char *scemu_model_title(const char *model);
 
-/* A set's files by their roles: "cpu" (the CPU's internal ROM), "program", "wave1" and on, "tone" (the SC-8850's tone
- * flash), each with its name in MAME's set and its size.  The roles' strings are the library's. */
+/* A set's files by their roles: "cpu" (the CPU's internal ROM), "program", "even" and "odd" (a program ROM's two
+ * EPROMs, interleaved in the host: the M1R's and the 01R/W's), "wave1" and on, "tone" (the SC-8850's tone flash), each
+ * with its name in MAME's set and its size.  The roles' strings are the library's. */
 typedef struct scemu_rom_role
 {
 	const char *role, *name;
 	size_t size;
 } scemu_rom_role_t;
 int scemu_rom_roles(const char *model, scemu_rom_role_t *out, int max);
-/* a file standing in for a role's whatever its CRC (host/roms.h: "cpu", "program", "wave1" and on, "wave" the
- * whole wave set, "tone"); the role "version" the program ROM's version wanted ("1.03") among those found, its path
+/* a file standing in for a role's whatever its CRC (host/roms.h: "cpu", "program", "even" and "odd", "wave1" and on,
+ * "wave" the whole wave set, "tone"); the role "version" the program ROM's version wanted ("1.03") among those found, its path
  * the version */
 typedef struct scemu_rom_path
 {
@@ -86,11 +87,12 @@ typedef struct scemu_board_info
 	char label[16], title[48];
 } scemu_board_info_t;
 bool scemu_board_identify_file(const char *path, scemu_board_info_t *info);
-/* whether a file may be a board by its name and size, without opening it: Roland's come in a few sizes */
+/* whether a file may be a board by its name and size, without opening it: Roland's come in a few sizes, Korg's PCM cards
+ * in any, in .bin, .rom and .m1 files */
 bool scemu_board_candidate(const char *path, uint64_t size);
 /* a candidate opened: whether it is one, a Roland's of Roland's sizes alone */
 bool scemu_board_of_candidate(const char *path, uint64_t size, scemu_board_info_t *info);
-/* whether the model's slot is for the board by its label: a JD-800's is the JD-990's */
+/* whether the model's slot is for the board by its label: Korg's cards are each series' own, a JD-800's the JD-990's */
 bool scemu_board_fits(const char *model, const char *label);
 
 /* the editor's run configuration (run/config.json, as run.py writes it): the model, its one MIDI port each way, and

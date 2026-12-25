@@ -38,7 +38,8 @@ enum
 	SET_JV880_CTL, SET_JV880_BOOT, SET_JV880_WAVE, SET_JD990_CTL, SET_JD990_WAVE, SET_JV1080_CTL, SET_JV1080_BOOT, SET_JV1080_WAVE,
 	SET_JV2080_CTL, SET_JV2080_BOOT,
 	SET_SD80_CTL, SET_SD90_CTL, SET_SD_WAVE, SET_SD_WAVE_JOINED, SET_FANTOM_CTL, SET_SP700_CTL, SET_SP700_BOOT,
-	SET_S760_CTL, SET_S770_CTL, SET_S750_CTL, SET_T6963C_CG,
+	SET_S760_CTL, SET_S770_CTL, SET_S750_CTL, SET_T6963C_CG, SET_M1R_CTL, SET_M1R_HALF, SET_M1_TABLE, SET_M1_WAVE, SET_M1R_FACTORY,
+	SET_01RW_CTL, SET_01RW_HALF, SET_01RW_WAVE, SET_01WPRO_WAVE, SET_01RW_FACTORY, SET_01RW_FACTORY_SEQ,
 	SET_NONE = -1
 };
 
@@ -153,17 +154,56 @@ static const rom_image_t IMAGES[] =
 	{ 0x318821c0, 0x400000, SET_FANTOM_CTL, 0, 120, "1.20", false, "program flash ic5", "fantom_v1.20.ic5" },
 	{ 0xf9fae390, 0x400000, SET_FANTOM_CTL, 0, 118, "1.18", false, "program flash ic5", "fantom_v1.18.ic5" },
 
+
+
 	{ 0x476eac70, 0x020000, SET_SP700_CTL,  0, 112, "1.12", false, "EPROM ic55", "sp700_1.12.ic55" },
 	{ 0x0b25f092, 0x040000, SET_SP700_BOOT, 0, 0, NULL, false, "EPROM ic54", "sp700_1.12.ic54" },
 
 	{ 0x026a8e85, 0x008000, SET_S760_CTL,   0, 111, "1.11", false, "boot ROM ic15", "s760_1.11.ic15" },
 	{ 0xac9d8be1, 0x008000, SET_S760_CTL,   0, 101, "1.01", false, "boot ROM ic15", "s760_1.0.1.ic15" },
 
+	{ 0x2acbc4f7, 0x020000, SET_M1R_CTL,    0, 106, "1.06", false, "program ROM, its two EPROMs interleaved", "" },
+	{ 0xad3d3c21, 0x010000, SET_M1R_HALF,   0, 106, "1.06", false, "program ROM's even EPROM ic32", "880606_ic32 low _27c512_ m1r.bin" },
+	{ 0xc8b09803, 0x010000, SET_M1R_HALF,   1, 106, "1.06", false, "program ROM's odd EPROM ic23", "880506_ic23 high _27c512_ m1r.bin" },
+	{ 0x056112b2, 0x010000, SET_M1R_HALF,   0, 12, "EX 1.12", false, "program ROM's even EPROM ic32", "880612 _ic32 low _27c512_ m1rex.bin" },
+	{ 0x67059dc6, 0x010000, SET_M1R_HALF,   1, 12, "EX 1.12", false, "program ROM's odd EPROM ic23", "880512 _ic23 high _27c512_ m1rex.bin" },
+	{ 0x8b23ba0f, 0x010000, SET_M1_TABLE,   0, 0, NULL, false, "table ROM ic30", "ic30.bin" },
+	{ 0x9cf3e341, 0x010000, SET_M1R_FACTORY, 0, 106, "1.06", false, "factory memory", "m1r_1.06_factory.bin" },
+	{ 0xd7983ab0, 0x010000, SET_M1R_FACTORY, 0, 12, "EX 1.12", false, "factory memory", "m1rex_1.12_factory.bin" },
+	{ 0x5a3adc4c, 0x080000, SET_M1_WAVE,    0, 0, NULL, false, "wave ROM ic36", "ic36.bin" },
+	{ 0xfe15f7ca, 0x080000, SET_M1_WAVE,    1, 0, NULL, false, "wave ROM ic37", "ic37.bin" },
+	{ 0x14554a91, 0x080000, SET_M1_WAVE,    2, 0, NULL, false, "wave ROM ic38", "ic38.bin" },
+	{ 0xef8324c4, 0x080000, SET_M1_WAVE,    3, 0, NULL, false, "wave ROM ic39", "ic39.bin" },
+	{ 0x77ac122b, 0x080000, SET_M1_WAVE,    4, 0, NULL, false, "wave ROM ic40", "ic40.bin" },
+	{ 0xe0dce6ad, 0x080000, SET_M1_WAVE,    5, 0, NULL, false, "wave ROM ic41", "ic41.bin" },
+	{ 0xbf404899, 0x080000, SET_M1_WAVE,    6, 0, NULL, false, "wave ROM ic42", "ic42.bin" },
+	{ 0x77c39278, 0x080000, SET_M1_WAVE,    7, 0, NULL, false, "wave ROM ic43", "ic43.bin" },
+
+	{ 0x797d5fd0, 0x080000, SET_01RW_CTL,   0, 62, "62", false, "program ROM, its two EPROMs interleaved", "" },
+	{ 0xd9d2b9b0, 0x040000, SET_01RW_HALF,  0, 62, "62", false, "program ROM's even EPROM ic31", "912262.ic31" },
+	{ 0xe62f608e, 0x040000, SET_01RW_HALF,  1, 62, "62", false, "program ROM's odd EPROM ic32", "912162.ic32" },
+	{ 0xcdfbe53f, 0x040000, SET_01RW_HALF,  0, 37, "37", false, "program ROM's even EPROM ic31", "910539.ic31" },
+	{ 0x843435b0, 0x020000, SET_01RW_HALF,  1, 37, "37", false, "program ROM's odd EPROM ic32", "910439.ic32" },
+	{ 0x3d6b7302, 0x200000, SET_01WPRO_WAVE, 0, 0, NULL, false, "01/W Pro wave ROM ic5", "lh5375nb.ic5" },
+	{ 0x3f595643, 0x200000, SET_01WPRO_WAVE, 1, 0, NULL, false, "01/W Pro wave ROM ic6", "lh5375nd.ic6" },
+	{ 0x22bf402e, 0x200000, SET_01WPRO_WAVE, 2, 0, NULL, false, "01/W Pro wave ROM ic7", "lh5375ne.ic7" },
+	{ 0x81b657ea, 0x200000, SET_01WPRO_WAVE, 3, 0, NULL, false, "01/W Pro wave ROM ic8", "lh5375nh.ic8" },
+	{ 0x500ea098, 0x200000, SET_01WPRO_WAVE, 4, 0, NULL, false, "01/W Pro wave ROM ic9", "lh5375nj.ic9" },
+	{ 0x6f9f9c80, 0x100000, SET_01RW_WAVE,  0, 0, NULL, false, "rack wave ROM ic47, made from the Pro's", "mb838000-4a7.ic47" },
+	{ 0xd835f5f5, 0x100000, SET_01RW_WAVE,  1, 0, NULL, false, "rack wave ROM ic48, made from the Pro's", "mb838000-4a8.ic48" },
+	{ 0xabc372d8, 0x100000, SET_01RW_WAVE,  2, 0, NULL, false, "rack wave ROM ic49, made from the Pro's", "mb838000-4a9.ic49" },
+	{ 0x7d90be09, 0x100000, SET_01RW_WAVE,  3, 0, NULL, false, "rack wave ROM ic50, made from the Pro's", "mb838000-5a0.ic50" },
+	{ 0xb8839a69, 0x100000, SET_01RW_WAVE,  4, 0, NULL, false, "rack wave ROM ic51, made from the Pro's", "upd23c8001e-338.ic51" },
+	{ 0x3b083769, 0x100000, SET_01RW_WAVE,  5, 0, NULL, false, "rack wave ROM ic52, made from the Pro's", "upd23c8001e-339.ic52" },
+	{ 0x835226b7, 0x010000, SET_01RW_FACTORY, 0, 0, NULL, false, "factory memory", "01rw_factory.bin" },
+	{ 0x6693f170, 0x010000, SET_01RW_FACTORY_SEQ, 0, 0, NULL, false, "factory sequencer memory", "01rw_factory_seq.bin" },
+
 	{ 0xca5f8352, 0x004000, SET_S770_CTL,   0, 112, "1.12", false, "monitor ROM ic18", "s770_1.12.ic18" },
 	{ 0xd1ed0a5b, 0x004000, SET_S770_CTL,   0, 100, "1.00", false, "monitor ROM ic18", "s770_1.00.ic18" },
 	{ 0x29d9ed2d, 0x008000, SET_S750_CTL,   0, 102, "1.02", false, "monitor ROM ic18", "s750_1.02.ic18" },
 	{ 0x4f4dcaec, 0x004000, SET_S750_CTL,   0, 1, "1.50", false, "Turbo Kit ROM ic18", "s750turbo_1.50.ic18" },
 	{ 0x547d118b, 0x000400, SET_T6963C_CG,  0, 0, NULL, false, "T6963C CG ROM", "t6963c_0101.bin" },
+
 };
 
 #define IMAGE_COUNT ((int)(sizeof(IMAGES) / sizeof(IMAGES[0])))
@@ -187,6 +227,10 @@ typedef struct model_def
 	int extra_wave;       /* a wave ROM of the machine's own after the set it shares: the XP-GS's */
 	bool joined;          /* a whole set in one file is its chips end to end, not descrambled */
 	bool lcd;             /* takes the T6963C's CG ROM where one is found */
+	int halves = SET_NONE; /* the program ROM as two EPROMs, the even bytes' (slot 0) and the odd bytes' (slot 1) of a
+	                          version, interleaved into the program set's image */
+	int factory = SET_NONE; /* the battery memory with the factory sounds, one a program version or one for all, taken where it is found */
+	int factory_sequencer = SET_NONE; /* and its sequencer's, whose even bytes follow it */
 } model_def_t;
 
 /* the waves every machine on the SC-88Pro's set takes besides its own chips */
@@ -218,6 +262,8 @@ static const model_def_t MODELS[] =
 	{ "sp700", SET_SP700_CTL, { { 0 } }, SET_SP700_BOOT, NO, NO, false },
 	{ "s760", SET_S760_CTL, { { 0 } }, NO, NO, NO, false },
 	{ "s770", SET_S770_CTL, { { 0 } }, NO, NO, NO, false, true },
+	{ "m1r", SET_M1R_CTL, { { SET_M1_WAVE, 8 } }, NO, SET_M1_TABLE, NO, true, false, SET_M1R_HALF, SET_M1R_FACTORY },
+	{ "01rw", SET_01RW_CTL, { { SET_01WPRO_WAVE, 5 }, { SET_01RW_WAVE, 6 } }, NO, NO, NO, false, true, SET_01RW_HALF, SET_01RW_FACTORY, SET_01RW_FACTORY_SEQ },
 	{ "s750", SET_S750_CTL, { { 0 } }, NO, NO, NO, false, true },
 };
 
@@ -274,6 +320,7 @@ static bool wave_file_fits(const model_def_t *d, uint64_t size)
 typedef struct stand_in
 {
 	const char *program, *cpu, *tone, *wave;   /* "wave" the whole set in one file */
+	const char *even, *odd;                  /* an interleaved program ROM's halves */
 	const char *chip[SCEMU_WAVE_CHIPS];       /* "wave1" and on */
 	const char *version;
 	bool chips;                              /* any chip stood in for */
@@ -292,6 +339,10 @@ static void stand_ins(const scemu_rom_path_t *paths, int count, stand_in_t *s)
 			s->program = path;
 		else if (!strcmp(role, "cpu"))
 			s->cpu = path;
+		else if (!strcmp(role, "even"))
+			s->even = path;
+		else if (!strcmp(role, "odd"))
+			s->odd = path;
 		else if (!strcmp(role, "tone"))
 			s->tone = path;
 		else if (!strcmp(role, "wave"))
@@ -747,6 +798,7 @@ static void view_add(view_t *v, const char *path)
 }
 
 static int find_program(const view_t *v, const model_def_t *d, const stand_in_t *s);
+static bool pair_taken(const view_t *v, const model_def_t *d, const stand_in_t *s, int image, int *even, int *odd);
 static bool check(const view_t *v, const model_def_t *d, const stand_in_t *s, char *text, size_t size);
 
 /* the places a view is of: the directory given, then the usual ones */
@@ -885,7 +937,10 @@ static bool view_remembered(view_t *v, const model_def_t *d, const char *dir, co
 	if (s->version && !s->program)
 	{
 		const int program = find_program(v, d, s);
-		if (program < 0 || !IMAGES[program].version || strcmp(IMAGES[program].version, s->version))
+		int even, odd;
+		const char *version = pair_taken(v, d, s, program, &even, &odd) ? (s->even ? NULL : IMAGES[even].version)
+		                      : program >= 0 ? IMAGES[program].version : NULL;
+		if (!version || strcmp(version, s->version))
 			return false;
 	}
 	return check(v, d, s, NULL, 0);
@@ -1059,6 +1114,59 @@ static int find_program(const view_t *v, const model_def_t *d, const stand_in_t 
 	return find_newest(v, d->program);
 }
 
+/* an interleaved pair's two halves of one version found: the version asked where both are found, else the newest */
+static bool find_halves(const view_t *v, const model_def_t *d, const stand_in_t *s, int *even, int *odd)
+{
+	for (int pass = s->version ? 0 : 1; pass < 2; pass++)
+	{
+		int best = -1, partner = -1;
+		for (int e = 0; d->halves != SET_NONE && e < IMAGE_COUNT; e++)
+		{
+			if (IMAGES[e].set != d->halves || IMAGES[e].slot != 0 || !v->found[e])
+				continue;
+			if (!pass && (!IMAGES[e].version || strcmp(IMAGES[e].version, s->version)))
+				continue;
+			for (int o = 0; o < IMAGE_COUNT; o++)
+				if (IMAGES[o].set == d->halves && IMAGES[o].slot == 1 && v->found[o] && IMAGES[o].rank == IMAGES[e].rank
+				    && (best < 0 || IMAGES[e].rank > IMAGES[best].rank))
+				{
+					best = e;
+					partner = o;
+				}
+		}
+		if (best >= 0)
+		{
+			*even = best;
+			*odd = partner;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* whether the program ROM is an interleaved pair's halves rather than the program set's image (`image`, -1 for none):
+ * both halves standing in, else a pair found, taken over the image where it has the version asked and the image has
+ * not, or a newer one */
+static bool pair_taken(const view_t *v, const model_def_t *d, const stand_in_t *s, int image, int *even, int *odd)
+{
+	if (s->program || d->halves == SET_NONE)
+		return false;
+	if (s->even || s->odd)
+		return s->even && s->odd;
+	if (!find_halves(v, d, s, even, odd))
+		return false;
+	if (image < 0)
+		return true;
+	if (s->version)
+	{
+		const bool pair_has = IMAGES[*even].version && !strcmp(IMAGES[*even].version, s->version);
+		const bool image_has = IMAGES[image].version && !strcmp(IMAGES[image].version, s->version);
+		if (pair_has != image_has)
+			return pair_has;
+	}
+	return IMAGES[*even].rank > IMAGES[image].rank;
+}
+
 /* the chips of a wave set missing, those standing in for the model's own counted as there */
 static int chips_missing(const view_t *v, const wave_option_t *w, const stand_in_t *s, bool own)
 {
@@ -1133,6 +1241,61 @@ static void say_missing(int set, int slot, char *text, size_t size, size_t *at)
 	append(text, size, at, ")");
 }
 
+/* an interleaved pair's halves standing in: both of them, each of its size, and where their CRCs are known images, each
+ * its own half and both of one version */
+static bool halves_stand_in(const model_def_t *d, const stand_in_t *s, char *text, size_t size, size_t *at)
+{
+	const char *path[2] = { s->even, s->odd }, *what[2] = { "the even EPROM", "the odd EPROM" };
+	if (!s->even || !s->odd)
+	{
+		const int given = s->even ? 0 : 1;
+		append(text, size, at, "%s%s %s stands in without the %s", *at ? "; " : "", what[given], path[given],
+		       given ? "even EPROM" : "odd EPROM");
+		return false;
+	}
+	bool ok = true;
+	for (int h = 0; h < 2; h++)
+		ok &= !stand_in_bad(path[h], set_image(d->halves, h)->size, what[h], text, size, at);
+	if (!ok)
+		return false;
+	int known[2] = { -1, -1 };
+	for (int h = 0; h < 2; h++)
+	{
+		uint32_t crc;
+		for (int n = 0; file_crc(path[h], &crc) && n < IMAGE_COUNT; n++)
+			if (IMAGES[n].set == d->halves && IMAGES[n].crc == crc && IMAGES[n].size == set_image(d->halves, h)->size)
+				known[h] = n;
+		if (known[h] >= 0 && IMAGES[known[h]].slot != h)
+		{
+			append(text, size, at, "%s%s %s is the %s", *at ? "; " : "", what[h], path[h], IMAGES[known[h]].label);
+			ok = false;
+		}
+	}
+	if (ok && known[0] >= 0 && known[1] >= 0 && IMAGES[known[0]].rank != IMAGES[known[1]].rank)
+	{
+		append(text, size, at, "%sthe even EPROM %s is %s and the odd %s is %s: the two must be one version", *at ? "; " : "",
+		       path[0], IMAGES[known[0]].version, path[1], IMAGES[known[1]].version);
+		ok = false;
+	}
+	return ok;
+}
+
+/* an interleaved pair missing: the halves of its newest version not found */
+static void say_halves_missing(const view_t *v, const model_def_t *d, char *text, size_t size, size_t *at)
+{
+	const rom_image_t *even = set_image(d->halves, 0);
+	for (int h = 0; h < 2; h++)
+	{
+		bool found = false;
+		for (int n = 0; n < IMAGE_COUNT; n++)
+			found |= IMAGES[n].set == d->halves && IMAGES[n].slot == h && IMAGES[n].rank == even->rank && v->found[n];
+		if (!found)
+			say_missing(d->halves, h, text, size, at);
+	}
+	char t[16];
+	append(text, size, at, " (or the two interleaved in one %s file)", size_text(set_size(d->program), t, sizeof(t)));
+}
+
 /* whether the set is all there, what is not said in text (when given) */
 static bool check(const view_t *v, const model_def_t *d, const stand_in_t *s, char *text, size_t size)
 {
@@ -1145,11 +1308,17 @@ static bool check(const view_t *v, const model_def_t *d, const stand_in_t *s, ch
 	}
 	*text = 0;
 	bool ok = true;
+	int even, odd;
 	if (s->program)
 		ok &= !stand_in_bad(s->program, set_size(d->program), "the program ROM", text, size, &at);
-	else if (find_program(v, d, s) < 0)
+	else if (d->halves != SET_NONE && (s->even || s->odd))
+		ok &= halves_stand_in(d, s, text, size, &at);
+	else if (find_program(v, d, s) < 0 && !pair_taken(v, d, s, -1, &even, &odd))
 	{
-		say_missing(d->program, 0, text, size, &at);
+		if (d->halves != SET_NONE)
+			say_halves_missing(v, d, text, size, &at);
+		else
+			say_missing(d->program, 0, text, size, &at);
 		ok = false;
 	}
 	if (d->boot != SET_NONE && s->cpu)
@@ -1215,15 +1384,94 @@ static void *take(roms_found_t *out, const view_t *v, const char *stand_in, int 
 	return data;
 }
 
+/* the program ROM as the board takes it: the file standing in for it, the image found, or an interleaved pair's halves
+ * joined, the even byte first; NULL with why (err may be NULL), its version NULL for files standing in */
+static void *program_read(const view_t *v, const model_def_t *d, const stand_in_t *s, size_t *size, const char **version,
+                          char *err, size_t err_size)
+{
+	*version = NULL;
+	*size = 0;
+	const int image = s->program ? -1 : find_program(v, d, s);
+	int even = -1, odd = -1;
+	if (!pair_taken(v, d, s, image, &even, &odd))
+	{
+		if (!s->program && image < 0)
+			return NULL;
+		const size_t want = s->program ? set_size(d->program) : IMAGES[image].size;
+		void *data = s->program ? read_whole(s->program, want) : image_read(v, image);
+		if (!data && err)
+			snprintf(err, err_size, "cannot read the program ROM from %s", s->program ? s->program : v->found[image]->path);
+		if (data)
+		{
+			*size = want;
+			*version = s->program ? NULL : IMAGES[image].version;
+		}
+		return data;
+	}
+	const size_t half = set_image(d->halves, 0)->size;
+	uint8_t *e = (uint8_t *)(s->even ? read_whole(s->even, half) : image_read(v, even));
+	uint8_t *o = e ? (uint8_t *)(s->odd ? read_whole(s->odd, half) : image_read(v, odd)) : NULL;
+	/* an odd EPROM of half the size holds the upper half */
+	if (o && odd >= 0 && !s->odd && (size_t)IMAGES[odd].size * 2 == half)
+	{
+		uint8_t *full = (uint8_t *)malloc(half);
+		if (full)
+		{
+			memset(full, 0xff, half / 2);
+			memcpy(full + half / 2, o, half / 2);
+		}
+		free(o);
+		o = full;
+	}
+	uint8_t *joined = o ? (uint8_t *)malloc(2 * half) : NULL;
+	if (joined)
+		for (size_t n = 0; n < half; n++)
+		{
+			joined[2 * n] = e[n];
+			joined[2 * n + 1] = o[n];
+		}
+	else if (err && !o && e)
+		snprintf(err, err_size, "cannot read the odd EPROM from %s", s->odd ? s->odd : v->found[odd]->path);
+	else if (err && !e)
+		snprintf(err, err_size, "cannot read the even EPROM from %s", s->even ? s->even : v->found[even]->path);
+	else if (err)
+		snprintf(err, err_size, "out of memory");
+	free(e);
+	free(o);
+	if (joined)
+	{
+		*size = 2 * half;
+		*version = s->even ? NULL : IMAGES[even].version;
+	}
+	return joined;
+}
+
+/* the sequencer's memory after the factory's, a byte of each of its words; without it, a blank one */
+static void factory_sequencer(roms_found_t *out, const view_t *v, const model_def_t *d)
+{
+	scemu_roms_t *r = &out->roms;
+	const size_t words = set_size(d->factory_sequencer) / 2;
+	uint8_t *whole = (uint8_t *)calloc(1, r->factory_ram_size + words);
+	if (!whole)
+		return;
+	memcpy(whole, r->factory_ram, r->factory_ram_size);
+	const int image = find_newest(v, d->factory_sequencer);
+	uint8_t *sequencer = image < 0 ? NULL : (uint8_t *)image_read(v, image);
+	for (size_t n = 0; sequencer && n < words; n++)
+		whole[r->factory_ram_size + n] = sequencer[2 * n];
+	free(sequencer);
+	r->factory_ram = own(out, whole);
+	r->factory_ram_size += words;
+}
+
 static bool load(roms_found_t *out, const view_t *v, const model_def_t *d, const stand_in_t *s, char *err, size_t err_size)
 {
 	memset(out, 0, sizeof(*out));
 	scemu_roms_t *r = &out->roms;
-	const int program = s->program ? -1 : find_program(v, d, s);
-	r->program_rom_size = s->program ? set_size(d->program) : IMAGES[program].size;
-	if (!(r->program_rom = take(out, v, s->program, program, (uint32_t)r->program_rom_size, "program ROM", err, err_size)))
+	const char *version;
+	if (!(r->program_rom = own(out, program_read(v, d, s, &r->program_rom_size, &version, err, err_size))))
 		return false;
-	snprintf(out->version, sizeof(out->version), "%s", s->program || !IMAGES[program].version ? "" : IMAGES[program].version);
+	snprintf(out->version, sizeof(out->version), "%s", version ? version : "");
 	if (d->boot != SET_NONE)
 	{
 		const int boot = s->cpu ? -1 : find_newest(v, d->boot);
@@ -1244,6 +1492,15 @@ static bool load(roms_found_t *out, const view_t *v, const model_def_t *d, const
 		if (lcd >= 0 && (r->lcd_rom = own(out, image_read(v, lcd))))
 			r->lcd_rom_size = IMAGES[lcd].size;
 	}
+	for (int n = 0; d->factory != SET_NONE && version && n < IMAGE_COUNT; n++)
+		if (IMAGES[n].set == d->factory && v->found[n] && (!IMAGES[n].version || !strcmp(IMAGES[n].version, version)) &&
+			(r->factory_ram = own(out, image_read(v, n))))
+		{
+			r->factory_ram_size = IMAGES[n].size;
+			if (d->factory_sequencer != SET_NONE)
+				factory_sequencer(out, v, d);
+			break;
+		}
 	if (s->wave)
 	{
 		const size_t size = (size_t)file_size(s->wave);
@@ -1385,11 +1642,21 @@ void *roms_program(const char *model, const char *dir, const scemu_rom_path_t *p
 	view_t v;
 	if (!view_remembered(&v, d, dir, &s))
 		view_of(&v, dir);
-	const int index = s.program ? -1 : find_program(&v, d, &s);
-	*size = s.program ? set_size(d->program) : index >= 0 ? IMAGES[index].size : 0;
-	void *data = s.program ? read_whole(s.program, *size) : index >= 0 ? image_read(&v, index) : NULL;
+	const char *version;
+	void *data = program_read(&v, d, &s, size, &version, NULL, 0);
 	release();
 	return data;
+}
+
+/* an interleaved pair's even half found with its odd half of the same version */
+static bool pair_half(const view_t *v, const model_def_t *d, int n)
+{
+	if (d->halves == SET_NONE || IMAGES[n].set != d->halves || IMAGES[n].slot != 0 || !v->found[n])
+		return false;
+	for (int o = 0; o < IMAGE_COUNT; o++)
+		if (IMAGES[o].set == d->halves && IMAGES[o].slot == 1 && IMAGES[o].rank == IMAGES[n].rank && v->found[o])
+			return true;
+	return false;
 }
 
 int roms_versions(const char *model, const char *dir, char (*out)[16], int max)
@@ -1405,8 +1672,8 @@ int roms_versions(const char *model, const char *dir, char (*out)[16], int max)
 	{
 		int best = -1;
 		for (int n = 0; n < IMAGE_COUNT; n++)
-			if (IMAGES[n].set == d->program && v.found[n] && IMAGES[n].rank < last && IMAGES[n].version
-			    && IMAGES[n].version[0] && (best < 0 || IMAGES[n].rank > IMAGES[best].rank))
+			if (v.found[n] && (IMAGES[n].set == d->program || pair_half(&v, d, n)) && IMAGES[n].rank < last
+			    && IMAGES[n].version && IMAGES[n].version[0] && (best < 0 || IMAGES[n].rank > IMAGES[best].rank))
 				best = n;
 		if (best < 0)
 			break;
@@ -1433,6 +1700,12 @@ int roms_roles(const char *model, scemu_rom_role_t *out, int max)
 		scemu_rom_role_t lit = { "program", img->name, img->size };
 		out[count++] = lit;
 	}
+	for (int h = 0; d && d->halves != SET_NONE && h < 2 && count < max; h++)
+		if ((img = set_image(d->halves, h)))
+		{
+			scemu_rom_role_t lit = { h ? "odd" : "even", img->name, img->size };
+			out[count++] = lit;
+		}
 	const int chips = d ? d->waves[0].count : 0;
 	for (int n = 0; n < chips + (d && d->extra_wave != SET_NONE) && n < SCEMU_WAVE_CHIPS && count < max; n++)
 	{

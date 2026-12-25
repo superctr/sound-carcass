@@ -6,6 +6,10 @@
  *
  * Names say what the data is, never where: lower case, words joined by hyphens, the same kind of thing the same name on
  * every machine.
+ *   user-programs        a unit's user programs, one after the other in the unit's order, each in its own layout
+ *   user-combinations    its combinations, the same way
+ *   user-memory          the memory a unit keeps what the user stores in, raw, where a reader walks it itself
+ *   card                 the image of the card in its slot, raw
  *   memory-performances, memory-patches, memory-partials, memory-samples
  *                        what a sampler's one memory holds of a kind, the loaded volume's, one record after the
  *                        other in the unit's order, each in its own layout

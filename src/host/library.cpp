@@ -6,6 +6,8 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <algorithm>
+#include <string>
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
@@ -38,11 +40,13 @@ namespace scemu::host
 /* what the second pass counts, in the order the contents are told; then a board's patches and rhythm sets in the
  * JV-880's record shape, where it carries that one beside the later one (C_PATCHES and C_RHYTHM_SETS), and its patches
  * in the JD-990's */
-enum { C_PARTITIONS, C_VOLUMES, C_AREAS, C_PERFORMANCES, C_PATCHES, C_RHYTHM_SETS, C_PROGRAMS, C_TONES, C_SAMPLES,
-       C_WAVES, C_FILES, C_FOLDERS, C_TRACKS, C_TOLD, C_PATCHES_JV880 = C_TOLD, C_RHYTHM_SETS_JV880, C_PATCHES_JD990, COUNTS };
+enum { C_PARTITIONS, C_VOLUMES, C_AREAS, C_PERFORMANCES, C_PATCHES, C_RHYTHM_SETS, C_PROGRAMS, C_COMBINATIONS, C_DRUM_KITS, C_SONGS,
+       C_MULTISOUNDS, C_DRUM_SOUNDS, C_TONES, C_SAMPLES, C_WAVES, C_FILES, C_FOLDERS, C_TRACKS, C_TOLD, C_PATCHES_JV880 = C_TOLD, C_RHYTHM_SETS_JV880, C_PATCHES_JD990, COUNTS };
 static const char *const COUNT_WORDS[C_TOLD][2] = {
 	{ "partition", "partitions" }, { "volume", "volumes" }, { "area", "areas" }, { "performance", "performances" },
-	{ "patch", "patches" }, { "rhythm set", "rhythm sets" }, { "program", "programs" }, { "tone", "tones" },
+	{ "patch", "patches" }, { "rhythm set", "rhythm sets" }, { "program", "programs" },
+	{ "combination", "combinations" }, { "drum kit", "drum kits" }, { "song", "songs" }, { "multisound", "multisounds" },
+	{ "drum sound", "drum sounds" }, { "tone", "tones" },
 	{ "sample", "samples" }, { "wave", "waves" }, { "file", "files" }, { "folder", "folders" }, { "audio track", "audio tracks" } };
 
 /* a format not probed yet, beside synthfs's keys */
@@ -124,6 +128,8 @@ static const char *const NEW_EXTS[] = { "img", "vhd", NULL };
 /* a SmartMedia card kept thin, in a VHD of its own kind, and a hard disk in a VHD: files far smaller than what they hold */
 static const char *const THIN_EXTS[] = { "card", NULL };
 static const char *const VHD_EXTS[] = { "vhd", NULL };
+/* a floppy as its tracks' flux: listed where synthfs reads what is on it */
+static const char *const HFE_EXTS[] = { "hfe", NULL };
 /* files of sounds as a machine sends or saves them: exclusive messages, an XV-5080's user memory */
 static const char *const SYSEX_EXTS[] = { "syx", "svd", "mid", NULL };
 /* a Standard MIDI File's exclusive events, read as a file of messages is */
@@ -403,6 +409,28 @@ static void probe_file(sclib_t *lib, const char *path, uint64_t size, sclib_kind
 			pr->board = info.kind;
 			snprintf(pr->label, sizeof(pr->label), "%s", info.label);
 			snprintf(pr->title, sizeof(pr->title), "%s", info.title[0] ? info.title : strcmp(info.name, info.label) ? info.name : "");
+			/* a Korg PCM card's file named after it where its name is not in the file's: cards made with one tool carry
+			 * its name alike, and only their files tell them apart */
+			const char *stem = path;
+			for (const char *c = path; *c; c++)
+				if (*c == '/'
+#ifdef _WIN32
+				    || *c == '\\' || *c == ':'
+#endif
+				)
+					stem = c + 1;
+			const char *dot = strrchr(stem, '.');
+			const int stem_len = dot && dot != stem ? (int)(dot - stem) : (int)strlen(stem);
+			if (info.kind == SCEMU_SLOT_PCM && (!strcmp(info.label, "M1") || !strcmp(info.label, "01/W")) && pr->title[0]
+			    && std::string(stem, (size_t)stem_len).find(pr->title) == std::string::npos)
+			{
+				std::string own = std::string(pr->title) + " (" + std::string(stem, (size_t)stem_len) + ")";
+				size_t keep = std::min(own.size(), sizeof(pr->title) - 1);
+				while (keep < own.size() && keep > 0 && ((unsigned char)own[keep] & 0xc0) == 0x80)
+					keep--;
+				own.resize(keep);
+				memcpy(pr->title, own.c_str(), own.size() + 1);
+			}
 			snprintf(pr->card, sizeof(pr->card), "%s", info.card);
 			pr->read = false;
 			return;
@@ -441,6 +469,27 @@ static void probe_file(sclib_t *lib, const char *path, uint64_t size, sclib_kind
 		pr->format = (int)format;
 		pr->holds = (uint64_t)sectors * 2352;
 		pr->read = false;
+		return;
+	}
+	/* an HFE file: a Korg's alone is listed, whose sounds are sent; a drive here takes sectors */
+	if (as == SCLIB_NONE && ext_in(path, HFE_EXTS))
+	{
+		lib->opened++;
+		syfs_image *im = syfs_open_path(path, NULL, 0);
+		int64_t format = SYFS_NONE, medium = SYFS_NONE;
+		if (im)
+		{
+			syfs_get_int(im, SYFS_ROOT, SYFS_PROP_FORMAT, &format);
+			syfs_get_int(im, SYFS_ROOT, SYFS_PROP_MEDIUM, &medium);
+			syfs_close(im);
+		}
+		if (medium == SYFS_MEDIUM_FLOPPY && format == SYFS_FORMAT_KORG_01W)
+		{
+			pr->kind = SCLIB_FLOPPY;
+			pr->format = (int)format;
+			pr->holds = 737280;
+			pr->read = false;
+		}
 		return;
 	}
 	const bool floppy = floppy_size(size) || as == SCLIB_FLOPPY;
@@ -743,6 +792,11 @@ static int count_of(syfs_key type)
 	case SYFS_TYPE_PATCH: return C_PATCHES;
 	case SYFS_TYPE_SAMPLE: return C_SAMPLES;
 	case SYFS_TYPE_PROGRAM: return C_PROGRAMS;
+	case SYFS_TYPE_COMBINATION: return C_COMBINATIONS;
+	case SYFS_TYPE_DRUM_KIT: return C_DRUM_KITS;
+	case SYFS_TYPE_SONG: return C_SONGS;
+	case SYFS_TYPE_MULTISOUND: return C_MULTISOUNDS;
+	case SYFS_TYPE_DRUM_SOUND: return C_DRUM_SOUNDS;
 	case SYFS_TYPE_DIRECTORY: return C_FOLDERS;
 	case SYFS_TYPE_FILE: return C_FILES;
 	case SYFS_TYPE_AREA: return C_AREAS;
@@ -989,6 +1043,9 @@ static void cache_read(sclib_t *lib)
 			got->holds = (uint64_t)n[7];
 			got->system = (char)n[8];
 			got->seen = true;
+			/* (a Korg's of 64 KB looked at again: an older cache has battery memories among the cards) */
+			if (got->kind == SCLIB_RAM_CARD && got->size == 65536 && (got->format == SYFS_FORMAT_KORG_M1 || got->format == SYFS_FORMAT_KORG_01W))
+				got->read = false;
 		}
 	}
 	free(text);
@@ -1221,7 +1278,7 @@ static void meet(pass_t *ps, const char *path, const struct stat *st)
 	/* (a file that may be a board and is none is kept as that, for the next look) */
 	if (!e && as == SCLIB_NONE && !floppy_size((uint64_t)st->st_size)
 	    && !smartmedia_size((uint64_t)st->st_size) && !(ext_in(path, DISK_EXTS) && st->st_size >= 1048576)
-	    && !ext_in(path, CUE_EXTS) && !(ext_in(path, SYSEX_EXTS) && (st->st_size >= 12 || !st->st_size) && st->st_size <= SYSEX_MAX)
+	    && !ext_in(path, CUE_EXTS) && !ext_in(path, HFE_EXTS) && !(ext_in(path, SYSEX_EXTS) && (st->st_size >= 12 || !st->st_size) && st->st_size <= SYSEX_MAX)
 	    && !(ext_in(path, CARD_EXTS) && (st->st_size == 32768 || st->st_size == 65536))
 	    && !((ext_in(path, THIN_EXTS) || ext_in(path, VHD_EXTS)) && st->st_size >= 1024)
 	    && !scemu_board_candidate(path, (uint64_t)st->st_size))
@@ -2035,11 +2092,25 @@ bool sclib_takes_cdda(const char *model)
 	return info && info->cd_input;
 }
 
+static bool is_korg(const char *model)
+{
+	const scemu_model_info_t *info = scemu_model_info(model);
+	return info && info->maker && !strcmp(info->maker, "Korg");
+}
+
 /* a machine whose disc plays in the host's own player (no drive of its own) */
 static bool hosts_player(const char *model)
 {
 	const scemu_model_info_t *info = scemu_model_info(model);
 	return info && !info->sockets.scsi_ids && sclib_takes_cdda(model);
+}
+
+static const char *format_word(int f, sclib_kind_t kind);
+
+/* the model a Korg format's sounds are for, NULL for another's */
+static const char *korg_model(int format)
+{
+	return format == SYFS_FORMAT_KORG_M1 ? "m1r" : format == SYFS_FORMAT_KORG_01W ? "01rw" : NULL;
 }
 
 /* whether a model loads an entry from that page: the compatibility table, model against format */
@@ -2048,6 +2119,11 @@ static bool takes(const char *model, const entry_t *e)
 	const sclib_kind_t kind = (sclib_kind_t)e->kind;
 	if (kind == SCLIB_BOARD)
 		return scemu_board_fits(model, e->label);
+	const char *korg = korg_model(e->format);
+	if (korg)
+		return !strcmp(model, korg);
+	if (kind == SCLIB_RAM_CARD && is_korg(model))
+		return (e->read || e->named) && !format_word(e->format, kind);
 	if (kind == SCLIB_SMARTMEDIA || kind == SCLIB_RAM_CARD)
 		return true;
 	/* a model's own Data Sets, and another's it takes: an XV a JV-1080's and the other XV's */
@@ -2091,6 +2167,8 @@ static const char *format_word(int f, sclib_kind_t kind)
 {
 	switch (f)
 	{
+	case SYFS_FORMAT_KORG_M1: return "M1";
+	case SYFS_FORMAT_KORG_01W: return "01/W";
 	case SYFS_FORMAT_S760:
 	case SYFS_FORMAT_S770: return kind == SCLIB_CD ? "S-7xx CD-ROM" : "S-7xx";
 	case SYFS_FORMAT_DJ70: return "S-7xx (DJ-70)";
@@ -2124,7 +2202,8 @@ static void put_type(sctext_t *t, const entry_t *e)
 	else if (e->kind == SCLIB_SYSEX)
 		snprintf(type, sizeof(type), "%s%s", e->format == SYFS_FORMAT_S760 ? "S-700 series" : e->format == SYFS_FORMAT_JV1080 ? "JV-1080"
 		         : e->format == SYFS_FORMAT_XV5080 ? "XV-5080" : e->format == SYFS_FORMAT_XV3080 ? "XV-3080" : e->format == SYFS_FORMAT_FANTOM ? "Fantom" : e->format == SYFS_FORMAT_JV80 ? "JV-880"
-		         : e->format == SYFS_FORMAT_JD990 ? "JD-990" : e->format == SYFS_FORMAT_JD800 ? "JD-800" : "",
+		         : e->format == SYFS_FORMAT_JD990 ? "JD-990" : e->format == SYFS_FORMAT_JD800 ? "JD-800" : e->format == SYFS_FORMAT_KORG_M1 ? "M1"
+		         : e->format == SYFS_FORMAT_KORG_01W ? "01/W" : "",
 		         ext_in(e->path, SVD_EXTS) ? " user memory" : "");
 	else if (e->blank)
 		snprintf(type, sizeof(type), "Unformatted");
@@ -2160,7 +2239,7 @@ static void put_contents(sctext_t *t, const entry_t *e, const char *model)
 	if (e->blank)
 		snprintf(text, sizeof(text), "—");
 	else
-		for (int c = 0, told = 0; c < C_TOLD && told < (counts[C_PARTITIONS] ? 2 : 3); c++)
+		for (int c = 0, told = 0; c < C_TOLD && told < (counts[C_PARTITIONS] ? 2 : korg_model(e->format) ? 4 : 3); c++)
 			if (counts[c] && (c != C_PERFORMANCES || e->kind == SCLIB_SYSEX) && n < sizeof(text) && ++told)
 				n += (size_t)snprintf(text + n, sizeof(text) - n, "%s%u %s", n ? " · " : "", counts[c], COUNT_WORDS[c][counts[c] != 1]);
 	sctext_str(t, text);
@@ -2314,7 +2393,7 @@ void sclib_put_items(sclib_t *lib, sctext_t *t, const char *model, const char *p
 		if (kind == SCLIB_BOARD && !((e->board == SCEMU_SLOT_SRJV80 && k.srjv80) || (e->board == SCEMU_SLOT_SRX && k.srx)
 		                             || (e->board == SCEMU_SLOT_PCM && k.pcm_card) || (e->board < 0 && e->named)))
 			continue;
-		if (kind == SCLIB_RAM_CARD && e->size == 65536 && k.data_card_kind && !strcmp(k.data_card_kind, "M-256E"))
+		if (kind == SCLIB_RAM_CARD && e->size == 65536 && k.data_card_kind && (!strcmp(k.data_card_kind, "M-256E") || !strcmp(k.data_card_kind, "MCR-03")))
 			continue;
 		sctext_put(t, "%s{\"path\":", first ? "" : ",");
 		first = false;
