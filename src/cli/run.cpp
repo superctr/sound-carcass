@@ -17,7 +17,9 @@
 #include "editor/host.h"
 #include "host/build.h"
 #include "host/conf.h"
+#include "host/contents.h"
 #include "host/machine.h"
+#include "host/storage.h"
 
 namespace scemu::cli
 {
@@ -39,6 +41,8 @@ typedef struct run
 {
 	scgui_settings_t settings;
 	scmachine_t mc;
+	sccont_t *contents;
+	scsamples_t *samples;
 	double now;                  /* the editor's time, the machine's */
 } run_t;
 
@@ -89,12 +93,15 @@ static bool op_browse(void *user, int id, const editor_browse_t *b)
 	return false;
 }
 
-/* the editor's requests: the machine's own, and the few of scgui's own a scenario's pages ask (the volume, which gives
- * the editor its panel; whether the host is busy, which it never is here; a card put in) */
+/* the editor's requests: the sample transfers as scgui answers them, the machine's own, and the few of scgui's own a
+ * scenario's pages ask (the volume, which gives the editor its panel; whether the host is busy; a card put in) */
 static char *op_machine(void *user, const char *request)
 {
 	run_t *r = (run_t *)user;
 	char *got = scmachine_folder_request(request);
+	if (got)
+		return got;
+	got = scsamples_request(r->samples, request);
 	if (got)
 		return got;
 	got = scmachine_request(&r->mc, request);
@@ -142,7 +149,9 @@ static char *op_machine(void *user, const char *request)
 	}
 	else if (!strcmp(word, "busy"))
 	{
-		sctext_put(&t, "{\"busy\":\"\"}");
+		sctext_put(&t, "{\"busy\":");
+		sctext_str(&t, scsamples_busy(r->samples) ? "the drive's job is under way" : "");
+		sctext_put(&t, "}");
 	}
 	return t.s;
 }
@@ -315,6 +324,8 @@ int run_scenario(int argc, char **argv)
 	}
 	const scmachine_hooks_t hooks = { 0 };
 	scmachine_init(&r.mc, &r.settings, &hooks);
+	r.contents = sccont_create();
+	r.samples = scsamples_create(&r.mc, r.contents);
 	err[0] = 0;
 	if (!scgui_profile_load(&r.mc.profile, path, err, sizeof(err)) || !scmachine_plan(&r.mc, err, sizeof(err)))
 	{
@@ -378,8 +389,11 @@ int run_scenario(int argc, char **argv)
 	else
 		rc = strstr(result, "fail") ? 1 : !strstr(result, "pass") ? SKIPPED : 0;
 	fflush(stdout);
+	scsamples_stop(r.samples);
 	editor_host_destroy(h);
 	scmachine_close(&r.mc);
+	scsamples_destroy(r.samples);
+	sccont_destroy(r.contents);
 	scmachine_free(&r.mc);
 	return rc;
 }

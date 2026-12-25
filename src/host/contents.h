@@ -39,6 +39,9 @@ void sccont_put_entries(sccont_t *c, sctext_t *t);
  * most: a sample, a tone or an audio file as it was recorded; a board's wave, a patch, a partial or a program as the
  * sample it sounds at middle C, at that pitch; -1 lets it go, faded out */
 void sccont_play(sccont_t *c, long index);
+/* a clip decoded elsewhere (a machine's sample) played as an entry would be, taken over; sccont_play(-1) lets it go */
+struct auxmix_clip;
+void sccont_play_clip(sccont_t *c, struct auxmix_clip *k);
 /* what plays added to a pair's frames (the DAC's 24 bits, interleaved) at the machine's rate; from the audio thread,
  * which never waits for it */
 void sccont_mix(sccont_t *c, int32_t *out, size_t frames, uint32_t rate);

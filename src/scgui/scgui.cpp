@@ -47,6 +47,7 @@
 #include "scgui/song.h"
 #include "scgui/playlist.h"
 #include "scgui/control.h"
+#include "host/storage.h"
 #include "host/media.h"
 
 /* the sound card's block, the settings' time in frames up to this */
@@ -157,6 +158,8 @@ typedef struct app
 	scmedia_t *media;
 	/* the image whose contents LIBRARY shows */
 	sccont_t *contents;
+	/* the machine's sample transfers for the editor */
+	scsamples_t *samples;
 } app_t;
 
 static song_reset_t reset_for(const scgui_profile_t *p);
@@ -863,7 +866,7 @@ static int shots(app_t *a, editor_window_t *w, const char *dir, int width, int h
 static char *op_machine_shown(void *user, const char *request)
 {
 	static const char *const READS[] = { "get", "library", "library-state", "library-view", "library-tree", "library-syx", "cd-in", "floppy-in", "card-in", "pcm-in",
-		"software-file", NULL };
+		"samples-state", "software-file", NULL };
 	char word[32] = "";
 	sscanf(request, "%31s", word);
 	for (int i = 0; READS[i]; i++)
@@ -977,6 +980,7 @@ static void song_feeding(void *user, size_t frames)
 
 static void machine_close(app_t *a)
 {
+	scsamples_stop(a->samples);
 	scmachine_close(&a->mc);
 	song_free(&a->song);
 }
@@ -1854,7 +1858,7 @@ static char *playlist_request(app_t *a, const char *request)
  * { panel, editor }); "keys" (the key bindings' file: { path, text }, text null when there is none); "keys-write" and the file's whole text on the lines after (written); "playlist ..." (the
  * playlist and its song: playlist_request).  "midi-tie" also takes song-a and song-b, the devices the playlist's song
  * goes to as well; "brush ..." and "brush-key ..." the Sound Brush's (brush_request).  LIBRARY's (host/media.h): the
- * media library's, the contents', the Software page's, the card slot's and the PCM card slot's, and
+ * media library's, the contents', the storage's, the Software page's, the card slot's and the PCM card slot's, and
  * "cd ID [PATH]", whose disc the drive took is kept in the profile (media_kept).  The answer is JSON: "get"'s state,
  * else { ok } or { error }. */
 /* the tab a switch, restart or reset asks the editor to start on again: MACHINE or LIBRARY, else none (the
@@ -2664,6 +2668,7 @@ int main(int argc, char **argv)
 	a.media = scmedia_create(&a.mc, &a.settings, &media_ops);
 	scmedia_set_library(a.media, a.library);
 	a.contents = scmedia_contents(a.media);
+	a.samples = scmedia_samples(a.media);
 	const scmachine_hooks_t hooks = { .user = &a, .midi_out = machine_out, .feed = song_feeding, .loaded = machine_loaded,
 	                                  .power_off = machine_power_off, .audition = machine_audition };
 	scmachine_init(&a.mc, &a.settings, &hooks);

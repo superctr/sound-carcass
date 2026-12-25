@@ -416,6 +416,14 @@ void sccont_play(sccont_t *c, long index)
 	pthread_mutex_unlock(&c->lock);
 }
 
+void sccont_play_clip(sccont_t *c, auxmix_clip_t *k)
+{
+	pthread_mutex_lock(&c->lock);
+	c->heard++;
+	auxmix_player_offer(&c->player, k);
+	pthread_mutex_unlock(&c->lock);
+}
+
 void sccont_mix(sccont_t *c, int32_t *out, size_t frames, uint32_t rate)
 {
 	if (c)

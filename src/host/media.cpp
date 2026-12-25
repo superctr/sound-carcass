@@ -22,6 +22,7 @@ struct scmedia
 	scmedia_ops_t ops;
 	sclib_t *lib;
 	sccont_t *contents;
+	scsamples_t *samples;
 };
 
 scmedia_t *scmedia_create(scmachine_t *mc, const scgui_settings_t *settings, const scmedia_ops_t *ops)
@@ -33,6 +34,7 @@ scmedia_t *scmedia_create(scmachine_t *mc, const scgui_settings_t *settings, con
 	m->settings = settings;
 	m->ops = *ops;
 	m->contents = sccont_create();
+	m->samples = scsamples_create(mc, m->contents);
 	return m;
 }
 
@@ -40,6 +42,7 @@ void scmedia_destroy(scmedia_t *m)
 {
 	if (!m)
 		return;
+	scsamples_destroy(m->samples);
 	sccont_destroy(m->contents);
 	free(m);
 }
@@ -57,6 +60,11 @@ sclib_t *scmedia_library(scmedia_t *m)
 sccont_t *scmedia_contents(scmedia_t *m)
 {
 	return m ? m->contents : NULL;
+}
+
+scsamples_t *scmedia_samples(scmedia_t *m)
+{
+	return m ? m->samples : NULL;
 }
 
 static const scgui_profile_t *playing(const scmedia_t *m)
@@ -122,6 +130,11 @@ bool scmedia_busy(scmedia_t *m, char *why, size_t why_size)
 			snprintf(why, why_size, "the library is being walked");
 			return true;
 		}
+	}
+	if (scsamples_busy(m->samples))
+	{
+		snprintf(why, why_size, "a transfer of samples is under way");
+		return true;
 	}
 	sctext_t t = { 0 };
 	sccont_put_state(m->contents, &t);
@@ -439,6 +452,9 @@ char *scmedia_request(scmedia_t *m, const char *request)
 	if (got)
 		return got;
 	got = scmachine_folder_request(request);
+	if (got)
+		return got;
+	got = scsamples_request(m->samples, request);
 	if (got)
 		return got;
 	got = software_request(m, request, word, arg);
