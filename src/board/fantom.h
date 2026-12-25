@@ -80,6 +80,7 @@ public:
 	void button(scemu_button_t button, bool down) override;
 	void dial(int steps) override;
 	uint32_t leds() const override;
+	void led_levels(uint8_t *levels, int count) const override;
 	bool has_factory_reset() const override { return true; }
 	bool factory_reset() override;
 	/* the save memory blank, as a new unit's: the EEPROM and the flash's top half all FF */
@@ -239,6 +240,7 @@ private:
 
 	uint64_t switches_{};
 	uint32_t leds_{};
+	uint8_t led_level_[SCEMU_FANTOM_LED_COUNT]{};
 	bool lamps_set_{};
 	uint32_t encoder_acc_{};
 	int32_t dial_pending_{};

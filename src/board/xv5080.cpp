@@ -19,6 +19,7 @@ constexpr uint8_t GA_VALUE = 0x04;
 constexpr uint32_t PE_DEFAULT = 0xc100u;
 constexpr uint32_t PE_CARD_IN = 0x0040u;
 constexpr uint32_t PE_CARD_WRITABLE = 0x0080u;
+constexpr uint32_t PE_CARD_READY = 0x0100u;
 constexpr int CARD_ALE = 0x01;
 constexpr int CARD_NOT_CE = 0x02;
 constexpr int CARD_CLE = 0x04;
@@ -369,7 +370,7 @@ void Xv5080::card_write(uint8_t data)
 	if (lines & CARD_NOT_CE)
 		return;
 	if (lines & CARD_CLE)
-		card.command(data, (lines & CARD_NOT_WP) != 0);
+		card_busy_until_ = std::max(card_busy_until_, cpu.cycles + (uint64_t)card.command(data, (lines & CARD_NOT_WP) != 0) * (XV5080_SH2_CLOCK / 1000000u));
 	else if (lines & CARD_ALE)
 		card.address(data);
 	else
@@ -532,6 +533,8 @@ uint16_t Xv5080::bus_read_port(void *user, int port)
 	uint16_t data = PE_DEFAULT;
 	if (b->card.present && b->cpu.cycles >= b->card_back_)
 		data |= b->card.protected_ ? PE_CARD_IN : PE_CARD_IN | PE_CARD_WRITABLE;
+	if (b->card.present && b->cpu.cycles < b->card_busy_until_)
+		data &= ~PE_CARD_READY;
 	return data;
 }
 
@@ -663,6 +666,9 @@ bool Xv5080::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	sed.init();
 	esp.init(XV5080_ESP_CLOCK, esp_irq, this);
 	esp.set_drq(esp_drq);
+	const ScsiHost::Port hp = esp.host_port();
+	initiator.init(XV5080_ESP_CLOCK, &hp);
+	esp.attach_host(&initiator);
 	for (int id = 0; id < XV5080_SCSI_UNITS; id++)
 		scsi[id].init(ScsiTarget::Kind::DISK);
 	return true;
@@ -684,15 +690,20 @@ void Xv5080::reset()
 	ipc_reset();
 	card.reset();
 	card_back_ = 0;
+	card_busy_until_ = 0;
 	chip[0].set_clock(XV5080_CLOCK_44K);
 	chip[0].reset();
 	chip[1].reset();
 	sed.reset();
 	sed_seen_ = sed.generation;
+	initiator.abort();
 	esp.reset();
 	scsi_drq_ = false;
 	for (int id = 0; id < XV5080_SCSI_UNITS; id++)
+	{
 		scsi[id].reset();
+		scsi[id].stopped = false;
+	}
 	ga.reset(&cpu);
 	cpu.reset();
 	esp_mark_ = cpu.cycles;
@@ -731,6 +742,11 @@ void Xv5080::run_frame()
 	const uint32_t rate = chip[0].sample_rate();
 	midi_.queue.set_rate(rate);
 	midi_.queue.deliver(frame_, midi_take, this);
+	if (initiator.busy())
+	{
+		esp_sync();
+		initiator.service(esp.elapsed);
+	}
 
 	cycle_acc_ += XV5080_SH2_CLOCK;
 	const uint64_t cycles = cycle_acc_ / rate;
@@ -1085,6 +1101,7 @@ void Xv5080::card_back_get(StateReader *r, void *user)
 	(void)r;
 	Xv5080 *b = static_cast<Xv5080 *>(user);
 	b->card_back_ = b->cpu.cycles + XV5080_SH2_CLOCK;
+	b->card_busy_until_ = 0;
 }
 
 void Xv5080::state_register(StateRegistry *reg)

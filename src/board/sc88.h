@@ -141,6 +141,7 @@ public:
 	analog::Stage analog_out{};
 
 protected:
+	bool dial_phase_ = true;
 	explicit Sc88Family(const Model &model) : model_(&model) {}
 	static const char *validate(const Model &model, const scemu_roms_t *roms);
 	template <class B> static std::unique_ptr<B> make(const scemu_roms_t *roms, const scemu_config_t *config,

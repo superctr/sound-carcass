@@ -17,6 +17,8 @@ constexpr int USB_HOST_REASON = 0x0a;
 constexpr int USB_FLAGS = 0x0c;
 constexpr int USB_COUNT = 0x0d;
 constexpr int USB_DATA = 0x10;
+constexpr int USB_CONFIG_RATE = 0x11;
+constexpr int USB_STATE_CONFIG = 4;
 constexpr int USB_MESSAGE_WORDS = 8;
 constexpr int USB_REASON_STATE = 1;
 constexpr int USB_STATE_CONFIGURED = 6;
@@ -238,8 +240,22 @@ void Sd90::usb_write(uint32_t offset, uint8_t data)
 	}
 	if (offset < SD_USB_REGS)
 		usb_reg_[offset] = data;
+	if (offset == USB_CONFIG_RATE && usb_state_ == USB_STATE_CONFIG)
+		usb_rate_48k_ = data != 0;
 	if (offset == USB_REASON && data == 0 && usb_state_ < 5)
+	{
+		if (usb_state_ == USB_STATE_CONFIG)
+			set_rate(usb_rate_48k_);
 		usb_state_++;
+	}
+}
+
+/* the audio clock, which the USB controller holds at the rate it was given at its start: both chips' clock and so
+ * the frame, the MR3's sample with it */
+void Sd90::set_rate(bool rate_48k)
+{
+	rate_48k_ = rate_48k;
+	chip[0].set_clock(rate_48k ? SD_XV_CLOCK_48K : SD_XV_CLOCK);
 }
 
 /* the controller, a frame at a time: a reason 3 owed, else its USB configured or not as a computer comes or goes in
@@ -313,29 +329,10 @@ bool Sd90::init_parts()
 	return true;
 }
 
-static bool settings_record(const uint8_t *record)
-{
-	return !memcmp(record, SD90_FACTORY_RECORD, 0x10) && !memcmp(record + 0x18, SD90_FACTORY_RECORD, 0x10);
-}
-
-/* the newest settings record, nullptr with none */
-const uint8_t *Sd90::newest_record() const
-{
-	const uint8_t *newest = nullptr;
-	for (uint32_t at = 0; at + SD90_RECORD_SIZE <= SD_SETTINGS_SIZE; at += SD90_RECORD_SIZE)
-	{
-		const uint8_t *record = flash.get() + SD_SETTINGS + at;
-		if (!settings_record(record))
-			break;
-		newest = record;
-	}
-	return newest;
-}
-
-/* the MIDI Start Up of the newest settings record, USB with none */
+/* the MIDI Start Up of the settings record, USB with none */
 bool Sd90::usb_start_mode() const
 {
-	const uint8_t *record = newest_record();
+	const uint8_t *record = own_record();
 	return !record || !(record[SD_SETTINGS_OFFSET] & START_UP_MIDI);
 }
 
@@ -353,6 +350,8 @@ void Sd90::reset_parts()
 	dac_reset_ = false;
 	amute_ = false;
 	usb_start_ = usb_start_mode();
+	usb_rate_48k_ = false;
+	set_rate(false);
 }
 
 /* ---------------------------------------------------------------- the frame */
@@ -400,7 +399,7 @@ bool Sd90::display_changed()
 
 bool Sd90::idle() const
 {
-	return glcd.display_on && frame_ - stable_since_ >= (uint64_t)SD_RATE * SD_SETTLE_SECONDS;
+	return glcd.display_on && frame_ - stable_since_ >= (uint64_t)sample_rate() * SD_SETTLE_SECONDS;
 }
 
 /* ---------------------------------------------------------------- the panel */
@@ -411,11 +410,18 @@ static const MatrixKey SD90_KEYS[] =
 	{ SCEMU_BUTTON_PREVIEW, 8 }, { SCEMU_BUTTON_SHIFT, 9 }, { SCEMU_BUTTON_EFFECTS, 10 }, { SCEMU_BUTTON_DRUM, 11 },
 	{ SCEMU_BUTTON_PAGE_DOWN, 18 }, { SCEMU_BUTTON_PAGE_UP, 19 }, { SCEMU_BUTTON_SYSTEM, 24 }, { SCEMU_BUTTON_BYPASS, 25 },
 	{ SCEMU_BUTTON_EDIT, 26 }, { SCEMU_BUTTON_SELECT, 27 }, { SCEMU_BUTTON_TRACK_DOWN, 32 }, { SCEMU_BUTTON_DIGITAL_IN, 33 },
-	{ SCEMU_BUTTON_LINE_IN, 34 }, { SCEMU_BUTTON_MIC_GUITAR, 35 }, { SCEMU_BUTTON_ALL, 37 },
+	{ SCEMU_BUTTON_LINE_IN, 34 }, { SCEMU_BUTTON_MIC_GUITAR, 35 },
 };
 
+/* ALL: PART L and PART R together */
 void Sd90::button(scemu_button_t button, bool down)
 {
+	if (button == SCEMU_BUTTON_ALL)
+	{
+		Sd90::button(SCEMU_BUTTON_PART_LEFT, down);
+		Sd90::button(SCEMU_BUTTON_PART_RIGHT, down);
+		return;
+	}
 	const int code = matrix_find(MATRIX_KEYS(SD90_KEYS), button);
 	if (code >= 0)
 		matrix_set_bits(&switches_, code, down);
@@ -444,21 +450,17 @@ bool Sd90::clear_memory()
 	return true;
 }
 
-/* a settings record appended with the MIDI Start Up given, the rest the newest record's or the factory's; the block
- * erased first when it is full */
+/* the settings record rewritten in place with the MIDI Start Up given, made from the factory's with none */
 bool Sd90::save_start_up(bool usb)
 {
-	uint8_t record[SD90_RECORD_SIZE];
-	const uint8_t *newest = newest_record();
-	memcpy(record, newest ? newest : SD90_FACTORY_RECORD, sizeof(record));
-	record[SD_SETTINGS_OFFSET] = (record[SD_SETTINGS_OFFSET] & ~START_UP_MIDI) | (usb ? 0 : START_UP_MIDI);
-	uint32_t at = newest ? (uint32_t)(newest - (flash.get() + SD_SETTINGS)) + SD90_RECORD_SIZE : 0;
-	if (at + SD90_RECORD_SIZE > SD_SETTINGS_SIZE)
+	uint8_t *record = own_record();
+	if (!record)
 	{
 		memset(flash.get() + SD_SETTINGS, 0xff, SD_SETTINGS_SIZE);
-		at = 0;
+		record = flash.get() + SD_SETTINGS;
+		memcpy(record, SD90_FACTORY_RECORD, SD90_RECORD_SIZE);
 	}
-	memcpy(flash.get() + SD_SETTINGS + at, record, sizeof(record));
+	record[SD_SETTINGS_OFFSET] = (record[SD_SETTINGS_OFFSET] & ~START_UP_MIDI) | (usb ? 0 : START_UP_MIDI);
 	cpu.jit_flush();
 	return true;
 }
@@ -547,10 +549,13 @@ void Sd90::state_parts(core::StateRegistry *reg)
 	reg->var(20, dix_jack_);
 	reg->flag(21, line_in_);
 	reg->block(23, &analog_in_[0][0], 4);
+	reg->flag(core::state_hint(24), usb_rate_48k_);
+	reg->flag(core::state_hint(25), rate_48k_);
 }
 
 void Sd90::restored()
 {
+	set_rate(rate_48k_);
 	display_seen_ = glcd.generation;
 	dix.set_lock(digital_rate_[dix_jack_] != 0);
 }

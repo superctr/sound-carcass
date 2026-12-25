@@ -752,7 +752,7 @@ void Sp700::set_cd_speed(int drive, unsigned speed)
 }
 
 /* the program space as the gate array's bus: DRAM at 00000-FFFFF, the boot space at 100000-1FFFFF; the wave space a
- * word an address, as MAME's share holds it */
+ * word an address, as MAME's share holds it, and from S7_WAVE_AS_CHIP as the voice chip addresses it */
 void Sp700::read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t count, int width)
 {
 	if (space == SCEMU_SPACE_WAVE)
@@ -761,8 +761,8 @@ void Sp700::read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t 
 		{
 			const uint32_t a = address + (uint32_t)n;
 			const unsigned s = a >> 22;
-			const uint16_t word = s <= SP700_WAVE_SOCKETS && wave_[s] && (a & 0x3fffff) < ((uint32_t)wave_mb_[s] << 19)
-				? wave_[s][a & 0x3fffff] : 0;
+			const uint16_t word = a >= S7_WAVE_AS_CHIP ? sp.wave_peek(a - S7_WAVE_AS_CHIP)
+				: s <= SP700_WAVE_SOCKETS && wave_[s] && (a & 0x3fffff) < ((uint32_t)wave_mb_[s] << 19) ? wave_[s][a & 0x3fffff] : 0;
 			if (width == 16)
 			{
 				buffer[2 * n] = word;

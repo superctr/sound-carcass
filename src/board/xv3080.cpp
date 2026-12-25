@@ -122,7 +122,7 @@ uint8_t Xv3080::card_lines() const
 {
 	uint8_t lines = 0xf8;
 	if (card.present && cpu.cycles >= card_back_)
-		lines |= CARD_IN | CARD_READY | (card.protected_ ? 0 : CARD_WRITABLE);
+		lines |= CARD_IN | (card.protected_ ? 0 : CARD_WRITABLE) | (cpu.cycles < card_busy_until_ ? 0 : CARD_READY);
 	return lines;
 }
 
@@ -132,7 +132,7 @@ void Xv3080::card_write(uint8_t data)
 	if (!(latch & CARD_CE))
 		return;
 	if (latch & CARD_CLE)
-		card.command(data, (latch & CARD_NOT_WP) != 0);
+		card_busy_until_ = std::max(card_busy_until_, cpu.cycles + (uint64_t)card.command(data, (latch & CARD_NOT_WP) != 0) * (XV3080_SH2_CLOCK / 1000000u));
 	else if (latch & CARD_ALE)
 		card.address(data);
 	else
@@ -447,6 +447,7 @@ void Xv3080::reset()
 	card_latch_ = 0;
 	card.reset();
 	card_back_ = 0;
+	card_busy_until_ = 0;
 	master.reset();
 	slave.reset();
 	hd44780.reset();
@@ -785,6 +786,7 @@ void Xv3080::card_back_get(StateReader *r, void *user)
 	(void)r;
 	Xv3080 *b = static_cast<Xv3080 *>(user);
 	b->card_back_ = b->cpu.cycles + XV3080_SH2_CLOCK;
+	b->card_busy_until_ = 0;
 }
 
 void Xv3080::state_register(StateRegistry *reg)

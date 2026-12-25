@@ -391,6 +391,8 @@ uint8_t Sc88Family::bus_read_port(void *user, int port)
 		return b->xp_int_ ? 0xfd : 0xff;
 	if (port == H8500_PORT5)
 		return 0x2d;
+	if (port == H8500_PORT6)
+		return b->dial_phase_ ? 0xff : 0xfe;
 	return 0xff;
 }
 
@@ -867,7 +869,7 @@ void Sc88Family::read(scemu_space_t space, uint32_t address, uint8_t *buffer, si
 /* a dial pulse held this long, and as long again between two: the firmware loses steps below about 50 ms */
 constexpr int DIAL_PULSE_MS = 60;
 
-/* each detent a pulse on VALUE+ or VALUE-, held and then let go */
+/* each detent a pulse on IRQ3 with the direction on port 6 bit 0, held and then let go */
 void Sc880::dial_frame()
 {
 	const uint32_t pulse = xp.frame_rate * DIAL_PULSE_MS / 1000;
@@ -875,8 +877,7 @@ void Sc880::dial_frame()
 	{
 		if (--dial_frames_ == pulse)
 		{
-			matrix_key(0, 4, false);
-			matrix_key(1, 4, false);
+			cpu.set_irq(H8500_IRQ3, false);
 		}
 		return;
 	}
@@ -884,7 +885,8 @@ void Sc880::dial_frame()
 		return;
 	const bool up = dial_steps_ > 0;
 	dial_steps_ += up ? -1 : 1;
-	matrix_key(up ? 0 : 1, 4, true);
+	dial_phase_ = up;
+	cpu.set_irq(H8500_IRQ3, true);
 	dial_frames_ = 2 * pulse;
 }
 
@@ -901,8 +903,7 @@ void Sc880::run_frame()
 
 void Sc880::dial(int steps) { dial_steps_ += steps; }
 
-/* each key's strobe row and return bit.  The VALUE dial reaches it as two keys, a pulse on either a step, and VALUE+
- * and VALUE- are INC and DEC here. */
+/* each key's strobe row and return bit; VALUE+ and VALUE- are INC and DEC here, and the dial's turn is not a key */
 static const MatrixKey SC880_KEYS[] = {
 	{ SCEMU_BUTTON_WRITE, matrix_key(0, 0) }, { SCEMU_BUTTON_ENTER, matrix_key(0, 1) },
 	{ SCEMU_BUTTON_INFO, matrix_key(0, 2) }, { SCEMU_BUTTON_EXIT, matrix_key(0, 3) },

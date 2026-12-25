@@ -70,8 +70,8 @@ public:
 	static const BoardType type;
 	static const char *validate_roms(const scemu_roms_t *roms);
 	static std::unique_ptr<Board> create(const scemu_roms_t *roms, const scemu_config_t *config, const char **error);
-	//! The EEPROM as the system's initialise leaves it, with the controller the mouse.
-	static void eeprom_default(uint16_t words[64]);
+	//! The EEPROM as the system's initialise leaves it, with the controller the mouse; `digital` false for the S-750's model byte.
+	static void eeprom_default(uint16_t words[64], bool digital);
 	~S770() override = default;
 	S770(const S770 &) = delete;
 	S770 &operator=(const S770 &) = delete;

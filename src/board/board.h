@@ -13,7 +13,7 @@
 namespace scemu
 {
 namespace core { class StateRegistry; }
-namespace periph { class ScsiTarget; }
+namespace periph { class ScsiTarget; class ScsiHost; }
 namespace analog { struct Stage; }
 
 namespace board
@@ -209,6 +209,13 @@ public:
 	virtual core::Size bitmap_size() const { return {}; }
 	virtual int segments(uint8_t *digits, int max) const { (void)digits, (void)max; return 0; }
 	virtual bool backlight() const { return true; }
+	//! Each lamp's level, 0-15, lamp n being bit n of leds(); a lit lamp is 15 here.
+	virtual void led_levels(uint8_t *levels, int count) const
+	{
+		const uint32_t low = leds();
+		for (int n = 0; n < count; n++)
+			levels[n] = n < 32 && (low >> n) & 1 ? 15 : 0;
+	}
 
 	virtual void dial(int steps) { (void)steps; }
 	virtual void knob(int knob, int steps) { (void)knob, (void)steps; }
@@ -236,6 +243,8 @@ public:
 	virtual Drives *drives() { return nullptr; }
 	virtual Inputs *inputs() { return nullptr; }
 	virtual Video *video() { return nullptr; }
+	//! A second initiator on the machine's SCSI bus, which its controller answers as a target: none by default.
+	virtual periph::ScsiHost *scsi_host() { return nullptr; }
 	virtual ExtPort *ext_port() { return nullptr; }
 	const Slots *slots() const { return const_cast<Board *>(this)->slots(); }
 	const DataCard *data_card() const { return const_cast<Board *>(this)->data_card(); }

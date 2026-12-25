@@ -15,6 +15,7 @@ namespace scemu::board
 constexpr int GA_SOURCE_KEY = 0;
 constexpr int GA_SOURCE_ENCODER = 1;
 constexpr int GA_SOURCE_TICK_B = 5;
+constexpr int GA_SOURCE_TICK_B_TX = 6;
 constexpr int GA_SOURCE_TICK_C = 8;
 constexpr int GA_SOURCE_TICK_A = 9;
 
@@ -35,6 +36,7 @@ constexpr int DIRECT_MIDI_LAMP = 0x04;
 constexpr int DIRECT_VALUE = 0x08;
 
 constexpr int ADC_HEALTHY_CELL = 620;
+constexpr int ADC_HEALTHY_CARD = 440;
 
 constexpr uint32_t SRAM_BASE = 0x02000000u;
 constexpr uint32_t SYSTEM_TX_EDIT = 0x3eu;
@@ -208,6 +210,7 @@ void Jv2080::ga_frame()
 	{
 		ga->tick_b = 0;
 		ga_raise(GA_SOURCE_TICK_B);
+		ga_raise(GA_SOURCE_TICK_B_TX);
 	}
 	if (++ga->tick_c >= xp_frames_for(JV2080_TICK_C_FRAMES, rate))
 	{
@@ -364,7 +367,7 @@ uint16_t Jv2080::bus_read_adc(void *user, int channel)
 	Jv2080 *b = static_cast<Jv2080 *>(user);
 	if (channel == 0)
 		return ADC_HEALTHY_CELL;
-	return channel == 1 && b->card.size ? ADC_HEALTHY_CELL : 0;
+	return channel == 1 && b->card.size ? ADC_HEALTHY_CARD : 0;
 }
 
 void Jv2080::bus_sci_tx(void *user, int channel, uint8_t byte)
@@ -455,6 +458,8 @@ bool Jv2080::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	cpu.map(SRAM_BASE, JV2080_SRAM_SIZE, sram.get(), true);
 	cpu.map(0x06000000, JV2080_PROGRAM_ROM_SIZE, program_rom.get(), false);
 	cpu.set_fetch_states(JV2080_FLASH_AREA, JV2080_FLASH_STATES);
+	cpu.set_data_states(JV2080_DRAM_AREA, JV2080_DRAM_CYCLE, JV2080_DRAM_CYCLE, JV2080_DRAM_CYCLE + JV2080_DRAM_PAGE);
+	cpu.set_data_states(JV2080_SRAM_AREA, JV2080_SRAM_CYCLE, 2 * JV2080_SRAM_CYCLE, 4 * JV2080_SRAM_CYCLE);
 	cpu.jit_attach(&jit_);
 	if (config->sh2_interpreter)
 		cpu.jit_enabled = false;

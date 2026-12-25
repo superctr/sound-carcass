@@ -112,6 +112,7 @@ public:
 	Inputs *inputs() override { return this; }
 	Video *video() override { return this; }
 	ExtPort *ext_port() override { return this; }
+	periph::ScsiHost *scsi_host() override { return &initiator; }
 
 	//! A SIMM socket (0 socket A, IC88; 1 socket B, IC87): 8 or 16 MB, or none with 0; sized at power-on.
 	const char *set_simm(int slot, unsigned mb) override;
@@ -153,6 +154,7 @@ public:
 	periph::Upd765 fdc{};
 	periph::Mb89352 spc{};
 	S7Scsi scsi{};
+	periph::ScsiHost initiator{};
 	periph::Sed1335 sed{};
 	periph::Rf5c16 vdp{};
 	periph::Ee93c46 eeprom{};

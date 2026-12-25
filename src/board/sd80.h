@@ -18,6 +18,9 @@ namespace scemu::board
 #define SD80_CPU_CLOCK 96000000u
 #define SD80_FLASH_SIZE 0x200000u
 #define SD80_FLASH_DEVICE 0x00e9
+#define SD80_SETTINGS_BEGIN 0x8000u
+#define SD80_SETTINGS_END 0xc000u
+#define SD80_USER_BEGIN 0x1c0000u
 #define SD80_RECORD_SIZE 0x26u
 #define SD80_OUTPUTS 2
 
@@ -31,8 +34,9 @@ public:
 	void button(scemu_button_t button, bool down) override;
 	/* the VALUE encoder */
 	void dial(int steps) override;
-	/* the SD-80 keeps its settings in ROM and has no save memory */
 	bool clear_memory() override { return true; }
+	/* the settings and user records erased, the start, then the SYSTEM page's Factory Reset pressed from the panel */
+	bool factory_reset() override;
 	int output_count() const override { return SD80_OUTPUTS; }
 	int32_t output(int pair, int channel) const override;
 	const scemu_lcd_t *lcd() override;
@@ -52,6 +56,7 @@ private:
 	static constexpr uint16_t FLASH_DEVICE = SD80_FLASH_DEVICE;
 	static constexpr int MIDI_SCI = cpu::SH7709_SCI;
 	static constexpr uint32_t RECORD_SIZE = SD80_RECORD_SIZE;
+	static constexpr bool RATE_SELECT = false;
 	static const uint8_t *record_tag();
 	static const uint8_t *factory_record() { return nullptr; }
 
@@ -64,6 +69,9 @@ private:
 	void frame_step();
 	void frame_mix() {}
 	bool display_changed();
+	bool lcd_shows(const char *text) const;
+	void tap(scemu_button_t key);
+	void run_seconds(double seconds);
 	int decode_area6(uint32_t address, uint32_t *offset) const;
 	uint8_t area6_read(int dev, uint32_t offset);
 	void area6_write(int dev, uint32_t offset, uint8_t data);

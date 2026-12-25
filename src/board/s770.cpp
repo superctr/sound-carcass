@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <vector>
 #include <new>
 #include <cstdlib>
 #include <cstring>
@@ -39,6 +40,7 @@ constexpr int PANEL_LAMPS = 8;
 constexpr int PANEL_DIAL = 9;
 constexpr int PORT_A_MONITOR_OFF = 0x04;
 constexpr int PORT_A_48K = 0x20;
+constexpr uint8_t PORT_B_FOOTSW = 0x20;
 constexpr int PORT_A_VCXCOM = 0x08;
 constexpr int KEY_ROWS = 3;
 
@@ -46,6 +48,8 @@ constexpr int SYSTEM_ENTRY = 0xc000;
 constexpr int BOOT_SIGNATURE_BYTES = 15;
 constexpr int EEPROM_BOOT_WORD = 1;
 constexpr int EEPROM_CONTROLLER_WORD = 0;
+constexpr int EEPROM_MODEL_WORD = 48;
+constexpr uint16_t EEPROM_MODEL_S750 = 0x72;
 constexpr int BOOT_FROM_FLOPPY = 0x08;
 constexpr int PSW_I = 0x0200;
 constexpr uint32_t DISK_2DD = 737280u;
@@ -94,9 +98,11 @@ static const uint16_t EEPROM_DEFAULT[64] =
 
 static_assert(S770_SCSI_UNITS == S7_SCSI_UNITS && S770_EEPROM_BYTES == 2 * EE93C46_WORDS, "s7_shared.h's sizes");
 
-void S770::eeprom_default(uint16_t words[64])
+void S770::eeprom_default(uint16_t words[64], bool digital)
 {
 	memcpy(words, EEPROM_DEFAULT, sizeof(EEPROM_DEFAULT));
+	if (!digital)
+		words[EEPROM_MODEL_WORD] = (words[EEPROM_MODEL_WORD] & 0xff00) | EEPROM_MODEL_S750;
 }
 
 const char *S770::validate_roms(const scemu_roms_t *roms)
@@ -294,7 +300,7 @@ uint8_t S770::panel_read(unsigned offset)
 	{
 	case PANEL_PORT_B:
 		disk_wait_.sensed(frame_, rate_);
-		return (fdc.disk_changed(0) || frame_ < swap_until_ ? 0x00 : 0x01) | (fdc.disk_hd(0) ? 0x00 : 0x02)
+		return (fdc.disk_changed(0) || frame_ < swap_until_ ? 0x00 : 0x01) | (fdc.disk_hd(0) ? 0x00 : 0x02) | PORT_B_FOOTSW
 		                 | (digital_ ? s7_digital_status(digital_rate_, digital_emphasis_) : 0x00);
 	case PANEL_KEYS:
 	{
@@ -515,7 +521,7 @@ bool S770::init(const scemu_roms_t *roms, const scemu_config_t *config, bool dig
 	}
 	vdp.init(clock_);
 	eeprom.init(clock_);
-	eeprom_default(eeprom.data.data());
+	eeprom_default(eeprom.data.data(), digital_);
 	ext.init(clock_);
 	return true;
 }
@@ -660,7 +666,15 @@ uint32_t S770::lcd_hash(bool *page) const
 	for (size_t n = 0; n < bar; n++)
 		dark += !dots[sizeof(dots) - bar + n];
 	*page = dark > bar / 2 && dark < bar;
-	return h;
+	if (*page || !system_since_)
+		return h;
+	std::vector<uint8_t> crt(RF5C16_WIDTH * RF5C16_HEIGHT);
+	vdp.render(crt.data());
+	size_t lit = 0;
+	for (uint8_t c : crt)
+		lit += c != 0;
+	*page = lit != 0;
+	return h ^ s7_dots_hash(crt.data(), crt.size());
 }
 
 void S770::run_sound()
@@ -758,7 +772,7 @@ void S770::button(scemu_button_t button, bool down)
 
 bool S770::factory_reset()
 {
-	eeprom_default(eeprom.data.data());
+	eeprom_default(eeprom.data.data(), digital_);
 	reset();
 	const uint64_t limit = 120 * (uint64_t)S770_DEFAULT_RATE;
 	do
@@ -1051,7 +1065,7 @@ bool S770::nvram_set(const void *buffer, size_t size)
 
 bool S770::clear_memory()
 {
-	eeprom_default(eeprom.data.data());
+	eeprom_default(eeprom.data.data(), digital_);
 	return true;
 }
 
@@ -1097,7 +1111,8 @@ void S770::set_cd_speed(int drive, unsigned speed)
 }
 
 /* the program space as the gate array's bus: DRAM at 00000-FFFFF, the boot ROM at 100000 (mirrored); the wave space a
- * word an address, as MAME's share holds it: the board's 2 MB and the expansion above it from word 0 */
+ * word an address, as MAME's share holds it: the board's 2 MB and the expansion above it from word 0; and from
+ * S7_WAVE_AS_CHIP as the voice chip addresses it */
 void S770::read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t count, int width)
 {
 	const uint32_t wave_words = (S770_INTERNAL_MB + expansion_mb_) << 19;
@@ -1106,7 +1121,7 @@ void S770::read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t c
 		const uint32_t a = address + (uint32_t)n;
 		if (space == SCEMU_SPACE_WAVE)
 		{
-			const uint16_t word = a < wave_words ? wave[a] : 0;
+			const uint16_t word = a >= S7_WAVE_AS_CHIP ? sp.wave_peek(a - S7_WAVE_AS_CHIP) : a < wave_words ? wave[a] : 0;
 			if (width == 16)
 			{
 				buffer[2 * n] = word;

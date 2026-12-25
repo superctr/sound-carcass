@@ -155,6 +155,7 @@ private:
 	uint32_t cycle_quarters_{};
 	uint32_t display_cycles_{};
 	scemu_lcd_t lcd_view_{};
+	uint64_t card_busy_until_{};           /* the CPU's cycle the card's R/B line rises after a page program or block erase */
 	uint64_t card_back_{};                 /* the CPU's cycle the card is sensed again after a state's load or a swap */
 	uint8_t card_latch_{};
 

@@ -79,6 +79,7 @@ private:
 	static constexpr uint16_t FLASH_DEVICE = SD90_FLASH_DEVICE;
 	static constexpr int MIDI_SCI = cpu::SH7709_IRDA;
 	static constexpr uint32_t RECORD_SIZE = SD90_RECORD_SIZE;
+	static constexpr bool RATE_SELECT = true;
 	static const uint8_t *record_tag();
 	static const uint8_t *factory_record();
 
@@ -116,8 +117,8 @@ private:
 	void usb_write(uint32_t offset, uint8_t data);
 	void usb_take_message();
 	void usb_frame();
-	const uint8_t *newest_record() const;
 	bool usb_start_mode() const;
+	void set_rate(bool rate_48k);
 
 	/* the MR3's eight input lanes for the frame being run: 0/1 the tone generator (chip #0's first pair, as it leaves
 	 * the chip, which reaches the MR3 at half its value), 2/3 the analog input, 4/5 the digital input, 6/7 the
@@ -133,6 +134,9 @@ private:
 	int32_t digital_in_[3][2]{};
 	uint32_t display_seen_{};
 	scemu_lcd_t lcd_view_{};
+	/* the rate the host gives the USB controller at its start (+17, nonzero 48 kHz), and the audio clock's */
+	bool usb_rate_48k_{};
+	bool rate_48k_{};
 };
 
 }

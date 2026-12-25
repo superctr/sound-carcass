@@ -32,6 +32,14 @@ namespace scemu::board
 /* the flash is area 6, a state and three long waits a bus cycle (WCR3 = 9000) */
 #define JV2080_FLASH_AREA 6
 #define JV2080_FLASH_STATES 4
+/* the DRAM is area 1 (BCR = 8000), 16 bits, long pitch, RAS up (DCR = 1500): a precharge, a row and two column
+ * states a cycle, a long's second cycle on the open row its two column states alone */
+#define JV2080_DRAM_AREA 1
+#define JV2080_DRAM_CYCLE 4
+#define JV2080_DRAM_PAGE 2
+/* the SRAM is area 2, 8 bits, a state and one long wait a cycle (WCR3 = 9000) */
+#define JV2080_SRAM_AREA 2
+#define JV2080_SRAM_CYCLE 2
 
 #define JV2080_BOOT_ROM_SIZE 0x10000
 #define JV2080_PROGRAM_ROM_SIZE 0x200000
@@ -54,7 +62,7 @@ namespace scemu::board
 #define JV2080_EFX_CHANNEL 18
 
 #define JV2080_TICK_A_FRAMES 32u
-#define JV2080_TICK_B_FRAMES 128u
+#define JV2080_TICK_B_FRAMES 8000u
 #define JV2080_TICK_C_FRAMES 320u
 #define JV2080_KEY_FIFO 16
 #define JV2080_DATA_CARD_MAX 0x10000u

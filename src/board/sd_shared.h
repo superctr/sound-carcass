@@ -28,10 +28,11 @@ namespace scemu::board
 
 /* What the SD-80's and the SD-90's boards share: an SH7709 with two linked XV chips over one wave ROM set, the panel
  * and the display on chip #0's pins, the program in flash, the computer's USB packets queued for the board's own
- * controller.  One frame of the chips' 44.1 kHz is the unit of time: the CPU runs its share of its clock, the panel's
- * 1 kHz step, and chip #0 produces its sample and then #1's. */
+ * controller.  One frame of the chips' sample clock is the unit of time, 44.1 kHz or the SD-90's 48 kHz: the CPU runs
+ * its share of its clock, the panel's 1 kHz step, and chip #0 produces its sample and then #1's. */
 
 #define SD_XV_CLOCK 16934400u
+#define SD_XV_CLOCK_48K 18432000u
 #define SD_RATE 44100u
 #define SD_STEP_HZ 1000u
 
@@ -58,16 +59,19 @@ constexpr uint32_t SD_AREA6 = 0x18000000u;
 
 enum SdDevice { SD_DEV_NONE, SD_DEV_XV0, SD_DEV_XV1, SD_DEV_FLASH, SD_DEV_UIPC, SD_DEV_USB, SD_DEV_MR3 };
 
-//! A unit setting kept in the flash's settings records: its bits, counted from the record's settings, and its range.
+//! A unit setting kept in the flash's settings records: its bits, counted from the record's settings, and its range;
+//! `rate` where only a board whose audio clock follows it keeps it.
 struct SdSetting
 {
 	const char *key;
 	int bit;
 	int width;
 	int max;
+	bool rate;
 };
 
-inline constexpr SdSetting SD_UNIT_SETTINGS[] = { { "tx_edit", 4, 1, 1 }, { "inst_startup", 15, 2, 2 } };
+inline constexpr SdSetting SD_UNIT_SETTINGS[] = { { "tx_edit", 4, 1, 1, false }, { "sample_rate", 14, 1, 1, true },
+                                                  { "inst_startup", 15, 2, 2, false } };
 
 inline const SdSetting *sd_setting(const char *key)
 {
@@ -123,7 +127,7 @@ public:
 	{
 		clear_memory();
 		reset();
-		const uint64_t limit = (uint64_t)SD_RATE * 60;
+		const uint64_t limit = (uint64_t)sample_rate() * 60;
 		do
 			run_frame();
 		while (!idle() && frame_ < limit);
@@ -314,7 +318,7 @@ protected:
 	/* the computer's side of the USB: a computer on it, on the SD-80 USB mode, on the SD-90 also USB as the MIDI Start
 	 * Up a fresh memory is given; the packets it sends, oldest first */
 	bool usb_host_{};
-	/* the SD-90 in USB mode, as its newest settings record had it when the machine started */
+	/* the SD-90 in USB mode, as its settings record had it when the machine started */
 	bool usb_start_{};
 	periph::UsbMidi usb_in_[SD_USB_CABLES]{};
 	uint32_t usb_packets_[SD_USB_PACKETS]{};
@@ -365,12 +369,13 @@ protected:
 /*! The board both machines are, `Self` the machine's own (deriving from this): its lifetime, the frame, the SH-3's bus
  *  and ports as far as both have them, MIDI and USB MIDI in, the unit settings and the state.  Self gives, by name:
  *  the constants `CPU_CLOCK`, `FLASH_SIZE`, `FLASH_DEVICE`, `MIDI_SCI` (the serial channel of MIDI IN 1 and OUT),
- *  `RECORD_SIZE`, the settings record's tag and the record a blank memory reads as (`record_tag`, `factory_record`);
- *  the flash taken from the image (`load_flash`); its own parts' init and reset (`init_parts`, `reset_parts`); the
- *  frame's own parts (`frame_begin`, `frame_link`, `frame_step`, `frame_mix`, `display_changed`); area 6
- *  (`decode_area6`, `area6_read`, `area6_write`, `area6_write16`); the ports (`port_read`, `port_write`); USB mode,
- *  the link and whether the computer's packets reach the firmware (`usb_mode`, `usb_link`, `usb_open`); chip #0's
- *  lamps and display (`led`, `lcd_write`); its state's own chunks (`state_parts`, `restored`). */
+ *  `RECORD_SIZE`, `RATE_SELECT` (the audio clock follows the Sample Rate setting); the settings record's tag and the
+ *  record a blank memory reads as (`record_tag`, `factory_record`); the flash taken from the image (`load_flash`);
+ *  its own parts' init and reset (`init_parts`, `reset_parts`); the frame's own parts (`frame_begin`, `frame_link`,
+ *  `frame_step`, `frame_mix`, `display_changed`); area 6 (`decode_area6`, `area6_read`, `area6_write`,
+ *  `area6_write16`); the ports (`port_read`, `port_write`); USB mode, the link and whether the computer's packets reach
+ *  the firmware (`usb_mode`, `usb_link`, `usb_open`); chip #0's lamps and display (`led`, `lcd_write`); its state's
+ *  own chunks (`state_parts`, `restored`). */
 template <class Self>
 class SdBoard : public SdParts
 {
@@ -448,12 +453,14 @@ public:
 	void run_frame() override
 	{
 		self().frame_begin();
+		const uint32_t rate = chip[0].sample_rate();
+		midi_.queue.set_rate(rate);
 		midi_.queue.unpaced = self().usb_mode();
 		midi_.queue.deliver(frame_, midi_take, &self());
 
 		cycle_acc_ += Self::CPU_CLOCK;
-		const uint64_t cycles = cycle_acc_ / SD_RATE;
-		cycle_acc_ -= cycles * SD_RATE;
+		const uint64_t cycles = cycle_acc_ / rate;
+		cycle_acc_ -= cycles * rate;
 		const int64_t target = (int64_t)cycles - cpu_overshoot_;
 		int64_t ran = 0;
 		while (ran < target)
@@ -468,9 +475,9 @@ public:
 		self().frame_link();
 
 		step_acc_ += SD_STEP_HZ;
-		if (step_acc_ >= SD_RATE)
+		if (step_acc_ >= rate)
 		{
-			step_acc_ -= SD_RATE;
+			step_acc_ -= rate;
 			self().frame_step();
 		}
 
@@ -484,7 +491,7 @@ public:
 			int32_t words[4];
 			for (int n = 0; n < 4; n++)
 				words[n] = chip[0].output(n);
-			analog_out.run(words, chip[0].sample_rate());
+			analog_out.run(words, rate);
 		}
 		frame_++;
 	}
@@ -492,7 +499,7 @@ public:
 	int unit_setting(const char *key) const override
 	{
 		const SdSetting *s = sd_setting(key);
-		if (!s)
+		if (!s || (s->rate && !Self::RATE_SELECT))
 			return -1;
 		const uint8_t *record = own_record();
 		if (!record)
@@ -503,7 +510,7 @@ public:
 	const char *set_unit_setting(const char *key, int value) override
 	{
 		const SdSetting *s = sd_setting(key);
-		if (!s)
+		if (!s || (s->rate && !Self::RATE_SELECT))
 			return "the machine keeps no such setting";
 		if (value < 0 || value > s->max)
 			return "the value is out of the setting's range";
@@ -597,20 +604,12 @@ protected:
 			midi_.send(0, packet + 1, length);
 	}
 
-	//! The newest settings record of the machine's own tag, nullptr with none.
+	//! The settings record at the block's start, where a save rewrites it, nullptr if it is not the machine's own.
 	uint8_t *own_record() const
 	{
 		const uint8_t *tag = Self::record_tag();
-		const uint32_t size = Self::RECORD_SIZE;
-		uint8_t *newest = nullptr;
-		for (uint32_t at = 0; at + size <= SD_SETTINGS_SIZE; at += size)
-		{
-			uint8_t *record = flash.get() + SD_SETTINGS + at;
-			if (memcmp(record, tag, 0x10) || memcmp(record + size - 0x10, tag, 0x10))
-				break;
-			newest = record;
-		}
-		return newest;
+		uint8_t *record = flash.get() + SD_SETTINGS;
+		return memcmp(record, tag, 0x10) || memcmp(record + Self::RECORD_SIZE - 0x10, tag, 0x10) ? nullptr : record;
 	}
 
 private:

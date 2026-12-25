@@ -21,6 +21,8 @@ namespace scemu::board
 #define S7_WAVE_PAGE_WORDS 2048u
 #define S7_DIAL_IDLE_READS 4
 #define S7_SWAP_SECONDS 1u
+/* the wave space from here on: the voice chip's own word addresses, as its voices fetch them */
+#define S7_WAVE_AS_CHIP 0x80000000u
 
 //! The ROM the CPU starts from: the program ROM where one is given, else the boot ROM.
 inline const void *s7_boot_rom(const scemu_roms_t *roms, size_t *size)
@@ -196,7 +198,10 @@ public:
 	void reset()
 	{
 		for (int id = 0; id < S7_SCSI_UNITS; id++)
+		{
 			unit[id].reset();
+			unit[id].stopped = false;
+		}
 	}
 
 	//! A unit taken off the bus, or put on it with its medium at `speed`; a CD-ROM drive answers to `identity`

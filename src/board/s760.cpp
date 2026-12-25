@@ -550,6 +550,9 @@ bool S760::init(const scemu_roms_t *roms, const scemu_config_t *config)
 
 	const Mb89352::Link ml = { nullptr, spc_dreq, this };
 	spc.init(S760_STATE_CLOCK, 8000000u, &ml);
+	const ScsiHost::Port hp = spc.host_port();
+	initiator.init(S760_STATE_CLOCK, &hp);
+	spc.attach_host(&initiator);
 	scsi.init();
 
 	sed.init();
@@ -602,6 +605,7 @@ void S760::reset()
 	cpu.states = 0;
 	set_rate(S760_DEFAULT_RATE);
 	fdc.reset(0);
+	initiator.abort();
 	spc.reset(0);
 	vdp.reset(0);
 	ext.reset(0);
@@ -741,6 +745,7 @@ void S760::run_sound()
 void S760::run_frame()
 {
 	midi_.deliver(frame_, midi_take, this);
+	initiator.service(cpu.states);
 	ext.advance(cpu.states);
 	pointer_.apply(&ga, frame_, rate_);
 
@@ -1149,7 +1154,8 @@ void S760::set_cd_speed(int drive, unsigned speed)
 }
 
 /* the program space as the gate array's bus: DRAM at 00000-FFFFF, the boot ROM at 100000 (mirrored); the wave space a
- * word an address, as MAME's share holds it: the 2 MB on the board, socket A from 100000, socket B from 900000 */
+ * word an address, as MAME's share holds it: the 2 MB on the board, socket A from 100000, socket B from 900000; and
+ * from S7_WAVE_AS_CHIP as the voice chip addresses it */
 uint16_t S760::wave_word(uint32_t a) const
 {
 	if (a < 0x100000u)
@@ -1166,7 +1172,7 @@ void S760::read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t c
 		const uint32_t a = address + (uint32_t)n;
 		if (space == SCEMU_SPACE_WAVE)
 		{
-			const uint16_t word = wave_word(a);
+			const uint16_t word = a >= S7_WAVE_AS_CHIP ? sp.wave_peek(a - S7_WAVE_AS_CHIP) : wave_word(a);
 			if (width == 16)
 			{
 				buffer[2 * n] = word;

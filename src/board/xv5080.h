@@ -118,6 +118,7 @@ public:
 	const char *set_medium(int drive, scemu_medium_kind_t kind, const core::Media *media) override;
 	scemu_medium_kind_t medium(int drive) const override;
 	periph::ScsiTarget *cd_drive(int drive) override;
+	periph::ScsiHost *scsi_host() override { return &initiator; }
 	core::MidiQueue *midi() override;
 	void set_midi_out(scemu_midi_out_fn fn, void *user) override;
 	const scemu_lcd_t *lcd() override;
@@ -154,6 +155,7 @@ public:
 	periph::Esp53c9x esp{};
 	periph::Smartmedia card{};
 	periph::ScsiTarget scsi[XV5080_SCSI_UNITS]{};
+	periph::ScsiHost initiator{};
 	analog::Stage analog_out{};
 
 private:
@@ -213,6 +215,7 @@ private:
 	uint32_t cpu_overshoot_{};
 	uint64_t cycle_acc_{};
 	uint64_t esp_acc_{};
+	uint64_t card_busy_until_{};           /* the CPU's cycle the card's R/B line rises after a page program or block erase */
 	uint64_t card_back_{};                 /* the CPU's cycle the card is sensed again after a state's load or a swap */
 	std::unique_ptr<uint16_t[]> simm_[XV5080_SIMM_SLOTS];
 	uint8_t simm_mb_[XV5080_SIMM_SLOTS]{};

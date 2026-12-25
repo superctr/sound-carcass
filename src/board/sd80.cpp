@@ -285,6 +285,64 @@ void Sd80::button(scemu_button_t button, bool down)
 		matrix_set_bits(&switches_, code, down);
 }
 
+bool Sd80::lcd_shows(const char *text) const
+{
+	const size_t n = strlen(text);
+	for (size_t i = 0; i + n <= sizeof(hd44780.out.ddram); i++)
+		if (!memcmp(hd44780.out.ddram + i, text, n))
+			return true;
+	return false;
+}
+
+void Sd80::run_seconds(double seconds)
+{
+	const uint64_t end = frame_ + (uint64_t)(seconds * sample_rate());
+	while (frame_ < end)
+		run_frame();
+}
+
+void Sd80::tap(scemu_button_t key)
+{
+	button(key, true);
+	run_seconds(0.2);
+	button(key, false);
+	run_seconds(0.5);
+}
+
+bool Sd80::factory_reset()
+{
+	memset(flash.get() + SD80_SETTINGS_BEGIN, 0xff, SD80_SETTINGS_END - SD80_SETTINGS_BEGIN);
+	memset(flash.get() + SD80_USER_BEGIN, 0xff, SD80_FLASH_SIZE - SD80_USER_BEGIN);
+	cpu.jit_flush();
+	reset();
+	const uint64_t rate = sample_rate();
+	uint64_t limit = frame_ + 60 * rate;
+	do
+		run_frame();
+	while (!idle() && frame_ < limit);
+	if (!idle())
+		return false;
+	tap(SCEMU_BUTTON_SYSTEM);
+	for (int page = 0; page < 80 && !lcd_shows("Factory Reset"); page++)
+		tap(SCEMU_BUTTON_CURSOR_RIGHT);
+	if (!lcd_shows("Factory Reset"))
+		return false;
+	tap(SCEMU_BUTTON_ENTER);
+	tap(SCEMU_BUTTON_ENTER);
+	limit = frame_ + 120 * rate;
+	while ((lcd_shows("Executing") || !idle()) && frame_ < limit)
+		run_frame();
+	if (!idle())
+		return false;
+	run_seconds(15);
+	reset();
+	limit = frame_ + 60 * rate;
+	do
+		run_frame();
+	while (!idle() && frame_ < limit);
+	return idle();
+}
+
 void Sd80::dial(int steps)
 {
 	dial_pending_ += steps;

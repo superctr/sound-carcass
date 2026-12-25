@@ -654,6 +654,7 @@ void Fantom::xv_led(void *user, unsigned number, uint8_t level)
 		return;
 	const uint32_t bit = 1u << LEDS[strobe][line];
 	b->leds_ = level ? b->leds_ | bit : b->leds_ & ~bit;
+	b->led_level_[LEDS[strobe][line]] = level;
 	if (!b->lamps_set_)
 		b->stable_since_ = b->frame_;
 	b->lamps_set_ = true;
@@ -752,6 +753,7 @@ void Fantom::reset()
 	adsel_ = false;
 	backlight_ = true;
 	leds_ = 0;
+	memset(led_level_, 0, sizeof(led_level_));
 	lamps_set_ = false;
 	encoder_acc_ = 0;
 	dial_pending_ = 0;
@@ -930,6 +932,12 @@ void Fantom::dial(int steps)
 uint32_t Fantom::leds() const
 {
 	return leds_;
+}
+
+void Fantom::led_levels(uint8_t *levels, int count) const
+{
+	for (int n = 0; n < count; n++)
+		levels[n] = n >= SCEMU_FANTOM_LED_COUNT || !((leds_ >> n) & 1) ? 0 : led_level_[n] ? led_level_[n] : 15;
 }
 
 bool Fantom::clear_memory()
@@ -1174,6 +1182,7 @@ void Fantom::state_register(StateRegistry *reg)
 	reg->var(33, frame_);
 	reg->var(34, stable_since_);
 	reg->array(35, vram_seen_);
+	reg->array(state_hint(36), led_level_);
 
 	reg->chunk("SH3 ");
 	cpu.state(reg);
