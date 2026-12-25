@@ -76,6 +76,9 @@ public:
 	uint32_t writes = 0;
 	bool write_protected = false;
 
+	//! Whether a loaded state left the socket empty or with a card of a size there is.
+	bool whole() const { return !size || fits(size); }
+
 private:
 	bool fits(size_t s) const
 	{

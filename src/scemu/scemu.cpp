@@ -10,6 +10,13 @@
 #include "cpu/sh2.h"
 #include "board/model.h"
 
+namespace scemu::board
+{
+typedef struct { const char *name; const unsigned char *data; size_t size; } editor_file_t;
+extern const editor_file_t card_bundle[];
+extern const size_t card_bundle_count;
+}
+
 using namespace scemu;
 using namespace scemu::analog;
 using namespace scemu::board;
@@ -484,7 +491,13 @@ void *scemu_data_card_blank(const char *name, size_t *size)
 	if (!row_of(model).card_size)
 		return nullptr;
 	*size = row_of(model).card_size;
-	return calloc(1, *size);
+	void *card = calloc(1, *size);
+	/* a model whose cards are formatted as they are made: its own format's image */
+	const char *id = row_of(model).info.name;
+	for (size_t i = 0; card && i < board::card_bundle_count; i++)
+		if (!strcmp(board::card_bundle[i].name, id) && board::card_bundle[i].size == *size)
+			memcpy(card, board::card_bundle[i].data, *size);
+	return card;
 }
 
 void scemu_reset(scemu_t *m)

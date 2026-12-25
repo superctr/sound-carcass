@@ -37,6 +37,7 @@ extern const Models jd990_models;
 extern const Models jv1080_models;
 extern const Models jv2080_models;
 extern const Models jv880_models;
+extern const Models m1r_models;
 extern const Models s760_models;
 extern const Models s770_models;
 extern const Models sc55_models;
@@ -47,6 +48,7 @@ extern const Models sc88_models;
 extern const Models sd80_models;
 extern const Models sd90_models;
 extern const Models sp700_models;
+extern const Models w01r_models;
 extern const Models xv3080_models;
 extern const Models xv5080_models;
 

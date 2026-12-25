@@ -9,6 +9,8 @@ extern const Models *const all_models[] = {
 	&jv1080_models,
 	&jv2080_models,
 	&jv880_models,
+	&m1r_models,
+	&w01r_models,
 	&s760_models,
 	&s770_models,
 	&sc55_models,

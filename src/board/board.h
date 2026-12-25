@@ -219,6 +219,8 @@ public:
 
 	virtual void dial(int steps) { (void)steps; }
 	virtual void knob(int knob, int steps) { (void)knob, (void)steps; }
+	virtual void control_set(int number, int value) { (void)number, (void)value; }
+	virtual int control_get(int number) const { (void)number; return -1; }
 	virtual int knob_count() const { return 0; }
 
 	virtual void set_computer_switch(scemu_computer_switch_t sw) { (void)sw; }
