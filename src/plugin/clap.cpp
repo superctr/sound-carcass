@@ -2679,7 +2679,8 @@ static bool entry_init(const char *plugin_path)
 		model_entry_t *m = &models[model_count];
 		m->info = &list[n];
 		snprintf(m->id, sizeof(m->id), ID_PREFIX "%s", list[n].name);
-		snprintf(m->description, sizeof(m->description), "Roland %s, its firmware and sound chips emulated", list[n].title);
+		snprintf(m->description, sizeof(m->description), "%s %s, its firmware and sound chips emulated",
+		         list[n].maker ? list[n].maker : "Roland", list[n].title);
 		clap_plugin_descriptor_t *d = &descriptors[model_count];
 		d->clap_version = (clap_version_t)CLAP_VERSION_INIT;
 		d->id = m->id;
