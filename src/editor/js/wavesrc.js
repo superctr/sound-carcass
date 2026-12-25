@@ -13,7 +13,7 @@
 //
 // searchLoops(pcm, channels, frames, start, end, window) -> loops searched in frames at hand (a source's pcm).
 // framesCut, framesTrim, framesNormalize, cutPlace, trimPlace: a wave's frames edited where they are at hand (16-bit,
-// interleaved), as the host's wave_edit does them: a new array each, and where a frame goes after a cut or a trim.
+// interleaved), as the host edits a wave: a new array each, and where a frame goes after a cut or a trim.
 // onWhole(src, fn): fn called once a memorySource holds every part (at once where it does), once however often asked.
 // hearFrames(pcm, rate, from, to, loop) -> frames at hand (16-bit, mono) heard on the host's player: a function that
 // stops it, or null where the host plays none.
