@@ -259,6 +259,7 @@ body.unreachable .unit { pointer-events: none; opacity: 0.45; }
 /* the ROM sets page's machines, a line each, its columns as wide on every line; a set's files under its arrow */
 .rs-list { margin: 6px 0 12px; }
 .rs-line { display: grid; grid-template-columns: 150px minmax(0, 420px) minmax(0, 1fr) 112px 64px; gap: 14px; align-items: center; padding: 2px 0; }
+.rs-line.bare { grid-template-columns: 150px minmax(0, 420px) minmax(0, 1fr); }
 .rs-head { font-size: 10.5px; color: var(--dim); }
 .rs-line .found { color: var(--green); }
 .route-line { display: grid; grid-template-columns: 130px minmax(0, 340px) 80px 220px minmax(0, 1fr); gap: 14px; align-items: center; padding: 2px 0; }

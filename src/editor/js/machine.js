@@ -1243,7 +1243,7 @@ function romSets(ctx) {
 	const rows = s.sets.flatMap((m) => {
 		const own = r.files[m.name] || (r.files[m.name] = {});
 		const n = Object.values(own).filter(Boolean).length;
-		return [h('div', { class: 'rs-line' },
+		return [h('div', { class: plugin() ? 'rs-line bare' : 'rs-line' },
 			h('div', {}, chevron(opened.has(m.name), toggle(m.name), `The ${m.title}’s files one by one${n ? ` (${n} of their own)` : ''}`),
 				h('b', {}, m.title)),
 			h('div', {}, pathRow(h('input', { type: 'text', size: 34, value: r.rom[m.name] || '', placeholder: m.dir, spellcheck: 'false',
@@ -1251,9 +1251,10 @@ function romSets(ctx) {
 				oninput: (e) => edit(`rom ${m.name}`, () => { r.rom[m.name] = e.value; }) }),
 			{ kind: 'folder', title: `The ${m.title}’s own set`, start: m.dir, render: ctx.render, open: whole(r.rom[m.name], '') || m.dir || '', status: ctx.status }, r.rom[m.name], (v) => { r.rom[m.name] = v; })),
 			h('div', { class: m.found ? 'found' : 'missing', title: m.status }, m.found ? 'Found' : m.found == null && info.looking ? 'Looking…' : m.status || 'Not found'),
-			h('div', {}, h('button', { disabled: !count(m.name), title: `The ${m.title}’s profiles`, onclick: () => browser(ctx, m.name) },
+			// the plugin's instrument keeps its model and has no profiles to list or make
+			plugin() ? null : h('div', {}, h('button', { disabled: !count(m.name), title: `The ${m.title}’s profiles`, onclick: () => browser(ctx, m.name) },
 				`PROFILES (${count(m.name)})`)),
-			h('div', {}, h('button', { class: 'cool', title: `A new ${m.title} profile`, onclick: () => newProfile(ctx, m.name) }, 'NEW'))),
+			plugin() ? null : h('div', {}, h('button', { class: 'cool', title: `A new ${m.title} profile`, onclick: () => newProfile(ctx, m.name) }, 'NEW'))),
 		opened.has(m.name) ? h('div', { class: 'romfiles' },
 			fileRows(ctx, m.files || [], own, '', m.dir, `file ${m.name}`, (role, v) => { own[role] = v; })) : null];
 	});
