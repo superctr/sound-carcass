@@ -665,16 +665,18 @@ bool scmachine_ready(scmachine_t *mc)
 	return atomic_load(&mc->phase) == SCMACHINE_READY;
 }
 
-/* the boot's hook: a look waiting for the lock gets it, the boot standing still meanwhile */
+/* the boot's hook, every tenth of a second of the machine's: a look waiting for the lock gets it, the boot standing still
+ * meanwhile */
 static void boot_look(void *user)
 {
 	scmachine_t *mc = (scmachine_t *)user;
-	if (!atomic_load(&mc->lookers))
-		return;
 	pthread_mutex_unlock(&mc->lock);
-	const struct timespec pause = { 0, 200000 };
+	/* the lookers in turn; and a moment for any other thread waiting on the lock (a request of the window's while the
+	 * machine boots again after its power switch), which the lock taken straight back would keep out until the end */
+	const struct timespec pause = { 0, 200000 }, moment = { 0, 50000 };
 	while (atomic_load(&mc->lookers))
 		nanosleep(&pause, NULL);
+	nanosleep(&moment, NULL);
 	pthread_mutex_lock(&mc->lock);
 }
 
@@ -1976,7 +1978,7 @@ bool scmachine_glass(scmachine_t *mc, int pitch, bool clear, uint64_t *version, 
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	struct scmachine_glass_seen seen;
 	memset(&seen, 0, sizeof(seen));
-	seen.ready = look_begin(mc, scmachine_ready(mc));
+	seen.ready = look_begin(mc, scmachine_ready(mc) && atomic_load(&mc->power) != SCMACHINE_BOOTING);
 	seen.blink = ((now.tv_sec * 1000 + now.tv_nsec / 1000000) / 409) & 1;
 	seen.clear = clear;
 	seen.pitch = pitch;
