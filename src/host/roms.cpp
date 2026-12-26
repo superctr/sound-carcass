@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <stdarg.h>
 #include "host/atomic.h"
+#include "host/conf.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -802,11 +803,13 @@ static bool pair_taken(const view_t *v, const model_def_t *d, const stand_in_t *
 static bool check(const view_t *v, const model_def_t *d, const stand_in_t *s, char *text, size_t size);
 
 /* the places a view is of: the directory given, then the usual ones */
-#define VIEW_PLACES 4
+#define VIEW_PLACES 5
 static int view_places(const char *dir, char out[VIEW_PLACES][PATH_LEN])
 {
 	int count = 0;
 	if (dir && dir[0] && snprintf(out[count], PATH_LEN, "%s", dir) < PATH_LEN)
+		count++;
+	if (scgui_roms_dir(out[count], PATH_LEN, false) && (count == 0 || strcmp(out[count], out[0])))
 		count++;
 	const char *home = getenv("HOME");
 	if (home && snprintf(out[count], PATH_LEN, "%s/.mame/roms", home) < PATH_LEN)

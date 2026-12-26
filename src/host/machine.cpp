@@ -226,9 +226,8 @@ static bool board_of_file(const char *path, const struct stat *st, scemu_board_i
 	return seen->board;
 }
 
-/* the board and PCM card images under DIR, three levels deep (MAME's roland_srjv80/SET/FILE among them), known by
- * their contents; the reissues left out */
-void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first)
+/* the board and PCM card images under DIR, `depth` levels deep, known by their contents; the reissues left out */
+static void boards_in(sctext_t *t, const char *dir, int depth, bool *first)
 {
 	char **names;
 	const int n = list_dir(dir, &names);
@@ -242,7 +241,7 @@ void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first)
 		{
 			scemu_board_info_t info;
 			if (S_ISDIR(st.st_mode) && depth > 1)
-				scmachine_find_boards(t, path, depth - 1, first);
+				boards_in(t, path, depth - 1, first);
 			else if (S_ISREG(st.st_mode) && scemu_board_candidate(path, (uint64_t)st.st_size) && board_of_file(path, &st, &info) && !info.reissue)
 			{
 				sctext_put(t, "%s{\"kind\":\"%s\",", *first ? "" : ",",
@@ -484,7 +483,7 @@ void scmachine_put_romsets(sctext_t *t, const scgui_settings_t *s, bool look)
 	sctext_put(t, "}");
 }
 
-bool scmachine_find_board(const char *dir, int depth, const scemu_board_info_t *want, char *out, size_t size)
+static bool board_in(const char *dir, int depth, const scemu_board_info_t *want, char *out, size_t size)
 {
 	char **names;
 	const int n = list_dir(dir, &names);
@@ -499,7 +498,7 @@ bool scmachine_find_board(const char *dir, int depth, const scemu_board_info_t *
 		{
 			scemu_board_info_t info;
 			if (S_ISDIR(st.st_mode) && depth > 1)
-				found = scmachine_find_board(path, depth - 1, want, out, size);
+				found = board_in(path, depth - 1, want, out, size);
 			else if (S_ISREG(st.st_mode) && scemu_board_identify_file(path, &info) && info.kind == want->kind
 			         && info.number == want->number && !strcmp(info.name, want->name))
 			{
@@ -512,6 +511,27 @@ bool scmachine_find_board(const char *dir, int depth, const scemu_board_info_t *
 	if (n >= 0)
 		free(names);
 	return found;
+}
+
+/* ~/.mame/roms, where it is not `dir` itself: looked in after the folder given, as the ROM finder does */
+static bool mame_roms_beside(const char *dir, char *out, size_t size)
+{
+	scgui_settings_place("~/.mame/roms", out, size);
+	return out[0] && strcmp(out, dir);
+}
+
+void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first)
+{
+	char mame[1024];
+	boards_in(t, dir, depth, first);
+	if (mame_roms_beside(dir, mame, sizeof(mame)))
+		boards_in(t, mame, depth, first);
+}
+
+bool scmachine_find_board(const char *dir, int depth, const scemu_board_info_t *want, char *out, size_t size)
+{
+	char mame[1024];
+	return board_in(dir, depth, want, out, size) || (mame_roms_beside(dir, mame, sizeof(mame)) && board_in(mame, depth, want, out, size));
 }
 
 /* ---------------------------------------------------------------- the models */

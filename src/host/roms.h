@@ -1,6 +1,7 @@
 /* Finding a machine's ROM images, for every model the same way: by their contents (the CRC32 and the size of the dump),
- * so that neither file nor zip entry names matter.  The places looked at, in order: the directory given, then
- * ~/.mame/roms (on Windows also under the user's folder and Wine's home); in each, every zip and every loose file of
+ * so that neither file nor zip entry names matter.  The places looked at, in order: the directory given, the roms
+ * folder beside scgui's settings, then ~/.mame/roms (on Windows also under the user's folder and Wine's home); in
+ * each, every zip and every loose file of
  * a size some image has, one level of subdirectories deep.  Each place is scanned once and remembered until a file or
  * folder in it changes (its size or time), a file's CRC is read once however many places hold it, and a set
  * loaded before can be taken from where it was without the scan (roms_found_take).

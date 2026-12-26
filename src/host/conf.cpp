@@ -105,6 +105,12 @@ static bool media_dir(const char *name, char *out, size_t size)
 	return config_dir(dir, sizeof(dir)) && (size_t)snprintf(out, size, "%s/%s", dir, name) < size && make_dirs(out);
 }
 
+bool scgui_roms_dir(char *out, size_t size, bool make)
+{
+	char dir[900];
+	return config_dir(dir, sizeof(dir)) && (size_t)snprintf(out, size, "%s/roms", dir) < size && (!make || make_dirs(out));
+}
+
 bool scgui_cards_dir(char *out, size_t size)
 {
 	return media_dir("cards", out, size);
@@ -278,7 +284,10 @@ void scgui_settings_place(const char *value, char *out, size_t size)
 
 void scgui_settings_roms(const scgui_settings_t *s, char *out, size_t size)
 {
-	scgui_settings_place(s->roms[0] ? s->roms : "~/.mame/roms", out, size);
+	if (s->roms[0])
+		scgui_settings_place(s->roms, out, size);
+	else if (!scgui_roms_dir(out, size, true))
+		scgui_settings_place("~/.mame/roms", out, size);
 }
 
 /* a model's place in scemu_models' list, -1 for a name the library does not know */

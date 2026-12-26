@@ -382,8 +382,11 @@ bool scmachine_wanted_write(scmachine_wanted_t *w, scemu_t *m);
 void scmachine_apply_wanted(scmachine_t *mc);
 void scmachine_put_analog(sctext_t *t, const char *model, const scgui_profile_t *p, bool forced_off);
 void scmachine_put_romsets(sctext_t *t, const scgui_settings_t *s, bool look);
+/* the board and PCM card images under a folder, `depth` levels deep (MAME's roland_srjv80/SET/FILE among them, at 3),
+ * known by their contents, the reissues left out; then those under ~/.mame/roms */
 void scmachine_find_boards(sctext_t *t, const char *dir, int depth, bool *first);
-/* a board image of the same kind, header name and number as `want` under a folder, `depth` levels deep: its path */
+/* a board image of the same kind, header name and number as `want` under a folder, `depth` levels deep, else under
+ * ~/.mame/roms: its path */
 bool scmachine_find_board(const char *dir, int depth, const scemu_board_info_t *want, char *out, size_t size);
 /* what the board in socket `socket` (0-3 the SR-JV80 sockets A-D, 4-7 the SRX sockets E-H) lists, as synthfs reads
  * it, JSON, malloc'd, or NULL where no board of `boards` is in it: { waves: [names], number, short, banks: [{ tag, name,

@@ -11,7 +11,7 @@ host looks: `~/.clap/` or `/usr/lib/clap/` on Linux, `%COMMONPROGRAMFILES%\CLAP`
 sandbox (Flatpak) has to be allowed to see that folder and the ROMs.
 
 The ROM sets are found as the player finds them (`roms.md`), from the player's settings (`~/.config/scemu/settings.conf`,
-`%APPDATA%\scemu\settings.conf` on Windows) and `~/.mame/roms`; the MACHINE page's ROM SETS changes those settings for the
+`%APPDATA%\scemu\settings.conf` on Windows), the `roms` folder beside them and `~/.mame/roms`; the MACHINE page's ROM SETS changes those settings for the
 player and the plugin alike.  An instrument whose set is not there says so in its window and stays silent.
 
 ## What the host sees

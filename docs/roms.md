@@ -8,7 +8,9 @@ where it has them, its CPU's own ROM and the SC-8850's tone flash.  You need you
 - **By contents**: an image is known by its CRC32 and size, so file and zip entry names do not matter.
 - **Where**, the first place holding an image winning:
   1. the ROM sets' folder in the settings (MACHINE › ROM SETS, `roms` in `settings.conf`), or a profile's own;
-  2. `~/.mame/roms` (under the user's folder on Windows).
+  2. the `roms` folder beside the settings (`~/.config/scemu/roms`, `%APPDATA%\scemu\roms` on Windows), the ROM
+     sets' folder where the settings name none, made when it is first looked in;
+  3. `~/.mame/roms` (under the user's folder on Windows).
 - **What is read**: every `*.zip` and loose file in those folders and one level of subfolders (an unpacked `sc88pro/`
   beside the zips).  Zips by their central directory, unpacking only what is used; loose files only at a size listed
   below.

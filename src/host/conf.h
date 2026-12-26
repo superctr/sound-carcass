@@ -18,7 +18,8 @@
  *     midi_in_b = ""                    #   by name; "" none (other programs reach the machine through scgui's own
  *     midi_out = "USB MIDI"             #   ports either way); midi_in_c and midi_in_d the SC-8850's port groups C
  *                                       #   and D on USB
- *     roms = "~/.mame/roms"             # the directory holding the ROM sets by MAME's names (else ~/.mame/roms),
+ *     roms = "~/dumps"                  # the directory holding the ROM sets by MAME's names (else the roms folder
+ *                                       #   beside these settings, made when first asked for),
  *     rom_xv5080 = "~/dumps/xv5080"     #   or one model's own set,
  *     boards = "~/expansion"            #   and where board images are looked for (else roms)
  *     file_sc88_program = "~/v1.03.bin" # one file of a model's set from a path of its own, file_MODEL_ROLE: the roles
@@ -284,7 +285,9 @@ void scgui_settings_text(const scgui_settings_t *s, char *out, size_t size);
 void scgui_settings_place(const char *value, char *out, size_t size);
 /* a path with no doubled slash and none at its end, in place; on Windows with slashes for its backslashes */
 void scgui_path_tidy(char *path);
-/* the ROM sets' directory (roms, else ~/.mame/roms), a model's set (its rom_MODEL, else roms/<set>), and where board
+/* the roms folder beside the settings, made where `make`; false where there is no place for it */
+bool scgui_roms_dir(char *out, size_t size, bool make);
+/* the ROM sets' directory (roms, else the roms folder beside the settings), a model's set (its rom_MODEL, else roms/<set>), and where board
  * images are looked for (boards, else roms) */
 void scgui_settings_roms(const scgui_settings_t *s, char *out, size_t size);
 void scgui_settings_romdir(const scgui_settings_t *s, const char *model, char *out, size_t size);
