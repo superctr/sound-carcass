@@ -21,7 +21,8 @@
    A hint is an item the machine goes on rightly without, and the machine's registration says which
    are: its hint is loaded from a stream that has the number at the same size, as a hint or not,
    and cleared otherwise.  The stream's own mark only lets a number the machine does not know be
-   skipped.  So hints never refuse a load, and an item may become a hint under its number. */
+   skipped.  So hints never refuse a load, and an item may become a hint under its number.  A number
+   registered as retired, an item removed, is skipped wherever a stream has it and never written. */
 
 #define STATE_MAGIC "SCEMUST5"
 
@@ -92,7 +93,7 @@ public:
 
 /* ---------------------------------------------------------------- what is registered */
 
-enum { STATE_PLAIN, STATE_BOOL, STATE_CUSTOM };
+enum { STATE_PLAIN, STATE_BOOL, STATE_CUSTOM, STATE_RETIRED };
 
 
 constexpr int STATE_MAX_CHUNKS = 64;
@@ -228,6 +229,20 @@ public:
 		it->put = put;
 		it->get = get;
 		it->user = user;
+	}
+
+	/* the number of an item removed from the chunk, which older streams still hold: skipped on a load, never written */
+	void retired(unsigned id)
+	{
+		Item *it = add(id);
+		if (!it)
+			return;
+		if (id & 0x8000)
+		{
+			overflow = true;
+			return;
+		}
+		it->kind = STATE_RETIRED;
 	}
 
 	/* run once every chunk is read, in registration order; false refuses the stream */

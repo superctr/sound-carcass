@@ -103,6 +103,8 @@ static size_t write_state(const StateRegistry *reg, uint8_t *out)
 		for (uint32_t k = 0; k < c->count; k++)
 		{
 			const StateRegistry::Item *it = &reg->items[c->first + k];
+			if (it->kind == STATE_RETIRED)
+				continue;
 			w.put16(it->id);
 			const size_t item_at = w.size;
 			w.put32(0);
@@ -168,7 +170,7 @@ static bool read_items(const StateRegistry *reg, const StateRegistry::Chunk *c, 
 			k = k + 1 < c->count ? k + 1 : 0;
 		const StateRegistry::Item *it = &reg->items[c->first + (c->count ? k : 0)];
 		const bool known = c->count && !((it->id ^ id) & 0x7fff);
-		if (known ? (it->id & 0x8000) && len != (size_t)it->elem * it->count : (id & 0x8000) != 0)
+		if (known ? it->kind == STATE_RETIRED || ((it->id & 0x8000) && len != (size_t)it->elem * it->count) : (id & 0x8000) != 0)
 		{
 			body->at += len;
 			continue;
@@ -189,7 +191,7 @@ static bool read_items(const StateRegistry *reg, const StateRegistry::Chunk *c, 
 	}
 	for (uint32_t k = 0; k < c->count; k++)
 	{
-		if (seen[k >> 3] & (1u << (k & 7)))
+		if ((seen[k >> 3] & (1u << (k & 7))) || reg->items[c->first + k].kind == STATE_RETIRED)
 			continue;
 		if (!(reg->items[c->first + k].id & 0x8000))
 			return false;
