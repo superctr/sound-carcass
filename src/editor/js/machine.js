@@ -317,7 +317,7 @@ const pathRow = (input, b, value, set) => (b && platform.browse ? h('div', { cla
 
 const field = (label, value, set, o = {}) => h('div', { class: 'ctl' }, h('label', {}, label),
 	pathRow(h('input', { type: 'text', value: value || '', placeholder: o.placeholder || '', title: o.title || '',
-		oninput: (e) => edit(label, () => set(e.value)) }), o.browse && { title: label, ...o.browse }, value, set));
+		oninput: (e) => { edit(label, () => set(e.value)); if (o.live) o.live(); } }), o.browse && { title: label, ...o.browse }, value, set));
 
 // whether the panel's POWER switches the unit off and on, which starts the machine again as APPLY does where the
 // profile has changed (a firmware's standby key does not)
@@ -1251,7 +1251,7 @@ function romSets(ctx) {
 				h('b', {}, m.title)),
 			h('div', {}, pathRow(h('input', { type: 'text', size: 34, value: r.rom[m.name] || '', placeholder: m.dir, spellcheck: 'false',
 				title: `The ${m.title}’s own set; else the sets directory’s ${m.name}`,
-				oninput: (e) => edit(`rom ${m.name}`, () => { r.rom[m.name] = e.value; }) }),
+				oninput: (e) => { edit(`rom ${m.name}`, () => { r.rom[m.name] = e.value; }); ctx.render(); } }),
 			{ kind: 'folder', title: `The ${m.title}’s own set`, start: m.dir, render: ctx.render, open: whole(r.rom[m.name], '') || m.dir || '', status: ctx.status }, r.rom[m.name], (v) => { r.rom[m.name] = v; })),
 			h('div', { class: m.found ? 'found' : 'missing', title: m.status }, m.found ? 'Found' : m.found == null && info.looking ? 'Looking…' : m.status || 'Not found'),
 			// the plugin's instrument keeps its model and has no profiles to list or make
@@ -1263,11 +1263,11 @@ function romSets(ctx) {
 	});
 	return [
 		section('ROM SETS', info.looking ? 'looking for them…' : `${s.sets.filter((m) => m.found).length} of ${s.sets.length} found`,
-			field('Sets directory', r.roms, (v) => { r.roms = v; }, { placeholder: s.roms_dir, title: 'The directory holding the ROM sets by MAME’s names: xv5080, xv3080, jv1080',
+			field('Sets directory', r.roms, (v) => { r.roms = v; }, { placeholder: s.roms_dir, live: ctx.render, title: 'The directory holding the ROM sets by MAME’s names: xv5080, xv3080, jv1080',
 				browse: { kind: 'folder', start: s.roms_dir, render: ctx.render, open: whole(r.roms, '') || s.roms_dir || '', status: ctx.status } }),
 			h('div', { class: 'hint' }, 'MAME’s files by MAME’s names, in a folder named after the set.'),
-			h('div', { class: 'rs-list' }, h('div', { class: 'rs-line rs-head' }, ['Machine', 'Its own set', 'ROMs', '', ''].map((t) => h('div', {}, t))), rows),
-			field('Board images', r.boards, (v) => { r.boards = v; }, { placeholder: s.board_dir, title: 'Where SR-JV80 and SRX images are looked for, by their contents; else the sets directory',
+			h('div', { class: 'rs-list' }, h('div', { class: `rs-line rs-head${plugin() ? ' bare' : ''}` }, ['Machine', 'Its own set', 'ROMs', ...(plugin() ? [] : ['', ''])].map((t) => h('div', {}, t))), rows),
+			field('Board images', r.boards, (v) => { r.boards = v; }, { placeholder: s.board_dir, live: ctx.render, title: 'Where SR-JV80 and SRX images are looked for, by their contents; else the sets directory',
 				browse: { kind: 'folder', start: s.board_dir, render: ctx.render, open: whole(r.boards, '') || s.board_dir || '', status: ctx.status } }),
 			note()),
 	];
