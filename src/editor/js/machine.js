@@ -375,10 +375,13 @@ export function switchedOn() {
 	bar();
 }
 
-// another profile played: the machine started again with it
+// another profile played: the machine started again with it; the ROM sets as edited written first, as every profile
+// finds its set through them, the profile's own edits dropped
 async function play(ctx, name) {
-	const loss = sendingLoss();
-	if ((edited() || loss) && !(await platform.confirm(`${edited() ? 'Drop the changes not written, and play' : 'Play'} the other profile?${loss}`)))
+	const loss = sendingLoss(), dropped = profileEdited();
+	if ((dropped || loss) && !(await platform.confirm(`${dropped ? 'Drop the profile’s changes not written, and play' : 'Play'} the other profile?${loss}`)))
+		return;
+	if (romsEdited() && !act(ctx.render, `romsets\n${romsText(M.roms)}`))
 		return;
 	act(ctx.render, `switch ${name}${again(ctx)}`);
 }
