@@ -1,5 +1,7 @@
+#ifndef _WIN32
 #define _FILE_OFFSET_BITS 64
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
