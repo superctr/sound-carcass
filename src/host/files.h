@@ -132,7 +132,8 @@ bool scemu_disk_create(const char *path, unsigned mb, char *err, size_t err_size
 bool scemu_floppy_create(const char *path, unsigned kb, char *err, size_t err_size);
 
 /* A drive's medium by its spec: a SCSI unit "4=PATH" (a CD-ROM for a .iso, .cdr or .cue, a disk otherwise), "4=cd:PATH",
- * "4=hd:PATH", "4=cd" for an empty drive; a floppy "fd=PATH" (the first drive) or "fd1=PATH".  drive as scemu.h
+ * "4=hd:PATH", a removable disk drive "4=mo:PATH" (magneto-optical) or "4=syquest:PATH", "4=cd", "4=mo" or "4=syquest"
+ * for an empty drive; a floppy "fd=PATH" (the first drive) or "fd1=PATH".  drive as scemu.h
  * numbers them. */
 typedef struct scemu_medium_file
 {

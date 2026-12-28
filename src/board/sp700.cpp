@@ -731,9 +731,7 @@ bool Sp700::clear_memory()
 
 const char *Sp700::set_medium(int drive, scemu_medium_kind_t kind, const Media *media)
 {
-	if (kind == SCEMU_MEDIUM_NONE)
-		return scsi.set(spc, drive, false, ScsiTarget::Kind::DISK, nullptr, SP700_CD_SPEED, nullptr);
-	return scsi.set(spc, drive, true, kind == SCEMU_MEDIUM_CDROM ? ScsiTarget::Kind::CDROM : ScsiTarget::Kind::DISK, media, SP700_CD_SPEED, nullptr);
+	return scsi.set(spc, drive, kind, media, SP700_CD_SPEED, nullptr);
 }
 
 ScsiTarget *Sp700::cd_drive(int drive)

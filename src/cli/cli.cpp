@@ -911,7 +911,7 @@ static void usage(const char *argv0)
 	fprintf(stderr, "] [--midi file.mid|file.rcp] [--midi-at SECONDS] [--midi-port N|KEY] [--seconds N] [--tail N]\n"
 		"       [--rompath DIR] [--state boot.state] [--save-state FILE] [--nvram FILE | --mame-nvram FILE] [--save-nvram FILE | --save-mame-nvram FILE]\n"
 		"       [--board srjv80:A..D=FILE | srx:E..H=FILE | srjv80:A..H=FILE (jv2080)] [--pcm-card FILE] [--data-card FILE [--data-card-protect]] [--save-data-card FILE]\n"
-		"       [--simm A|B|C=MB] [--scsi ID=[cd:|hd:]IMAGE | ID=cd] [--cd-speed N] [--writable-disks] [--floppy IMAGE] [--save-floppy FILE] [--system-disk IMAGE]\n"
+		"       [--simm A|B|C=MB] [--scsi ID=[cd:|hd:|mo:|syquest:]IMAGE | ID=cd|mo|syquest] [--cd-speed N] [--writable-disks] [--floppy IMAGE] [--save-floppy FILE] [--system-disk IMAGE]\n"
 		"       [--press SECONDS BUTTON [HOLD]] [--dial SECONDS STEPS]\n"
 		"       [--editor TREES.json [--editor-boxes | --editor-tables --editor-module NAME=FILE ...] [--editor-only MODE/PAGE,...] [--editor-media] [--editor-source SRC]]\n"
 		"       [--option-board] [--digital-input [KEY=]RATE[+emphasis]] [--video-every SECONDS [--video-png PREFIX]]\n"

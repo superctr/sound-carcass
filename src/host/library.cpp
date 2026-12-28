@@ -1172,9 +1172,11 @@ static size_t profiles_named(named_t **out)
 			const char *u = p->scsi[id];
 			if (!strncasecmp(u, "cd:", 3))
 				name_one(&list, &n, &cap, p, u + 3, SCLIB_CD);
-			else if (!strncasecmp(u, "hd:", 3))
+			else if (!strncasecmp(u, "hd:", 3) || !strncasecmp(u, "mo:", 3))
 				name_one(&list, &n, &cap, p, u + 3, SCLIB_DISK);
-			else if (strcasecmp(u, "cd") && strcasecmp(u, "hd"))
+			else if (!strncasecmp(u, "syquest:", 8))
+				name_one(&list, &n, &cap, p, u + 8, SCLIB_DISK);
+			else if (strcasecmp(u, "cd") && strcasecmp(u, "hd") && strcasecmp(u, "mo") && strcasecmp(u, "syquest"))
 				name_one(&list, &n, &cap, p, u, ext_in(u, CD_EXTS) || ext_in(u, CUE_EXTS) ? SCLIB_CD : SCLIB_DISK);
 		}
 		name_one(&list, &n, &cap, p, p->floppy, SCLIB_FLOPPY);

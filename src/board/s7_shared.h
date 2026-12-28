@@ -8,6 +8,7 @@
 #include "core/media.h"
 #include "core/state.h"
 #include "periph/ee93c46.h"
+#include "periph/scsi_disks.h"
 #include "periph/mb89352.h"
 #include "periph/scsi.h"
 
@@ -204,27 +205,31 @@ public:
 		}
 	}
 
-	//! A unit taken off the bus, or put on it with its medium at `speed`; a CD-ROM drive answers to `identity`
-	//! where one is given.
-	const char *set(periph::Mb89352 &spc, int id, bool fitted, periph::ScsiTarget::Kind kind, const core::Media *media,
-	                unsigned speed, const char *identity)
+	//! A unit taken off the bus (SCEMU_MEDIUM_NONE), or put on it with its medium, a CD-ROM drive at `speed` answering
+	//! to `identity` where one is given, a removable disk drive as the drive of its kind.
+	const char *set(periph::Mb89352 &spc, int id, scemu_medium_kind_t medium, const core::Media *media, unsigned speed,
+	                const char *identity)
 	{
 		if (id < 0 || id >= S7_SCSI_UNITS)
 			return "a SCSI unit's ID is 0 to 6";
 		periph::ScsiTarget *t = &unit[id];
-		if (!fitted)
+		const periph::ScsiTarget::Kind kind = medium == SCEMU_MEDIUM_CDROM ? periph::ScsiTarget::Kind::CDROM : periph::ScsiTarget::Kind::DISK;
+		const periph::ScsiDrive *drive = medium == SCEMU_MEDIUM_MO ? &periph::SONY_SMO_C501 : medium == SCEMU_MEDIUM_SYQUEST ? &periph::SYQUEST : nullptr;
+		if (medium == SCEMU_MEDIUM_NONE)
 		{
 			spc.attach((unsigned)id, nullptr);
 			present[id] = false;
 			t->init(kind);
 			return nullptr;
 		}
-		const bool fresh = !present[id] || t->kind != kind;
+		const bool fresh = !present[id] || t->kind != kind || (kind == periph::ScsiTarget::Kind::DISK && t->drive != drive);
 		if (fresh)
 		{
 			spc.attach((unsigned)id, nullptr);
 			t->init(kind);
 			t->set_speed(speed);
+			if (drive)
+				t->set_drive(drive);
 		}
 		const char *why = t->insert(media, !fresh);
 		if (why)
@@ -245,7 +250,11 @@ public:
 	{
 		if (drive < 0 || drive >= S7_SCSI_UNITS || !present[drive])
 			return SCEMU_MEDIUM_NONE;
-		return unit[drive].kind == periph::ScsiTarget::Kind::CDROM ? SCEMU_MEDIUM_CDROM : SCEMU_MEDIUM_DISK;
+		const periph::ScsiTarget &t = unit[drive];
+		return t.kind == periph::ScsiTarget::Kind::CDROM ? SCEMU_MEDIUM_CDROM
+		       : t.drive == &periph::SONY_SMO_C501        ? SCEMU_MEDIUM_MO
+		       : t.drive == &periph::SYQUEST              ? SCEMU_MEDIUM_SYQUEST
+		                                                  : SCEMU_MEDIUM_DISK;
 	}
 
 	void set_cd_speed(int drive, unsigned speed)

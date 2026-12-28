@@ -149,7 +149,7 @@ int scstate_media(const scgui_profile_t *p, const char (*in)[1024], bool disks, 
 
 static const char *kind_word(scemu_medium_kind_t kind)
 {
-	return kind == SCEMU_MEDIUM_CDROM ? "cd" : kind == SCEMU_MEDIUM_FLOPPY ? "fd" : "hd";
+	return kind == SCEMU_MEDIUM_CDROM ? "cd" : kind == SCEMU_MEDIUM_FLOPPY ? "fd" : kind == SCEMU_MEDIUM_MO ? "mo" : kind == SCEMU_MEDIUM_SYQUEST ? "sq" : "hd";
 }
 
 /* the drive as the tail names it: "scsi4", "floppy0" */
@@ -226,6 +226,10 @@ static void read_medium(scstate_info_t *info, int drive, const char *value)
 		m->kind = SCEMU_MEDIUM_CDROM;
 	else if (!strncmp(value, "hd", 2) && drive < SCEMU_SCSI_IDS)
 		m->kind = SCEMU_MEDIUM_DISK;
+	else if (!strncmp(value, "mo", 2) && drive < SCEMU_SCSI_IDS)
+		m->kind = SCEMU_MEDIUM_MO;
+	else if (!strncmp(value, "sq", 2) && drive < SCEMU_SCSI_IDS)
+		m->kind = SCEMU_MEDIUM_SYQUEST;
 	else if (!strncmp(value, "fd", 2) && drive >= SCEMU_DRIVE_FLOPPY(0))
 		m->kind = SCEMU_MEDIUM_FLOPPY;
 	else

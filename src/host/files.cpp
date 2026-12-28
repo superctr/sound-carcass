@@ -943,12 +943,19 @@ bool scemu_medium_parse(const char *spec, scemu_medium_file_t *unit)
 	unit->drive = spec[0] - '0';
 	const char *rest = spec + 2;
 	unit->kind = SCEMU_MEDIUM_NONE;
-	if (!strncasecmp(rest, "cd:", 3) || !strcasecmp(rest, "cd"))
-		unit->kind = SCEMU_MEDIUM_CDROM;
-	else if (!strncasecmp(rest, "hd:", 3))
-		unit->kind = SCEMU_MEDIUM_DISK;
-	if (unit->kind != SCEMU_MEDIUM_NONE)
-		rest += rest[2] ? 3 : 2;
+	static const struct { const char *word; scemu_medium_kind_t kind; } WORDS[] = {
+		{ "cd", SCEMU_MEDIUM_CDROM }, { "hd", SCEMU_MEDIUM_DISK }, { "mo", SCEMU_MEDIUM_MO }, { "syquest", SCEMU_MEDIUM_SYQUEST }
+	};
+	for (const auto &w : WORDS)
+	{
+		const size_t n = strlen(w.word);
+		if (!strncasecmp(rest, w.word, n) && (rest[n] == ':' || (!rest[n] && w.kind != SCEMU_MEDIUM_DISK)))
+		{
+			unit->kind = w.kind;
+			rest += rest[n] ? n + 1 : n;
+			break;
+		}
+	}
 	unit->path = *rest ? rest : NULL;
 	if (unit->kind == SCEMU_MEDIUM_NONE)
 	{
@@ -958,7 +965,7 @@ bool scemu_medium_parse(const char *spec, scemu_medium_file_t *unit)
 		unit->kind = dot && (!strcasecmp(dot, ".iso") || !strcasecmp(dot, ".cdr") || !strcasecmp(dot, ".cue")) ? SCEMU_MEDIUM_CDROM
 		                                                                                                    : SCEMU_MEDIUM_DISK;
 	}
-	return unit->path != NULL || unit->kind == SCEMU_MEDIUM_CDROM;
+	return unit->path != NULL || unit->kind == SCEMU_MEDIUM_CDROM || unit->kind == SCEMU_MEDIUM_MO || unit->kind == SCEMU_MEDIUM_SYQUEST;
 }
 
 void scemu_safe_name(const char *name, const char *none, char *out, size_t size)

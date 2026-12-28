@@ -772,14 +772,15 @@ function insertMedium(ctx, bay, path) {
 }
 const ejectMedium = (ctx, bay) => insertMedium(ctx, bay, null);
 
-// a SCSI unit as the profile writes it ("cd:PATH", "hd:PATH", "cd" an empty drive, a bare path by its extension)
+// a SCSI unit as the profile writes it ("cd:PATH", "hd:PATH", "mo:PATH" and "syquest:PATH" the removable disk drives,
+// "cd", "mo" or "syquest" an empty drive, a bare path by its extension)
 function unitOf(spec) {
-	const m = /^(cd|hd)(?::(.*))?$/i.exec(spec || '');
+	const m = /^(cd|hd|mo|syquest)(?::(.*))?$/i.exec(spec || '');
 	if (m)
 		return { kind: m[1].toLowerCase(), path: m[2] || '' };
 	return spec ? { kind: /\.(iso|cdr|cue)$/i.test(spec) ? 'cd' : 'hd', path: spec } : { kind: '', path: '' };
 }
-const specOf = (u) => (u.kind !== 'cd' && u.kind !== 'hd' ? '' : u.path ? `${u.kind}:${u.path}` : u.kind === 'cd' ? 'cd' : 'hd:');
+const specOf = (u) => (!['cd', 'hd', 'mo', 'syquest'].includes(u.kind) ? '' : u.path ? `${u.kind}:${u.path}` : u.kind === 'hd' ? 'hd:' : u.kind);
 
 // a machine that boots a system disk (machine.systemDisk)
 const systemDisk = (model) => !!describe(model).systemDisk;

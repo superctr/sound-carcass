@@ -1136,9 +1136,7 @@ const char *S760::set_medium(int drive, scemu_medium_kind_t kind, const Media *m
 		swap_until_ = frame_ + (uint64_t)rate_ * S7_SWAP_SECONDS;
 	if (drive == SCEMU_DRIVE_FLOPPY(0))
 		return fdc.insert(0, kind == SCEMU_MEDIUM_NONE ? nullptr : media, cpu.states);
-	if (kind == SCEMU_MEDIUM_NONE)
-		return scsi.set(spc, drive, false, ScsiTarget::Kind::DISK, nullptr, S760_CD_SPEED, CD_IDENTITY);
-	return scsi.set(spc, drive, true, kind == SCEMU_MEDIUM_CDROM ? ScsiTarget::Kind::CDROM : ScsiTarget::Kind::DISK, media, S760_CD_SPEED, CD_IDENTITY);
+	return scsi.set(spc, drive, kind, media, S760_CD_SPEED, CD_IDENTITY);
 }
 
 scemu_medium_kind_t S760::medium(int drive) const

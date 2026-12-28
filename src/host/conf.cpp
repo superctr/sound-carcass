@@ -1072,7 +1072,7 @@ static bool take_profile(void *target, const char *key, const char *value, char 
 		scemu_medium_file_t unit;
 		snprintf(spec, sizeof(spec), "%c=%s", key[4], value);
 		if (*value && strcasecmp(value, "hd") && strcasecmp(value, "hd:") && !scemu_medium_parse(spec, &unit))
-			return snprintf(why, why_size, "cd:IMAGE, hd:IMAGE, an image (.iso a CD-ROM) or cd"), false;
+			return snprintf(why, why_size, "cd:IMAGE, hd:IMAGE, mo:IMAGE, syquest:IMAGE, an image (.iso a CD-ROM), cd, mo or syquest"), false;
 		return fits(p->scsi[key[4] - '0'], sizeof(p->scsi[0]), value, why, why_size);
 	}
 	if (!strcmp(key, "floppy"))

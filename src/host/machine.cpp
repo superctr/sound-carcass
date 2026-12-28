@@ -2913,7 +2913,7 @@ static char *states_list(scmachine_t *mc)
 			struct stat st;
 			const bool fd = m->kind == SCEMU_MEDIUM_FLOPPY;
 			sctext_put(&t, "%s{\"id\":%d,\"kind\":\"%s\",\"path\":", j ? "," : "",
-			           fd ? m->drive - SCEMU_DRIVE_FLOPPY(0) : m->drive, fd ? "fd" : m->kind == SCEMU_MEDIUM_CDROM ? "cd" : "hd");
+			           fd ? m->drive - SCEMU_DRIVE_FLOPPY(0) : m->drive, fd ? "fd" : m->kind == SCEMU_MEDIUM_CDROM ? "cd" : m->kind == SCEMU_MEDIUM_MO ? "mo" : m->kind == SCEMU_MEDIUM_SYQUEST ? "sq" : "hd");
 			sctext_str(&t, m->path);
 			sctext_put(&t, ",\"there\":%s}", m->present && stat(m->path, &st) == 0 && (uint64_t)st.st_size == m->size ? "true" : "false");
 		}
