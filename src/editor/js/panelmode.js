@@ -44,15 +44,31 @@ export const panelMode = {
 	tabFor: (ctx, v) => (v === 0 ? (ctx.state.mode === 'RHYTHM' ? 'RHYTHM' : 'PERFORMANCE') : 'PATCH'),
 };
 
-// Choosing a sound: bank select and program change on the channel that plays it (the system's selection parameters
-// report the choice and do not make it): the patch mode's, the control channel for a performance, a part's own channel
+// Choosing a sound: bank select and program change on the channel that plays it (the JV-880's system has no selection
+// parameters; the JV-1080's family chooses its performance by its own, families/jv1080): the patch mode's, the
+// control channel for a performance, a part's own channel
 // (the rhythm part's for its rhythm set).  Reading one: the unit takes a patch-mode patch only in patch mode, and a
 // performance's or a part's sound only in performance mode; the channel it is chosen on is read from the unit first
+// a choice by program change on the channel a system parameter names; where it is OFF, the channel set to 16 for the
+// moment and put back after, so that the choice is made and the user's setting kept
+export function selectOn(ctx, name, select) {
+	const S = ctx.store, sys = ctx.sys, ch = S.get(sys, name);
+	if (ch == null || ch <= 15)
+		return select(ch);
+	S.set(sys, name, 15, false, true);
+	S.flush();
+	const went = select(15);
+	S.set(sys, name, ch, false, true);
+	S.flush();
+	return went;
+}
+
 export const chooseInMode = {
 	choose(ctx, kind, sel, part, again, select, partAt) {
 		const S = ctx.store, sys = ctx.sys;
-		return select(kind === 'PERFORMANCES' ? S.get(sys, 'Control channel')
-			: kind === 'RHYTHM SETS' || part != null ? S.get(partAt(kind === 'RHYTHM SETS' ? ctx.map.rhythmPart : part), 'MIDI channel')
+		if (kind === 'PERFORMANCES')
+			return selectOn(ctx, 'Control channel', select);
+		return select(kind === 'RHYTHM SETS' || part != null ? S.get(partAt(kind === 'RHYTHM SETS' ? ctx.map.rhythmPart : part), 'MIDI channel')
 				: S.get(sys, 'Patch receive channel'));
 	},
 	async prepareRead(ctx, kind, part) {

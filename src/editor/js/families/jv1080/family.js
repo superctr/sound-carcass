@@ -6,6 +6,10 @@ import { rhythmPart, panelMode, chooseInMode } from '../../panelmode.js';
 import { own, boards, load, empty } from '../../tables.js';
 import { cardBank } from './card.js';
 
+// a performance's place in the system's Performance number by its bank select: USER 0-31, the card 32-63, the
+// presets' banks from 64, 32 each; null for none of them
+const performanceNumber = ([msb, lsb, pc]) => (pc > 31 ? null : msb === 80 ? pc : msb === 82 ? 32 + pc : msb === 81 ? 64 + 32 * lsb + pc : null);
+
 export const jv1080 = {
 	id: 'jv1080',
 	// its parts and rhythm part, Panel mode and how a sound is chosen and read (panelmode.js)
@@ -19,6 +23,18 @@ export const jv1080 = {
 		await platform.sleep(800);
 		await ctx.store.read(ctx.sys);
 		return true;
+	},
+	// a performance chosen by the system's Performance number, which the unit takes whatever its control channel (OFF
+	// among its values, where no program change chooses one); `again` by program change on the control channel, which
+	// the unit takes even for the performance it is on.  Patches and parts by program change on their channels, which
+	// have no OFF (panelmode.js)
+	choose(ctx, kind, sel, part, again, select, partAt) {
+		const n = kind === 'PERFORMANCES' && !again ? performanceNumber(sel) : null;
+		if (n == null)
+			return chooseInMode.choose(ctx, kind, sel, part, again, select, partAt);
+		ctx.store.set(ctx.sys, 'Performance number', n, false, true);
+		ctx.store.flush();
+		return undefined;
 	},
 	// the unit reports the patch mode's patch by group, ID and number, the slot the library reads it from
 	reportsSlot: true,
@@ -50,6 +66,12 @@ export const jv1080 = {
 	// a patch or the rhythm part's set that is not USER's, by the group, ID and number the unit reports: a preset group
 	// is group 0 with the IDs from 3, a board group 2 with its number as the ID
 	currentSound(ctx, kind, part, list) {
+		// (the performance by the system's number: CARD from 32, the presets from 64, 32 to a bank)
+		if (kind === 'PERFORMANCES') {
+			const n = ctx.store.get(ctx.sys, 'Performance number');
+			const bank = n >= 64 ? list.filter((b) => /^PR-/.test(b.id))[(n - 64) >> 5] : n >= 32 ? list.find((b) => b.id === 'CARD') : null;
+			return bank && (n & 31) < bank.count ? { bank, k: n & 31 } : null;
+		}
 		if (kind !== 'PATCHES' && !(kind === 'RHYTHM SETS' && part != null))
 			return null;
 		const S = ctx.store;
