@@ -118,8 +118,10 @@ export async function makeBrush() {
 						g.rect(x, y, w, hh, { fill: '#00000000', rx: 0.5, cursor: 'pointer' }).on = {
 							down: (e) => controls.pointerDown(k.name, e), move: controls.pointerMove, up: () => controls.pointerUp(k.name) };
 					}
-					const [px, py, pw, ph] = map.power.box;
-					g.rect(px, py, pw, ph, { fill: '#00000000', rx: 0.5, cursor: 'pointer' }).on = { down: (e) => (e.button === 0 ? controls.switchPower() : false) };
+					if (controls.hardPower) {
+						const [px, py, pw, ph] = map.power.box;
+						g.rect(px, py, pw, ph, { fill: '#00000000', rx: 0.5, cursor: 'pointer' }).on = { down: (e) => (e.button === 0 ? controls.switchPower() : false) };
+					}
 				} });
 			return h('div', { id: 'panel-brush', style: { width: `${W}px`, height: `${H + Math.round(FEET * mm)}px` } },
 				h('img', { src: 'panel/sb55.png', alt: 'Sound Brush', style: { position: 'absolute', left: '0px', top: '0px', width: `${W}px`, height: `${H}px` } }),
