@@ -375,6 +375,49 @@ export async function startShell(ctx, hostFrame = null) {
 		return slotLabel(ctx, ed.kind, ed.part) || '---';
 	}
 
+	// The mode buttons that fit the bar's width, in their order, the mode shown always among them; the rest in a menu at
+	// their end.  Their widths are taken from the bar drawn with them all (once), the bar's own as it is drawn
+	const fit = { widths: null, arrows: 0, refresh: 0, bar: 0, more: 40 };
+	function fitBar(b) {
+		const bs = [...document.querySelectorAll('#modes > button.mode')], w = (e) => (e ? e.getBoundingClientRect().width : 0);
+		if (!fit.widths && bs.length === Object.keys(MODES).length) {
+			fit.widths = bs.map(w);
+			fit.arrows = [...document.querySelectorAll('#modes > button.arrow')].reduce((s, e) => s + w(e) + 4, 0);
+			fit.refresh = w(document.getElementById('btn-refresh'));
+		}
+		if (fit.widths && b.width !== fit.bar) {
+			fit.bar = b.width;
+			shown.emit();
+		}
+	}
+	function modesShown() {
+		const all = Object.keys(MODES);
+		if (!fit.widths || !fit.bar)
+			return { on: all, more: [] };
+		const room = fit.bar - 20 - 16 - fit.refresh - fit.arrows;
+		const need = (list) => list.reduce((s, m) => s + fit.widths[all.indexOf(m)] + 4, 0);
+		if (need(all) <= room)
+			return { on: all, more: [] };
+		let on = [];
+		for (const m of all)
+			if (need([...on, m]) + fit.more <= room)
+				on.push(m);
+		// (the mode shown in place of the last that fits, where it is not among them)
+		while (!on.includes(state.mode) && on.length && need([...on.slice(0, -1), state.mode]) + fit.more > room)
+			on.pop();
+		if (!on.includes(state.mode)) {
+			on = on.slice(0, Math.max(0, on.length - 1));
+			on.push(state.mode);
+			on.sort((a, b) => all.indexOf(a) - all.indexOf(b));
+		}
+		return { on, more: all.filter((m) => !on.includes(m)) };
+	}
+	function modesMenu(e, more) {
+		const r = e.box || { left: e.clientX, bottom: e.clientY };
+		const d = view.dialog(() => more.map((m) => h('div', { class: 'combo', onclick: () => { d.close(); goto(m); } }, modeName(ctx, m))),
+			{ cls: 'ctxmenu', at: { x: r.left, y: r.bottom + 4 } });
+	}
+
 	// the mode bar: the arrows, the modes, the refresh icon, the name of what is edited, the actions
 	function modebar() {
 		const page = MODES[state.mode];
@@ -391,11 +434,14 @@ export async function startShell(ctx, hostFrame = null) {
 		const write = writeAction(B, P, ed);
 		const pos = B ? B.pos || null : P ? P.pos : slotText(ed);
 		const posTitle = B && B.posTitle ? B.posTitle : P ? P.posTitle : pos === '---' ? 'In no slot' : 'The slot READ chooses again, selected in WRITE’s list';
-		return h('nav', { id: 'modebar' },
+		const fitted = modesShown();
+		return h('nav', { id: 'modebar', onbox: fitBar },
 			h('div', { id: 'modes' }, h('button', { class: 'arrow', title: 'Back (Alt+Left)', disabled: !canStep(-1), onclick: () => step(-1) }, '◀'),
 				h('button', { class: 'arrow', title: 'Forward (Alt+Right)', disabled: !canStep(1), onclick: () => step(1) }, '▶'),
-				Object.keys(MODES).map((m) => h('button', { class: state.mode === m ? 'on' : '', disabled: ctx.noMachine && m !== 'MACHINE',
-					title: ctx.noMachine && m !== 'MACHINE' ? 'No machine is running' : '', onclick: () => goto(m) }, modeName(ctx, m)))),
+				fitted.on.map((m) => h('button', { class: state.mode === m ? 'mode on' : 'mode', disabled: ctx.noMachine && m !== 'MACHINE',
+					title: ctx.noMachine && m !== 'MACHINE' ? 'No machine is running' : '', onclick: () => goto(m) }, modeName(ctx, m))),
+				fitted.more.length ? h('button', { class: 'more', title: `More: ${fitted.more.map((m) => modeName(ctx, m)).join(', ')}`,
+					onclick: (e) => modesMenu(e, fitted.more) }, '»') : null),
 			h('button', { id: 'btn-refresh', class: 'icon unit', title: 'Ask the unit its mode and read the edit buffer again', disabled: ctx.noMachine || !map,
 				onclick: refresh }, '⟳'),
 			h('div', { id: 'current', class: pick ? 'pick unit' : 'unit', title: pick ? pick.title : '', onclick: () => pick && pick.run() },
