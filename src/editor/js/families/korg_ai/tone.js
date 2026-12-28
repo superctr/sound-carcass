@@ -18,8 +18,7 @@ import { tonePage, ownPage, itemChips } from '../../tonepage.js';
 import { palettePage } from '../../palette.js';
 import { kit, envKit, chipRange, toneCarry as carryTones, palCell, palFaders, palEnvelope, legend, together, sectionsOf, toneTools, blockFrom, soundTools, nameList } from '../../tonekit.js';
 import { copyFrom, wholeActions, saveTool } from './copy.js';
-import { korgOf } from './family.js';
-import { unitRegion } from '../../direct.js';
+import { pcmCount, cardSoundName } from './pcm.js';
 import { metrics } from '../../theme.js';
 import { view } from '../../view.js';
 
@@ -120,16 +119,17 @@ export const oscCarry = (ctx, t, block = null) => carryTones(ctx, t, { block, pa
 
 // ------------------------------------------------------------------ names
 
-// the multisound an oscillator plays, in a few words: INT's by name, a card's by its number; a DRUMS program's kit
+// the multisound an oscillator plays, in a few words: INT's by name, a card's by its number and its name where the
+// card is read; a DRUMS program's kit
 export function soundName(ctx, t, H, at = programAt(ctx)) {
 	const S = ctx.store, v = S.get(at, O(t, 'Multisound'));
 	if (t === 0 && S.get(at, 'Oscillator Mode') === 2)
 		return H.kitName(v);
 	if (is01(ctx)) {
 		const bank = S.get(at, O(t, 'Multisound Bank'));
-		return bank ? `${S.text(at, O(t, 'Multisound Bank'))} ${String(v).padStart(3, '0')}` : S.text(at, O(t, 'Multisound'));
+		return bank ? named(`${S.text(at, O(t, 'Multisound Bank'))} ${String(v).padStart(3, '0')}`, bank === 16 ? cardSoundName(ctx, v) : '') : S.text(at, O(t, 'Multisound'));
 	}
-	return v < 100 ? S.text(at, O(t, 'Multisound')) : `CARD ${String(v - 100).padStart(2, '0')}`;
+	return v < 100 ? S.text(at, O(t, 'Multisound')) : named(`CARD ${String(v - 100).padStart(2, '0')}`, cardSoundName(ctx, v - 100));
 }
 
 // ------------------------------------------------------------------ the envelopes
@@ -193,41 +193,21 @@ const listOf = (ctx, t) => {
 };
 let held = null;
 
-// The PCM card's multisounds as its header counts them, on the emulated unit (its region 'pcm-card', the card's words
-// as the voices read them): "KORG", the machine's byte (0F an M1's, 1F a 01/W's) and a zero, then from +0x10 a table's
-// word address, its count (low byte first) and a number, the multisounds' table first.  An M1's header is the card's
-// bytes, two to a word, low byte first; a 01/W's the words' upper bytes.  null where no count is known (no card, a real
-// unit): read once a card goes in, the page drawn again then (family.js drops it as the card changes)
-const PCM_HEAD = 0x18, PCM_KEY = [0x4b, 0x4f, 0x52, 0x47];
-function pcmCount(ctx) {
-	const K = korgOf(ctx);
-	if (!K.pcm) {
-		const e = K.pcm = { count: null };
-		const m1 = !is01(ctx);
-		unitRegion(ctx, 'pcm-card', null, 0, 2 * PCM_HEAD).then((b) => {
-			if (!b || K.pcm !== e)
-				return;
-			const head = Array.from({ length: PCM_HEAD }, (_, k) => (m1 ? b[k ^ 1] : b[2 * k]));
-			if (!PCM_KEY.every((c, k) => head[k] === c) || head[4] !== (m1 ? 0x0f : 0x1f) || head[5] !== 0)
-				return;
-			e.count = head[0x14] | (head[0x15] << 8);
-			ctx.render(false);
-		}, () => null);
-	}
-	return K.pcm.count;
-}
+const named = (n, name) => (name ? `${n} ${name}` : n);
 
 // the entries a list holds: [value, its number as shown, its name]; on the 01R/W a card's are numbers in its bank.  A
-// card's as many as its header counts, where that is known
+// card's as many as its header counts, where that is known, named by its table
 function entries(ctx, t, card) {
 	const S = ctx.store, at = programAt(ctx), p = S.param(at, O(t, 'Multisound'));
 	const lo = card && !is01(ctx) ? 100 : 0, n = card ? pcmCount(ctx) : null;
 	const hi = n != null ? Math.min(lo + n - 1, p.max) : is01(ctx) || card ? p.max : 99;
 	const out = [];
 	for (let v = lo; v <= hi; v++)
-		out.push([v, String(v - lo).padStart(is01(ctx) ? 3 : 2, '0'), card ? '' : p.fmt.text(v)]);
+		out.push([v, String(v - lo).padStart(is01(ctx) ? 3 : 2, '0'), card ? cardSoundName(ctx, v - lo) : p.fmt.text(v)]);
 	return out;
 }
+// a card that holds drum sounds alone says so
+const noneOnCard = (ctx) => (pcmCount(ctx) === 0 ? 'The card holds no multisounds' : null);
 // whether an oscillator plays a card's multisound
 function onCard(ctx, t) {
 	const S = ctx.store, at = programAt(ctx);
@@ -251,7 +231,7 @@ function multisoundList(ctx, t, w, hh) {
 	const card = () => L.card ?? onCard(ctx, t);
 	return nameList(w, hh, { watch: [watchStore(S, at, (q) => !q || /Multisound/.test(q.name)), watchSignal(listChanged)], at: L, turned: () => listChanged.emit(), held,
 		entries: () => { const find = L.find.trim().toLowerCase(); return entries(ctx, t, card()).filter(([, n, name]) => !find || name.toLowerCase().includes(find) || n.includes(find)); },
-		cur: () => (card() === onCard(ctx, t) ? S.get(at, O(t, 'Multisound')) : null),
+		cur: () => (card() === onCard(ctx, t) ? S.get(at, O(t, 'Multisound')) : null), empty: () => (card() && !L.find.trim() ? noneOnCard(ctx) : null),
 		pick: (v) => S.group(() => {
 			if (is01(ctx))
 				S.set(at, O(t, 'Multisound Bank'), card() ? 16 : 0);
@@ -468,6 +448,7 @@ export function korgOsc(ctx, t, block, H) {
 		const card = onCard(ctx, t), p = O(t, 'Multisound');
 		held = held || heldNote(ctx.midi);
 		const d = view.dialog(() => [h('h3', {}, 'Choose the multisound'),
+			card && pcmCount(ctx) === 0 ? h('p', { class: 'hint' }, noneOnCard(ctx)) : null,
 			h('div', { class: 'wavelist' }, entries(ctx, t, card).map(([v, n, name]) => h('div', { class: 'it' + (v === S.get(at, p) ? ' sel' : ''), key: String(v), reveal: v === S.get(at, p),
 				...holdHandlers(() => { S.set(at, p, v); held.press(() => ctx.store.unit.channel ?? 0, previewNote('tone'), 200); d.update(); }, () => held.release()) },
 			h('span', { class: 'n' }, n), h('span', {}, name || '—')))),
@@ -482,12 +463,14 @@ export function korgOsc(ctx, t, block, H) {
 		const v = S.get(at, x('Multisound')), out = [...(is01(ctx) ? [] : entries(ctx, t, false)), ...entries(ctx, t, true)].map(([w]) => w);
 		return out.includes(v) ? out : [...out, v].sort((p, q) => p - q);
 	};
+	// (the M1R's card multisounds, 100 on, as CARD and their number, and their names where the card is read)
+	const cardLabels = (l, i) => (i < 100 ? l : named(`CARD ${String(i - 100).padStart(2, '0')}`, cardSoundName(ctx, i - 100)));
 	const msSelect = () => {
 		if (!is01(ctx))
-			return pcmCount(ctx) == null ? select(S, at, x('Multisound'), { label: '' })
-				: h('div', { key: `ms:${pcmCount(ctx)}` }, select(S, at, x('Multisound'), { label: '', only: only() }));
+			return pcmCount(ctx) == null ? select(S, at, x('Multisound'), { label: '', labels: cardLabels })
+				: h('div', { key: `ms:${pcmCount(ctx)}` }, select(S, at, x('Multisound'), { label: '', labels: cardLabels, only: only() }));
 		return live(watchStore(S, at, (q) => !q || /Multisound/.test(q.name)), () => (onCard(ctx, t)
-			? h('div', { key: pcmCount(ctx) == null ? 'card' : `card:${pcmCount(ctx)}` }, select(S, at, x('Multisound'), { label: '', labels: (l, i) => `CARD ${String(i).padStart(3, '0')}`, only: only() }))
+			? h('div', { key: pcmCount(ctx) == null ? 'card' : `card:${pcmCount(ctx)}` }, select(S, at, x('Multisound'), { label: '', labels: (l, i) => named(`CARD ${String(i).padStart(3, '0')}`, cardSoundName(ctx, i)), only: only() }))
 			: h('div', { key: 'int' }, select(S, at, x('Multisound'), { label: '' }))));
 	};
 	const soundBox = () => live(watchStore(S, at, (q) => !q || /Multisound|Oscillator Mode/.test(q.name)), () => {

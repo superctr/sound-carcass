@@ -9,6 +9,7 @@ import { h, auto, band, cell, nameField, select, num, toggle, knob, live, watchS
 import { view } from '../../view.js';
 import { platform } from '../../platform.js';
 import { unitOf, korgOf } from './family.js';
+import { drumText } from './pcm.js';
 import { korgOsc, korgChips, korgProgram, korgPalette, blocksOf, blocksFor, oscName, KIT } from './tone.js';
 import { blockCrumb, kit as tkit, sliderRows } from '../../tonekit.js';
 import { slider, mixerBox, rowRange, drumStrip, COLUMN, mixStrip, stripSound, stripButtons, levelAlone } from '../../strips.js';
@@ -434,6 +435,8 @@ const kitNow = (ctx) => kitsOf(ctx)[kitNo(ctx)];
 const kitKeys = (ctx) => { const k = kitNow(ctx); return ctx.map.block(k.at.id).entries.map((e) => ctx.map.child(k.at, e.name)); };
 const kitList = (ctx) => `${ctx.machine.id}:kit:${kitNo(ctx)}`;
 const sounding = (S, a) => S.get(a, 'Inst Number') > 0;
+// a kit key's drum by name (a PCM card's by the card's, where it is read)
+const instText = (ctx, a) => drumText(ctx, ctx.store.get(a, 'Inst Number'), ctx.store.text(a, 'Inst Number'));
 // the row a key plays, the first that sounds on it
 const rowOfKey = (ctx, n) => kitKeys(ctx).findIndex((a) => sounding(ctx.store, a) && ctx.store.get(a, 'Key') === n);
 // what a note is above the kit's key it plays: the program's octave (16' plays a key an octave below the note)
@@ -452,7 +455,7 @@ const kitLabel = (ctx, k = kitNow(ctx)) => k.name.replace(/^Drum /, '');
 function kitStrip(ctx) {
 	const S = ctx.store, K = korgOf(ctx), keys = kitKeys(ctx), U = unitOf(ctx);
 	const row = K.row != null && keys[K.row] ? keys[K.row] : null;
-	const named = (n) => { const i = rowOfKey(ctx, n); return i < 0 ? '' : S.text(keys[i], 'Inst Number'); };
+	const named = (n) => { const i = rowOfKey(ctx, n); return i < 0 ? '' : instText(ctx, keys[i]); };
 	const hold = K.hold || (K.hold = heldNote(ctx.midi));
 	const play = (n) => {
 		hold.press(() => U.channel ?? 0, n + kitShift(ctx), PREVIEW_MS);
@@ -480,7 +483,7 @@ function kitBlock(ctx, watch) {
 	const list = pickList({ id: kitList(ctx), keys: keys.map((_, i) => i), at: (i) => keys[i], store: S, title: '',
 		label: (i) => pad(i + 1), tip: (i) => `Key ${i + 1}: its key on the strip`, open: (i) => findRow(ctx, i), render: () => ctx.render(false),
 		here: K.row, heads, w: heads.reduce((a, c) => a + c.w, 0) + 6 * (heads.length - 1),
-		cells: (i, M) => [num(M, keys[i], 'Key', { label: '', w: 32 }), select(M, keys[i], 'Inst Number', { label: '', w: 96, labels: (v) => v.replace(/^\d+ /, '') }),
+		cells: (i, M) => [num(M, keys[i], 'Key', { label: '', w: 32 }), select(M, keys[i], 'Inst Number', { label: '', w: 96, labels: (v, n) => drumText(ctx, n, v.replace(/^\d+ /, '')) }),
 			slider(M, keys[i], 'Tune'), slider(M, keys[i], 'Level'), slider(M, keys[i], 'Decay'), select(M, keys[i], 'Pan', { label: '', w: 46 }),
 			ex ? select(M, keys[i], 'Exclusive Group', { label: '', w: 40, labels: (v) => v.replace('GROUP ', '') }) : null] });
 	const used = () => keys.filter((a) => sounding(S, a)).length;
@@ -540,7 +543,7 @@ function programEffects(ctx) {
 	const S = ctx.store, P = ctx.map.top('Program');
 	if (drums(ctx)) {
 		const parts = kitKeys(ctx).map((a, i) => ({ a, i })).filter(({ a }) => sounding(S, a))
-			.map(({ a, i }) => ({ p: i, label: noteName(S.get(a, 'Key')), name: S.text(a, 'Inst Number').replace(/^\d+ /, ''), pan: S.text(a, 'Pan') }));
+			.map(({ a, i }) => ({ p: i, label: noteName(S.get(a, 'Key')), name: instText(ctx, a).replace(/^\d+ /, ''), pan: S.text(a, 'Pan') }));
 		return { at: P, where: 'Program', sources: { kind: 'keys', parts, open: (i) => { ctx.goto('PROGRAM', oscSub(0, KIT)); findRow(ctx, i); } } };
 	}
 	const w01 = ctx.map.has(P.id, 'OSC1 Pan'), two = S.text(P, 'Oscillator Mode') === 'DOUBLE';

@@ -1052,7 +1052,8 @@ export function keyFrom(ctx, K, w, id, D) {
 // note until it is let go.
 //   o.entries() -> [[value, its number as shown, its name]] (those found already), o.cur() the chosen value (null:
 //   none of these), o.at { page } the page shown (null: the chosen one's) and o.turned() told when it changes,
-//   o.pick(value), o.held a heldNote, o.channel() and o.key() the note heard (a key of null: none), o.watch, o.cls
+//   o.pick(value), o.held a heldNote, o.channel() and o.key() the note heard (a key of null: none), o.watch, o.cls,
+//   o.empty() what an empty list says (null: None found)
 const LIST_ROW = 22, LIST_COL = 150;
 export function nameList(w, hh, o) {
 	return picture({ w, h: hh, cls: o.cls || 'mslist', watch: o.watch, draw: (g) => {
@@ -1079,7 +1080,7 @@ export function nameList(w, hh, o) {
 			};
 		});
 		if (!all.length)
-			g.text(12, 20, 'None found', { size: 12, fill: 'faint' });
+			g.text(12, 20, (o.empty && o.empty()) || 'None found', { size: 12, fill: 'faint' });
 		if (pages > 1) {
 			const y = hh - 22, turn = (d) => ({ click: () => { L.page = Math.max(0, Math.min(pages - 1, page + d)); o.turned(); } });
 			g.text(w / 2, y + 14, `${page + 1} / ${pages}`, { size: 10.5, fill: 'dim', anchor: 'middle', font: 'mono' });
