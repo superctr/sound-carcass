@@ -116,6 +116,7 @@ add_library(scemu_core STATIC
 	src/periph/esp53c9x.cpp
 	src/periph/smartmedia.cpp
 	src/periph/scsi.cpp
+	src/periph/scsi_disks.cpp
 	src/periph/upd765.cpp
 	src/periph/m66291.cpp
 	src/periph/usb_host.cpp

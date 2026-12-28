@@ -14,9 +14,9 @@ class StateRegistry;
 namespace scemu::periph
 {
 
-/* A SCSI-2 target, a fixed disk or a CD-ROM drive, over a store of whole blocks, as the controller sees it: it is
- * selected, takes its command bytes, then asks for data in or out, gives its status and its message and lets the bus
- * go.  Its pace is its own: a delay before a command's data and a time for each data byte. */
+/* A SCSI-2 target, a fixed disk, a removable disk drive or a CD-ROM drive, over a store of whole blocks, as the
+ * controller sees it: it is selected, takes its command bytes, then asks for data in or out, gives its status and its
+ * message and lets the bus go.  Its pace is its own: a delay before a command's data and a time for each data byte. */
 
 constexpr uint32_t SCSI_BLOCK_MAX = 2048u;
 constexpr uint32_t SCSI_REPLY_MAX = 256u;
@@ -31,8 +31,9 @@ class ScsiTarget;
 
 /* A drive's own answers: its Inquiry's version, vendor, product and revision, its mode pages, each a code, a length
  * and that many bytes, with a mask of the same shape for the changeable values, MODE SELECT then setting those values
- * and the logical block length; the length of its commands in group 6, zero the target's; and its own commands, a
- * function given the target with the command in it, true where it took the command in the target's place.  The
+ * and the logical block length; the length of its commands in group 6, zero the target's; its own commands, a
+ * function given the target with the command in it, true where it took the command in the target's place; and
+ * whether its medium comes out (Inquiry's removable bit, and a medium put in reported as one changed by hand).  The
  * target's own answers where there is none */
 struct ScsiDrive
 {
@@ -44,6 +45,7 @@ struct ScsiDrive
 	size_t pages_size;
 	uint8_t group6_length;
 	bool (*command)(ScsiTarget *t);
+	bool removable;
 };
 
 class ScsiTarget
@@ -67,9 +69,10 @@ public:
 	};
 
 	void init(Kind unit_kind);
-	/* the medium, or none with a nullptr media; an error where the target cannot take it.  A disc put into a CD-ROM drive
-	 * that was there before (`changed`) is reported as a real drive reports a disc changed by hand: the next command finds
-	 * the drive open (not ready, no medium), the one after it a unit attention.  A state's load reports one the same way */
+	/* the medium, or none with a nullptr media; an error where the target cannot take it.  A disc put into a CD-ROM drive,
+	 * or a cartridge into a removable disk drive, that was there before (`changed`) is reported as a real drive reports
+	 * one changed by hand: the next command finds the drive open (not ready, no medium), the one after it a unit
+	 * attention.  A state's load reports one the same way */
 	const char *insert(const core::Media *medium, bool changed);
 	void reset();
 	/* a CD-ROM drive's speed as a multiple of 150 kB/s (2 when attached); a disk's data comes as fast as it is taken */
@@ -108,6 +111,8 @@ public:
 	 * without the drive's fixed bytes, back to the drive's defaults */
 	void restored();
 	Phase bus_phase() const { return static_cast<Phase>(phase); }
+	/* a CD-ROM drive, or a disk drive whose medium comes out */
+	bool removable() const { return kind == Kind::CDROM || (drive && drive->removable); }
 
 	Kind kind;
 	core::Media media;

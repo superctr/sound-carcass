@@ -128,7 +128,7 @@ const char *ScsiTarget::insert(const Media *medium, bool changed)
 	if (kind == ScsiTarget::Kind::CDROM || !media.write)
 		media.read_only = true;
 	present = true;
-	if (changed && kind == ScsiTarget::Kind::CDROM)
+	if (changed && removable())
 	{
 		opened = 2;
 		head = next = kept = 0;
@@ -339,7 +339,7 @@ static void inquiry(ScsiTarget *t)
 		r[0] = 0x7f;
 	else
 		r[0] = t->kind == ScsiTarget::Kind::CDROM ? 0x05 : 0x00;
-	r[1] = t->kind == ScsiTarget::Kind::CDROM ? 0x80 : 0x00;
+	r[1] = t->removable() ? 0x80 : 0x00;
 	r[2] = 0x02;
 	r[3] = 0x02;
 	r[4] = 31;
@@ -785,7 +785,10 @@ static void execute(ScsiTarget *t)
 		stop_audio(t);
 		transfer(t, get_be(c + 2, 4), get_be(c + 7, 2), false);
 		break;
-	case 0x2a: transfer(t, get_be(c + 2, 4), get_be(c + 7, 2), true); break;
+	case 0x2a:
+	case 0x2e:
+		transfer(t, get_be(c + 2, 4), get_be(c + 7, 2), true);
+		break;
 	case 0x42:
 	case 0x43:
 	case 0x45:
@@ -1007,7 +1010,7 @@ static void opened_get(StateReader *r, void *user)
 {
 	(void)r;
 	ScsiTarget *t = static_cast<ScsiTarget *>(user);
-	t->opened = t->kind == ScsiTarget::Kind::CDROM ? 2 : 0;
+	t->opened = t->removable() ? 2 : 0;
 }
 
 void ScsiTarget::state(StateRegistry *reg)
