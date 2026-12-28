@@ -31,6 +31,18 @@ const TAKEN = new Set([0x21, 0x23]), REFUSED = new Set([0x22, 0x24, 0x26]);
 // the most writes of a group that go as parameter changes, not as the record's dump
 const FEW = 4;
 
+// A 01R/W oscillator's multisound and its bank (16 the card's) go as one parameter change, the Multisound's: a card's
+// as the number of the unit's own multisounds (the map's run of names) more.  { ms, bank, own } of the oscillator
+// whose Multisound or Multisound Bank p is, or null (an M1R's card multisounds are the same byte's 100 on)
+const CARD_BANK = 16;
+function multisoundPair(map, at, p) {
+	const m = map.json.bank_select && /^(OSC\d Multisound)( Bank)?$/.exec(p.name);
+	if (!m || !map.has(at.id, `${m[1]} Bank`))
+		return null;
+	const run = ((map.json.name_values || {}).multisounds || [])[0];
+	return { ms: map.param(at.id, m[1]), bank: map.param(at.id, `${m[1]} Bank`), own: run ? run[1] : 0 };
+}
+
 // seven bytes in eight: first their top bits, the first byte's lowest
 export function pack(bytes) {
 	const out = [];
@@ -215,6 +227,16 @@ export class KorgStore extends Store {
 				this.batched.set(r, []);
 			this.batched.get(r).push({ addr, bytes, p, editing });
 			return;
+		}
+		// (an oscillator's multisound or its bank: the two as the Multisound's change, the unit's answer read back)
+		const pair = p && multisoundPair(this.map, r.at, p);
+		if (pair && !this.unit.reading) {
+			const ms = this.get(r.at, pair.ms), ch = this.unit.changeOf(r, pair.ms);
+			if (ch) {
+				this.unit.change(ch, this.get(r.at, pair.bank) === CARD_BANK ? pair.own + ms : ms);
+				this.reload(r);
+				return;
+			}
 		}
 		// (while a card is read slot by slot the edit buffer is the slots': the record goes whole after it)
 		const ch = p && !this.unit.reading && this.unit.changeOf(r, p);
@@ -589,7 +611,12 @@ export class KorgUnit {
 		for (const p of this.map.block(r.at.id).params) {
 			const c = this.changeOf(r, p);
 			if (c && c.page === page && c.pos === pos && c.stage === st) {
-				this.store.fromUnit(r.at, p, v - c.bias);
+				const pair = multisoundPair(this.map, r.at, p), x = v - c.bias;
+				if (pair) {
+					this.store.fromUnit(r.at, pair.bank, x >= pair.own ? CARD_BANK : 0);
+					this.store.fromUnit(r.at, pair.ms, x >= pair.own ? x - pair.own : x);
+				} else
+					this.store.fromUnit(r.at, p, x);
 				return;
 			}
 		}
