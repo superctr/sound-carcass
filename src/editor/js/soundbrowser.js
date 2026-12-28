@@ -19,18 +19,21 @@ import {
 	kinds, whole, banks, banksOf, currentSound, currentSlot, slotIn, listNumber, ownMatch, slotName, cachedNames,
 	categoryOf, hasCategories, categoryNames, isKit, isFavorite, toggleFavorite, readUserNames, choose, tempOf, partFor, entryAt, readInto, copySounds, readSlots,
 } from './library.js';
-import { keeper, keepFor, putBack as putBackBuffer, audition } from './libfiles.js';
+import { keeper, keepFor, putBack as putBackBuffer, audition, onMapsIn } from './libfiles.js';
 
 const more = [];
 export const addSources = (f) => { more.push(f); };
 
-// what a source's bank is called: the presets are one source; USER, the card, GM2 and each board one each
+// what a source is called (a word, not the unit's tag): the presets are one source, the boards another; USER, the card and
+// GM2 one each
 const BOARD = /^(XP|EXP)-/;
 const own = { USER: 'User', INT: 'Internal', CARD: 'Card' };
 const PRESET = 'Preset';
 export const FAVORITES = '★ Favorites';
+const ALL = 'ALL', EXPANSION = 'EXP';
 
-// the sources of a kind: o.gm with GM2 (a part's), o.fav with the favorites, o.lead banks before the machine's own.  A
+// the sources of a kind: o.gm with GM2 (a part's), o.fav with the favorites, o.lead banks before the machine's own, o.all
+// with ALL after them (the picker's and LIBRARY's).  A
 // bank that names its source (b.src: { id, label }) is one of that source's banks (a Sound Canvas's maps, its User
 // Instruments' two banks)
 export function sourcesOf(ctx, kind, o = {}) {
@@ -42,10 +45,17 @@ export function sourcesOf(ctx, kind, o = {}) {
 		if (had)
 			had.banks.push(b);
 		else if (b.src)
-			out.push({ id: b.src.id, label: b.src.label, group: ctx.machine.title, banks: [b], user: !!b.user });
+			out.push({ id: b.src.id, label: own[b.src.label] || b.src.label, group: ctx.machine.title, banks: [b], user: !!b.user });
 		else if (b.fav)
 			out.push({ id: 'FAV', label: FAVORITES, group: null, banks: [b], fav: true });
-		else if (b.user || b.gm || b.id === 'GM2' || BOARD.test(b.id))
+		else if (BOARD.test(b.id)) {
+			// (the fitted boards one source, Expansion, of a bank each)
+			let x = out.find((y) => y.id === EXPANSION);
+			if (!x)
+				out.push(x = { id: EXPANSION, label: 'Expansion', group: ctx.machine.title, banks: [] });
+			x.banks.push(b);
+		}
+		else if (b.user || b.gm || b.id === 'GM2')
 			out.push({ id: b.id, label: own[b.label] || b.label, group: ctx.machine.title, banks: [b], user: !!b.user });
 		else {
 			if (!preset.banks.length)
@@ -55,6 +65,11 @@ export function sourcesOf(ctx, kind, o = {}) {
 	}
 	for (const f of more)
 		out.push(...f(ctx, kind, o));
+	// (o.all: one source more after o.lead's, ALL, every bank of the machine's own sources but GM2 one after another, so
+	// that a search goes through the presets, USER, the boards and the card at once)
+	const machine = o.all ? out.filter((x) => x.group === ctx.machine.title && x.id !== 'GM2') : [];
+	if (machine.length > 1)
+		out.splice((o.lead || []).length, 0, { id: ALL, label: 'All', group: null, banks: machine.flatMap((x) => x.banks), all: true });
 	return out;
 }
 
@@ -260,7 +275,7 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 	// (a file's sound is heard from the edit buffer of its kind: none where the kind has none, a Sound Canvas's)
 	// (a copy reads a file's sound from the file: o.files lists them)
 	const noFiles = (k) => !!o.noFiles || (o.copy ? !o.files : !(kinds(ctx) || {})[k] || !kinds(ctx)[k].temp);
-	const srcs = (k) => (C ? C.sources(k) : sourcesOf(ctx, k, { gm, fav: true, lead: o.lead ? o.lead(k) : [], noFiles: noFiles(k) }));
+	const srcs = (k) => (C ? C.sources(k) : sourcesOf(ctx, k, { gm, fav: true, all: true, lead: o.lead ? o.lead(k) : [], noFiles: noFiles(k) }));
 	const cur = (k) => (C ? C.current(k) : currentSound(ctx, k, whole(k) ? null : part, gm));
 	const catNames = (k) => (C && C.categories ? C.categories(k) : categoryNames(ctx, k));
 	const opensBank = C ? !!C.opensBank : !!ctx.machine.family.pickerOpensBank;
@@ -275,12 +290,12 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 	const F = ctx.machine.family;
 	const restore = o.copy ? null : o.restore ? o.restore() : !C && part != null && F.keepPart ? F.keepPart(ctx, part) : null;
 	const edited = o.copy ? (() => { const e = editing(ctx), s = e && e.kind === kind ? cur(kind) : null; return s ? s.bank.sel(s.k) : null; })() : null;
-	const inSource = (k, b) => srcs(k).find((s) => s.banks.some((x) => x.id === b.id));
+	const inSource = (k, b) => srcs(k).find((s) => !s.all && s.banks.some((x) => x.id === b.id));
 	const firstSource = (k) => {
 		const all = srcs(k);
 		if (o.copy && o.lead && o.lead(k).length)
 			return all[0];
-		return all.find((s) => s.id === (o.source || pk.source)) || homeSource(ctx, k, all) || all.find((s) => s.user) || all.find((s) => !s.fav) || all[0];
+		return all.find((s) => s.id === (o.source || pk.source)) || homeSource(ctx, k, all) || all.find((s) => s.user) || all.find((s) => !s.fav && !s.all) || all[0];
 	};
 	const f = { source: (start && !o.source ? inSource(kind, start.bank) : null) || firstSource(kind), bank: null, cat: o.cat ?? null, search: pk.search, fav: false };
 	// (a source of several banks opened on the sound's, where the machine's lists are long: a Sound Canvas's maps)
@@ -537,7 +552,9 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 					const other = s.id !== src.id;
 					if (other)
 						unmark();
-					pk.source = s.id;
+					// (ALL a search's view, not a place the next picker opens on)
+					if (!s.all)
+						pk.source = s.id;
 					Object.assign(f, { source: s, bank: null, cat: null });
 					scrolled = false;
 					if (o.copy && other)
@@ -586,9 +603,12 @@ export function soundPicker(ctx, part, only = null, o = {}) {
 	};
 	// (a copy into the page's sound closes as the tab changes under it: what it would copy into is no longer the page's)
 	const unwatch = o.copy && ctx.watchMode ? ctx.watchMode(() => d.close()) : null;
+	// (a file's sounds, a card bank's among them, named once the maps they are read by are in)
+	const unmaps = onMapsIn(() => alive && d.update());
 	// (while o.busy() says what it is doing, no key reaches it: Escape does not close it then)
 	const d = view.dialog(build, { cls: 'sbdialog', onKey: o.busy ? (e) => !!o.busy() || (onKey ? onKey(e) : false) : onKey, onClose: () => {
 		alive = false;
+		unmaps();
 		if (unwatch)
 			unwatch();
 		hold.stop();
@@ -691,11 +711,11 @@ export function copyToSlots(ctx, kind, picks) {
 // ---- LIBRARY's page ----
 
 // the sources LIBRARY's sidebar lists: the favorites, the machine's own
-export const librarySources = (ctx, kind) => sourcesOf(ctx, kind, { fav: true });
+export const librarySources = (ctx, kind) => sourcesOf(ctx, kind, { fav: true, all: true });
 // the source a page name is, else USER, else the first that is not the favorites
 export function librarySource(ctx, kind, sub) {
 	const all = librarySources(ctx, kind);
-	return all.find((s) => s.label === sub) || homeSource(ctx, kind, all) || all.find((s) => s.user) || all.find((s) => !s.fav) || all[0];
+	return all.find((s) => s.label === sub) || homeSource(ctx, kind, all) || all.find((s) => s.user) || all.find((s) => !s.fav && !s.all) || all[0];
 }
 export const sourceTotal = (ctx, kind, s) => sourceCount(ctx, kind)(s);
 // the category most of a source's sounds are in, for the tours

@@ -1144,18 +1144,20 @@ function libraryTools(ctx, kind, src, sel) {
 	if (src.file !== undefined)
 		return fileTools(ctx, kind, src, sel);
 	const st = ctx.state, one = sel[0] || null;
-	const user = src.user ? src.banks[0] : null;
+	// (ALL's sounds are of several banks: what can be done goes by the ones chosen)
+	const chosen = src.all ? [...new Set(sel.map((r) => r.bank))] : src.banks;
+	const user = src.user ? src.banks[0] : src.all && chosen.length === 1 && chosen[0].user ? chosen[0] : null;
 	const w = st.writeFrom && st.writeFrom.kind === kind ? st.writeFrom : null;
 	const from = w && w.part != null ? `part ${w.part + 1}’s ${singular(kind)}` : `the ${singular(kind)} being edited`;
 	const slots = user ? sel.map((r) => r.k).sort((a, b) => a - b) : [];
-	const copyable = banksOf(ctx, kind).some((b) => b.user) && src.banks.every((b) => copies(ctx, kind, { bank: b }));
+	const copyable = banksOf(ctx, kind).some((b) => b.user) && chosen.every((b) => copies(ctx, kind, { bank: b }));
 	const write = user ? h('button', { class: 'warm', disabled: !one, title: `Store ${from} here`, onclick: async () => {
 		if (await platform.confirm(`Write ${from} into ${slotIn(ctx, kind, user, one.k)}?`)) { if (await writeTo(ctx, kind, one.k, user)) { libKept = null; ctx.written({ kind, part: w ? w.part : partFor(ctx, kind) }); ctx.reload(); } }
 	} }, 'WRITE') : null;
 	const head = [h('button', { class: 'on', disabled: !one, title: 'Into the edit buffer (double-click)', onclick: () => readInto(ctx, kind, one.bank, one.k) }, 'SELECT'),
 		copyable ? h('button', { disabled: !sel.length || !!busyPassing(), onclick: () => copyToSlots(ctx, kind, picksOf(ctx, kind, sel)) }, 'COPY TO SLOT…') : null];
 	if (filesHere(ctx) && platform.writePath) {
-		const exportable = src.banks.every((b) => b.area || copies(ctx, kind, { bank: b }));
+		const exportable = chosen.every((b) => b.area || copies(ctx, kind, { bank: b }));
 		return [...head, write,
 			exportable ? h('button', { disabled: !sel.length || !!busyPassing(), onclick: () => exportDialog(ctx, kind, picksOf(ctx, kind, sel)) }, 'EXPORT…') : null,
 			user && canBackUp(ctx) ? [h('span', { class: 'sep' }),
@@ -1273,7 +1275,7 @@ function takeMore(ctx) {
 }
 
 // a source of the unit's own: its banks and the favorites, which choose its sounds
-const unitSource = (src, ctx) => !!src && (!!src.fav || src.group === ctx.machine.title);
+const unitSource = (src, ctx) => !!src && (!!src.fav || !!src.all || src.group === ctx.machine.title);
 
 export const libraryPage = {
 	nav: null,
@@ -1408,16 +1410,18 @@ export const libraryPage = {
 				.map((f) => Array.from({ length: user.count }, (_, k) => k).find((k) => sameEntry(user.sel(k), f.slice(0, 3)))).filter((k) => k != null);
 			return [ctx.sys, ...ks.map((k) => entryAt(ctx, kind, k, user)).filter(Boolean).map((at) => ({ at, n: ctx.store.nameLen || 12 }))];
 		}
-		const bank = src.banks.find((b) => b.user);
-		if (!bank || !kinds(ctx)[kind].common)
+		// (ALL: each of its user banks; another source its own)
+		const banks = src.banks.filter((b) => b.user).slice(0, src.all ? undefined : 1);
+		if (!banks.length || !kinds(ctx)[kind].common)
 			return [ctx.sys];
 		// each slot's name once: the store keeps it; a card's first, the rest only where it answered (a card is in)
-		const read = readSlots(kind, bank.id);
-		const slot = (k) => ({ at: entryAt(ctx, kind, k, bank), n: nameBytes(ctx, kind), done: () => read.add(k) });
-		const rest = () => Array.from({ length: bank.count }, (_, k) => k).filter((k) => !read.has(k)).map(slot);
-		if (bank.id === 'USER' || read.has(0))
-			return [ctx.sys, ...rest()];
-		return [ctx.sys, slot(0), () => (read.has(0) ? rest() : [])];
+		const namesOf = (bank) => {
+			const read = readSlots(kind, bank.id);
+			const slot = (k) => ({ at: entryAt(ctx, kind, k, bank), n: nameBytes(ctx, kind), done: () => read.add(k) });
+			const rest = () => Array.from({ length: bank.count }, (_, k) => k).filter((k) => !read.has(k)).map(slot);
+			return bank.id === 'USER' || read.has(0) ? rest() : [slot(0), () => (read.has(0) ? rest() : [])];
+		};
+		return [ctx.sys, ...banks.flatMap(namesOf)];
 	},
 	title(ctx) {
 		takeMore(ctx);

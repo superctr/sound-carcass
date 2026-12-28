@@ -36,7 +36,7 @@ function takesOf(ctx) {
 	for (const t of ctx.machine.takes || []) {
 		if (!loaded.has(t.map)) {
 			loaded.set(t.map, null);
-			Promise.resolve(foreignMap(t.map)).then((m) => { loaded.set(t.map, m); ctx.render(false); }).catch(() => {});
+			Promise.resolve(foreignMap(t.map)).then((m) => { loaded.set(t.map, m); ctx.render(false); for (const f of [...mapsIn]) f(); }).catch(() => {});
 		}
 		const map = loaded.get(t.map);
 		if (map)
@@ -44,6 +44,10 @@ function takesOf(ctx) {
 	}
 	return out;
 }
+// fn() told as each map a file is read by comes in (an open dialog drawn again: the page is by ctx.render); answers a
+// function that stops it
+const mapsIn = new Set();
+export const onMapsIn = (fn) => { mapsIn.add(fn); return () => mapsIn.delete(fn); };
 // whether every map the machine takes is in
 const takesReady = (ctx) => takesOf(ctx).length === (ctx.machine.takes || []).length;
 // the model IDs the machine lists the files of: its own and those it takes
