@@ -1307,7 +1307,7 @@ function samplesPage(ctx) {
 			put([...dirs, path]);
 	};
 	return [section('SAMPLE LIBRARIES', dirs.length ? `${dirs.length} folder${dirs.length > 1 ? 's' : ''}` : 'none',
-		dirs.map((d, i) => h('div', { class: 'grid' }, h('span', { style: { flex: 1, overflowWrap: 'anywhere' } }, d), showButton(d, ctx.status),
+		dirs.map((d, i) => h('div', { class: 'grid' }, h('span', { style: { flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, title: d }, d), showButton(d, ctx.status),
 			h('button', { title: 'Take the folder off the list (nothing in it is touched)', onclick: () => put(dirs.filter((_, j) => j !== i)) }, 'REMOVE'))),
 		h('div', { class: 'grid' }, h('button', { class: 'cool', disabled: dirs.length >= 16, onclick: add }, 'ADD FOLDER…')),
 		h('div', { class: 'hint' }, 'Folders of disk images and WAV files, for every profile.')),
@@ -1325,7 +1325,7 @@ function sysexFolders(ctx) {
 			put([...dirs, path]);
 	};
 	return section('SYSTEM EXCLUSIVE FILES', own ? `${dirs.length} folder${dirs.length > 1 ? 's' : ''}` : 'the player’s own',
-		dirs.map((d, i) => h('div', { class: 'grid' }, h('span', { style: { flex: 1, overflowWrap: 'anywhere' } }, d), showButton(d, ctx.status),
+		dirs.map((d, i) => h('div', { class: 'grid' }, h('span', { style: { flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, title: d }, d), showButton(d, ctx.status),
 			own ? h('button', { title: 'Take the folder off the list (nothing in it is touched)', onclick: () => put(dirs.filter((_, j) => j !== i)) }, 'REMOVE') : null)),
 		h('div', { class: 'grid' }, h('button', { class: 'cool', disabled: !platform.browse || dirs.length >= 16, onclick: add }, 'ADD FOLDER…')),
 		h('div', { class: 'hint' }, 'LIBRARY’s files, for every profile; new ones go in the first.'));

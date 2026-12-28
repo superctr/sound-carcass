@@ -258,11 +258,11 @@ body.unreachable .unit { pointer-events: none; opacity: 0.45; }
 .romsets td.missing { color: var(--dim); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* the ROM sets page's machines, a line each, its columns as wide on every line; a set's files under its arrow */
 .rs-list { margin: 6px 0 12px; }
-.rs-line { display: grid; grid-template-columns: 150px minmax(0, 420px) minmax(0, 1fr) 112px 64px; gap: 14px; align-items: center; padding: 2px 0; }
-.rs-line.bare { grid-template-columns: 150px minmax(0, 420px) minmax(0, 1fr); }
+.rs-line { display: grid; grid-template-columns: minmax(70px, 150px) minmax(80px, 420px) minmax(44px, 1fr) 112px 64px; gap: 14px; align-items: center; padding: 2px 0; }
+.rs-line.bare { grid-template-columns: minmax(70px, 150px) minmax(80px, 420px) minmax(44px, 1fr); }
 .rs-head { font-size: 10.5px; color: var(--dim); }
 .rs-line .found { color: var(--green); }
-.route-line { display: grid; grid-template-columns: 130px minmax(0, 340px) 80px 220px minmax(0, 1fr); gap: 14px; align-items: center; padding: 2px 0; }
+.route-line { display: grid; grid-template-columns: minmax(70px, 130px) minmax(80px, 340px) 80px minmax(100px, 220px) minmax(0, 1fr); gap: 14px; align-items: center; padding: 2px 0; }
 .gain { display: grid; grid-template-columns: minmax(0, 1fr) 62px; gap: 8px; align-items: center; }
 .gain input { width: 100%; min-width: 0; margin: 0; accent-color: var(--accent); }
 .gain-v { font-size: 12px; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
@@ -894,8 +894,8 @@ table.parts16 { margin-bottom: 10px; }
 .scan button { font-size: 15px; line-height: 1; padding: 2px 7px; }
 
 /* the selected file: where it is, what goes with it, what can be done */
-.mediafoot { display: flex; gap: 12px; align-items: center; }
-.mediafoot .about { flex: 1; min-width: 0; }
+.mediafoot { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.mediafoot .about { flex: 1 1 200px; min-width: 0; }
 .mediafoot .about b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mediafoot .about span { display: block; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
