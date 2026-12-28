@@ -169,9 +169,7 @@ function busy() {
 		return 'a request is awaiting its answer';
 	if (midi && midi.queue && midi.queue.length)
 		return `${midi.queue.length} requests are queued`;
-	if (midi && midi.collecting)
-		return 'a dump is being taken';
-	// (a store that sends and asks its own way)
+	// (a store that sends and asks its own way: a Korg's)
 	const own = xv.store && xv.store.busy ? xv.store.busy() : '';
 	if (own)
 		return own;

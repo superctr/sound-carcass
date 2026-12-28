@@ -1,6 +1,7 @@
 // MIDI through the platform's ports, and Roland's exclusive messages: Data Set 1 (DT1) out, Data Request 1
 // (RQ1) out and the DT1 the unit answers with, and the identity request.  One RQ1 is outstanding at a time; one
-// queued behind it whose asker no longer wants it (alive() false) is dropped unsent, answered null.  A
+// queued behind it whose asker no longer wants it (alive() false) is dropped unsent, answered null.  A request the
+// unit answers with several data sets (a list of its sounds, a bulk dump) is outstanding until its last.  A
 // second model ID the unit answers to (the XV's GS map, three-byte addresses) is a view of the same ports:
 // view(modelId, addressBytes).
 //
@@ -92,7 +93,6 @@ export class Midi {
 		this.busy = null;
 		this.views = [];
 		this.identified = null;       // the identity request's answer awaited (askIdentity)
-		this.collecting = null;       // a bulk dump being taken (collect)
 		this.answered = null;         // (message): a Korg's answers, while one is awaited (dumps.js)
 		this.foreign = null;          // (message): another maker's exclusive messages, where the editor speaks them (families/korg_ai/store.js)
 		this.listeners = new Set();   // those told of the traffic beside the hooks above (listen)
@@ -263,9 +263,17 @@ export class Midi {
 	}
 
 	// the bytes at [addr, addr + size), or null when the unit does not answer or the request was dropped (alive); HELD
-	// where it was held back, or was out when the hold began and got no answer
-	rq1(addr, size, v = null, alive = null) {
-		return this.held ? Promise.resolve(HELD) : this.ask(addr, size, v, alive, false);
+	// where it was held back, or was out when the hold began and got no answer.  With `list`, a request the unit answers
+	// with several data sets, each at the address asked (`anywhere`: at any): no other request goes until its last has
+	// come, the one `last(addr, data)` says ends it, else none for `quiet` ms (`first` for the first); its data sets as
+	// they came ([{ addr, data, message }]), each told to `each` too
+	rq1(addr, size, v = null, alive = null, list = null) {
+		if (this.held)
+			return Promise.resolve(HELD);
+		if (!list)
+			return this.ask(addr, size, v, alive, false);
+		const L = { last: null, first: 1500, quiet: 500, anywhere: false, each: null, ...list };
+		return this.ask(addr, size, v, alive, false, L.first, L);
 	}
 	// the same past the hold: the request that tells whether the unit listens again (reach.js)
 	request(addr, size, v = null, alive = null) {
@@ -277,11 +285,11 @@ export class Midi {
 	async taken(addr, ms = 5000, size = 1) {
 		return !!(await this.ask(addr, size, null, null, false, ms));
 	}
-	ask(addr, size, v, alive, past, ms = 0) {
+	ask(addr, size, v, alive, past, ms = 0, list = null) {
 		if (!this.connected() || (!past && this.silent.has(this.portOf(addr, v))))
 			return Promise.resolve(null);
 		return new Promise((resolve) => {
-			this.queue.push({ addr, size, resolve, v, alive, past, ms });
+			this.queue.push({ addr, size, resolve, v, alive, past, ms, list });
 			this.pump();
 		});
 	}
@@ -314,14 +322,17 @@ export class Midi {
 			q = pad;
 		}
 		this.busy = q;
-		q.got = new Uint8Array(q.size);
+		q.got = q.list ? [] : new Uint8Array(q.size);
 		q.have = 0;
 		const n = q.v ? q.v.alen : this.alen;
 		const body = [...fromAddr(q.addr, n), ...fromAddr(q.size, n)];
 		const done = (ok) => {
 			platform.cancel(q.timer);
 			this.busy = null;
-			if (!ok && this.retry && !q.data && !q.again && !this.held) {
+			// (a dump ends with the unit's ring sent and begun again)
+			if (q.list && this.ring)
+				this.ringAt = 0;
+			if (!ok && this.retry && !q.data && !q.list && !q.again && !this.held) {
 				q.again = true;
 				this.queue.unshift(q);
 				this.pump();
@@ -359,7 +370,7 @@ export class Midi {
 	// or two), whose answer moves the place on
 	padFor(q) {
 		const R = this.ring;
-		if (!R || q.data || q.pad || this.portOf(q.addr, q.v) !== 0)
+		if (!R || q.data || q.pad || q.list || this.portOf(q.addr, q.v) !== 0)
 			return null;
 		const cut = (n) => R.cuts.includes(R.size - ((this.ringAt + 7 + (q.v ? q.v.alen : this.alen) + n) % R.size));
 		if (!cut(q.size))
@@ -373,28 +384,15 @@ export class Midi {
 	// the groups (B, C, D) that left a request unanswered in this read: their letters, or ''
 	silentGroups() { return [...this.silent].sort().map((p) => 'ABCD'[p] || '').join(''); }
 
-	// What the unit sends for a request whose size names what it wants rather than how much (a bulk dump, a list of
-	// its sounds): every data set of the model's that comes, as it came, until none has come for `quiet` ms
-	// (`first` for the first); null when no port is open.  The requests before it are answered first.
+	// What the unit sends for a request whose size names what it wants rather than how much (a bulk dump): every data
+	// set of the model's that comes, as it came, until none has come for `quiet` ms (`first` for the first); null when
+	// no port is open.  In turn with the requests, as a list (rq1)
 	async collect(addr, size, { first = 1500, quiet = 500, progress = () => {} } = {}) {
 		if (!this.reaches())
 			return null;
-		while (this.busy || this.queue.length)
-			await platform.sleep(50);
-		return new Promise((resolve) => {
-			const got = [];
-			// (a dump ends with the unit's ring sent and begun again)
-			const end = () => { this.collecting = null; if (this.ring) this.ringAt = 0; resolve(got); };
-			let t = platform.timer(end, first);
-			this.collecting = (d) => {
-				got.push(Uint8Array.from(d));
-				platform.cancel(t);
-				t = platform.timer(end, quiet);
-				progress(got.length);
-			};
-			const body = [...fromAddr(addr, this.alen), ...fromAddr(size, this.alen)];
-			this.send([...this.header(0x11), ...body, checksum(body), 0xf7], 0);
-		});
+		let n = 0;
+		const got = await this.rq1(addr, size, null, null, { first, quiet, anywhere: true, each: () => progress(++n) });
+		return got ? got.map((x) => x.message) : [];
 	}
 
 	// what the unit sent on its output `port` (0 its MIDI OUT; 1 to 3 a USB port group's, answering that group)
@@ -422,16 +420,26 @@ export class Midi {
 		if (!set)
 			return;
 		this.silent.delete(port);
-		if (this.collecting && !set.v)
-			this.collecting(d);
 		const { v, addr, data } = set;
 		const q = this.busy;
 		// an answer continues where the answer so far ends; a data set elsewhere is the unit's own (a panel edit sent
-		// under Transmit Edit Data), even one inside the range asked for
-		const answer = q && q.v === v && addr === q.addr + q.have && q.have < q.size;
+		// under Transmit Edit Data), even one inside the range asked for.  A list's are each at its address
+		const listed = q && q.list && q.v === v && (q.list.anywhere || addr === q.addr);
+		const answer = listed || (q && !q.list && q.v === v && addr === q.addr + q.have && q.have < q.size);
 		this.tell('data', addr, data, answer ? q.asOf : null, !answer, v);
 		(v || this).onData(addr, data, answer ? q.asOf : null, !answer);
-		if (answer) {
+		if (listed) {
+			this.answeredAt = platform.now();
+			q.got.push({ addr, data, message: Uint8Array.from(d) });
+			q.have += data.length;
+			if (q.list.each)
+				q.list.each(addr, data);
+			platform.cancel(q.timer);
+			if (q.list.last && q.list.last(addr, data))
+				q.done(true);
+			else
+				q.timer = platform.timer(() => q.done(true), q.list.quiet);
+		} else if (answer) {
 			this.answeredAt = platform.now();
 			q.got.set(data.slice(0, q.addr + q.size - addr), addr - q.addr);
 			q.have += data.length;
