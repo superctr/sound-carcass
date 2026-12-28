@@ -24,9 +24,10 @@
 #define SCMACHINE_QUEUE (1 << 18)
 #define SCMACHINE_PORTS 4               /* MIDI IN A to D, and the outputs the editor hears (editor/host.h's EDITOR_PORTS) */
 #define SCMACHINE_TIMED 256
-/* a card's time out of the slot when another goes in for it (scmachine_card_insert), the machine's: long enough for
- * every card detect to see the slot empty (the JV-1080's polls at 30 Hz, the JV-880's every 4 ms) */
-#define SCMACHINE_CARD_OUT_MS 250
+/* a card's time out of the slot when another goes in for it (scmachine_card_insert), the machine's: a second, as a hand
+ * takes one card out and puts the next in, which every card detect sees (the JV-1080's polls at 30 Hz, the JV-880's every
+ * 4 ms) */
+#define SCMACHINE_CARD_OUT_MS 1000
 
 namespace scemu::host
 {
