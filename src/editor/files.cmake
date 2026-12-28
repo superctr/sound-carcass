@@ -214,6 +214,7 @@ set(EDITOR_FILES
 
 	# the JV-1080 and JV-2080
 	js/families/jv1080/base.js
+	js/families/jv1080/card.js
 	js/families/jv1080/family.js
 	js/families/jv1080/pages.js
 	js/families/jv1080/tone.js

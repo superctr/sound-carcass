@@ -14,9 +14,9 @@ export const JV1080_PART_NAMES = { channel: 'MIDI channel', on: 'MIDI receive sw
 // USER memory by kind: how many, where each is (the map's own accessor), its common block, its edit buffer, and the
 // bank select an XV reaches it by
 export const JV1080_KINDS = {
-	PATCHES: { ...XV_KINDS.PATCHES },
-	PERFORMANCES: { ...XV_KINDS.PERFORMANCES, count: 32 },
-	'RHYTHM SETS': { ...XV_KINDS['RHYTHM SETS'], count: 2 },
+	PATCHES: { ...XV_KINDS.PATCHES, card: 'cardPatch' },
+	PERFORMANCES: { ...XV_KINDS.PERFORMANCES, count: 32, card: 'cardPerformance' },
+	'RHYTHM SETS': { ...XV_KINDS['RHYTHM SETS'], count: 2, card: 'cardRhythm' },
 };
 
 export const JV1080 = {

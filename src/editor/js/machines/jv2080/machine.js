@@ -4,6 +4,7 @@
 // preset's patch group is 0 and its ID 3 to 7.
 
 import { jv1080 } from '../../families/jv1080/family.js';
+import { cardBank } from '../../families/jv1080/card.js';
 import { own, boards, load, empty } from '../../tables.js';
 import { JV1080, JV1080_KINDS } from '../../families/jv1080/base.js';
 import { jv2080 as strip } from './strip.js';
@@ -18,7 +19,7 @@ export const jv2080 = {
 	userCategories: true,
 	categoryParam: 'Patch category',
 	banks(ctx, kind, K, cardNumber) {
-		const out = [];
+		const out = [cardBank(ctx, kind)];
 		if (kind === 'PATCHES') {
 			for (let b = 0; b < 5; b++)
 				out.push({ id: `PR-${GROUPS[b]}`, label: `PR-${GROUPS[b]}`, count: 128, sel: (k) => [81, b, k] });
@@ -40,7 +41,7 @@ export const jv2080 = {
 		const S = ctx.store, sys = ctx.sys;
 		const was = (n) => S.decode(back, ctx.map.param(sys.id, n));
 		const g = was('Patch mode patch group'), id = was('Patch mode patch group ID'), num = was('Patch mode patch number');
-		const to = g === 0 && id === 1 ? [80, 0] : g === 0 && id >= 3 && id <= 7 ? [81, id - 3] : g === 2 ? [84, num >> 7] : null;
+		const to = g === 0 && id === 1 ? [80, 0] : g === 0 && id === 2 ? [82, 0] : g === 0 && id >= 3 && id <= 7 ? [81, id - 3] : g === 2 ? [84, num >> 7] : null;
 		if (kind === 'PATCHES' && to)
 			choose(ctx, kind, { sel: (k) => [...to, k & 127] }, num);
 	},

@@ -4,6 +4,7 @@
 import { platform } from '../../platform.js';
 import { rhythmPart, panelMode, chooseInMode } from '../../panelmode.js';
 import { own, boards, load, empty } from '../../tables.js';
+import { cardBank } from './card.js';
 
 export const jv1080 = {
 	id: 'jv1080',
@@ -28,7 +29,7 @@ export const jv1080 = {
 	// the JV-1080's numbers: 80 USER, 81 PR-A to PR-D by LSB, 84 a board by socket (LSB bit 0 its second 128)
 	userSel: () => (k) => [80, 0, k],
 	banks(ctx, kind, K, cardNumber) {
-		const out = [];
+		const out = [cardBank(ctx, kind)];
 		if (kind === 'PATCHES') {
 			for (let b = 0; b < 4; b++)
 				out.push({ id: `PR-${'ABCD'[b]}`, label: `PR-${'ABCD'[b]}`, count: 128, sel: (k) => [81, b, k] });
@@ -56,7 +57,7 @@ export const jv1080 = {
 		const g = part == null ? 'Patch mode patch group' : 'Patch group', n = part == null ? 'Patch mode patch number' : 'Patch number';
 		const group = S.get(at, g), id = S.get(at, `${g} ID`), k = S.get(at, n);
 		const presets = list.filter((b) => /^PR-/.test(b.id));
-		const bank = group === 0 && id >= 3 ? presets[id - 3] : group === 2 ? list.find((b) => b.card === id) : null;
+		const bank = group === 0 && id === 2 ? list.find((b) => b.id === 'CARD') : group === 0 && id >= 3 ? presets[id - 3] : group === 2 ? list.find((b) => b.card === id) : null;
 		return bank && k < bank.count ? { bank, k } : null;
 	},
 	// USER is the patch group 0, its ID 1
@@ -74,7 +75,7 @@ export const jv1080 = {
 		const S = ctx.store, sys = ctx.sys;
 		const was = (n) => S.decode(back, ctx.map.param(sys.id, n));
 		const g = was('Patch mode patch group'), id = was('Patch mode patch group ID'), num = was('Patch mode patch number');
-		const to = g === 0 && id === 1 ? [80, 0] : g === 0 && id >= 3 && id <= 6 ? [81, id - 3] : g === 2 ? [84, num >> 7] : null;
+		const to = g === 0 && id === 1 ? [80, 0] : g === 0 && id === 2 ? [82, 0] : g === 0 && id >= 3 && id <= 6 ? [81, id - 3] : g === 2 ? [84, num >> 7] : null;
 		if (kind === 'PATCHES' && to)
 			choose(ctx, kind, { sel: (k) => [...to, k & 127] }, num);
 	},
