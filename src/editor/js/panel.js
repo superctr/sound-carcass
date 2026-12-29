@@ -850,9 +850,11 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			changed.video.emit();
 		}
 	}
+	// (each frame where it is drawn, or where MONITOR's pointer works on it without a window)
 	if (crt && P) {
 		const tick = () => {
-			fetchVideo();
+			if (drawn || monitor())
+				fetchVideo();
 			requestAnimationFrame(tick);
 		};
 		platform.timer(tick, 0);
