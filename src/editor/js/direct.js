@@ -27,10 +27,33 @@ export const emulated = (ctx) => !ctx.midiOnly && !!platform.unit && !!ctx.run &
 //                          the sound each mode is on, as a number from 0 (a JV's: 64 a bank)
 //   'omni', 'receive-channel'
 //                          whether the unit takes every channel (0 or not), and the channel it takes (from 0)
+//   'performance-number', 'patch-group', 'patch-group-id', 'patch-in-group'
+//                          the sound each mode chose, as a JV-1080's system numbers it
 // unitTells: whether a host tells the sound mode (the editor then follows the unit's mode without asking it).
 // With a context, only where the editor runs on that emulated unit (a number read from its memory is this unit's).
 export const unitTells = () => !!(platform.unit && platform.unit.modes);
 export const unitParam = (name, ctx = null) => (platform.unit && platform.unit.param && (!ctx || emulated(ctx)) ? platform.unit.param(name) : null);
+
+// The sound each mode chose, as the host reads it from the firmware's memory where the unit tells none of it by
+// itself (a JV-1080's dial sends nothing, even with Tx Edit on), put into the editor's copy of the unit's system as the
+// unit holds it, nothing sent and nothing to undo.  Whether any was read.
+const HELD = [
+	['performance-number', 'Performance number'], ['patch-group', 'Patch mode patch group'], ['patch-group-id', 'Patch mode patch group ID'],
+	['patch-in-group', 'Patch mode patch number'],
+];
+export function takeHeld(ctx) {
+	if (!emulated(ctx) || !ctx.sys || !ctx.map)
+		return false;
+	let any = false;
+	for (const [n, p] of HELD) {
+		const v = unitParam(n, ctx);
+		if (v != null && ctx.map.has(ctx.sys.id, p)) {
+			ctx.store.local(ctx.sys, p, v);
+			any = true;
+		}
+	}
+	return any;
+}
 
 // A part of the unit's memory by its name, as the host gives it (platform.unit.region).  The host knows where a
 // firmware keeps a region and how long it is; the editor its name and its layout, and so how long it takes the region

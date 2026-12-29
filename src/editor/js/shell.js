@@ -16,7 +16,7 @@ import { writeDialog } from './write.js';
 import { gmPage } from './gm.js';
 import { gsDefaults, monitorReset } from './gs.js';
 import { platform } from './platform.js';
-import { unitTells, unitParam } from './direct.js';
+import { unitTells, unitParam, takeHeld } from './direct.js';
 import { view } from './view.js';
 import { VIEW_KEY, LIBRARY_KEY } from './context.js';
 import { singular, editing, channel, channelReads, unitMode, readSelection, readSystem, followHeard, followUnit } from './unit.js';
@@ -555,9 +555,9 @@ export async function startShell(ctx, hostFrame = null) {
 	// The slot what is edited was in as the panel began to be played, and once it rests the unit's selection read: a
 	// sound its panel chose over the one edited (the dial on another patch) is named in the mode bar and read, its
 	// edits and their history, which belong to the sound before, dropped
-	let restTimer = null, restFrom = null, resting = false;
+	let restTimer = null, restFrom = null;
 	// (for a test that waits: the panel's choice not yet looked at)
-	ctx.panelResting = () => !!restTimer || resting;
+	ctx.panelResting = () => !!restTimer;
 	// (where the sound is: its slot, else its bank select and program, a sound in no bank the editor names, GM2's)
 	const placeOf = (ed) => slotLabel(ctx, ed.kind, ed.part) || JSON.stringify(selectionOf(ctx, ed.kind, ed.part));
 	function panelPlayed() {
@@ -574,15 +574,9 @@ export async function startShell(ctx, hostFrame = null) {
 		restFrom = null;
 		if (!f || !sameEd(ed, f) || !midi.connected())
 			return;
-		// (asked of the unit only where the emulator does not read its slot from the firmware's memory: a message to some
-		// units brings up a screen that takes the panel's next turn)
-		resting = true;
-		try {
-			if (unitParam('patch-number') == null)
-				await readSelection(ctx, ed);
-		} finally {
-			resting = false;
-		}
+		// (nothing asked of the unit: what its panel chose is known from the emulator's reading of the firmware's memory,
+		// takeHeld, or from what the unit sends itself)
+		takeHeld(ctx);
 		// the tab of the unit's mode and of the kind of sound it plays, where the emulator does not read them from the
 		// firmware's memory (followRam): its GROUP key from the patches onto the rhythm sets RHYTHM, and back PATCH
 		if (!unitParam('play-mode') && F.soundMode && !F.follow && ctx.N) {
@@ -600,6 +594,7 @@ export async function startShell(ctx, hostFrame = null) {
 		let now = placeOf(ed);
 		for (const end = platform.now() + 2000; now === f.at && platform.now() < end && !restTimer;) {
 			await platform.sleep(250);
+			takeHeld(ctx);
 			now = placeOf(ed);
 		}
 		if (now === f.at || restTimer || !editorShown() || !sameEd(editing(ctx), ed))
@@ -806,9 +801,9 @@ export async function startShell(ctx, hostFrame = null) {
 		// a function among the reads gives more of them, once those before it are in (what a part plays decides
 		// which of its edit buffers answers)
 		// (on a sound's page the system first: its selection names the slot the mode bar shows, which the unit's panel
-		// may have changed unseen)
+		// may have changed unseen; not asked where the emulator reads the selection from the firmware's memory, takeHeld)
 		const reads = reread && editorShown() && store && page.reads && midi.reaches()
-			? [...(F.soundMode && editing(ctx) ? [ctx.sys, () => channelReads(ctx)] : []), ...page.reads(ctx)] : [];
+			? [...(F.soundMode && editing(ctx) ? [...(takeHeld(ctx) ? [] : [ctx.sys]), () => channelReads(ctx)] : []), ...page.reads(ctx)] : [];
 		// a page drawn anew ends the reads of the one before
 		const mine = reread ? ++reading : reading;
 		if (reads.length) {
