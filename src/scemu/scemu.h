@@ -474,7 +474,8 @@ const scemu_pair_t *scemu_inputs(const scemu_t *m, int *count);
  * read empty for half a second first, for the firmware to see the change.  The JD-990 looks for both at power-on
  * alone: a change of its board or its PCM card resets the machine, if it has run.  A board that
  * is not valid for its socket is refused and scemu_error says why.  The boards are part of
- * the ROM set as far as a state is concerned: scemu_rom_id changes with them. */
+ * the ROM set as far as a state is concerned: scemu_rom_id changes with them.  The library keeps the board as its own
+ * copy: the caller's image is not needed once this returns. */
 bool scemu_set_board(scemu_t *m, scemu_slot_kind_t kind, int slot, const void *image, size_t size);
 bool scemu_has_board(const scemu_t *m, scemu_slot_kind_t kind, int slot);
 
@@ -493,6 +494,10 @@ bool scemu_has_data_card(const scemu_t *m);
 bool scemu_data_card_protected(const scemu_t *m);
 /* The card's memory as the machine has left it; its size, or 0 with no card or too small a buffer. */
 size_t scemu_data_card_get(const scemu_t *m, void *buffer, size_t size);
+/* `count` bytes of the card's memory from `offset` on, where the library keeps the card as its memory (a DATA card, a
+ * RAM card): how many were read, fewer where the card ends first.  Nothing is allocated.  0 with no card, past its end,
+ * and for a card that is a drive (a SmartMedia, a PC card), which scemu_data_card_get reads whole. */
+size_t scemu_data_card_read(const scemu_t *m, size_t offset, void *buffer, size_t count);
 /* a count that moves on whenever the machine writes to its card: a host keeping the card in a file saves it when the
  * count has moved.  0 on a machine without a slot */
 uint32_t scemu_data_card_writes(const scemu_t *m);
@@ -979,7 +984,8 @@ bool scemu_active_sensing(const scemu_t *m);
  * machine).  Known for the firmware a table in modes.c names (the JV-880, JV-1080, JD-990, XV-3080, XV-5080, Fantom, SD-80,
  * SD-90 and SC-880 as dumped); SCEMU_MODE_UNKNOWN for any other, or a value the table does not name.  The Fantom's GM
  * modes are its multitimbre's; a Studio Canvas's native mode is SCEMU_MODE_MULTITIMBRE, its GM1, GM2, GS and XG
- * alike SCEMU_MODE_GM. */
+ * alike SCEMU_MODE_GM.  The JV-880 is in a performance or a patch and never SCEMU_MODE_RHYTHM: its RHYTHM key opens the
+ * rhythm set's pages over the performance, as its EDIT key does a patch's. */
 typedef enum scemu_mode
 {
 	SCEMU_MODE_UNKNOWN,

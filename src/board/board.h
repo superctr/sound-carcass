@@ -47,6 +47,7 @@ public:
 	virtual bool has_data_card() const { return false; }
 	virtual bool data_card_protected() const { return false; }
 	virtual size_t data_card_get(void *buffer, size_t size) const { (void)buffer, (void)size; return 0; }
+	virtual size_t data_card_read(size_t offset, void *buffer, size_t count) const { (void)offset, (void)buffer, (void)count; return 0; }
 	virtual uint32_t data_card_writes() const { return 0; }
 
 protected:

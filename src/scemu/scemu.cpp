@@ -311,6 +311,11 @@ size_t scemu_data_card_get(const scemu_t *m, void *buffer, size_t size)
 	return buffer ? card_of(m).data_card_get(buffer, size) : 0;
 }
 
+size_t scemu_data_card_read(const scemu_t *m, size_t offset, void *buffer, size_t count)
+{
+	return buffer ? card_of(m).data_card_read(offset, buffer, count) : 0;
+}
+
 size_t scemu_data_card_size(const scemu_t *m)
 {
 	return card_of(m).data_card_get(nullptr, 0);

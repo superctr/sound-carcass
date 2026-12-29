@@ -59,6 +59,14 @@ public:
 		memcpy(buffer, bytes, size);
 		return size;
 	}
+	size_t data_card_read(size_t offset, void *buffer, size_t count) const override
+	{
+		if (offset >= size)
+			return 0;
+		const size_t n = count < size - offset ? count : size - offset;
+		memcpy(buffer, bytes + offset, n);
+		return n;
+	}
 
 	//! What the card's socket reads at an offset: the card's byte, or a floating bus without one.
 	uint8_t read(uint32_t offset) const { return size ? bytes[offset & (size - 1)] : 0xff; }
