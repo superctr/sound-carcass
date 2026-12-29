@@ -4,7 +4,7 @@ An emulator of various samplers and sample playback synthesizer modules from the
 
 Available as a C library, with a desktop player, a command-line renderer and an audio plugin.
 
-Clean-room, BSD-3.  You need your own ROM images: see `docs/roms.md`.
+Clean-room, BSD-3.  You need your own ROM images: see `docs/roms.md`. **Do not contact the author and ask for ROMs! Any such requests will be ignored and the sender will be blocked.**
 
 Project Discord: https://discord.gg/ByEwYhusVN
 
