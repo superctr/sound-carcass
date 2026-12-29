@@ -1147,6 +1147,13 @@ qdom_t *editor_host_dom(editor_host_t *h)
 void editor_host_windowed(editor_host_t *h)
 {
 	h->windowed = true;
+	/* (the script told that its document is drawn: what only a picture shows is made for it) */
+	JSValue global = JS_GetGlobalObject(h->ctx);
+	JSValue host = JS_GetPropertyStr(h->ctx, global, "__host");
+	if (JS_IsObject(host))
+		JS_SetPropertyStr(h->ctx, host, "drawn", JS_TRUE);
+	JS_FreeValue(h->ctx, host);
+	JS_FreeValue(h->ctx, global);
 }
 
 char *editor_host_take(editor_host_t *h, const char *name)

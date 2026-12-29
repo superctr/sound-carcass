@@ -244,6 +244,8 @@ install({
 	},
 	cancel: (t) => { timers = timers.filter((x) => x !== t); },
 	now: () => H.now(),
+	// whether the document is drawn (a window), where what only its pictures show is worth making
+	drawn: () => !!H.drawn,
 	// the unit's display, where the host has one
 	async glass() {
 		const g = H.glass && H.glass(1);

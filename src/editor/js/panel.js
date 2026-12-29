@@ -95,8 +95,9 @@ export async function makePanel({ model, name, strip, compact, crt = false, lcd,
 			changed.shape.emit();
 		changed.frame.emit();
 	}
-	// the glass fetched again each frame the display shows
-	if (lcd) {
+	// the glass fetched again each frame the display shows, where it is drawn
+	const drawn = !platform.drawn || platform.drawn();
+	if (lcd && drawn) {
 		const tick = async () => {
 			await fetchFrame();
 			requestAnimationFrame(tick);

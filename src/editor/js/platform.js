@@ -33,6 +33,7 @@
 //                                   ([name, 'ext,ext'] pairs); a promise of the path chosen, or null
 //   timer(fn, ms) / cancel(t)       a call later, and its cancelling; sleep(ms) a promise that waits
 //   now()                           milliseconds, for spacing and merging edits
+//   drawn()                         whether the document is drawn (a window), else laid out alone (a scenario's run)
 //   glass()                         the emulated unit's display: { width, height, frame(pitch, clear) }, its size in
 //                                   dots and its frame drawn at `pitch` pixels a dot pitch where the host draws it so
 //                                   (else a pixel a dot), its dots alone over a clear glass where `clear` and the host

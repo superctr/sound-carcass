@@ -127,7 +127,8 @@ void editor_host_starts_at(editor_host_t *h, double ms);
  * repeat as a != 0. */
 void editor_host_input(editor_host_t *h, const char *kind, double x, double y, double a, double b, int mods, const char *text);
 /* the editor's document (quickdom's), for a window to show; its frames from then on the window's, not the host's
- * every 16 ms of the editor's time */
+ * every 16 ms of the editor's time, and the script told it is drawn (__host.drawn), so that it makes what only a
+ * picture shows (the panel's glass) */
 qdom_t *editor_host_dom(editor_host_t *h);
 void editor_host_windowed(editor_host_t *h);
 /* a file dialog's answer: the path chosen, or NULL where none was */
