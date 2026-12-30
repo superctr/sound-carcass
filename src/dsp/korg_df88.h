@@ -38,6 +38,8 @@ public:
 	};
 
 	void init();
+	/* the SFT0-2 strap: the buses' words are the sums >> (8 - shift); kept through init */
+	void set_shift(uint8_t pins) { shift = pins & 7; }
 	/* clears the filters and keeps the rest */
 	void reset();
 	/* the registers by word, `data` and `mask` in the bus's lanes: 0-0xff the voices', 0x180 the read port's, 0x1e0 its busy
@@ -56,6 +58,7 @@ public:
 	/* the sums that reach their bus a frame late */
 	int32_t late[KORG_BUSES];
 	KorgBuses buses;
+	uint8_t shift = 7;
 };
 
 }

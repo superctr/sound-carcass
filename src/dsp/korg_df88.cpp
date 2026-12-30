@@ -24,7 +24,9 @@ constexpr int LATE_VOICES[KORG_BUSES] = { 8, 0, 24, 16 };
 
 void KorgDf88::init()
 {
+	const uint8_t pins = shift;
 	*this = KorgDf88{};
+	shift = pins;
 }
 
 void KorgDf88::reset()
@@ -207,7 +209,7 @@ void KorgDf88::run(const Korg01wVoices &in, int frames)
 	{
 		late[b] = bus[b][frames];
 		for (int f = 0; f < frames; f++)
-			buses.word[b][f] = std::clamp(bus[b][f] >> 1, -0x80000, 0x7ffff);
+			buses.word[b][f] = std::clamp(bus[b][f] >> (8 - shift), -0x80000, 0x7ffff);
 	}
 }
 
