@@ -116,6 +116,7 @@ bool KorgMde::init(JitAlloc *alloc)
 		wave[0][n] = (int32_t)std::lround(4096.0 * (1.0 - std::cos(angle)));
 		wave[1][n] = std::max((int32_t)std::lround(8066.0 * shape) - 3, 0);
 		wave[2][n] = m * 128;
+		wave[3][n] = step * 64;
 	}
 	ram.reset(new (std::nothrow) int32_t[KORG_MDE_RAM]);
 	if (!ram)
