@@ -457,6 +457,8 @@ void Wsad::run_frame()
 		out = mute.out;
 	}
 
+	if (!t6963c.display || muted || !ksp.port_sent)
+		stable_since_ = frame_;
 	if ((frame_ & 1023) == 0)
 	{
 		uint32_t sum = t6963c.display;
@@ -471,9 +473,10 @@ void Wsad::run_frame()
 	frame_++;
 }
 
+/* the screen lit and still, and the outputs open since the OS first set the mute's line, for a second */
 bool Wsad::idle() const
 {
-	return t6963c.display && !(ksp.port[0] & PORT0_MUTE) && frame_ - stable_since_ >= (uint64_t)WSAD_SAMPLE_RATE * WS_SETTLE_SECONDS;
+	return frame_ - stable_since_ >= (uint64_t)WSAD_SAMPLE_RATE * WS_SETTLE_SECONDS;
 }
 
 /* ---------------------------------------------------------------- the state */
