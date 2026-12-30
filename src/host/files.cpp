@@ -192,8 +192,9 @@ static bool identify_sojd80(const char *path, scemu_board_info_t *info)
 	return true;
 }
 
-/* a Korg PCM card: KORG, 0F (the M1's) or 1F (the 01/W's) and 0, then the name.  An M1's file may have a one-byte mask
- * over it; a 01/W's has its header in the words' upper halves.  The label is the series' */
+/* a Korg PCM card: KORG, 0F (the M1's, and the Wavestation's, of the same form) or 1F (the 01/W's) and 0, then the
+ * name.  An M1's file may have a one-byte mask over it; a 01/W's has its header in the words' upper halves.  The label
+ * is the series' */
 static bool identify_korg(const char *path, scemu_board_info_t *info)
 {
 	constexpr size_t HEAD = 16, KEY = 6;
@@ -213,7 +214,13 @@ static bool identify_korg(const char *path, scemu_board_info_t *info)
 		m1[i] = file[i] ^ file[0] ^ 'K';
 		w01[i] = file[2 * i + 1];
 	}
-	const bool is_m1 = size <= M1_MAX && !memcmp(m1, M1, KEY), is_w01 = !is_m1 && size <= W01_MAX && !memcmp(w01, W01, KEY);
+	/* an M1 card's first table (its multisounds) lies in it: a wave ROM led by such a header for its machine's own use
+	 * (the Wavestation SR's 814) addresses one beyond itself */
+	uint32_t table = 0;
+	for (size_t i = 0; i < 4; i++)
+		table |= (uint32_t)(uint8_t)(file[HEAD + i] ^ file[0] ^ 'K') << (8 * i);
+	const bool is_m1 = size <= M1_MAX && !memcmp(m1, M1, KEY) && 2 * (uint64_t)table < (uint64_t)size;
+	const bool is_w01 = !is_m1 && size <= W01_MAX && !memcmp(w01, W01, KEY);
 	if (!is_m1 && !is_w01)
 		return false;
 	memset(info, 0, sizeof(*info));
@@ -249,12 +256,20 @@ bool scemu_board_of_candidate(const char *path, uint64_t size, scemu_board_info_
 	return roland_size(size) ? scemu_board_identify_file(path, info) : identify_korg(path, info);
 }
 
+/* the Korg cards' other homes: the Wavestation A/D reads the M1's from its own slot, the SR the 01/W's */
+static const struct { const char *model, *label; } KORG_GUESTS[] = { { "wsad", "M1" }, { "wssr", "01/W" } };
+
 bool scemu_board_fits(const char *model, const char *label)
 {
 	const scemu_model_info_t *m = scemu_model_info(model);
 	const bool korg_card = !strcmp(label, "M1") || !strcmp(label, "01/W");
 	if (korg_card || (m && m->maker && !strcmp(m->maker, "Korg")))
+	{
+		for (const auto &g : KORG_GUESTS)
+			if (!strcmp(model, g.model) && !strcmp(label, g.label))
+				return true;
 		return m && !strcmp(m->series, label);
+	}
 	return strncmp(label, "SO-JD80", 7) || !strcmp(model, "jd990");
 }
 

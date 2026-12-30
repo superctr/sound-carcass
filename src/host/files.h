@@ -92,7 +92,8 @@ bool scemu_board_identify_file(const char *path, scemu_board_info_t *info);
 bool scemu_board_candidate(const char *path, uint64_t size);
 /* a candidate opened: whether it is one, a Roland's of Roland's sizes alone */
 bool scemu_board_of_candidate(const char *path, uint64_t size, scemu_board_info_t *info);
-/* whether the model's slot is for the board by its label: Korg's cards are each series' own, a JD-800's the JD-990's */
+/* whether the model's slot is for the board by its label: Korg's cards are each series' own (the M1's the Wavestation
+ * A/D's too, the 01/W's the SR's), a JD-800's the JD-990's */
 bool scemu_board_fits(const char *model, const char *label);
 
 /* the editor's run configuration (run/config.json, as run.py writes it): the model, its one MIDI port each way, and
