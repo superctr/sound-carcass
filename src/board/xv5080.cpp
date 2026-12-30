@@ -939,8 +939,11 @@ int Xv5080::output_count() const
 	return XV5080_OUTPUTS;
 }
 
+/* OUTPUT A (MIX) to D on SDO4 to SDO7; the S/P DIF outputs on SDO3, which carries OUTPUT A's words */
 int32_t Xv5080::output(int pair, int channel) const
 {
+	if (pair == XV5080_OUTPUTS - 1)
+		return chip[0].output(XV_OUT_SDO3 * 2 + channel);
 	return analog_out.on ? analog_out.out[pair * 2 + channel] : chip[0].output(pair * 2 + channel);
 }
 
@@ -1209,14 +1212,15 @@ void Xv5080::read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t
 namespace
 {
 
-const scemu_pair_t OUT_XV[] = { { "OUTPUT A (MIX)", "a", true, false }, { "OUTPUT B", "b", true, false }, { "OUTPUT C", "c", true, false }, { "OUTPUT D", "d", true, false } };
+const scemu_pair_t OUT_XV[] = { { "OUTPUT A (MIX)", "a", true, false }, { "OUTPUT B", "b", true, false }, { "OUTPUT C", "c", true, false }, { "OUTPUT D", "d", true, false },
+                                { "DIGITAL OUT", "digital", false, true } };
 
 const Model MODELS[] = {
 	{ 19, { SCEMU_MODEL("xv5050", "XV-5050", "XV") },
 	  nullptr, 7, 0, 0, false, false, false },
 	{ 20, { SCEMU_MODEL("xv5080", "XV-5080", "XV"), .emulated = true, .headless = false,
 		  .sockets = { XV5080_SRJV80_SLOTS, XV5080_SRX_SLOTS, false, true, "SmartMedia", XV5080_SIMM_SLOTS, XV5080_SCSI_UNITS, XV5080_CD_SPEED },
-		  SCEMU_PAIRS(OUT_XV, 4), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .fixes = SCEMU_FIX_XFER_MASKED },
+		  SCEMU_PAIRS(OUT_XV, XV5080_OUTPUTS), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .fixes = SCEMU_FIX_XFER_MASKED },
 	  &Xv5080::type, 2, 32, 0, false, false, false },
 };
 
