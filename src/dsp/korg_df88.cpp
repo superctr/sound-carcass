@@ -13,9 +13,11 @@ enum
 {
 	AMPLITUDE_RATE = 0,
 	AMPLITUDE_TARGET = 1,
+	AMPLITUDE_LEVEL = 2,
 	EMPHASIS_SEND = 3,
 	POLE_RATE = 4,
 	POLE_TARGET = 5,
+	POLE_LEVEL = 6,
 	PAN = 7
 };
 
@@ -42,7 +44,14 @@ void KorgDf88::reset()
 
 uint16_t KorgDf88::read(unsigned offset) const
 {
-	return offset == READ_PORT ? registers[(address >> 5) & 7][address & 0x1f] : 0;
+	if (offset != READ_PORT && offset != 0)
+		return 0;
+	const unsigned bank = (address >> 5) & 7, voice = address & 0x1f;
+	if (bank == AMPLITUDE_LEVEL)
+		return (uint16_t)voices[voice].amplitude.level;
+	if (bank == POLE_LEVEL)
+		return (uint16_t)voices[voice].pole.level;
+	return registers[bank][voice];
 }
 
 void KorgDf88::write(unsigned offset, uint16_t data, uint16_t mask)

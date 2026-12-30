@@ -42,8 +42,9 @@ public:
 	void set_shift(uint8_t pins) { shift = pins & 7; }
 	/* clears the filters and keeps the rest */
 	void reset();
-	/* the registers by word, `data` and `mask` in the bus's lanes: 0-0xff the voices', 0x180 the read port's, 0x1e0 its busy
-	   status, never set.  The board must run the frames due before a write below 0x100; a read has no side effects */
+	/* the registers by word, `data` and `mask` in the bus's lanes: 0-0xff the voices', 0x180 the read port's (read also at 0),
+	   0x1e0 its busy status, never set.  Banks 2 and 6 read the running amplitude and pole.  The board must run the frames
+	   due before a write below 0x100 or a read; a read has no side effects */
 	uint16_t read(unsigned offset) const;
 	void write(unsigned offset, uint16_t data, uint16_t mask = 0xffff);
 	/* up to KORG_FRAMES frames into buses, A to D the left, right, third and fourth output's, a KorgMde's input as it
