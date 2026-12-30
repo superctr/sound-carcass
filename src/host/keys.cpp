@@ -133,10 +133,18 @@ static const key_name_t W01_KEYS[] = {
 	{ "rec-write", SCEMU_BUTTON_REC },
 };
 
+static const key_name_t WS_KEYS[] = {
+	{ "soft-1", SCEMU_BUTTON_F1 }, { "soft-2", SCEMU_BUTTON_F2 }, { "soft-3", SCEMU_BUTTON_F3 }, { "soft-4", SCEMU_BUTTON_F4 },
+	{ "soft-5", SCEMU_BUTTON_F5 }, { "soft-6", SCEMU_BUTTON_F6 }, { "cursor-up", SCEMU_BUTTON_CURSOR_UP },
+	{ "cursor-down", SCEMU_BUTTON_CURSOR_DOWN }, { "cursor-left", SCEMU_BUTTON_CURSOR_LEFT }, { "cursor-right", SCEMU_BUTTON_CURSOR_RIGHT },
+	{ "jump-mark", SCEMU_BUTTON_JUMP }, { "minus", SCEMU_BUTTON_MINUS },
+};
+
 static const model_keys_t OWN_KEYS[] =
 {
 	KEYS("SD", NULL, SD_KEYS), KEYS("SC-", NULL, SC_KEYS), KEYS(NULL, "jd990", JD_KEYS),
 	KEYS("M1", NULL, M1_KEYS), KEYS("01/W", NULL, W01_KEYS),
+	KEYS("Wavestation", NULL, WS_KEYS),
 };
 
 static const model_keys_t ALIASES[] =

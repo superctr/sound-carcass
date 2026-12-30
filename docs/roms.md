@@ -48,7 +48,7 @@ in the message.  scgui and the plugin keep them as `file_MODEL_ROLE` in `setting
 |---|---|
 | `program` | the program ROM or flash, in the byte order of the newest dump listed |
 | `cpu` | the CPU's internal ROM (the SC-55s, SC-8820, SC-8850, JVs, XVs); the SP-700's boot EPROM |
-| `even`, `odd` | the two halves of a program in two EPROMs (the M1R, the 01R/W) |
+| `even`, `odd` | the two halves of a program in two EPROMs (the M1R, the 01R/W, the Wavestation A/D) |
 | `wave1` and on | the wave chips, in the tables' order |
 | `wave` | the whole wave set in one file: descrambled and joined, or a JV's chips end to end |
 | `tone` | the SC-8850's tone flash; the M1R's table ROM |
@@ -284,6 +284,24 @@ high level.  The SC-8850 has no sub-CPU.
 - **SysEx**: the factory setting refuses it (GLOBAL › MIDI Filter, EXCL); scemu turns it on at each start.
 - **Slots**: a memory card of 32 or 64 KiB (SRC-512), a PCM card up to 16 MiB.
 - **Panel and outputs**: the VALUE slider; outputs 1/L and 2/R, 3 and 4.
+
+## Wavestation A/D
+
+| image | size | CRC32 |
+|---|---|---|
+| program ROM 1.25, the high EPROM (ic41; `even`) | 128 KiB | `22e5631e` |
+| program ROM 1.25, the low EPROM (ic40; `odd`) | 128 KiB | `6a201cbe` |
+| program ROM 1.18, the high EPROM (ic204) | 128 KiB | `ee3fd19e` |
+| program ROM 1.18, the low EPROM (ic304) | 128 KiB | `4ad559a6` |
+| base wave ROMs ic8, ic7, ic6, ic5 (`wave1` to `wave4`) | 512 KiB each | `7d2bc4dc` `5b7d4bed` `bdf3420f` `94c1b15a` |
+| EX wave ROMs ic3, ic2, ic4, ic1 (`wave5` to `wave8`) | 512 KiB each | `ac2e21e3` `7480bacf` `80a23b7b` `adf239cf` |
+| the display's character ROM, optional | 1 KiB | `547d118b` |
+
+- **Program**: 1.25 is taken where both are found; a profile's version picks 1.18.
+- **Sounds**: a blank memory is filled by the program at its first start; the battery
+  memory file is the whole 128 KiB of RAM.
+- **Panel and outputs**: the VALUE dial, the joystick; outputs 1/L and 2/R, 3 and 4.  Not there yet: the card slots,
+  the audio inputs.
 
 ## The mouse and the RC-100 (S-760, S-770, S-750)
 

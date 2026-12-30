@@ -40,7 +40,10 @@ typedef struct scemu_machine scemu_t;
  * The 01R/W: its two EPROMs interleaved in 512 kB, IC31's bytes the even ones, and its wave ROMs as the 01/W Pro's five of
  * 2 MB, IC5 to IC9, from which the library makes the rack's own (or the rack's six of 1 MB, IC47 to IC52, made from the
  * Pro's); optionally the waveshaper's 128 kB table IC43 as tone_rom, in place of the library's own, and the T6963C's
- * character ROM as lcd_rom. */
+ * character ROM as lcd_rom.
+ * The Wavestation A/D: its two EPROMs interleaved in 256 kB, IC41's bytes (the high ones) the even ones; its eight 512 kB
+ * wave ROMs, the base's IC8 and IC7 (8 bits), IC6 and IC5 (the low and high byte), then the EX's IC3 and IC2, IC4 and IC1;
+ * and the T6963C's character ROM as lcd_rom. */
 typedef struct scemu_roms
 {
 	const void *boot_rom;
@@ -452,6 +455,9 @@ typedef enum scemu_button
 	SCEMU_BUTTON_COMPARE,
 	SCEMU_BUTTON_START_STOP,
 	SCEMU_BUTTON_BANK,            /* the 01R/W's, beside these: its INT/CARD is CARD, 10's HOLD BANK_HOLD, + and - INC and DEC */
+	/* the Wavestation A/D's, beside the number keys, ENTER, EXIT, COMPARE, INC, DEC and the cursor keys: its soft keys
+	 * are F1 to F6, JUMP/MARK JUMP */
+	SCEMU_BUTTON_MINUS,           /* the number keys' - */
 	SCEMU_BUTTON_COUNT
 } scemu_button_t;
 
@@ -1229,6 +1235,12 @@ typedef enum scemu_s7_led
 	SCEMU_S7_LED_DRIVE,           /* S-760, S-770, S-750: the floppy drive's access lamp, lit while its motor runs (none of MAME's) */
 	SCEMU_S7_LED_COUNT
 } scemu_s7_led_t;
+/* The Wavestation A/D's lamps, as bits of scemu_leds: the panel processor's P20 and P23. */
+typedef enum scemu_wsad_led
+{
+	SCEMU_WSAD_LED_COMPARE = 0,
+	SCEMU_WSAD_LED_MIDI = 3,
+} scemu_wsad_led_t;
 
 /* The Sound Canvases' rear-panel computer switch, read by the firmware once as it comes up (the SC-8820 asks its USB
  * controller).  MAC is the SC-8850's USB position; on the SC-8820 PC2 is its Mac position and MAC its USB one.  On the

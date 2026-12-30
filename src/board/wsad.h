@@ -1,0 +1,154 @@
+#ifndef SCEMU_WSAD_H
+#define SCEMU_WSAD_H
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include "scemu/scemu.h"
+#include "board/board.h"
+#include "core/bus.h"
+#include "core/jit.h"
+#include "core/midi_queue.h"
+#include "cpu/h16.h"
+#include "dsp/korg_df88.h"
+#include "dsp/korg_mde.h"
+#include "dsp/korg_tg88.h"
+#include "periph/korg_ws_ksp_hle.h"
+#include "periph/t6963c.h"
+
+namespace scemu::core
+{
+class StateRegistry;
+}
+
+namespace scemu::board
+{
+
+/* The Korg Wavestation A/D (1991):
+ *   CPU      Hitachi HD641016 (H16), 20 MHz crystal, 10 MHz clock
+ *   memory   128 KB of battery-backed RAM at 000000 (the program ROM there until the CPU first reaches its own place);
+ *            256 KB of EPROM at C00000
+ *   sound    TG88 at 080000, DF88 at 0C0000 (its output shift strapped to 7), MDE at 140000: 32 voices, four outputs at
+ *            31250 Hz; 2 MB of base wave ROM and the 2 MB of the EX ROMs, each two 8-bit chips on the high byte and a
+ *            16-bit pair
+ *   panel    T6963C LCD of 240 x 64 at 100000 (data) and 104000 (command); 27 keys, the joystick, the pedals and the
+ *            two lamps through a panel processor on ASCI1; the VALUE encoder on CTS0 and CTS1
+ *   MIDI     ASCI0, 31250 baud
+ * A frame is one sample: the H16 runs its 320 clocks, then the chips one frame. */
+
+constexpr uint32_t WSAD_SAMPLE_RATE = 31250u;
+constexpr uint32_t WSAD_CPU_CLOCK = 10000000u;
+constexpr uint32_t WSAD_FRAME_CLOCKS = WSAD_CPU_CLOCK / WSAD_SAMPLE_RATE;
+constexpr uint32_t WSAD_ROM_SIZE = 0x40000u;
+constexpr uint32_t WSAD_RAM_SIZE = 0x20000u;
+constexpr size_t WSAD_WAVE_CHIP_SIZE = 0x80000u;
+constexpr int WSAD_WAVE_CHIPS = 8;
+constexpr uint32_t WSAD_BANK_WORDS = 0x100000u;
+constexpr int WSAD_SCREEN_WIDTH = 240;
+constexpr int WSAD_SCREEN_HEIGHT = 64;
+constexpr uint32_t WSAD_SETTLE_SECONDS = 1u;
+/* control_set's numbers: the panel processor's channels */
+constexpr int WSAD_CONTROL_JOYSTICK_X = 2;
+constexpr int WSAD_CONTROL_JOYSTICK_Y = 3;
+constexpr int WSAD_CONTROL_PEDAL_2 = 4;
+constexpr int WSAD_CONTROL_PEDAL_1 = 5;
+
+class Wsad final : public Board
+{
+public:
+	static const BoardType type;
+	static const char *validate_roms(const scemu_roms_t *roms);
+	static std::unique_ptr<Board> create(const scemu_roms_t *roms, const scemu_config_t *config, const char **error);
+	Wsad(const Wsad &) = delete;
+	Wsad &operator=(const Wsad &) = delete;
+
+	void reset() override;
+	void run_frame() override;
+	bool idle() const override;
+	void button(scemu_button_t button, bool down) override;
+	void dial(int steps) override;
+	void control_set(int number, int value) override;
+	int control_get(int number) const override;
+	uint32_t leds() const override;
+	bool memory_damaged() const override { return blank_ram_; }
+	void state_register(core::StateRegistry *reg) override;
+	uint64_t frame() const override;
+	uint64_t rom_id() const override;
+	uint32_t sample_rate() const override;
+	int output_count() const override;
+	int32_t output(int pair, int channel) const override;
+	core::MidiQueue *midi() override;
+	void set_midi_out(scemu_midi_out_fn fn, void *user) override;
+	scemu_display_kind_t display_kind() const override;
+	bool bitmap(uint8_t *frame) override;
+	uint32_t bitmap_generation() const override;
+	core::Size bitmap_size() const override;
+	size_t nvram_size() const override;
+	size_t nvram_get(void *buffer, size_t size) const override;
+	bool nvram_set(const void *buffer, size_t size) override;
+	void read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t count, int width) override;
+
+	/* the dial's detents still to turn */
+	int32_t dial_pending() const { return dial_pending_; }
+
+	std::unique_ptr<uint8_t[]> program_rom;
+	std::unique_ptr<uint8_t[]> ram;
+	cpu::H16 cpu{};
+	dsp::KorgTg88 tg{};
+	dsp::KorgDf88 df{};
+	dsp::KorgMde mde{};
+	periph::KorgWsKspHle ksp{};
+	periph::T6963c t6963c{};
+	/* the outputs as the jacks have them, the MDE's words through the mute */
+	std::array<int32_t, 4> out{};
+
+private:
+	Wsad() = default;
+	bool init(const scemu_roms_t *roms, const scemu_config_t *config);
+	void power_chips();
+	void map_memory();
+	void boot(uint32_t address);
+	void ksp_lines();
+	void encoder_step();
+	uint16_t chip_read(uint32_t address);
+	void chip_write(uint32_t address, uint16_t data, uint16_t mask);
+	static uint8_t bus_read8(void *user, uint32_t address);
+	static void bus_write8(void *user, uint32_t address, uint8_t data);
+	static uint16_t bus_read16(void *user, uint32_t address);
+	static void bus_write16(void *user, uint32_t address, uint16_t data);
+	static void bus_txd(void *user, int channel, bool level);
+	static void bus_rts(void *user, int channel, bool level);
+	static bool midi_take(void *user, int port, uint8_t byte);
+	static bool state_restored(void *user);
+
+	core::JitAlloc jit_{};
+	core::Space wave_space_{};
+	/* the TG88's banks 8 to 11 as the sockets fill them, a word an address */
+	std::unique_ptr<uint16_t[]> waves_;
+	std::unique_ptr<uint8_t[]> cg_rom_;
+	bool blank_ram_{};
+	uint64_t rom_id_{};
+
+	bool booted_{};
+	int32_t dial_pending_{};
+	uint8_t encoder_phase_{};
+	uint64_t encoder_due_{};
+	std::array<uint16_t, 4> controls_{};
+	/* MIDI IN's bits still to go out on RXD0, the start bit first; MIDI OUT's on TXD0, as they come */
+	uint16_t midi_in_shift_{};
+	uint8_t midi_in_bits_{};
+	uint8_t midi_out_bits_{};
+	uint8_t midi_out_byte_{};
+
+	uint64_t frame_{};
+	uint64_t stable_since_{};
+	uint32_t screen_seen_{};
+	core::MidiQueue midi_{};
+	scemu_midi_out_fn midi_out_{};
+	void *midi_out_user_{};
+};
+
+}
+
+#endif

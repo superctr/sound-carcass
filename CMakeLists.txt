@@ -103,6 +103,7 @@ add_library(scemu_core STATIC
 	src/periph/usb_midi.cpp
 	src/periph/i8251.cpp
 	src/periph/lcd.cpp
+	src/periph/korg_ws_ksp_hle.cpp
 	src/periph/glcd.cpp
 	src/periph/flash.cpp
 	src/periph/m66273.cpp
@@ -216,6 +217,7 @@ add_library(scemu STATIC src/scemu/scemu.cpp src/scemu/midi_map.cpp src/scemu/mo
 	src/board/fantom.cpp
 	src/board/m1r.cpp
 	src/board/w01r.cpp
+	src/board/wsad.cpp
 	${CMAKE_CURRENT_BINARY_DIR}/ws89_bundle.cpp
 	${CMAKE_CURRENT_BINARY_DIR}/card_bundle.cpp
 )

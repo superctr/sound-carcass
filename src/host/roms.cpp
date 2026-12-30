@@ -41,6 +41,7 @@ enum
 	SET_SD80_CTL, SET_SD90_CTL, SET_SD_WAVE, SET_SD_WAVE_JOINED, SET_FANTOM_CTL, SET_SP700_CTL, SET_SP700_BOOT,
 	SET_S760_CTL, SET_S770_CTL, SET_S750_CTL, SET_T6963C_CG, SET_M1R_CTL, SET_M1R_HALF, SET_M1_TABLE, SET_M1_WAVE, SET_M1R_FACTORY,
 	SET_01RW_CTL, SET_01RW_HALF, SET_01RW_WAVE, SET_01WPRO_WAVE, SET_01RW_FACTORY, SET_01RW_FACTORY_SEQ,
+	SET_WSAD_CTL, SET_WSAD_HALF, SET_WSAD_WAVE,
 	SET_NONE = -1
 };
 
@@ -199,6 +200,21 @@ static const rom_image_t IMAGES[] =
 	{ 0x835226b7, 0x010000, SET_01RW_FACTORY, 0, 0, NULL, false, "factory memory", "01rw_factory.bin" },
 	{ 0x6693f170, 0x010000, SET_01RW_FACTORY_SEQ, 0, 0, NULL, false, "factory sequencer memory", "01rw_factory_seq.bin" },
 
+	{ 0x261963ab, 0x040000, SET_WSAD_CTL,   0, 125, "1.25", false, "program ROM, its two EPROMs interleaved", "" },
+	{ 0x3c40c8a6, 0x040000, SET_WSAD_CTL,   0, 118, "1.18", false, "program ROM, its two EPROMs interleaved", "" },
+	{ 0x22e5631e, 0x020000, SET_WSAD_HALF,  0, 125, "1.25", false, "program ROM's high EPROM ic41", "wsad_1p25_910205l.ic41" },
+	{ 0x6a201cbe, 0x020000, SET_WSAD_HALF,  1, 125, "1.25", false, "program ROM's low EPROM ic40", "wsad_1p25_910305r.ic40" },
+	{ 0xee3fd19e, 0x020000, SET_WSAD_HALF,  0, 118, "1.18", false, "program ROM's high EPROM ic204", "wsad_118_ic204" },
+	{ 0x4ad559a6, 0x020000, SET_WSAD_HALF,  1, 118, "1.18", false, "program ROM's low EPROM ic304", "wsad_118_ic304" },
+	{ 0x7d2bc4dc, 0x080000, SET_WSAD_WAVE,  0, 0, NULL, false, "base wave ROM ic8", "upd23c4001ec-200.ic8" },
+	{ 0x5b7d4bed, 0x080000, SET_WSAD_WAVE,  1, 0, NULL, false, "base wave ROM ic7", "upd23c4001ec-201.ic7" },
+	{ 0xbdf3420f, 0x080000, SET_WSAD_WAVE,  2, 0, NULL, false, "base wave ROM ic6", "mb834000a-20p-g-5e5.ic6" },
+	{ 0x94c1b15a, 0x080000, SET_WSAD_WAVE,  3, 0, NULL, false, "base wave ROM ic5", "mb834000a-20p-g-5e6.ic5" },
+	{ 0xac2e21e3, 0x080000, SET_WSAD_WAVE,  4, 0, NULL, false, "EX wave ROM ic3", "mb834000a-20p-g-3p7.ic3" },
+	{ 0x7480bacf, 0x080000, SET_WSAD_WAVE,  5, 0, NULL, false, "EX wave ROM ic2", "mb834000a-20p-g-3p8.ic2" },
+	{ 0x80a23b7b, 0x080000, SET_WSAD_WAVE,  6, 0, NULL, false, "EX wave ROM ic4", "mb834000a-20p-g-3p9.ic4" },
+	{ 0xadf239cf, 0x080000, SET_WSAD_WAVE,  7, 0, NULL, false, "EX wave ROM ic1", "mb834000a-20p-g-4p0.ic1" },
+
 	{ 0xca5f8352, 0x004000, SET_S770_CTL,   0, 112, "1.12", false, "monitor ROM ic18", "s770_1.12.ic18" },
 	{ 0xd1ed0a5b, 0x004000, SET_S770_CTL,   0, 100, "1.00", false, "monitor ROM ic18", "s770_1.00.ic18" },
 	{ 0x29d9ed2d, 0x008000, SET_S750_CTL,   0, 102, "1.02", false, "monitor ROM ic18", "s750_1.02.ic18" },
@@ -265,6 +281,7 @@ static const model_def_t MODELS[] =
 	{ "s770", SET_S770_CTL, { { 0 } }, NO, NO, NO, false, true },
 	{ "m1r", SET_M1R_CTL, { { SET_M1_WAVE, 8 } }, NO, SET_M1_TABLE, NO, true, false, SET_M1R_HALF, SET_M1R_FACTORY },
 	{ "01rw", SET_01RW_CTL, { { SET_01WPRO_WAVE, 5 }, { SET_01RW_WAVE, 6 } }, NO, NO, NO, false, true, SET_01RW_HALF, SET_01RW_FACTORY, SET_01RW_FACTORY_SEQ },
+	{ "wsad", SET_WSAD_CTL, { { SET_WSAD_WAVE, 8 } }, NO, NO, NO, false, true, SET_WSAD_HALF },
 	{ "s750", SET_S750_CTL, { { 0 } }, NO, NO, NO, false, true },
 };
 

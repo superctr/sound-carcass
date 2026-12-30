@@ -50,6 +50,7 @@ static const glass_def_t GLASSES[] = {
 	{ "s750", GLASS_BITMAP, 0, 240, 64, 0.9f, XV_ON, XV_OFF, false, 0 },
 	{ "m1r", GLASS_CHARACTER, 40, 0, 0, 0.9f, { 0x1d, 0x24, 0x30 }, { 0x1d, 0x24, 0x30 }, true, 0.1f },
 	{ "01rw", GLASS_BITMAP, 0, 240, 64, 0.9f, { 0x0c, 0x4a, 0x50 }, { 0x0c, 0x4a, 0x50 }, true, 0 },
+	{ "wsad", GLASS_BITMAP, 0, 240, 64, 0.9f, { 0x2b, 0x46, 0x58 }, { 0x2b, 0x46, 0x58 }, true, 0 },
 };
 
 /* how strongly an unlit dot shows on an opaque glass */
