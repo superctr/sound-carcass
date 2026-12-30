@@ -167,16 +167,24 @@ typedef struct scemu_pair
  * or the line hangs on the stage's own resistor to ground, or, on the S-770, takes the rear XLR's, which the library
  * does not model.  Where `normal` names another jack, the contact instead joins this jack's line to that jack's tip
  * while this one is empty, so that a lone plug in that one feeds both channels (INPUT R normalled to INPUT L (MONO)).
- * The library takes the source as stiff: the second stage on it does not change its voltage. */
+ * The library takes the source as stiff: the second stage on it does not change its voltage.
+ *
+ * An output jack's `normal` is the jack whose channel its plug also carries while that jack is empty: the empty
+ * jack's contact joins the two channels' tails at this jack's tip, so that a lone plug in OUTPUT L (MONO) carries the
+ * pair's mono sum, each channel at `level` of what it gives with both plugged (about a half; a little more for the
+ * load the tails then share).  Where both jacks of a pair name each other, a lone plug in either carries the sum.  An
+ * output pair may have a jack a channel, two jacks on one channel in parallel, or one jack for both channels,
+ * `channel` -1. */
 typedef struct scemu_jack
 {
 	const char *name;                /* as the panel prints it: "INPUT L (MONO)" */
 	const char *key;                 /* as the panel maps name the socket, unique among the model's jacks of one
 	                                  * direction: "in-l" on a rear panel, "input-l" and "mic" on a front one */
 	int pair;                        /* the pair of scemu_process it belongs to */
-	int channel;                     /* 0 left, 1 right */
+	int channel;                     /* 0 left, 1 right; -1, an output's, both */
 	int normal;                      /* the jack, by its index in the model's list, whose signal this one's channel
-	                                  * carries while it is empty; -1 for none */
+	                                  * carries while it is empty (an output's: while that one is empty); -1 for none */
+	double level;                    /* an output's with a normal: each channel's factor in the sum; 0 for an input */
 } scemu_jack_t;
 
 /* A MIDI port of a machine's, an input or an output, as scemu_midi_write's and the MIDI out callback's port numbers
@@ -209,6 +217,9 @@ typedef struct scemu_model_info
 	/* the jacks of its analog input pairs, in the order scemu_set_input_plugs numbers them */
 	const scemu_jack_t *input_jacks;
 	int input_jack_count;
+	/* the jacks of its analog output pairs, in the order scemu_set_output_plugs numbers them */
+	const scemu_jack_t *output_jacks;
+	int output_jack_count;
 	/* its MIDI ports, in port order */
 	const scemu_midi_port_t *midi_inputs;
 	int midi_input_count;
@@ -565,6 +576,22 @@ const scemu_jack_t *scemu_input_jacks(const scemu_t *m, int *count);
 int scemu_input_jack(const scemu_t *m, const char *key);
 bool scemu_set_input_plugs(scemu_t *m, uint32_t plugged);
 uint32_t scemu_input_plugs(const scemu_t *m);
+
+/* Which jacks of the analog output pairs have a plug in: bit n for the model's jack n (scemu_output_jacks, the model
+ * info's output_jacks).  Every jack has one as a machine starts, and the pairs are as the machine gives them.  With
+ * some empty, each pair's channels are what its jacks carry: an empty jack's channel silent, both channels with both
+ * of a pair's jacks empty; a plugged jack its own channel, or, where it is normalled and the jack it names is empty,
+ * the sum of the two channels at the jack's level (a lone plug in OUTPUT L (MONO): the mono sum on the left, silence
+ * on the right).  The sum is at the jacks, after every stage of the circuit: with the analog output stage on, of
+ * its outputs; off, of the D/A's words, at the same factor.  A pair without jacks (a digital output) is not touched.
+ * Bits past the model's jacks are ignored.  From the next frame on; no allocation and no lock, for the thread that
+ * runs scemu_process.  It is the host's fact, like the input plugs: no state holds it, and it stays as it was set
+ * through a reset and a load.  False with scemu_error on a machine without analog output jacks. */
+const scemu_jack_t *scemu_output_jacks(const scemu_t *m, int *count);
+/* a jack's index by its key, or -1 */
+int scemu_output_jack(const scemu_t *m, const char *key);
+bool scemu_set_output_plugs(scemu_t *m, uint32_t plugged);
+uint32_t scemu_output_plugs(const scemu_t *m);
 
 /* The option board of a model's sockets (option_board): the S-760's OP-760-1, its CRT (a video output), its mouse and
  * remote port (scemu_set_ext_port) and its digital input (scemu_set_digital_input), all emulated.  None is fitted at first.  The firmware looks for

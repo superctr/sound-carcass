@@ -45,6 +45,13 @@ struct scemu_machine
 	uint32_t plugs = ~0u;             /* the input jacks with a plug in, as the host set them */
 	bool routed = false;              /* some input channel is not its own: route[] applies */
 	int8_t route[SCEMU_MAX_INPUTS][2] = {}; /* each input channel's source as the jacks make it: 0 left, 1 right, -1 none */
+	uint32_t out_plugs = ~0u;         /* the output jacks with a plug in, as the host set them */
+	bool out_mixed = false;           /* some output pair is not as the board gives it: out_mix[] applies */
+	struct
+	{
+		bool on;                      /* the pair's channels are not its own */
+		double gain[2][2];            /* each channel of the jacks from the board's left and right */
+	} out_mix[SCEMU_MAX_OUTPUTS] = {};
 };
 
 

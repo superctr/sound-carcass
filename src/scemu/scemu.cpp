@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include "scemu/scemu_internal.h"
@@ -401,6 +402,82 @@ uint32_t scemu_input_plugs(const scemu_t *m)
 	return count >= 32 ? m->plugs : m->plugs & ((1u << count) - 1);
 }
 
+const scemu_jack_t *scemu_output_jacks(const scemu_t *m, int *count)
+{
+	const scemu_model_info_t &info = info_of(m->model);
+	const int n = info.output_jack_count;
+	if (count)
+		*count = n;
+	return n ? info.output_jacks : nullptr;
+}
+
+int scemu_output_jack(const scemu_t *m, const char *key)
+{
+	int count;
+	const scemu_jack_t *jacks = scemu_output_jacks(m, &count);
+	for (int n = 0; key && n < count; n++)
+		if (!strcmp(jacks[n].key, key))
+			return n;
+	return -1;
+}
+
+bool scemu_set_output_plugs(scemu_t *m, uint32_t plugged)
+{
+	int count;
+	const scemu_jack_t *jacks = scemu_output_jacks(m, &count);
+	if (!count)
+	{
+		m->error = "the machine has no analog output jacks";
+		return false;
+	}
+	const uint32_t all = count >= 32 ? ~0u : (1u << count) - 1;
+	m->out_plugs = plugged | ~all;
+	bool mixed = false;
+	for (int pair = 0; pair < SCEMU_MAX_OUTPUTS; pair++)
+	{
+		auto &mix = m->out_mix[pair];
+		bool jacked = false;
+		for (int c = 0; c < 2; c++)
+		{
+			double row[2] = { 0, 0 };
+			const scemu_jack_t *carrier = nullptr;
+			for (int n = 0; n < count; n++)
+			{
+				const scemu_jack_t &j = jacks[n];
+				if (j.pair != pair || (j.channel != c && j.channel >= 0))
+					continue;
+				jacked = true;
+				if (!carrier && (m->out_plugs >> n & 1))
+					carrier = &j;
+			}
+			if (carrier)
+			{
+				const int k = carrier->normal;
+				if (k >= 0 && k < count && jacks[k].pair == pair && jacks[k].channel >= 0 && !(m->out_plugs >> k & 1))
+				{
+					row[c] += carrier->level;
+					row[jacks[k].channel] += carrier->level;
+				}
+				else
+					row[c] = 1;
+			}
+			mix.gain[c][0] = row[0];
+			mix.gain[c][1] = row[1];
+		}
+		mix.on = jacked && !(mix.gain[0][0] == 1 && mix.gain[0][1] == 0 && mix.gain[1][0] == 0 && mix.gain[1][1] == 1);
+		mixed |= mix.on;
+	}
+	m->out_mixed = mixed;
+	return true;
+}
+
+uint32_t scemu_output_plugs(const scemu_t *m)
+{
+	int count;
+	scemu_output_jacks(m, &count);
+	return count >= 32 ? m->out_plugs : m->out_plugs & ((1u << count) - 1);
+}
+
 bool scemu_set_option_board(scemu_t *m, bool fitted)
 {
 	m->error = m->board->set_option_board(fitted);
@@ -607,8 +684,18 @@ void scemu_process(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_
 		{
 			if (!out[pair])
 				continue;
-			out[pair][2 * n] = b.output(pair, 0);
-			out[pair][2 * n + 1] = b.output(pair, 1);
+			const int32_t l = b.output(pair, 0), r = b.output(pair, 1);
+			if (m->out_mixed && m->out_mix[pair].on)
+			{
+				const auto &g = m->out_mix[pair].gain;
+				out[pair][2 * n] = (int32_t)lrint(g[0][0] * l + g[0][1] * r);
+				out[pair][2 * n + 1] = (int32_t)lrint(g[1][0] * l + g[1][1] * r);
+			}
+			else
+			{
+				out[pair][2 * n] = l;
+				out[pair][2 * n + 1] = r;
+			}
 		}
 	}
 }
