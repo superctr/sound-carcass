@@ -118,6 +118,9 @@ void editor_host_receive(editor_host_t *h, int port, const uint8_t *bytes, size_
 void editor_host_heard(editor_host_t *h, int port, const uint8_t *bytes, size_t count);
 /* the editor's time on to `ms`, the timers due run and the promises they settle */
 void editor_host_advance(editor_host_t *h, double ms);
+/* the time a host not yet started starts at, where its caller's clock is already running: a timer set while the editor
+ * starts is then due that long after the start, not at the first advance */
+void editor_host_starts_at(editor_host_t *h, double ms);
 /* The pointer and the keys as a window hands them over (scgui's --control): kind ("move", "down", "up", "wheel", "key",
  * "keyup", "text", "leave", "blur"), the pointer in the page's pixels, the button (0 left, 1 middle, 2 right) or the
  * wheel's notches (a, b), the keys held as 1 shift 2 control 4 alt 8 meta, a key's DOM name or typed text; a key's

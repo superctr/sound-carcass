@@ -1088,6 +1088,11 @@ void editor_host_heard(editor_host_t *h, int port, const uint8_t *bytes, size_t 
 
 static void input(editor_host_t *h, const char *kind, double x, double y, double a, double b, int mods, const char *text);
 
+void editor_host_starts_at(editor_host_t *h, double ms)
+{
+	h->now = h->frame_at = h->midi_at = ms;
+}
+
 void editor_host_advance(editor_host_t *h, double ms)
 {
 	h->now = ms;

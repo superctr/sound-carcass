@@ -45,6 +45,7 @@ struct editor_window
 {
 	qdom_window_t *win;
 	editor_host_t *host;
+	double now;                   /* the time the caller last advanced the editor to */
 	editor_host_ops_t outer;      /* the caller's */
 	editor_host_ops_t mine;       /* the host's: the caller's and the window's own */
 	const char *entry;
@@ -424,6 +425,7 @@ static bool start(editor_window_t *w, const char *options, const char *const *fi
 	else if (keep_path(path, sizeof(path)))
 		editor_host_keep(w->host, path, !w->entry);
 	editor_host_windowed(w->host);
+	editor_host_starts_at(w->host, w->now);
 	qdom_window_attach(w->win, editor_host_dom(w->host));
 	return editor_host_start(w->host, "js/scemu_window.js", w->entry ? w->entry : w->mine.source ? SOURCE_ENTRY : ENTRY);
 }
@@ -545,6 +547,7 @@ void editor_window_advance(editor_window_t *w, double ms)
 #ifdef EDITOR_BROWSE
 	browse_answer(w);
 #endif
+	w->now = ms;
 	if (w->host)
 		editor_host_advance(w->host, ms);
 }
