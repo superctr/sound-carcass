@@ -58,6 +58,8 @@ endif()
 add_library(scemu_core STATIC
 	src/cpu/h8500.cpp
 	src/cpu/i80c196kb.cpp
+	src/cpu/h16.cpp
+	src/cpu/h16_io.cpp
 	src/cpu/sh2.cpp
 	src/cpu/sh7042.cpp
 	src/cpu/sh7034.cpp
