@@ -302,7 +302,8 @@ high level.  The SC-8850 has no sub-CPU.
   memory file is the whole 128 KiB of RAM.
 - **Slots**: a PROG card of 32 KiB; a PCM card up to 512 KiB, of the M1's form (the Wavestation's own cards, and the
   M1's, which its program takes too).
-- **Panel and outputs**: the VALUE dial, the joystick; outputs 1/L and 2/R, 3 and 4.  Not there yet: the audio inputs.
+- **Panel, inputs and outputs**: the VALUE dial, the joystick; INPUT 1 and 2, the pair `in`, which the program plays as
+  waves or through GLOBAL's ANALOG INPUT ASSIGN; outputs 1/L and 2/R, 3 and 4.
 
 ## Wavestation SR
 

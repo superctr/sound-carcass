@@ -268,6 +268,21 @@ int Wsad::control_get(int number) const
 
 uint32_t Wsad::leds() const { return ksp.port[0] & PORT0_LAMPS; }
 
+/* ---------------------------------------------------------------- the inputs */
+
+void Wsad::input(int pair, int32_t left, int32_t right)
+{
+	if (pair == 0)
+		in_ = { left, right };
+}
+
+/* a 24-bit word to the converter's sample, rounded to 16 bits, its lowest undriven */
+static uint16_t input_latch(int32_t word)
+{
+	const int64_t sample = word < 0 ? -((-(int64_t)word + 128) >> 8) : ((int64_t)word + 128) >> 8;
+	return (uint16_t)(std::clamp<int64_t>(sample, -32768, 32767) & 0xfffe);
+}
+
 /* ---------------------------------------------------------------- the cards */
 
 /* DCD0 low with a PROG card in, DCD1 high with a PCM card */
@@ -301,7 +316,8 @@ bool Wsad::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	jit_.init(config);
 	program_rom.reset(new (std::nothrow) uint8_t[WSAD_ROM_SIZE]);
 	ram.reset(new (std::nothrow) uint8_t[WSAD_RAM_SIZE]());
-	if (!program_rom || !ram || !waves_.init(PCM_CARD_FIRST, PCM_CARD_WINDOW, 2 * WsWaves::CARD_LEAST_WORDS, "PCM cards are up to 512 KB"))
+	if (!program_rom || !ram || !waves_.init(PCM_CARD_FIRST, PCM_CARD_WINDOW, 2 * WsWaves::CARD_LEAST_WORDS, "PCM cards are up to 512 KB")
+		|| !waves_.bus_inputs(latches.data()))
 		return false;
 	memcpy(program_rom.get(), roms->program_rom, WSAD_ROM_SIZE);
 
@@ -371,6 +387,9 @@ void Wsad::reset()
 	dial_pending_ = 0;
 	encoder_due_ = NEVER;
 	out = {};
+	latches = {};
+	in_ = {};
+	waves_.inputs_heard(false);
 	mute.reset();
 	mute_circuit_ = false;
 	analog_out.reset();
@@ -395,6 +414,8 @@ void Wsad::run_frame()
 	midi_.deliver((uint32_t)frame_, midi_take, this);
 	midi_line_.frame(cpu);
 	card_lines();
+	latches = { input_latch(in_[0]), input_latch(in_[1]) };
+	waves_.inputs_heard(latches[0] || latches[1]);
 
 	const uint64_t until = (frame_ + 1) * WSAD_FRAME_CLOCKS;
 	while (cpu.clock() < until)
@@ -465,6 +486,7 @@ bool Wsad::state_restored(void *user)
 		|| (b->encoder_due_ != NEVER && b->encoder_due_ > b->cpu.clock() + ENCODER_CLOCKS))
 		return false;
 	b->map_memory();
+	b->waves_.inputs_heard(b->latches[0] || b->latches[1]);
 	b->mute_circuit_ = false;
 	b->blank_ram_ = false;
 	return true;
@@ -486,6 +508,7 @@ void Wsad::state_register(StateRegistry *reg)
 	reg->var(11, screen_seen_);
 	reg->array(12, out);
 	reg->var(13, encoder_due_);
+	reg->array(14, latches);
 
 	reg->chunk("CPU ");
 	cpu.state(reg);
@@ -604,6 +627,9 @@ namespace
 
 const scemu_pair_t OUT_WSAD[] = { { "OUTPUT 1/L 2/R", "out", true, false }, { "OUTPUT 3 4", "out34", true, false } };
 
+const scemu_pair_t IN_WSAD[] = { { "INPUT 1 2", "in", true, false } };
+const scemu_jack_t JACKS_WSAD[] = { { "INPUT 1", "in-1", 0, 0, -1 }, { "INPUT 2", "in-2", 0, 1, -1 } };
+
 const scemu_jack_t OUT_JACKS_WSAD[] = {
 	{ "OUTPUT 1/L", "out-1", 0, 0, -1 },
 	{ "OUTPUT 2/R", "out-2", 0, 1, -1 },
@@ -614,8 +640,8 @@ const scemu_jack_t OUT_JACKS_WSAD[] = {
 const Model MODELS[] = {
 	{ 39, { SCEMU_MODEL("wsad", "Wavestation A/D", "Wavestation"), .emulated = true, .headless = false,
 		  .sockets = { .pcm_card = true, .data_card = true, .data_card_kind = "PROG card" },
-		  SCEMU_PAIRS(OUT_WSAD, 2), SCEMU_OUT_JACKS(OUT_JACKS_WSAD), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE),
-		  SCEMU_ANALOG(analog::standard_variants), .maker = "Korg" },
+		  SCEMU_PAIRS(OUT_WSAD, 2), .inputs = IN_WSAD, .input_count = 1, SCEMU_JACKS(JACKS_WSAD), SCEMU_OUT_JACKS(OUT_JACKS_WSAD), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE),
+		  SCEMU_ANALOG(analog::standard_variants), .maker = "Korg", .cd_input = true },
 	  &Wsad::type, 46, 0, WS_PROG_CARD_SIZE, false, true, false },
 };
 

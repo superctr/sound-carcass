@@ -38,6 +38,8 @@ namespace scemu::board
  *   panel    T6963C LCD of 240 x 64 at 100000 (data) and 104000 (command); 27 keys, the joystick, the pedals and the
  *            two lamps through a panel processor on ASCI1; the VALUE encoder on CTS0 and CTS1
  *   MIDI     ASCI0, 31250 baud
+ *   inputs   INPUT 1 and 2 through an AK5339 at 31250 Hz, latched onto the wave bus by 74HC595s: every word of
+ *            180000-1BFFFF input 1's last sample, of 1C0000-1FFFFF input 2's, 15 bits as a 16-bit wave ROM's top 15
  *   outputs  PCM54HP into four sample-and-holds, two low-passes and a muting JFET an output; the analog stage an option
  * A frame is one sample: the H16 runs its 320 clocks, then the chips one frame. */
 
@@ -57,7 +59,7 @@ constexpr int WSAD_CONTROL_JOYSTICK_Y = 3;
 constexpr int WSAD_CONTROL_PEDAL_2 = 4;
 constexpr int WSAD_CONTROL_PEDAL_1 = 5;
 
-class Wsad final : public Board, public Slots
+class Wsad final : public Board, public Slots, public Inputs
 {
 public:
 	static const BoardType type;
@@ -95,6 +97,8 @@ public:
 	const char *set_board(scemu_slot_kind_t kind, int slot, const void *image, size_t size) override;
 	bool has_board(scemu_slot_kind_t kind, int slot) const override;
 	Slots *slots() override { return this; }
+	Inputs *inputs() override { return this; }
+	void input(int pair, int32_t left, int32_t right) override;
 	DataCard *data_card() override { return &card; }
 
 	/* the dial's detents still to turn */
@@ -113,6 +117,8 @@ public:
 	periph::KorgMute mute{};
 	/* the outputs as the jacks have them, the MDE's words through the mute */
 	std::array<int32_t, 4> out{};
+	/* the inputs' last samples as the latches put them on the wave bus */
+	std::array<uint16_t, 2> latches{};
 
 private:
 	Wsad();
@@ -149,6 +155,7 @@ private:
 	uint64_t encoder_due_{};
 	std::array<uint16_t, 4> controls_{};
 	WsMidi midi_line_{};
+	std::array<int32_t, 2> in_{};
 
 	uint64_t frame_{};
 	uint64_t stable_since_{};

@@ -100,6 +100,35 @@ public:
 		return true;
 	}
 
+	/* Sources on the wave bus over the second half of bank 9, where nothing else drives it: from its middle each
+	 * quarter of the bank answers every word with one of `latches`, the first quarter the first.  While every latch is
+	 * 0 the bank is read as memory, whose second half is 0; `inputs_heard` says which, when a latch has changed. */
+	bool bus_inputs(const uint16_t *latches)
+	{
+		latches_ = latches;
+		heard_ = false;
+		space.unmap(FIRST);
+		return space.map_memory(FIRST, WS_BANK_WORDS, static_cast<const void *>(words.get()), 0)
+			&& space.map_memory(FIRST + WS_BANK_WORDS, WS_BANK_WORDS, static_cast<const void *>(words.get() + WS_BANK_WORDS), 0)
+			&& space.map_memory(FIRST + 2 * WS_BANK_WORDS, (BANKS - 2) * WS_BANK_WORDS,
+			                    static_cast<const void *>(words.get() + 2 * WS_BANK_WORDS), 0);
+	}
+
+	void inputs_heard(bool heard)
+	{
+		if (heard == heard_)
+			return;
+		heard_ = heard;
+		space.unmap(FIRST + WS_BANK_WORDS);
+		if (heard)
+		{
+			const core::Space::Region inputs = { FIRST + WS_BANK_WORDS, WS_BANK_WORDS, nullptr, 0, 16, nullptr, read_inputs, nullptr, this };
+			space.map(&inputs);
+		}
+		else
+			space.map_memory(FIRST + WS_BANK_WORDS, WS_BANK_WORDS, static_cast<const void *>(words.get() + WS_BANK_WORDS), 0);
+	}
+
 	/* 8-bit chips' bytes on the high lane, a word each */
 	void narrow(uint32_t at, const uint8_t *bytes, uint32_t count)
 	{
@@ -176,9 +205,18 @@ private:
 		return 0;
 	}
 
+	static uint32_t read_inputs(void *user, uint32_t address)
+	{
+		const WsWaves *w = static_cast<const WsWaves *>(user);
+		const uint32_t offset = address - FIRST;
+		return offset & WIDE_WORDS ? w->latches_[(offset >> 18) & 1] : w->words[offset];
+	}
+
 	bool inside() const { return card_first_ >= FIRST && card_first_ < FIRST + BANKS * WS_BANK_WORDS; }
 
 	std::unique_ptr<uint16_t[]> card_;
+	const uint16_t *latches_{};
+	bool heard_{};
 	uint32_t card_first_{}, card_window_{};
 	size_t card_most_{};
 	const char *too_large_{};
