@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <utility>
 #include "scemu/scemu.h"
 #include "board/board_shared.h"
 #include "core/bus.h"
@@ -274,11 +275,13 @@ struct WsMidi
 	uint8_t out_byte{};
 };
 
-/* the chips one frame, and the MDE's four words through the mute to the jacks */
+/* the chips one frame, the DF88's buses B and C into the MDE's third and second inputs, and the MDE's four words
+   through the mute to the jacks */
 inline void ws_chips_frame(dsp::KorgTg88 &tg, dsp::KorgDf88 &df, dsp::KorgMde &mde, std::array<int32_t, 4> &out, bool muted)
 {
 	tg.run(1);
 	df.run(tg.out, 1);
+	std::swap(df.buses.word[1][0], df.buses.word[2][0]);
 	mde.run(df.buses, 1);
 	for (int n = 0; n < 4; n++)
 		out[n] = muted ? 0 : mde.out.word[n][0] * WS_WORD_SCALE;
