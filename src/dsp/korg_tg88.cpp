@@ -15,6 +15,7 @@ using namespace scemu::core;
 constexpr uint32_t PAGE_WORDS = 0xfffff;
 constexpr int FRACTION_BITS = 13;
 constexpr unsigned KEY = 0x0d;
+constexpr uint16_t SYNC = 0x40;
 
 /* a window of cosines, its centre a little late, every phase's weights summing to the same */
 static void make_kernel(int16_t (*kernel)[KORG_TG88_TAPS])
@@ -63,6 +64,7 @@ static uint32_t bank_of(const uint16_t *reg) { return ((reg[1] & 0x0fu) ^ 0x08) 
 static uint32_t start_of(const uint16_t *reg) { return reg[2] | (reg[3] & 0x0fu) << 16; }
 static uint32_t loop_of(const uint16_t *reg) { return reg[4] | (reg[5] & 0x0fu) << 16; }
 static uint32_t end_of(const uint16_t *reg) { return (0u - (reg[6] | (uint32_t)reg[7] << 16)) & PAGE_WORDS; }
+static unsigned source_of(const uint16_t *reg) { return (reg[3] >> 4 & 0x0fu) | (reg[5] >> 7 & 1u) << 4; }
 
 uint16_t KorgTg88::read(unsigned offset) const
 {
@@ -97,6 +99,7 @@ void KorgTg88::write(unsigned offset, uint16_t data, uint16_t mask)
 		v.address = v.start + KORG_TG88_TAPS / 2;
 		v.fraction = 0;
 		v.looped = false;
+		v.restart = false;
 		return;
 	}
 
@@ -180,9 +183,9 @@ static int32_t weigh(const int16_t *words, const int16_t *weights)
 /* how many places of the oldest word from `floor` on have all eight words in order in the bank's page */
 static uint32_t plain_places(int32_t floor) { return std::max((int32_t)PAGE_WORDS + 1 - (KORG_TG88_TAPS - 1) - floor, 0); }
 
-/* the voice's words before its level, or only its way through the wave where it has none */
+/* the voice's words before its level, or only its way through the wave where it has none; whether it wrapped to its loop */
 template <bool SOUNDS>
-static void run_voice(const KorgTg88 *tg, KorgTg88::Voice &v, const Course &c, int32_t *out, int frames)
+static bool run_voice(const KorgTg88 *tg, KorgTg88::Voice &v, const Course &c, int32_t *out, int frames)
 {
 	if (!SOUNDS)
 	{
@@ -192,7 +195,7 @@ static void run_voice(const KorgTg88 *tg, KorgTg88::Voice &v, const Course &c, i
 		{
 			v.address = address;
 			v.fraction = position & ((1 << FRACTION_BITS) - 1);
-			return;
+			return false;
 		}
 	}
 	const uint16_t *const page = tg->wave->page16[c.bank >> BUS_PAGE_BITS];
@@ -201,6 +204,7 @@ static void run_voice(const KorgTg88 *tg, KorgTg88::Voice &v, const Course &c, i
 	uint32_t floor = v.looped ? looped_floor : v.start;
 	uint32_t places = page ? plain_places(floor) : 0;
 	uint32_t address = v.address, fraction = v.fraction;
+	bool wrapped = false;
 
 	for (int f = 0; f < frames; f++)
 	{
@@ -234,33 +238,54 @@ static void run_voice(const KorgTg88 *tg, KorgTg88::Voice &v, const Course &c, i
 			if (length > 0)
 				address = c.loop + (address - c.loop) % length;
 			v.looped = true;
+			wrapped = true;
 			floor = looped_floor;
 			places = page ? plain_places(floor) : 0;
 		}
 	}
 	v.address = address;
 	v.fraction = (uint16_t)fraction;
+	return wrapped;
 }
 
 static int32_t amplify(int32_t word, int32_t level) { return (int32_t)(((int64_t)word * level) >> 15); }
 
-void KorgTg88::run(int frames)
+/* a voice that has wrapped restarts the voices synced to it */
+static void sync(KorgTg88 *tg, unsigned source)
 {
-	out.steady = 0;
+	for (int n = 0; n < KORG_01W_VOICES; n++)
+	{
+		const uint16_t *const reg = registers_of(tg, n);
+		if ((reg[1] & SYNC) && source_of(reg) == source)
+			tg->voices[n].restart = true;
+	}
+}
+
+void KorgTg88::run_voices(int first, int frames)
+{
 	for (int n = 0; n < KORG_01W_VOICES; n++)
 	{
 		Voice &v = voices[n];
-		int32_t *const word = out.word[n].data();
+		int32_t *const word = out.word[n].data() + first;
 		const bool resting = at_rest(v);
 		const bool sounds = v.active && !(resting && !v.level);
 		if (v.active)
 		{
 			const uint16_t *const reg = registers_of(this, n);
 			const Course course{ bank_of(reg), (int32_t)loop_of(reg), (int32_t)end_of(reg), reg[0], (reg[1] & 0x80) != 0 };
-			if (sounds)
-				run_voice<true>(this, v, course, word, frames);
-			else
-				run_voice<false>(this, v, course, nullptr, frames);
+			const bool restart = v.restart;
+			const bool wrapped = sounds ? run_voice<true>(this, v, course, word, frames) : run_voice<false>(this, v, course, nullptr, frames);
+			if (restart)
+			{
+				v.active = true;
+				v.start = start_of(reg);
+				v.address = v.start + KORG_TG88_TAPS / 2;
+				v.fraction = 0;
+				v.looped = false;
+				v.restart = false;
+			}
+			else if (wrapped)
+				sync(this, n);
 		}
 		if (!sounds)
 			word[0] = 0;
@@ -275,6 +300,23 @@ void KorgTg88::run(int frames)
 		if (!sounds || frames == 1)
 			out.steady |= 1u << n;
 	}
+}
+
+/* with a voice synced to another playing, a frame at a time */
+void KorgTg88::run(int frames)
+{
+	out.steady = 0;
+	const bool synced = std::ranges::any_of(voices, [this] (const Voice &v) {
+		return v.active && (v.restart || (registers[(&v - voices.data()) * KORG_TG88_VOICE_REGISTERS + 1] & SYNC));
+	});
+	if (!synced || frames == 1)
+	{
+		run_voices(0, frames);
+		return;
+	}
+	for (int f = 0; f < frames; f++)
+		run_voices(f, 1);
+	out.steady = 0;
 }
 
 /* ---------------------------------------------------------------- the state */
@@ -300,6 +342,7 @@ void KorgTg88::state(StateRegistry *reg)
 	reg->field(8, voices.data(), KORG_01W_VOICES, &voices[0].pending);
 	reg->flag_field(9, voices.data(), KORG_01W_VOICES, &voices[0].looped);
 	reg->flag_field(10, voices.data(), KORG_01W_VOICES, &voices[0].active);
+	reg->flag_field(state_hint(11), voices.data(), KORG_01W_VOICES, &voices[0].restart);
 	reg->after_load(state_restored, this);
 }
 

@@ -35,6 +35,8 @@ public:
 		uint8_t pending;
 		bool looped;
 		bool active;
+		/* at the next step, back to the start: its source voice has wrapped */
+		bool restart;
 	};
 
 	/* `wave_bus` is the wave space the board decodes, 16 banks of 1M 16-bit words, 0-7 the ROMs' and 8-15 the card's; a
@@ -48,6 +50,8 @@ public:
 	void write(unsigned offset, uint16_t data, uint16_t mask = 0xffff);
 	/* up to KORG_FRAMES frames into out, for a KorgWs89 */
 	void run(int frames);
+	/* frames from `first` on, the voices one after another */
+	void run_voices(int first, int frames);
 	void state(core::StateRegistry *reg);
 
 	const core::Bus *wave;
