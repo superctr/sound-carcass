@@ -344,6 +344,63 @@ bool scemu_set_digital_input(scemu_t *m, int pair, uint32_t rate, bool emphasis)
 	return !m->error;
 }
 
+const scemu_jack_t *scemu_input_jacks(const scemu_t *m, int *count)
+{
+	const scemu_model_info_t &info = info_of(m->model);
+	const int n = m->board->inputs() ? info.input_jack_count : 0;
+	if (count)
+		*count = n;
+	return n ? info.input_jacks : nullptr;
+}
+
+int scemu_input_jack(const scemu_t *m, const char *key)
+{
+	int count;
+	const scemu_jack_t *jacks = scemu_input_jacks(m, &count);
+	for (int n = 0; key && n < count; n++)
+		if (!strcmp(jacks[n].key, key))
+			return n;
+	return -1;
+}
+
+bool scemu_set_input_plugs(scemu_t *m, uint32_t plugged)
+{
+	int count;
+	const scemu_jack_t *jacks = scemu_input_jacks(m, &count);
+	if (!count)
+	{
+		m->error = "the machine has no analog input jacks";
+		return false;
+	}
+	const uint32_t all = count >= 32 ? ~0u : (1u << count) - 1;
+	m->plugs = plugged | ~all;
+	bool routed = false;
+	for (int pair = 0; pair < SCEMU_MAX_INPUTS; pair++)
+		for (int c = 0; c < 2; c++)
+			m->route[pair][c] = (int8_t)c;
+	for (int n = 0; n < count; n++)
+	{
+		const scemu_jack_t &j = jacks[n];
+		const int k = j.normal;
+		int8_t from = -1;
+		if (m->plugs >> n & 1)
+			from = (int8_t)j.channel;
+		else if (k >= 0 && k < count && (m->plugs >> k & 1))
+			from = (int8_t)jacks[k].channel;
+		m->route[j.pair][j.channel] = from;
+		routed |= from != j.channel;
+	}
+	m->routed = routed;
+	return true;
+}
+
+uint32_t scemu_input_plugs(const scemu_t *m)
+{
+	int count;
+	scemu_input_jacks(m, &count);
+	return count >= 32 ? m->plugs : m->plugs & ((1u << count) - 1);
+}
+
 bool scemu_set_option_board(scemu_t *m, bool fitted)
 {
 	m->error = m->board->set_option_board(fitted);
@@ -537,7 +594,13 @@ void scemu_process(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_
 		for (int pair = 0; pair < inputs; pair++)
 		{
 			const int32_t *s = in && in[pair] ? in[pair] + 2 * n : nullptr;
-			takes->input(pair, s ? s[0] : 0, s ? s[1] : 0);
+			if (s && m->routed)
+			{
+				const int8_t l = m->route[pair][0], r = m->route[pair][1];
+				takes->input(pair, l < 0 ? 0 : s[l], r < 0 ? 0 : s[r]);
+			}
+			else
+				takes->input(pair, s ? s[0] : 0, s ? s[1] : 0);
 		}
 		b.run_frame();
 		for (int pair = 0; pair < pairs; pair++)

@@ -161,6 +161,24 @@ typedef struct scemu_pair
 	                                  * scemu_set_digital_input */
 } scemu_pair_t;
 
+/* A jack of an analog pair, as the panel names it, with what its switch contact does while no plug is in it.  A pair
+ * may have one jack a channel, one jack for both (a single INPUT, its pair's left channel; the right is not heard),
+ * or none (a digital input).  A jack that is empty gives its channel nothing: its contact grounds the line,
+ * or the line hangs on the stage's own resistor to ground, or, on the S-770, takes the rear XLR's, which the library
+ * does not model.  Where `normal` names another jack, the contact instead joins this jack's line to that jack's tip
+ * while this one is empty, so that a lone plug in that one feeds both channels (INPUT R normalled to INPUT L (MONO)).
+ * The library takes the source as stiff: the second stage on it does not change its voltage. */
+typedef struct scemu_jack
+{
+	const char *name;                /* as the panel prints it: "INPUT L (MONO)" */
+	const char *key;                 /* as the panel maps name the socket, unique among the model's jacks of one
+	                                  * direction: "in-l" on a rear panel, "input-l" and "mic" on a front one */
+	int pair;                        /* the pair of scemu_process it belongs to */
+	int channel;                     /* 0 left, 1 right */
+	int normal;                      /* the jack, by its index in the model's list, whose signal this one's channel
+	                                  * carries while it is empty; -1 for none */
+} scemu_jack_t;
+
 /* A MIDI port of a machine's, an input or an output, as scemu_midi_write's and the MIDI out callback's port numbers
  * count them, named as the panel names its jacks or, on the SD-80 and SD-90, as the parts they play. */
 typedef struct scemu_midi_port
@@ -188,6 +206,9 @@ typedef struct scemu_model_info
 	int output_count;
 	const scemu_pair_t *inputs;
 	int input_count;
+	/* the jacks of its analog input pairs, in the order scemu_set_input_plugs numbers them */
+	const scemu_jack_t *input_jacks;
+	int input_jack_count;
 	/* its MIDI ports, in port order */
 	const scemu_midi_port_t *midi_inputs;
 	int midi_input_count;
@@ -528,6 +549,22 @@ unsigned scemu_simm(const scemu_t *m, int slot);
  * scemu_error for a pair that is not a digital input or a rate its receiver does not take (the S-7xx take 32000,
  * 44100 and 48000). */
 bool scemu_set_digital_input(scemu_t *m, int pair, uint32_t rate, bool emphasis);
+
+/* Which jacks of the analog input pairs have a plug in: bit n for the model's jack n (scemu_input_jacks, the model
+ * info's input_jacks).  Every jack has one as a machine starts, and the pairs are heard as scemu_process gives them.
+ * The host gives each plugged jack's signal on its channel of the pair as before; an empty jack's channel of the
+ * frames is not heard, and the pair carries what the jacks' contacts make of it: an empty jack's channel silent, or,
+ * where the jack is normalled, the signal of the jack it is normalled to while that one has a plug.  A plug in INPUT
+ * L (MONO) alone thus feeds both channels at its own level.  The contacts sit at the jacks, ahead of every stage of
+ * the circuit, the analog input stage's model included.  Bits past the model's jacks are ignored.  From the next
+ * frame on; no allocation and no lock, for the thread that runs scemu_process.  It is the host's fact, like the
+ * levels: no state holds it, and it stays as it was set through a reset and a load.  False with scemu_error on a
+ * machine without analog input jacks. */
+const scemu_jack_t *scemu_input_jacks(const scemu_t *m, int *count);
+/* a jack's index by its key, or -1 */
+int scemu_input_jack(const scemu_t *m, const char *key);
+bool scemu_set_input_plugs(scemu_t *m, uint32_t plugged);
+uint32_t scemu_input_plugs(const scemu_t *m);
 
 /* The option board of a model's sockets (option_board): the S-760's OP-760-1, its CRT (a video output), its mouse and
  * remote port (scemu_set_ext_port) and its digital input (scemu_set_digital_input), all emulated.  None is fitted at first.  The firmware looks for

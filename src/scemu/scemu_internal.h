@@ -42,6 +42,9 @@ struct scemu_machine
 	std::unique_ptr<uint8_t[]> fresh; /* while it is, the machine as reset, a state */
 	size_t fresh_size;
 	int computer_switch = -1;         /* the rear switch as the host set it, or -1; a power cycle keeps it */
+	uint32_t plugs = ~0u;             /* the input jacks with a plug in, as the host set them */
+	bool routed = false;              /* some input channel is not its own: route[] applies */
+	int8_t route[SCEMU_MAX_INPUTS][2] = {}; /* each input channel's source as the jacks make it: 0 left, 1 right, -1 none */
 };
 
 
