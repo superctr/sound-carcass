@@ -555,10 +555,11 @@ unsigned scemu_simm(const scemu_t *m, int slot);
  * sampling rate and whether it is marked as recorded with pre-emphasis; rate 0 is nothing plugged in, as at first.
  * The receiver reports a signal as locked, with its rate and emphasis.  The host gives the pair's frames at the
  * machine's own rate (scemu_sample_rate), converted from the signal's where they differ; on a machine that takes its
- * clock from the input while it samples (the S-7xx), that rate is the signal's, and the host follows it.  A signal
- * declared and a NULL pair is digital silence.  No state holds it; it stays as it was set through a load.  False with
- * scemu_error for a pair that is not a digital input or a rate its receiver does not take (the S-7xx take 32000,
- * 44100 and 48000). */
+ * clock from the input while it samples (the S-7xx), that rate is the signal's, and the host follows it.  A host either
+ * declares the signal here and converts its frames itself, or leaves both to the receiver in the host library's
+ * host/digital.h, which takes the signal at its own rate.  A signal declared and a NULL pair is digital silence.  No
+ * state holds it; it stays as it was set through a load.  False with scemu_error for a pair that is not a digital
+ * input or a rate its receiver does not take (the S-7xx take 32000, 44100 and 48000). */
 bool scemu_set_digital_input(scemu_t *m, int pair, uint32_t rate, bool emphasis);
 
 /* Which jacks of the analog input pairs have a plug in: bit n for the model's jack n (scemu_input_jacks, the model
