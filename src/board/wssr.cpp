@@ -376,6 +376,8 @@ void Wssr::run_frame()
 			out[i] = muted() ? 0 : analog_out.out[i];
 	}
 
+	if (!hd44780.out.display_on || muted())
+		stable_since_ = frame_;
 	if ((frame_ & 1023) == 0 && memcmp(lcd_seen_.data(), hd44780.out.ddram, sizeof(lcd_seen_)) != 0)
 	{
 		memcpy(lcd_seen_.data(), hd44780.out.ddram, sizeof(lcd_seen_));
@@ -384,10 +386,10 @@ void Wssr::run_frame()
 	frame_++;
 }
 
+/* the display lit, still and past the logo, and the outputs open, for a second */
 bool Wssr::idle() const
 {
-	return hd44780.out.display_on && !muted() && !lcd_shows(&hd44780.out, "TION SR")
-		&& frame_ - stable_since_ >= (uint64_t)WS_SAMPLE_RATE * WS_SETTLE_SECONDS;
+	return !lcd_shows(&hd44780.out, "TION SR") && frame_ - stable_since_ >= (uint64_t)WS_SAMPLE_RATE * WS_SETTLE_SECONDS;
 }
 
 /* ---------------------------------------------------------------- the state */
