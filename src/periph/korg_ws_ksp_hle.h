@@ -40,8 +40,9 @@ public:
 	/* its ready line, to the CPU's interrupt; the level it drives on the CPU's receive line */
 	bool request;
 	bool rxd;
-	/* P20-P23 and P30-P33, as last sent */
+	/* P20-P23 and P30-P33, as last sent; whether the CPU has sent either since power-on */
 	std::array<uint8_t, KORG_WS_KSP_PORTS> port;
+	bool port_sent;
 
 private:
 	static bool state_restored(void *user);

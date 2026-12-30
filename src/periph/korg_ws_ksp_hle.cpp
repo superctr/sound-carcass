@@ -28,6 +28,7 @@ void KorgWsKspHle::power_on()
 	request = false;
 	rxd = true;
 	port = {};
+	port_sent = false;
 	due = NEVER;
 	running_ = false;
 	srdy_ = false;
@@ -83,7 +84,10 @@ void KorgWsKspHle::bit(bool level, uint64_t now)
 	if ((rx_ & 0xf0) == SELECT)
 		select_ = rx_ & 1;
 	else if ((rx_ & 0xf0) == PORT)
+	{
 		port[select_] = rx_ & 0x0f;
+		port_sent = true;
+	}
 	due = now + gap_;
 }
 
@@ -114,6 +118,7 @@ void KorgWsKspHle::state(core::StateRegistry *reg)
 	reg->array(15, queue_);
 	reg->var(16, head_);
 	reg->var(17, tail_);
+	reg->flag(18, port_sent);
 }
 
 }
