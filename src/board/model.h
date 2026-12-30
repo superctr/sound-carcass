@@ -66,6 +66,7 @@ inline const scemu_midi_port_t MIDI_OUT_ONE[] = { { "MIDI OUT", "out" } };
 }
 
 #define SCEMU_PAIRS(list, n) .outputs = list, .output_count = n
+#define SCEMU_JACKS(list) .input_jacks = list, .input_jack_count = (int)(sizeof(list) / sizeof(list[0]))
 #define SCEMU_MIDI(in, out) .midi_inputs = in, .midi_input_count = sizeof(in) / sizeof(in[0]), .midi_outputs = out, \
 	.midi_output_count = (int)(sizeof(out) / sizeof(out[0]))
 #define SCEMU_ANALOG(list) .analog_variants = list, .analog_variant_count = (int)(sizeof(list) / sizeof(list[0]))

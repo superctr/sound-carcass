@@ -569,10 +569,13 @@ const scemu_pair_t OUT_SD90[] = { { "OUTPUT 1", "out1", true, false }, { "OUTPUT
                                          { "REC OUT", "rec", false, false } };
 const scemu_pair_t IN_SD90[] = { { "LINE IN", "line", true, false }, { "MIC/GUITAR", "mic", true, false },
                                         { "OPTICAL IN", "digital", true, true }, { "COAXIAL IN", "coaxial", true, true }, { "USB", "usb", true, true } };
+/* LINE IN on the rear, MIC/GUITAR on the front, a single jack its pair's left channel */
+const scemu_jack_t JACKS_SD90[] = { { "INPUT L (LINE IN)", "in-l", 0, 0, -1 }, { "INPUT R (LINE IN)", "in-r", 0, 1, -1 },
+                                    { "MIC/GUITAR", "mic-guitar", 1, 0, -1 } };
 const scemu_midi_port_t MIDI_IN_SD90[] = { { "PART A", "a" }, { "PART B", "b" } };
 
 const Model MODELS[] = {
-	{ 12, { SCEMU_MODEL("sd90", "SD-90", "SD"), .emulated = true, SCEMU_PAIRS(OUT_SD90, 4), .inputs = IN_SD90, .input_count = 5, SCEMU_MIDI(MIDI_IN_SD90, MIDI_OUT_ONE),
+	{ 12, { SCEMU_MODEL("sd90", "SD-90", "SD"), .emulated = true, SCEMU_PAIRS(OUT_SD90, 4), .inputs = IN_SD90, .input_count = 5, SCEMU_JACKS(JACKS_SD90), SCEMU_MIDI(MIDI_IN_SD90, MIDI_OUT_ONE),
 		  .usb = true, .cd_input = true },
 	  &Sd90::type, 20, 0, 0, true, false, false },
 };
