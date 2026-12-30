@@ -42,6 +42,13 @@ constexpr int CONTROL_MAX = 1023;
 constexpr uint8_t PORT0_LAMPS = 0x09;
 constexpr uint8_t PORT0_MUTE = 0x04;
 
+/* 1M and 0.001 uF at the gates, -12 V and +5 V; 4.7 uF into 100K || 100K || 10K, and 10 uF behind into
+   100K || (1K + 10K || 50K) */
+constexpr double MUTE_BEFORE = 1.0 / (1.0 / 100e3 + 1.0 / 100e3 + 1.0 / 10e3);
+constexpr double MUTE_WIPER = 1e3 + 10e3 * 50e3 / 60e3;
+constexpr KorgMute::Circuit MUTE = { 1e6 * 0.001e-6, -12.0, 5.0, 3.6, MUTE_BEFORE * 4.7e-6,
+	100e3 * MUTE_WIPER / (100e3 + MUTE_WIPER) * 10e-6 };
+
 constexpr uint32_t ENCODER_CLOCKS = WSAD_CPU_CLOCK / 4000;
 constexpr uint64_t NEVER = UINT64_MAX;
 
@@ -334,6 +341,8 @@ bool Wsad::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	controls_ = { 512, 512, 0, 0 };
 	t6963c.init(T6963C_MEMORY_SIZE, 6, WSAD_SCREEN_WIDTH / 6, WSAD_SCREEN_HEIGHT / 8);
 	t6963c.set_cg_rom(cg_rom_.get());
+	mute.init(MUTE, WSAD_SAMPLE_RATE);
+	analog_out.init(&analog::korg_out_circuits[analog::KORG_OUT_WSAD], &analog_model_);
 	return mde.init(&jit_);
 }
 
@@ -362,6 +371,9 @@ void Wsad::reset()
 	dial_pending_ = 0;
 	encoder_due_ = NEVER;
 	out = {};
+	mute.reset();
+	mute_circuit_ = false;
+	analog_out.reset();
 	midi_line_.reset();
 	frame_ = 0;
 	stable_since_ = 0;
@@ -402,7 +414,27 @@ void Wsad::run_frame()
 		cpu.run((int)std::max<uint64_t>(next - now, 1));
 	}
 
-	ws_chips_frame(tg, df, mde, out, (ksp.port[0] & PORT0_MUTE) != 0);
+	const bool muted = (ksp.port[0] & PORT0_MUTE) != 0;
+	if (!analog_out.on)
+	{
+		ws_chips_frame(tg, df, mde, out, muted);
+		mute_circuit_ = false;
+	}
+	else
+	{
+		std::array<int32_t, KORG_MUTE_CHANNELS> words;
+		ws_chips_frame(tg, df, mde, words, false);
+		analog_out.run(words.data(), WSAD_SAMPLE_RATE);
+		std::copy_n(analog_out.out, KORG_MUTE_CHANNELS, words.begin());
+		mute.set(muted);
+		if (!mute_circuit_)
+		{
+			mute.settle();
+			mute_circuit_ = true;
+		}
+		mute.run(words);
+		out = mute.out;
+	}
 
 	if ((frame_ & 1023) == 0)
 	{
@@ -433,6 +465,7 @@ bool Wsad::state_restored(void *user)
 		|| (b->encoder_due_ != NEVER && b->encoder_due_ > b->cpu.clock() + ENCODER_CLOCKS))
 		return false;
 	b->map_memory();
+	b->mute_circuit_ = false;
 	b->blank_ram_ = false;
 	return true;
 }
@@ -505,6 +538,8 @@ uint64_t Wsad::frame() const { return frame_; }
 uint64_t Wsad::rom_id() const { return waves_.id(rom_id_); }
 uint32_t Wsad::sample_rate() const { return WSAD_SAMPLE_RATE; }
 int Wsad::output_count() const { return 2; }
+
+analog::Stage *Wsad::analog() { return &analog_out; }
 
 int32_t Wsad::output(int pair, int channel) const
 {
@@ -579,7 +614,8 @@ const scemu_jack_t OUT_JACKS_WSAD[] = {
 const Model MODELS[] = {
 	{ 39, { SCEMU_MODEL("wsad", "Wavestation A/D", "Wavestation"), .emulated = true, .headless = false,
 		  .sockets = { .pcm_card = true, .data_card = true, .data_card_kind = "PROG card" },
-		  SCEMU_PAIRS(OUT_WSAD, 2), SCEMU_OUT_JACKS(OUT_JACKS_WSAD), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), .maker = "Korg" },
+		  SCEMU_PAIRS(OUT_WSAD, 2), SCEMU_OUT_JACKS(OUT_JACKS_WSAD), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE),
+		  SCEMU_ANALOG(analog::standard_variants), .maker = "Korg" },
 	  &Wsad::type, 46, 0, WS_PROG_CARD_SIZE, false, true, false },
 };
 

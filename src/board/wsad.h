@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include "scemu/scemu.h"
+#include "analog/korg_out.h"
 #include "board/board.h"
 #include "board/ws_shared.h"
 #include "core/bus.h"
@@ -15,6 +16,7 @@
 #include "dsp/korg_df88.h"
 #include "dsp/korg_mde.h"
 #include "dsp/korg_tg88.h"
+#include "periph/korg_mute.h"
 #include "periph/korg_ws_ksp_hle.h"
 #include "periph/t6963c.h"
 
@@ -36,6 +38,7 @@ namespace scemu::board
  *   panel    T6963C LCD of 240 x 64 at 100000 (data) and 104000 (command); 27 keys, the joystick, the pedals and the
  *            two lamps through a panel processor on ASCI1; the VALUE encoder on CTS0 and CTS1
  *   MIDI     ASCI0, 31250 baud
+ *   outputs  PCM54HP into four sample-and-holds, two low-passes and a muting JFET an output; the analog stage an option
  * A frame is one sample: the H16 runs its 320 clocks, then the chips one frame. */
 
 constexpr uint32_t WSAD_SAMPLE_RATE = WS_SAMPLE_RATE;
@@ -78,6 +81,7 @@ public:
 	uint32_t sample_rate() const override;
 	int output_count() const override;
 	int32_t output(int pair, int channel) const override;
+	analog::Stage *analog() override;
 	core::MidiQueue *midi() override;
 	void set_midi_out(scemu_midi_out_fn fn, void *user) override;
 	scemu_display_kind_t display_kind() const override;
@@ -105,6 +109,8 @@ public:
 	periph::KorgWsKspHle ksp{};
 	periph::T6963c t6963c{};
 	WsProgCard card;
+	analog::Stage analog_out{};
+	periph::KorgMute mute{};
 	/* the outputs as the jacks have them, the MDE's words through the mute */
 	std::array<int32_t, 4> out{};
 
@@ -129,6 +135,9 @@ private:
 	static bool state_restored(void *user);
 
 	core::JitAlloc jit_{};
+	analog::Linear analog_model_{};
+	/* the mute's circuit in use, with the analog stage: off, the mute is a switch */
+	bool mute_circuit_{};
 	WsWaves waves_{};
 	std::unique_ptr<uint8_t[]> cg_rom_;
 	bool blank_ram_{};
