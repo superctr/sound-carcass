@@ -34,22 +34,17 @@ void KorgKspHle::power_on()
 	running_ = false;
 	input = 0;
 	column_ = 0;
-	head_ = tail_ = 0;
+	clear();
 	switches_seen_ = {};
 	analog_seen_ = {};
 }
 
-void KorgKspHle::queue(uint8_t data)
-{
-	queue_[head_++] = data;
-}
-
-void KorgKspHle::scan(bool all)
+void KorgKspEvents::scan(bool all, bool every_switch, int channels)
 {
 	for (int line = 0; line < KORG_KSP_LINES; line++)
 	{
 		const uint8_t now = switches[line];
-		const uint8_t changed = all ? 0xff : now ^ switches_seen_[line];
+		const uint8_t changed = all ? (every_switch ? 0xff : 0) : now ^ switches_seen_[line];
 		switches_seen_[line] = now;
 		for (int bit = 0; bit < 8; bit++)
 			if ((changed >> bit) & 1)
@@ -58,7 +53,7 @@ void KorgKspHle::scan(bool all)
 				queue((uint8_t)(line * 8 + bit));
 			}
 	}
-	for (int channel = 0; channel < KORG_KSP_CHANNELS; channel++)
+	for (int channel = 0; channel < channels; channel++)
 		if (all || analog[channel] != analog_seen_[channel])
 		{
 			analog_seen_[channel] = analog[channel];
@@ -72,10 +67,10 @@ void KorgKspHle::run(bool on, uint64_t now)
 	if (on == running_)
 		return;
 	running_ = on;
-	head_ = tail_ = 0;
+	clear();
 	request = false;
 	if (on)
-		scan(true);
+		scan(true, true, KORG_KSP_CHANNELS);
 	due = on ? now + start_ : NEVER;
 }
 
@@ -83,8 +78,8 @@ void KorgKspHle::poll(uint64_t now)
 {
 	if (now < due)
 		return;
-	if (head_ == tail_)
-		scan(false);
+	if (!queued())
+		scan(false, true, KORG_KSP_CHANNELS);
 	due = NEVER;
 	request = true;
 }
@@ -102,7 +97,7 @@ uint8_t KorgKspHle::read(uint64_t now)
 	request = false;
 	if (running_)
 		due = now + gap_;
-	return head_ != tail_ ? queue_[tail_++] : 0;
+	return queued() ? take() : 0;
 }
 
 /* the column the lamps are shifted by */
