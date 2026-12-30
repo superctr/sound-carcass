@@ -277,6 +277,20 @@ struct WsMidi
 
 /* the chips one frame, the DF88's buses B and C into the MDE's third and second inputs, and the MDE's four words
    through the mute to the jacks */
+/* GLOBAL's settings an editor needs, over a memory the OS has filled: memory protect off, MIDI parameter changes taken
+   (a blank SR's OS has them the other way) */
+struct WsMidiDefaults
+{
+	uint32_t protect;
+	uint32_t parameters;
+};
+
+inline void ws_midi_defaults(uint8_t *ram, WsMidiDefaults at)
+{
+	ram[at.protect] = 0;
+	ram[at.parameters] = 1;
+}
+
 inline void ws_chips_frame(dsp::KorgTg88 &tg, dsp::KorgDf88 &df, dsp::KorgMde &mde, std::array<int32_t, 4> &out, bool muted)
 {
 	tg.run(1);

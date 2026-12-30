@@ -125,6 +125,8 @@ private:
 	analog::Linear analog_model_{};
 	WsWaves waves_{};
 	bool blank_ram_{};
+	/* a blank memory's MIDI defaults, set once its first boot is done */
+	bool defaults_pending_{};
 	uint64_t rom_id_{};
 
 	bool booted_{};

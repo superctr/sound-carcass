@@ -322,9 +322,14 @@ void Wssr::power_chips()
 	mde.power_on();
 }
 
+constexpr WsMidiDefaults MIDI_DEFAULTS = { 0x448d, 0x4499 };
+
 void Wssr::reset()
 {
 	blank_ram_ = std::all_of(ram.get(), ram.get() + WS_RAM_SIZE, [](uint8_t b) { return b == 0; });
+	if (!blank_ram_)
+		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
+	defaults_pending_ = blank_ram_;
 	cpu.cycles = 0;
 	cpu.reset();
 	booted_ = false;
@@ -384,6 +389,11 @@ void Wssr::run_frame()
 		stable_since_ = frame_;
 	}
 	frame_++;
+	if (defaults_pending_ && idle())
+	{
+		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
+		defaults_pending_ = false;
+	}
 }
 
 /* the display lit, still and past the logo, and the outputs open, for a second */
@@ -402,6 +412,7 @@ bool Wssr::state_restored(void *user)
 		return false;
 	b->map_memory();
 	b->blank_ram_ = false;
+	b->defaults_pending_ = false;
 	return true;
 }
 
@@ -513,6 +524,8 @@ bool Wssr::nvram_set(const void *buffer, size_t size)
 	if (size != WS_RAM_SIZE)
 		return false;
 	memcpy(ram.get(), buffer, WS_RAM_SIZE);
+	if (!std::all_of(ram.get(), ram.get() + WS_RAM_SIZE, [](uint8_t b) { return b == 0; }))
+		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
 	return true;
 }
 

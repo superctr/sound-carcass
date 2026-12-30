@@ -369,9 +369,14 @@ void Wsad::power_chips()
 	mde.power_on();
 }
 
+constexpr WsMidiDefaults MIDI_DEFAULTS = { 0x47e5, 0x47f1 };
+
 void Wsad::reset()
 {
 	blank_ram_ = std::all_of(ram.get(), ram.get() + WSAD_RAM_SIZE, [](uint8_t b) { return b == 0; });
+	if (!blank_ram_)
+		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
+	defaults_pending_ = blank_ram_;
 	cpu.cycles = 0;
 	cpu.reset();
 	booted_ = false;
@@ -471,6 +476,11 @@ void Wsad::run_frame()
 		}
 	}
 	frame_++;
+	if (defaults_pending_ && idle())
+	{
+		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
+		defaults_pending_ = false;
+	}
 }
 
 /* the screen lit and still, and the outputs open since the OS first set the mute's line, for a second */
@@ -492,6 +502,7 @@ bool Wsad::state_restored(void *user)
 	b->waves_.inputs_heard(b->latches[0] || b->latches[1]);
 	b->mute_circuit_ = false;
 	b->blank_ram_ = false;
+	b->defaults_pending_ = false;
 	return true;
 }
 
@@ -605,6 +616,8 @@ bool Wsad::nvram_set(const void *buffer, size_t size)
 	if (size != WSAD_RAM_SIZE)
 		return false;
 	memcpy(ram.get(), buffer, WSAD_RAM_SIZE);
+	if (!std::all_of(ram.get(), ram.get() + WSAD_RAM_SIZE, [](uint8_t b) { return b == 0; }))
+		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
 	return true;
 }
 

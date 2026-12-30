@@ -147,6 +147,8 @@ private:
 	WsWaves waves_{};
 	std::unique_ptr<uint8_t[]> cg_rom_;
 	bool blank_ram_{};
+	/* a blank memory's MIDI defaults, set once its first boot is done */
+	bool defaults_pending_{};
 	uint64_t rom_id_{};
 
 	bool booted_{};
