@@ -917,7 +917,7 @@ static void usage(const char *argv0)
 		"       [--option-board] [--digital-input [KEY=]RATE[+emphasis]] [--video-every SECONDS [--video-png PREFIX]]\n"
 		"       [--ext-port none|mouse|rc100|rc100+mouse] [--mouse SECONDS DX DY] [--click SECONDS left|right [HOLD]]\n"
 		"       [--pointer SECONDS X Y] [--remote SECONDS KEY [HOLD]] [--remote-dial SECONDS STEPS]\n"
-		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--analog[=VARIANT]] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked] [--fix-dt1-dp]\n"
+		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--plug KEY,...|none] [--analog[=VARIANT]] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked] [--fix-dt1-dp]\n"
 		"       [--map sc55|sc88|sc88pro|sc8850] [--computer midi|pc1|pc2|usb] [--start-up midi|usb] [--midi-out FILE]\n"
 		"       [--dump-ram DIR BASE SIZE --dump-at SECONDS ...] [--program-id]\n"
 		"       [--usb-in SECONDS] [--usb-out SECONDS] (the USB cable put in or taken out then; --usb: in from power-on)\n"
@@ -1165,6 +1165,7 @@ int main(int argc, char **argv)
 	/* --analog[=VARIANT]: the analog output stage on, at a variant the model names */
 	const char *analog = NULL;
 	const char *digital_spec[SCEMU_MAX_INPUTS];
+	const char *plug_spec = NULL;
 	int digital_spec_count = 0;
 	const char *ext_port = NULL;
 	/* --dump-ram: the CPU's space from BASE, SIZE bytes, into DIR/ram_NN.bin at each --dump-at, the lamps (scemu_leds)
@@ -1335,6 +1336,8 @@ int main(int argc, char **argv)
 			all_outputs = true;
 		else if (!strcmp(argv[n], "--input") && n + 1 < argc && input_spec_count < SCEMU_MAX_INPUTS)
 			input_spec[input_spec_count++] = argv[++n];
+		else if (!strcmp(argv[n], "--plug") && n + 1 < argc)
+			plug_spec = argv[++n];
 		else if (!strcmp(argv[n], "--active-sensing"))
 			active_sensing = true;
 		else if (!strcmp(argv[n], "--analog"))
@@ -1773,6 +1776,37 @@ int main(int argc, char **argv)
 		if (pair < 0 || !scemu_set_digital_input(m, pair, (uint32_t)strtoul(rate_text, NULL, 10), strstr(rate_text, "+emphasis") != NULL))
 		{
 			fprintf(stderr, "--digital-input %s: %s\n", digital_spec[k], pair < 0 ? "no such digital input" : scemu_error(m));
+			return 1;
+		}
+	}
+	/* --plug: the input jacks with a plug in, by their keys, the rest empty */
+	if (plug_spec)
+	{
+		int count;
+		const scemu_jack_t *jacks = scemu_input_jacks(m, &count);
+		uint32_t plugged = 0;
+		for (const char *p = plug_spec; strcmp(plug_spec, "none") && *p;)
+		{
+			const char *end = strchr(p, ',');
+			const size_t len = end ? (size_t)(end - p) : strlen(p);
+			int jack = -1;
+			for (int j = 0; j < count && jack < 0; j++)
+				if (strlen(jacks[j].key) == len && !strncmp(jacks[j].key, p, len))
+					jack = j;
+			if (jack < 0)
+			{
+				fprintf(stderr, "--plug %s: the %s's input jacks are", plug_spec, scemu_model_info(model)->title);
+				for (int j = 0; j < count; j++)
+					fprintf(stderr, "%s %s (%s)", j ? "," : "", jacks[j].key, jacks[j].name);
+				fprintf(stderr, "%s\n", count ? "" : " none");
+				return 2;
+			}
+			plugged |= 1u << jack;
+			p += len + (end ? 1 : 0);
+		}
+		if (!scemu_set_input_plugs(m, plugged))
+		{
+			fprintf(stderr, "--plug %s: %s\n", plug_spec, scemu_error(m));
 			return 1;
 		}
 	}
