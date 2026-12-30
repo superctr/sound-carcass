@@ -311,6 +311,7 @@ bool Wssr::init(const scemu_roms_t *roms, const scemu_config_t *config)
 
 	df.set_shift(6);
 	hd44780.init();
+	analog_out.init(&analog::korg_out_circuits[analog::KORG_OUT_WSAD], &analog_model_);
 	return mde.init(&jit_);
 }
 
@@ -339,6 +340,7 @@ void Wssr::reset()
 	cpu.set_cts(0, true);
 	cpu.set_cts(1, true);
 	out = {};
+	analog_out.reset();
 	midi_line_.reset();
 	frame_ = 0;
 	stable_since_ = 0;
@@ -364,7 +366,15 @@ void Wssr::run_frame()
 	while (cpu.clock() < until)
 		cpu.run((int)std::max<uint64_t>(until - cpu.clock(), 1));
 
-	ws_chips_frame(tg, df, mde, out, muted());
+	if (!analog_out.on)
+		ws_chips_frame(tg, df, mde, out, muted());
+	else
+	{
+		ws_chips_frame(tg, df, mde, out, false);
+		analog_out.run(out.data(), WS_SAMPLE_RATE);
+		for (size_t i = 0; i < out.size(); i++)
+			out[i] = muted() ? 0 : analog_out.out[i];
+	}
 
 	if ((frame_ & 1023) == 0 && memcmp(lcd_seen_.data(), hd44780.out.ddram, sizeof(lcd_seen_)) != 0)
 	{
@@ -459,6 +469,8 @@ std::unique_ptr<Board> Wssr::create(const scemu_roms_t *roms, const scemu_config
 }
 
 uint64_t Wssr::frame() const { return frame_; }
+
+analog::Stage *Wssr::analog() { return &analog_out; }
 uint64_t Wssr::rom_id() const { return waves_.id(rom_id_); }
 uint32_t Wssr::sample_rate() const { return WS_SAMPLE_RATE; }
 int Wssr::output_count() const { return 2; }
@@ -534,7 +546,8 @@ const scemu_jack_t OUT_JACKS_WSSR[] = {
 const Model MODELS[] = {
 	{ 40, { SCEMU_MODEL("wssr", "Wavestation SR", "Wavestation"), .emulated = true, .headless = false,
 		  .sockets = { .pcm_card = true, .data_card = true, .data_card_kind = "PROG card" },
-		  SCEMU_PAIRS(OUT_WSSR, 2), SCEMU_OUT_JACKS(OUT_JACKS_WSSR), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), .maker = "Korg" },
+		  SCEMU_PAIRS(OUT_WSSR, 2), SCEMU_OUT_JACKS(OUT_JACKS_WSSR), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE),
+		  SCEMU_ANALOG(analog::standard_variants), .maker = "Korg" },
 	  &Wssr::type, 47, 0, WS_PROG_CARD_SIZE, false, true, false },
 };
 

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include "scemu/scemu.h"
+#include "analog/korg_out.h"
 #include "board/board.h"
 #include "board/ws_shared.h"
 #include "core/bus.h"
@@ -78,6 +79,7 @@ public:
 	bool has_board(scemu_slot_kind_t kind, int slot) const override;
 	Slots *slots() override { return this; }
 	DataCard *data_card() override { return &card; }
+	analog::Stage *analog() override;
 
 	/* port B as the lamps and the display read it */
 	uint8_t panel() const { return panel_; }
@@ -94,6 +96,8 @@ public:
 	WsProgCard card;
 	/* the outputs as the jacks have them, the MDE's words through the mute */
 	std::array<int32_t, 4> out{};
+	/* the A/D's output stage, the SR's own not being drawn; the mute a switch after it */
+	analog::Stage analog_out{};
 
 private:
 	Wssr();
@@ -118,6 +122,7 @@ private:
 	static bool state_restored(void *user);
 
 	core::JitAlloc jit_{};
+	analog::Linear analog_model_{};
 	WsWaves waves_{};
 	bool blank_ram_{};
 	uint64_t rom_id_{};
