@@ -40,7 +40,7 @@ static bool shape_voice(KorgWs89::Voice &v, const uint16_t *curve, bool steady, 
 	int32_t last = v.last, state = v.state;
 	if (steady && !(state >> 9) && look_up(curve, word[0]) == last)
 	{
-		word[0] = state >> 4;
+		word[0] = (state >> 4) * 2;
 		return true;
 	}
 	if (steady)
@@ -50,7 +50,7 @@ static bool shape_voice(KorgWs89::Voice &v, const uint16_t *curve, bool steady, 
 		const int32_t value = look_up(curve, word[f]);
 		state += value - last - (state >> 9);
 		last = value;
-		word[f] = state >> 4;
+		word[f] = (state >> 4) * 2;
 	}
 	v.last = last;
 	v.state = state;
@@ -63,8 +63,13 @@ void KorgWs89::run(Korg01wVoices &words, int frames)
 	{
 		Voice &v = voices[n];
 		const uint32_t bit = 1u << n;
-		if (!(v.shape & BYPASS)
-			&& !shape_voice(v, &table[(v.shape & (KORG_WS89_CURVES - 1)) * KORG_WS89_CURVE], words.steady & bit, words.word[n].data(), frames))
+		int32_t *const word = words.word[n].data();
+		if (v.shape & BYPASS)
+		{
+			for (int f = 0; f < ((words.steady & bit) ? 1 : frames); f++)
+				word[f] *= 2;
+		}
+		else if (!shape_voice(v, &table[(v.shape & (KORG_WS89_CURVES - 1)) * KORG_WS89_CURVE], words.steady & bit, word, frames))
 			words.steady &= ~bit;
 	}
 }

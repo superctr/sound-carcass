@@ -85,24 +85,24 @@ static int32_t level_after(const KorgDf88::Ramp &r, int32_t rate, int frames)
 	return rate > 0 ? std::min(level, limit_of(r)) : rate < 0 ? std::max(level, limit_of(r)) : level;
 }
 
-/* a symmetric filter of three words, the last of them the newest; every word in the chip is a multiple of 16 here */
+/* a symmetric filter of three words, the last of them the newest; every word in the chip is a multiple of 8 here */
 static void emphasise(KorgDf88::Voice &v, const int32_t *in, bool steady, int32_t depth, int32_t *word, int frames)
 {
 	int32_t x[KORG_FRAMES + 2];
-	x[0] = v.input[1] >> 4;
-	x[1] = v.input[0] >> 4;
+	x[0] = v.input[1] >> 3;
+	x[1] = v.input[0] >> 3;
 	if (steady)
 		std::fill(x + 2, x + 2 + frames, in[0]);
 	else
 		std::copy(in, in + frames, x + 2);
 	if (depth)
 		for (int f = 0; f < frames; f++)
-			word[f] = x[f + 1] * 16 - (((2 * x[f + 1] - x[f + 2] - x[f]) * depth) >> 4);
+			word[f] = x[f + 1] * 8 - (((2 * x[f + 1] - x[f + 2] - x[f]) * depth) >> 5);
 	else
 		for (int f = 0; f < frames; f++)
-			word[f] = x[f + 1] * 16;
-	v.input[0] = x[frames + 1] * 16;
-	v.input[1] = x[frames] * 16;
+			word[f] = x[f + 1] * 8;
+	v.input[0] = x[frames + 1] * 8;
+	v.input[1] = x[frames] * 8;
 }
 
 /* the four poles over the frames, the coefficient of frame f being 0x8000 - pole(f) */
@@ -137,7 +137,7 @@ static bool settled(const KorgDf88::Voice &v, int32_t input, int64_t gain)
 static bool filter_voice(KorgDf88::Voice &v, const int32_t *in, bool steady, int32_t depth, int32_t rate, int32_t *word, int frames)
 {
 	const bool resting = at_rest(v.pole, rate);
-	if (steady && settled(v, in[0] * 16, resting ? 0x8000 - v.pole.level : 0x8000))
+	if (steady && settled(v, in[0] * 8, resting ? 0x8000 - v.pole.level : 0x8000))
 	{
 		if (!resting)
 			v.pole.level = level_after(v.pole, rate, frames);
