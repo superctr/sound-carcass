@@ -16,9 +16,8 @@ using namespace scemu::cpu;
 using namespace scemu::dsp;
 using namespace scemu::periph;
 
-constexpr uint32_t BOOT_FIRST = 0xc00000u;
-constexpr uint32_t BOOT_END = 0xc80000u;
-constexpr uint32_t ROM_BASE = 0xc00000u;
+constexpr uint32_t ROM_BASE = WS_ROM_BASE;
+constexpr uint32_t CARD_BASE = 0x040000u;
 constexpr uint32_t TG88_BASE = 0x080000u;
 constexpr uint32_t DF88_BASE = 0x0c0000u;
 constexpr uint32_t CHIP_SIZE = 0x400u;
@@ -28,14 +27,9 @@ constexpr uint32_t LCD_END = 0x108000u;
 constexpr uint32_t MDE_BASE = 0x140000u;
 constexpr uint32_t MDE_SIZE = 0x10u;
 
-/* the TG88's wave space: the chip's bank number with bit 3 turned, and the sockets in banks 8 to 11 */
-constexpr uint32_t WAVE_FIRST = 8 * WSAD_BANK_WORDS;
-constexpr uint32_t WAVE_BANKS = 4;
-constexpr uint32_t NARROW_WORDS = 0x100000u;          /* two 8-bit chips of 512 KB */
-constexpr uint32_t WIDE_WORDS = 0x80000u;             /* a 16-bit pair of them */
-constexpr uint32_t BASE_WIDE = 1 * WSAD_BANK_WORDS;
-constexpr uint32_t EX_NARROW = 2 * WSAD_BANK_WORDS + 0x80000u;
-constexpr uint32_t EX_WIDE = 3 * WSAD_BANK_WORDS + 0x80000u;
+/* the PCM card in the TG88's wave space, the wave ROM decoder's fifth select */
+constexpr uint32_t PCM_CARD_FIRST = 10 * WS_BANK_WORDS;
+constexpr uint32_t PCM_CARD_WINDOW = 0x80000u;
 /* the chips in the order the ROM set lists them: the base's IC8, IC7 (8 bits), IC6, IC5 (low byte, high byte); the
    EX's IC3, IC2 (8 bits), IC4, IC1 (low byte, high byte) */
 enum { BASE_LOW_HALF, BASE_HIGH_HALF, BASE_LOW_BYTE, BASE_HIGH_BYTE, EX_LOW_HALF, EX_HIGH_HALF, EX_LOW_BYTE, EX_HIGH_BYTE };
@@ -50,7 +44,6 @@ constexpr uint8_t PORT0_MUTE = 0x04;
 
 constexpr uint32_t ENCODER_CLOCKS = WSAD_CPU_CLOCK / 4000;
 constexpr uint64_t NEVER = UINT64_MAX;
-constexpr int32_t WORD_SCALE = 16;            /* the converter's 20 bits in a word of 24 */
 
 static const MatrixKey KEYS[] =
 {
@@ -83,7 +76,7 @@ const char *Wsad::validate_roms(const scemu_roms_t *roms)
 /* the program ROM is at 0 until the first access to its own place, then the RAM */
 void Wsad::boot(uint32_t address)
 {
-	if (booted_ || address < BOOT_FIRST || address >= BOOT_END)
+	if (booted_ || address < WS_BOOT_FIRST || address >= WS_BOOT_END)
 		return;
 	booted_ = true;
 	map_memory();
@@ -150,6 +143,8 @@ uint8_t Wsad::bus_read8(void *user, uint32_t address)
 	b->boot(address);
 	if (address >= ROM_BASE && address < ROM_BASE + WSAD_ROM_SIZE)
 		return b->program_rom[address - ROM_BASE];
+	if (ws_prog_card_at(address, CARD_BASE))
+		return ws_prog_card_read8(b->card, address, CARD_BASE);
 	if (is_chip(address))
 	{
 		if ((address & 1) && address >= LCD_DATA && address < LCD_END)
@@ -163,7 +158,9 @@ void Wsad::bus_write8(void *user, uint32_t address, uint8_t data)
 {
 	Wsad *b = static_cast<Wsad *>(user);
 	b->boot(address);
-	if (is_chip(address))
+	if (ws_prog_card_at(address, CARD_BASE))
+		ws_prog_card_write8(b->card, address, CARD_BASE, data);
+	else if (is_chip(address))
 		b->chip_write(address & ~1u, (uint16_t)(data << 8 | data), address & 1 ? 0x00ff : 0xff00);
 }
 
@@ -173,6 +170,8 @@ uint16_t Wsad::bus_read16(void *user, uint32_t address)
 	b->boot(address);
 	if (address >= ROM_BASE && address < ROM_BASE + WSAD_ROM_SIZE)
 		return (uint16_t)(b->program_rom[address - ROM_BASE] << 8 | b->program_rom[address - ROM_BASE + 1]);
+	if (ws_prog_card_at(address, CARD_BASE))
+		return (uint16_t)(ws_prog_card_read8(b->card, address, CARD_BASE) << 8);
 	return is_chip(address) ? b->chip_read(address) : 0;
 }
 
@@ -180,7 +179,9 @@ void Wsad::bus_write16(void *user, uint32_t address, uint16_t data)
 {
 	Wsad *b = static_cast<Wsad *>(user);
 	b->boot(address);
-	if (is_chip(address))
+	if (ws_prog_card_at(address, CARD_BASE))
+		ws_prog_card_write8(b->card, address, CARD_BASE, (uint8_t)(data >> 8));
+	else if (is_chip(address))
 		b->chip_write(address, data, 0xffff);
 }
 
@@ -201,22 +202,8 @@ void Wsad::bus_txd(void *user, int channel, bool level)
 		b->ksp_lines();
 		return;
 	}
-	/* MIDI OUT: a start bit, eight data bits, the stop bit left with the line at rest */
-	if (b->midi_out_bits_ == 0)
-	{
-		if (!level)
-		{
-			b->midi_out_bits_ = 1;
-			b->midi_out_byte_ = 0;
-		}
-		return;
-	}
-	b->midi_out_byte_ = (uint8_t)(b->midi_out_byte_ | (level ? 1 : 0) << (b->midi_out_bits_ - 1));
-	if (++b->midi_out_bits_ <= 8)
-		return;
-	b->midi_out_bits_ = 0;
-	if (b->midi_out_)
-		b->midi_out_(0, &b->midi_out_byte_, 1, b->midi_out_user_);
+	if (b->midi_line_.out(level) && b->midi_out_)
+		b->midi_out_(0, &b->midi_line_.out_byte, 1, b->midi_out_user_);
 }
 
 void Wsad::bus_rts(void *user, int channel, bool level)
@@ -274,12 +261,31 @@ int Wsad::control_get(int number) const
 
 uint32_t Wsad::leds() const { return ksp.port[0] & PORT0_LAMPS; }
 
+/* ---------------------------------------------------------------- the cards */
+
+/* DCD0 low with a PROG card in, DCD1 high with a PCM card */
+void Wsad::card_lines()
+{
+	cpu.set_dcd(0, card.size == 0);
+	cpu.set_dcd(1, waves_.card());
+}
+
+const char *Wsad::set_board(scemu_slot_kind_t kind, int slot, const void *image, size_t size)
+{
+	if (kind != SCEMU_SLOT_PCM || slot != 0)
+		return "no such socket";
+	const char *error = waves_.set_card(image, size);
+	if (!error)
+		card_lines();
+	return error;
+}
+
+bool Wsad::has_board(scemu_slot_kind_t kind, int slot) const { return kind == SCEMU_SLOT_PCM && slot == 0 && waves_.card(); }
+
 /* ---------------------------------------------------------------- lifetime */
 
-static uint32_t silent(void *user, uint32_t address)
+Wsad::Wsad() : card(WS_PROG_CARD_SIZES, 1, "PROG cards are 32 KB")
 {
-	(void)user, (void)address;
-	return 0;
 }
 
 bool Wsad::init(const scemu_roms_t *roms, const scemu_config_t *config)
@@ -288,24 +294,18 @@ bool Wsad::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	jit_.init(config);
 	program_rom.reset(new (std::nothrow) uint8_t[WSAD_ROM_SIZE]);
 	ram.reset(new (std::nothrow) uint8_t[WSAD_RAM_SIZE]());
-	waves_.reset(new (std::nothrow) uint16_t[WAVE_BANKS * WSAD_BANK_WORDS]());
-	if (!program_rom || !ram || !waves_)
+	if (!program_rom || !ram || !waves_.init(PCM_CARD_FIRST, PCM_CARD_WINDOW, 2 * WsWaves::CARD_LEAST_WORDS, "PCM cards are up to 512 KB"))
 		return false;
 	memcpy(program_rom.get(), roms->program_rom, WSAD_ROM_SIZE);
 
 	const auto chip = [roms](int n) { return static_cast<const uint8_t *>(roms->wave_chip[n]); };
-	const auto narrow = [this, chip](uint32_t at, int low, int high) {
-		for (uint32_t n = 0; n < NARROW_WORDS; n++)
-			waves_[at + n] = (uint16_t)((n < WSAD_WAVE_CHIP_SIZE ? chip(low)[n] : chip(high)[n - WSAD_WAVE_CHIP_SIZE]) << 8);
-	};
-	const auto wide = [this, chip](uint32_t at, int low, int high) {
-		for (uint32_t n = 0; n < WIDE_WORDS; n++)
-			waves_[at + n] = (uint16_t)(chip(high)[n] << 8 | chip(low)[n]);
-	};
-	narrow(0, BASE_LOW_HALF, BASE_HIGH_HALF);
-	wide(BASE_WIDE, BASE_LOW_BYTE, BASE_HIGH_BYTE);
-	narrow(EX_NARROW, EX_LOW_HALF, EX_HIGH_HALF);
-	wide(EX_WIDE, EX_LOW_BYTE, EX_HIGH_BYTE);
+	const uint32_t half = (uint32_t)WSAD_WAVE_CHIP_SIZE;
+	waves_.narrow(WsWaves::BASE_NARROW, chip(BASE_LOW_HALF), half);
+	waves_.narrow(WsWaves::BASE_NARROW + half, chip(BASE_HIGH_HALF), half);
+	waves_.wide(WsWaves::BASE_WIDE, chip(BASE_LOW_BYTE), chip(BASE_HIGH_BYTE), half);
+	waves_.narrow(WsWaves::EX_NARROW, chip(EX_LOW_HALF), half);
+	waves_.narrow(WsWaves::EX_NARROW + half, chip(EX_HIGH_HALF), half);
+	waves_.wide(WsWaves::EX_WIDE, chip(EX_LOW_BYTE), chip(EX_HIGH_BYTE), half);
 
 	if (roms->lcd_rom && roms->lcd_rom_size == T6963C_CG_ROM_SIZE)
 	{
@@ -329,8 +329,6 @@ bool Wsad::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	bus.user = this;
 	cpu.init(&bus);
 
-	wave_space_.init(16, silent, this);
-	wave_space_.map_memory(WAVE_FIRST, WAVE_BANKS * WSAD_BANK_WORDS, static_cast<const void *>(waves_.get()), 0);
 	df.set_shift(7);
 	ksp.init(WSAD_CPU_CLOCK, KSP_CHANNELS);
 	controls_ = { 512, 512, 0, 0 };
@@ -341,7 +339,7 @@ bool Wsad::init(const scemu_roms_t *roms, const scemu_config_t *config)
 
 void Wsad::power_chips()
 {
-	tg.init(&wave_space_.bus);
+	tg.init(&waves_.space.bus);
 	df.init();
 	mde.power_on();
 }
@@ -353,8 +351,7 @@ void Wsad::reset()
 	cpu.reset();
 	booted_ = false;
 	map_memory();
-	cpu.set_dcd(0, true);
-	cpu.set_dcd(1, true);
+	card_lines();
 	power_chips();
 	ksp.power_on();
 	ksp.analog = { BATTERY_GOOD, BATTERY_GOOD, 0, 0, 0, 0, 0, 0 };
@@ -365,10 +362,7 @@ void Wsad::reset()
 	dial_pending_ = 0;
 	encoder_due_ = NEVER;
 	out = {};
-	midi_in_shift_ = 0;
-	midi_in_bits_ = 0;
-	midi_out_bits_ = 0;
-	midi_out_byte_ = 0;
+	midi_line_.reset();
 	frame_ = 0;
 	stable_since_ = 0;
 	screen_seen_ = 0;
@@ -380,24 +374,15 @@ void Wsad::reset()
 /* a byte into the shifter: the start bit, eight data bits, the stop bit, a frame each */
 bool Wsad::midi_take(void *user, int port, uint8_t byte)
 {
-	Wsad *b = static_cast<Wsad *>(user);
 	(void)port;
-	if (b->midi_in_bits_)
-		return false;
-	b->midi_in_shift_ = (uint16_t)(byte << 1 | 0x200);
-	b->midi_in_bits_ = 10;
-	return true;
+	return static_cast<Wsad *>(user)->midi_line_.take(byte);
 }
 
 void Wsad::run_frame()
 {
 	midi_.deliver((uint32_t)frame_, midi_take, this);
-	if (midi_in_bits_)
-	{
-		cpu.set_rxd(0, midi_in_shift_ & 1);
-		midi_in_shift_ >>= 1;
-		midi_in_bits_--;
-	}
+	midi_line_.frame(cpu);
+	card_lines();
 
 	const uint64_t until = (frame_ + 1) * WSAD_FRAME_CLOCKS;
 	while (cpu.clock() < until)
@@ -417,12 +402,7 @@ void Wsad::run_frame()
 		cpu.run((int)std::max<uint64_t>(next - now, 1));
 	}
 
-	tg.run(1);
-	df.run(tg.out, 1);
-	mde.run(df.buses, 1);
-	const bool muted = (ksp.port[0] & PORT0_MUTE) != 0;
-	for (int n = 0; n < 4; n++)
-		out[n] = muted ? 0 : mde.out.word[n][0] * WORD_SCALE;
+	ws_chips_frame(tg, df, mde, out, (ksp.port[0] & PORT0_MUTE) != 0);
 
 	if ((frame_ & 1023) == 0)
 	{
@@ -440,7 +420,7 @@ void Wsad::run_frame()
 
 bool Wsad::idle() const
 {
-	return t6963c.display && !(ksp.port[0] & PORT0_MUTE) && frame_ - stable_since_ >= (uint64_t)WSAD_SAMPLE_RATE * WSAD_SETTLE_SECONDS;
+	return t6963c.display && !(ksp.port[0] & PORT0_MUTE) && frame_ - stable_since_ >= (uint64_t)WSAD_SAMPLE_RATE * WS_SETTLE_SECONDS;
 }
 
 /* ---------------------------------------------------------------- the state */
@@ -449,7 +429,7 @@ bool Wsad::state_restored(void *user)
 {
 	Wsad *b = static_cast<Wsad *>(user);
 	const uint64_t ahead = b->cpu.clock() - b->frame_ * WSAD_FRAME_CLOCKS;
-	if (ahead >= WSAD_CPU_CLOCK || b->midi_in_bits_ > 10 || b->midi_out_bits_ > 8
+	if (ahead >= WSAD_CPU_CLOCK || !b->midi_line_.whole() || !b->card.whole()
 		|| (b->encoder_due_ != NEVER && b->encoder_due_ > b->cpu.clock() + ENCODER_CLOCKS))
 		return false;
 	b->map_memory();
@@ -464,10 +444,10 @@ void Wsad::state_register(StateRegistry *reg)
 	reg->var(2, dial_pending_);
 	reg->var(3, encoder_phase_);
 	reg->array(4, controls_);
-	reg->var(5, midi_in_shift_);
-	reg->var(6, midi_in_bits_);
-	reg->var(7, midi_out_bits_);
-	reg->var(8, midi_out_byte_);
+	reg->var(5, midi_line_.in_shift);
+	reg->var(6, midi_line_.in_bits);
+	reg->var(7, midi_line_.out_bits);
+	reg->var(8, midi_line_.out_byte);
 	reg->var(9, frame_);
 	reg->var(10, stable_since_);
 	reg->var(11, screen_seen_);
@@ -479,6 +459,8 @@ void Wsad::state_register(StateRegistry *reg)
 
 	reg->chunk("RAM ");
 	reg->block(1, ram.get(), WSAD_RAM_SIZE);
+
+	ws_prog_card_state(reg, card);
 
 	reg->chunk("TG88");
 	tg.state(reg);
@@ -520,7 +502,7 @@ std::unique_ptr<Board> Wsad::create(const scemu_roms_t *roms, const scemu_config
 }
 
 uint64_t Wsad::frame() const { return frame_; }
-uint64_t Wsad::rom_id() const { return rom_id_; }
+uint64_t Wsad::rom_id() const { return waves_.id(rom_id_); }
 uint32_t Wsad::sample_rate() const { return WSAD_SAMPLE_RATE; }
 int Wsad::output_count() const { return 2; }
 
@@ -569,18 +551,14 @@ void Wsad::read(scemu_space_t space, uint32_t address, uint8_t *buffer, size_t c
 {
 	if (space == SCEMU_SPACE_WAVE)
 	{
-		wave_space_.peek(address, buffer, count, width);
+		waves_.space.peek(address, buffer, count, width);
 		return;
 	}
 	for (size_t n = 0; n < count; n++)
 	{
 		const uint32_t a = (address + (uint32_t)n) & 0xffffff;
-		if (a < WSAD_RAM_SIZE)
-			buffer[n] = booted_ ? ram[a] : program_rom[a];
-		else if (a >= ROM_BASE && a < ROM_BASE + WSAD_ROM_SIZE)
-			buffer[n] = program_rom[a - ROM_BASE];
-		else
-			buffer[n] = 0;
+		buffer[n] = ws_prog_card_at(a, CARD_BASE) ? ws_prog_card_read8(card, a, CARD_BASE)
+			: ws_peek(ram.get(), program_rom.get(), WSAD_ROM_SIZE, booted_, a);
 	}
 }
 
@@ -600,8 +578,9 @@ const scemu_jack_t OUT_JACKS_WSAD[] = {
 
 const Model MODELS[] = {
 	{ 39, { SCEMU_MODEL("wsad", "Wavestation A/D", "Wavestation"), .emulated = true, .headless = false,
+		  .sockets = { .pcm_card = true, .data_card = true, .data_card_kind = "PROG card" },
 		  SCEMU_PAIRS(OUT_WSAD, 2), SCEMU_OUT_JACKS(OUT_JACKS_WSAD), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), .maker = "Korg" },
-	  &Wsad::type, 46, 0, 0, false, true, false },
+	  &Wsad::type, 46, 0, WS_PROG_CARD_SIZE, false, true, false },
 };
 
 }
