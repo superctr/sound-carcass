@@ -43,7 +43,9 @@ typedef struct scemu_machine scemu_t;
  * character ROM as lcd_rom.
  * The Wavestation A/D: its two EPROMs interleaved in 256 kB, IC41's bytes (the high ones) the even ones; its eight 512 kB
  * wave ROMs, the base's IC8 and IC7 (8 bits), IC6 and IC5 (the low and high byte), then the EX's IC3 and IC2, IC4 and IC1;
- * and the T6963C's character ROM as lcd_rom. */
+ * and the T6963C's character ROM as lcd_rom.
+ * The Wavestation SR: its two EPROMs interleaved in 512 kB, IC22's bytes (the high ones) the even ones; its four 1 MB wave
+ * ROMs 814 (IC1), 815 (IC2), 816 (IC3) and 817 (IC4). */
 typedef struct scemu_roms
 {
 	const void *boot_rom;
@@ -458,6 +460,10 @@ typedef enum scemu_button
 	/* the Wavestation A/D's, beside the number keys, ENTER, EXIT, COMPARE, INC, DEC and the cursor keys: its soft keys
 	 * are F1 to F6, JUMP/MARK JUMP */
 	SCEMU_BUTTON_MINUS,           /* the number keys' - */
+	SCEMU_BUTTON_MIDI,            /* the Wavestation SR's MIDI */
+	/* the Wavestation SR's, beside PERF (PERFORM), EDIT, PAGE+ (PAGE_UP), PAGE- (PAGE_DOWN), +1/YES (INC), -1/NO (DEC),
+	 * BANK, WRITE/COMPARE (WRITE), MIDI/GLOBAL (MIDI) and the cursor keys */
+	SCEMU_BUTTON_MULTI,
 	SCEMU_BUTTON_COUNT
 } scemu_button_t;
 
@@ -1241,6 +1247,16 @@ typedef enum scemu_wsad_led
 	SCEMU_WSAD_LED_COMPARE = 0,
 	SCEMU_WSAD_LED_MIDI = 3,
 } scemu_wsad_led_t;
+
+/* The Wavestation SR's lamps, as bits of scemu_leds: its port B's bits 0 to 3, and MULTI, lit while PERF is not. */
+typedef enum scemu_wssr_led
+{
+	SCEMU_WSSR_LED_WRITE_COMPARE = 0,
+	SCEMU_WSSR_LED_PERF = 1,
+	SCEMU_WSSR_LED_EDIT = 2,
+	SCEMU_WSSR_LED_MIDI = 3,
+	SCEMU_WSSR_LED_MULTI = 4,
+} scemu_wssr_led_t;
 
 /* The Sound Canvases' rear-panel computer switch, read by the firmware once as it comes up (the SC-8820 asks its USB
  * controller).  MAC is the SC-8850's USB position; on the SC-8820 PC2 is its Mac position and MAC its USB one.  On the

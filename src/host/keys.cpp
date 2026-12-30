@@ -138,6 +138,9 @@ static const key_name_t WS_KEYS[] = {
 	{ "soft-5", SCEMU_BUTTON_F5 }, { "soft-6", SCEMU_BUTTON_F6 }, { "cursor-up", SCEMU_BUTTON_CURSOR_UP },
 	{ "cursor-down", SCEMU_BUTTON_CURSOR_DOWN }, { "cursor-left", SCEMU_BUTTON_CURSOR_LEFT }, { "cursor-right", SCEMU_BUTTON_CURSOR_RIGHT },
 	{ "jump-mark", SCEMU_BUTTON_JUMP }, { "minus", SCEMU_BUTTON_MINUS },
+	{ "perf", SCEMU_BUTTON_PERFORM }, { "multi", SCEMU_BUTTON_MULTI }, { "page-plus", SCEMU_BUTTON_PAGE_UP },
+	{ "page-minus", SCEMU_BUTTON_PAGE_DOWN }, { "plus-yes", SCEMU_BUTTON_INC }, { "minus-no", SCEMU_BUTTON_DEC },
+	{ "write-compare", SCEMU_BUTTON_WRITE }, { "midi-global", SCEMU_BUTTON_MIDI },
 };
 
 static const model_keys_t OWN_KEYS[] =

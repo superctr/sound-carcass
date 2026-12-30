@@ -48,7 +48,7 @@ in the message.  scgui and the plugin keep them as `file_MODEL_ROLE` in `setting
 |---|---|
 | `program` | the program ROM or flash, in the byte order of the newest dump listed |
 | `cpu` | the CPU's internal ROM (the SC-55s, SC-8820, SC-8850, JVs, XVs); the SP-700's boot EPROM |
-| `even`, `odd` | the two halves of a program in two EPROMs (the M1R, the 01R/W, the Wavestation A/D) |
+| `even`, `odd` | the two halves of a program in two EPROMs (the M1R, the 01R/W, the Wavestation A/D and SR) |
 | `wave1` and on | the wave chips, in the tables' order |
 | `wave` | the whole wave set in one file: descrambled and joined, or a JV's chips end to end |
 | `tone` | the SC-8850's tone flash; the M1R's table ROM |
@@ -300,8 +300,23 @@ high level.  The SC-8850 has no sub-CPU.
 - **Program**: 1.25 is taken where both are found; a profile's version picks 1.18.
 - **Sounds**: a blank memory is filled by the program at its first start; the battery
   memory file is the whole 128 KiB of RAM.
-- **Panel and outputs**: the VALUE dial, the joystick; outputs 1/L and 2/R, 3 and 4.  Not there yet: the card slots,
-  the audio inputs.
+- **Slots**: a PROG card of 32 KiB; a PCM card up to 512 KiB, of the M1's form (the Wavestation's own cards, and the
+  M1's, which its program takes too).
+- **Panel and outputs**: the VALUE dial, the joystick; outputs 1/L and 2/R, 3 and 4.  Not there yet: the audio inputs.
+
+## Wavestation SR
+
+| image | size | CRC32 |
+|---|---|---|
+| program ROM 1.15, the high EPROM (ic22; `even`) | 256 KiB | `8307a5da` |
+| program ROM 1.15, the low EPROM (ic23; `odd`) | 256 KiB | `2d367253` |
+| wave ROMs 814 (ic1), 815 (ic2), 816 (ic3), 817 (ic4) (`wave1` to `wave4`) | 1 MiB each | `b41506f3` `9acf8ed1` `6c5987b3` `78765e22` |
+
+- **Sounds**: a blank memory is filled by the program at its first start; the battery memory file is the whole
+  128 KiB of RAM.
+- **Slots**: a PROG card of 32 KiB; a PCM card up to 16 MiB, the 01/W's.
+- **Panel and outputs**: its fourteen keys and five lamps; outputs 1/L and 2/R, 3 and 4.  VOLUME is the output
+  stage's alone.
 
 ## The mouse and the RC-100 (S-760, S-770, S-750)
 

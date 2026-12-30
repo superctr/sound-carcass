@@ -28,6 +28,7 @@ typedef struct glass_def
 #define XV_OFF { 0xb8, 0xc6, 0x60 }
 #define SC_SEG { 0x20, 0x10, 0x00 }
 static const glass_def_t GLASSES[] = {
+	{ "wssr", GLASS_CHARACTER, 16, 0, 0, 0.9f, { 0x2a, 0x33, 0x12 }, { 0x2a, 0x33, 0x12 }, true, 0.1f },
 	{ "xv3080", GLASS_CHARACTER, 40, 0, 0, 0.9f, XV_ON, XV_OFF, false, 0 },
 	{ "xv5080", GLASS_BITMAP, 0, 320, 80, 0.9f, XV_ON, XV_OFF, false, 0 },
 	{ "jv2080", GLASS_BITMAP, 0, 320, 80, 0.9f, XV_ON, XV_OFF, false, 0 },
