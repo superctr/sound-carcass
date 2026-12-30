@@ -29,6 +29,8 @@ Families are not set against each other: their sounds differ too much for one to
 | | S-770, S-750 | −15.30 | +6.02 dB |
 | Korg | M1R | −25.9 (programs' median, not a sine) | 0 dB |
 | | 01R/W | −17.6 | −8.34 dB |
+| | Wavestation A/D | −13.8 | −11.51 dB |
+| | Wavestation SR | −13.6 | −11.77 dB |
 
 The JV-1080's own factory patches, sent to the XVs and the Fantom as JV-1080 patches, play a median 5.5 to 6.3 dB
 louder there than on the JV-1080, so the gap holds beyond the sine.
@@ -59,6 +61,13 @@ Each machine plays a sine on one part, at full level and velocity, with no rever
   the analog stages are; its fixed gain is the one MAME's driver gives the pair.  A check: L-706-03 "Saxes Menu",
   the same five notes rendered in MAME on both, came out within 0.0-0.6 dB.  The SP-700 takes the S-760's
   scales; its level against the S-760 is not measured.
+- **M1R, 01R/W**: rendered, with the analog stage on: every second program of the first bank of the factory memory plays C3, C4, E4 and
+  G4 at velocity 100, and the level is the mean square from 50 ms to 0.9 s after the notes, the median of the fifty.  At its own level the
+  01R/W's factory songs reach full scale, so its fixed gain is a cut.
+- **Wavestation A/D, SR**: the same, on every performance of the bank a cold boot starts in (fifty: they have no factory memory to
+  load), the A/D with its analog stage on, the SR without, having none.  Each is set level with the 01R/W as its gain leaves it,
+  measured again the same way: −17.0 dBFS, so −25.3 after its cut.  Unscaled, the A/D's stage reaches 1.15 of full scale on these
+  chords, the SR's words full scale.
 
 The note is C4 at velocity 127 with CC7 and CC11 at 127, held four seconds; the level is the RMS of both channels
 over the held note, its first and last half second left out, at the knob's 64.  Every render was checked to be a
