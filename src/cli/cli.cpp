@@ -917,7 +917,7 @@ static void usage(const char *argv0)
 		"       [--option-board] [--digital-input [KEY=]RATE[+emphasis]] [--video-every SECONDS [--video-png PREFIX]]\n"
 		"       [--ext-port none|mouse|rc100|rc100+mouse] [--mouse SECONDS DX DY] [--click SECONDS left|right [HOLD]]\n"
 		"       [--pointer SECONDS X Y] [--remote SECONDS KEY [HOLD]] [--remote-dial SECONDS STEPS]\n"
-		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--plug KEY,...|none] [--analog[=VARIANT]] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked] [--fix-dt1-dp]\n"
+		"       [--lcd-every SECONDS [--lcd-pgm PREFIX]] [--no-boot] [--no-factory | --factory] [--raw words.bin] [--all-outputs] [--input PAIR=FILE.wav] [--plug [in:|out:]KEY,...|none|in:none|out:none] [--analog[=VARIANT]] [--active-sensing] [--midi-rate BAUD] [--no-jit] [--fix-timer-relink] [--fix-xfer-masked] [--fix-dt1-dp]\n"
 		"       [--map sc55|sc88|sc88pro|sc8850] [--computer midi|pc1|pc2|usb] [--start-up midi|usb] [--midi-out FILE]\n"
 		"       [--dump-ram DIR BASE SIZE --dump-at SECONDS ...] [--program-id]\n"
 		"       [--usb-in SECONDS] [--usb-out SECONDS] (the USB cable put in or taken out then; --usb: in from power-on)\n"
@@ -926,6 +926,8 @@ static void usage(const char *argv0)
 		"       (--usb-sysex: to the USB MIDI port where the machine has one, xx the Roland checksum; replies printed)\n"
 		"       [--scsi-host ID] [--sample-target ID] [--sample-receive SECONDS N FILE] [--sample-send SECONDS N FILE] ...\n"
 		"       (an S-760's sample N, 0-511, by its Remote Mode over SCSI, the unit put in it by the run's MIDI: FILE its record and segments)\n"
+		"       (--plug: the jacks with a plug in, by the panel's keys; in a direction named, every jack not named is empty, the other\n"
+		"        direction stays plugged; in: or out: picks the inputs' or the outputs' key where both have it; none: no input jack)\n"
 		"buttons, by the editor's panels' names (host/keys.c):");
 	for (int n = 0; scemu_key_at(n); n++)
 		fprintf(stderr, " %s", scemu_key_at(n));
@@ -1779,36 +1781,63 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	}
-	/* --plug: the input jacks with a plug in, by their keys, the rest empty */
+	/* --plug: the jacks with a plug in, by their keys; a direction named has only those, the other is left plugged */
 	if (plug_spec)
 	{
-		int count;
-		const scemu_jack_t *jacks = scemu_input_jacks(m, &count);
-		uint32_t plugged = 0;
-		for (const char *p = plug_spec; strcmp(plug_spec, "none") && *p;)
+		int counts[2];
+		const scemu_jack_t *jacks[2] = { scemu_input_jacks(m, &counts[0]), scemu_output_jacks(m, &counts[1]) };
+		const char *const way[2] = { "input", "output" };
+		uint32_t plugged[2] = { 0, 0 };
+		bool named[2] = { false, false };
+		for (const char *p = plug_spec; *p;)
 		{
 			const char *end = strchr(p, ',');
-			const size_t len = end ? (size_t)(end - p) : strlen(p);
-			int jack = -1;
-			for (int j = 0; j < count && jack < 0; j++)
-				if (strlen(jacks[j].key) == len && !strncmp(jacks[j].key, p, len))
-					jack = j;
-			if (jack < 0)
+			size_t len = end ? (size_t)(end - p) : strlen(p);
+			const char *word = p;
+			p += len + (end ? 1 : 0);
+			int only = -1;
+			if (len > 3 && !strncmp(word, "in:", 3))
+				only = 0, word += 3, len -= 3;
+			else if (len > 4 && !strncmp(word, "out:", 4))
+				only = 1, word += 4, len -= 4;
+			if (len == 4 && !strncmp(word, "none", 4))
 			{
-				fprintf(stderr, "--plug %s: the %s's input jacks are", plug_spec, scemu_model_info(model)->title);
-				for (int j = 0; j < count; j++)
-					fprintf(stderr, "%s %s (%s)", j ? "," : "", jacks[j].key, jacks[j].name);
-				fprintf(stderr, "%s\n", count ? "" : " none");
+				named[only < 0 ? 0 : only] = true;
+				continue;
+			}
+			int found[2] = { -1, -1 };
+			for (int d = 0; d < 2; d++)
+				for (int j = 0; (only < 0 || only == d) && j < counts[d] && found[d] < 0; j++)
+					if (strlen(jacks[d][j].key) == len && !strncmp(jacks[d][j].key, word, len))
+						found[d] = j;
+			if (found[0] >= 0 && found[1] >= 0)
+			{
+				fprintf(stderr, "--plug %s: %.*s is an input's key and an output's: give in: or out:\n", plug_spec, (int)len, word);
 				return 2;
 			}
-			plugged |= 1u << jack;
-			p += len + (end ? 1 : 0);
+			const int d = found[0] >= 0 ? 0 : 1;
+			if (found[d] < 0)
+			{
+				fprintf(stderr, "--plug %s: no jack %.*s; the %s's", plug_spec, (int)len, word, scemu_model_info(model)->title);
+				for (int e = 0; e < 2; e++)
+				{
+					fprintf(stderr, "%s %s jacks are", e ? ";" : "", way[e]);
+					for (int j = 0; j < counts[e]; j++)
+						fprintf(stderr, "%s %s (%s)", j ? "," : "", jacks[e][j].key, jacks[e][j].name);
+					fprintf(stderr, "%s", counts[e] ? "" : " none");
+				}
+				fprintf(stderr, "\n");
+				return 2;
+			}
+			plugged[d] |= 1u << found[d];
+			named[d] = true;
 		}
-		if (!scemu_set_input_plugs(m, plugged))
-		{
-			fprintf(stderr, "--plug %s: %s\n", plug_spec, scemu_error(m));
-			return 1;
-		}
+		for (int d = 0; d < 2; d++)
+			if (named[d] && !(d ? scemu_set_output_plugs(m, plugged[d]) : scemu_set_input_plugs(m, plugged[d])))
+			{
+				fprintf(stderr, "--plug %s: %s\n", plug_spec, scemu_error(m));
+				return 1;
+			}
 	}
 	/* --input PAIR=FILE: the pair by its key or its number from 1, the file's words from the first frame, silence after.
 	 * A file at another rate than the machine's is converted to the machine's, the whole file once for each rate the
