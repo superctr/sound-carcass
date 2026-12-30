@@ -36,6 +36,23 @@ the variant beside it where a machine has more than one) or from the VOLUME knob
 the profile (`analog = no`, `analog_variant = NAME`); `scgui --no-analog` leaves it out whatever a profile says.  In
 the plugin it is the parameter Analog output stage, with Analog output variant where there is a choice.
 
+The analog input pairs have jacks, and the jacks' switch contacts change what a pair carries when a jack is empty.
+`scemu_input_jacks` lists a model's (also its info's `input_jacks`): each with its name, its key as the panel maps
+name the socket (`in-l`, `in-r` on a rear panel, `input-l`, `mic-guitar` on a front one), its pair and channel, and
+`normal`, the jack whose signal its channel carries while it is empty.  `scemu_set_input_plugs` takes which have a
+plug in, a bit a jack; every jack has one as a machine starts, so a host that never calls it hears the pairs as
+before.  The host gives a plugged jack's signal on its channel of the pair, as it always has, and the contacts make
+the rest, ahead of every stage of the circuit:
+
+| Machines | An empty jack |
+|---|---|
+| S-760, S-770, S-750, SD-90 LINE IN | its channel silent (grounded, or on its stage's resistor; on the S-770 the rear XLR's, not modelled) |
+| SD-90 MIC/GUITAR | silence |
+
+A host that routes a mono source to a pair plugs the pair's left jack alone, and an empty pair is no plug at all.
+Which jacks have a plug is the host's fact: no state holds it, and a reset or a load leaves it as set.
+`scemu-cli --plug KEY,...` plugs the jacks named and leaves the rest empty (`--plug none`: every jack empty).
+
 ## Tools
 
 `scgui` is the player: the machine's front panel and its editor in one window, played from the computer's MIDI
