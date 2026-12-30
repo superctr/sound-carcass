@@ -59,6 +59,10 @@ extern const size_t all_models_count;
 /* the pairs and ports several boards share, as the rear panels name them */
 inline const scemu_pair_t OUT_ONE[] = { { "OUTPUT", "out", true, false } };
 inline const scemu_pair_t OUT_TWO[] = { { "OUTPUT 1", "out1", true, false }, { "OUTPUT 2", "out2", true, false } };
+/* the output jacks: pin jacks, which have no contacts, as OUTPUT and OUTPUT 1 and 2 name them on a rear panel */
+inline const scemu_jack_t OUT_JACKS_LR[] = { { "OUTPUT L", "out-l", 0, 0, -1 }, { "OUTPUT R", "out-r", 0, 1, -1 } };
+inline const scemu_jack_t OUT_JACKS_TWO[] = { { "OUTPUT 1 L", "out1-l", 0, 0, -1 }, { "OUTPUT 1 R", "out1-r", 0, 1, -1 },
+                                               { "OUTPUT 2 L", "out2-l", 1, 0, -1 }, { "OUTPUT 2 R", "out2-r", 1, 1, -1 } };
 inline const scemu_midi_port_t MIDI_IN_ONE[] = { { "MIDI IN", "in" } };
 inline const scemu_midi_port_t MIDI_IN_AB[] = { { "MIDI IN A", "a" }, { "MIDI IN B", "b" } };
 inline const scemu_midi_port_t MIDI_OUT_ONE[] = { { "MIDI OUT", "out" } };
@@ -70,6 +74,7 @@ inline const scemu_midi_port_t MIDI_OUT_ONE[] = { { "MIDI OUT", "out" } };
 #define SCEMU_MIDI(in, out) .midi_inputs = in, .midi_input_count = sizeof(in) / sizeof(in[0]), .midi_outputs = out, \
 	.midi_output_count = (int)(sizeof(out) / sizeof(out[0]))
 #define SCEMU_ANALOG(list) .analog_variants = list, .analog_variant_count = (int)(sizeof(list) / sizeof(list[0]))
+#define SCEMU_OUT_JACKS(list) .output_jacks = list, .output_jack_count = (int)(sizeof(list) / sizeof(list[0]))
 #define SCEMU_MODEL(n, t, s) .name = n, .title = t, .series = s
 
 #endif

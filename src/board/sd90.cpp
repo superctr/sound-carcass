@@ -575,7 +575,7 @@ const scemu_jack_t JACKS_SD90[] = { { "INPUT L (LINE IN)", "in-l", 0, 0, -1 }, {
 const scemu_midi_port_t MIDI_IN_SD90[] = { { "PART A", "a" }, { "PART B", "b" } };
 
 const Model MODELS[] = {
-	{ 12, { SCEMU_MODEL("sd90", "SD-90", "SD"), .emulated = true, SCEMU_PAIRS(OUT_SD90, 4), .inputs = IN_SD90, .input_count = 5, SCEMU_JACKS(JACKS_SD90), SCEMU_MIDI(MIDI_IN_SD90, MIDI_OUT_ONE),
+	{ 12, { SCEMU_MODEL("sd90", "SD-90", "SD"), .emulated = true, SCEMU_PAIRS(OUT_SD90, 4), .inputs = IN_SD90, .input_count = 5, SCEMU_JACKS(JACKS_SD90), SCEMU_OUT_JACKS(OUT_JACKS_TWO), SCEMU_MIDI(MIDI_IN_SD90, MIDI_OUT_ONE),
 		  .usb = true, .cd_input = true },
 	  &Sd90::type, 20, 0, 0, true, false, false },
 };

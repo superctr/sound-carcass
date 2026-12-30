@@ -1197,11 +1197,19 @@ const scemu_pair_t OUT_S760[] = { { "STEREO OUT 1", "out1", true, false }, { "ST
 const scemu_pair_t IN_S760[] = { { "INPUT", "in", true, false }, { "DIGITAL IN", "digital", false, true } };
 const scemu_jack_t JACKS_S760[] = { { "INPUT L (MONO)", "in-l", 0, 0, -1 }, { "INPUT R", "in-r", 0, 1, -1 } };
 
+/* STEREO OUT 1's jacks cross-wired through their contacts, 2's not connected */
+const scemu_jack_t OUT_JACKS_S760[] = {
+	{ "STEREO OUT 1 L (MONO)", "out-1-l", 0, 0, 1, 0.50039 },
+	{ "STEREO OUT 1 R", "out-1-r", 0, 1, 0, 0.50039 },
+	{ "STEREO OUT 2 L", "out-2-l", 1, 0, -1 },
+	{ "STEREO OUT 2 R", "out-2-r", 1, 1, -1 }
+};
+
 const Model MODELS[] = {
 	{ 28, { SCEMU_MODEL("s760", "S-760", "S-7xx"), .emulated = true, .headless = false,
 		  .sockets = { .simm_slots = S760_SIMM_SOCKETS, .scsi_ids = S760_SCSI_UNITS, .cd_speed = S760_CD_SPEED,
 		               .floppy_drives = S760_FLOPPY_DRIVES, .option_board = "OP-760-1", .ext_port = "EXT CTRL" },
-		  SCEMU_PAIRS(OUT_S760, 4), .inputs = IN_S760, .input_count = S760_INPUTS, SCEMU_JACKS(JACKS_S760), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants),
+		  SCEMU_PAIRS(OUT_S760, 4), .inputs = IN_S760, .input_count = S760_INPUTS, SCEMU_JACKS(JACKS_S760), SCEMU_OUT_JACKS(OUT_JACKS_S760), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants),
 		  .category = "Samplers", .cd_input = true },
 	  &S760::type, 25, 0, 0, true, false, false },
 };

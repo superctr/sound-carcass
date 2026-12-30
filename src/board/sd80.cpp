@@ -389,8 +389,16 @@ namespace
 
 const scemu_midi_port_t MIDI_IN_SD80[] = { { "PART A", "a" }, { "PART B", "b" } };
 
+/* each pair's jacks cross-wired through their contacts: a lone plug carries the pair's sum */
+const scemu_jack_t OUT_JACKS_SD80[] = {
+	{ "OUTPUT 1 L (MONO)", "out1-l", 0, 0, 1, 0.50023 },
+	{ "OUTPUT 1 R", "out1-r", 0, 1, 0, 0.50023 },
+	{ "OUTPUT 2 L (MONO)", "out2-l", 1, 0, 3, 0.50023 },
+	{ "OUTPUT 2 R", "out2-r", 1, 1, 2, 0.50023 }
+};
+
 const Model MODELS[] = {
-	{ 11, { SCEMU_MODEL("sd80", "SD-80", "SD"), .emulated = true, SCEMU_PAIRS(OUT_TWO, 2), SCEMU_MIDI(MIDI_IN_SD80, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .usb = true },
+	{ 11, { SCEMU_MODEL("sd80", "SD-80", "SD"), .emulated = true, SCEMU_PAIRS(OUT_TWO, 2), SCEMU_OUT_JACKS(OUT_JACKS_SD80), SCEMU_MIDI(MIDI_IN_SD80, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .usb = true },
 	  &Sd80::type, 19, 0, 0, true, false, false },
 };
 

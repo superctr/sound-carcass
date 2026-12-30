@@ -580,7 +580,7 @@ void Sc8820::state_register(StateRegistry *reg)
 namespace
 {
 
-#define SC_ONE SCEMU_PAIRS(OUT_ONE, 1), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
+#define SC_ONE SCEMU_PAIRS(OUT_ONE, 1), SCEMU_OUT_JACKS(OUT_JACKS_LR), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
 
 const Model MODELS[] = {
 	{ 9, { SCEMU_MODEL("sc8820", "SC-8820", "SC-8850"), .emulated = true, SC_ONE, SCEMU_ANALOG(analog::standard_variants), .usb = true, .usb_midi_inputs = 1 },

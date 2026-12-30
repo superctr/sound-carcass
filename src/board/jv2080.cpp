@@ -839,9 +839,19 @@ namespace
 
 const scemu_pair_t OUT_JV1080[] = { { "MIX OUT", "mix", true, false }, { "DIRECT OUT 1", "direct1", true, false }, { "DIRECT OUT 2", "direct2", true, false } };
 
+/* each pair's jacks cross-wired through their contacts */
+const scemu_jack_t OUT_JACKS_JV2080[] = {
+	{ "MIX L (MONO)", "mix-l", 0, 0, 1, 0.50054 },
+	{ "MIX R", "mix-r", 0, 1, 0, 0.50054 },
+	{ "DIRECT 1 L", "direct-1-l", 1, 0, 3, 0.50054 },
+	{ "DIRECT 1 R", "direct-1-r", 1, 1, 2, 0.50054 },
+	{ "DIRECT 2 L", "direct-2-l", 2, 0, 5, 0.50054 },
+	{ "DIRECT 2 R", "direct-2-r", 2, 1, 4, 0.50054 }
+};
+
 const Model MODELS[] = {
 	{ 16, { SCEMU_MODEL("jv2080", "JV-2080", "JV"), .emulated = true, .headless = false, .sockets = { JV2080_SLOTS, 0, false, true, "M-512E" },
-		  SCEMU_PAIRS(OUT_JV1080, 3), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants) },
+		  SCEMU_PAIRS(OUT_JV1080, 3), SCEMU_OUT_JACKS(OUT_JACKS_JV2080), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants) },
 	  &Jv2080::type, 6, 0, JV2080_DATA_CARD_MAX, false, false, false },
 };
 

@@ -1231,10 +1231,18 @@ namespace
 const scemu_pair_t OUT_FANTOM[] = { { "OUTPUT A", "a", true, false }, { "OUTPUT B", "b", true, false } };
 const scemu_midi_port_t MIDI_IN_FANTOM[] = { { "MIDI IN", "in" }, { "KEYBOARD", "keys" } };
 
+/* OUTPUT A R's contacts join its tail to L's tip and ring while it is empty */
+const scemu_jack_t OUT_JACKS_FANTOM[] = {
+	{ "OUTPUT A (MIX) L (MONO)", "out-a-l", 0, 0, 1, 0.50019 },
+	{ "OUTPUT A (MIX) R", "out-a-r", 0, 1, -1 },
+	{ "OUTPUT B L", "out-b-l", 1, 0, -1 },
+	{ "OUTPUT B R", "out-b-r", 1, 1, -1 }
+};
+
 const Model MODELS[] = {
 	{ 21, { SCEMU_MODEL("fantom", "Fantom", "Fantom"), .emulated = true, .headless = false,
 		  .sockets = { .srjv80 = FANTOM_SRJV80_SLOTS, .srx = FANTOM_SRX_SLOTS, .floppy_drives = 1 }, SCEMU_PAIRS(OUT_FANTOM, 2),
-		  SCEMU_MIDI(MIDI_IN_FANTOM, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants) },
+		  SCEMU_OUT_JACKS(OUT_JACKS_FANTOM), SCEMU_MIDI(MIDI_IN_FANTOM, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants) },
 	  &Fantom::type, 21, 0, 0, true, false, false },
 };
 

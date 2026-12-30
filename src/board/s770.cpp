@@ -1148,17 +1148,29 @@ const scemu_pair_t IN_S770[] = { { "INPUT", "in", true, false }, { "DIGITAL IN",
 /* the front panel's phone jacks; while one is empty its channel takes the rear XLR's, which is not modelled */
 const scemu_jack_t JACKS_S770[] = { { "INPUT L (MONO)", "input-l", 0, 0, -1 }, { "INPUT R", "input-r", 0, 1, -1 } };
 
+/* STEREO OUT's jacks cross-wired through their contacts; the INDIVIDUAL OUTs a mono jack a channel */
+const scemu_jack_t OUT_JACKS_S770[] = {
+	{ "STEREO OUT L (MONO)", "out-stereo-l", 0, 0, 1, 0.53611 },
+	{ "STEREO OUT R", "out-stereo-r", 0, 1, 0, 0.53611 },
+	{ "INDIVIDUAL OUT 1", "out-1", 1, 0, -1 },
+	{ "INDIVIDUAL OUT 2", "out-2", 1, 1, -1 },
+	{ "INDIVIDUAL OUT 3", "out-3", 2, 0, -1 },
+	{ "INDIVIDUAL OUT 4", "out-4", 2, 1, -1 },
+	{ "INDIVIDUAL OUT 5", "out-5", 3, 0, -1 },
+	{ "INDIVIDUAL OUT 6", "out-6", 3, 1, -1 }
+};
+
 const Model MODELS[] = {
 	{ 27, { SCEMU_MODEL("s750", "S-750", "S-7xx"), .emulated = true, .headless = false,
 		  .sockets = { .simm_slots = S770_WAVE_SOCKETS, .scsi_ids = S770_SCSI_UNITS, .cd_speed = S770_CD_SPEED,
 		               .floppy_drives = S770_FLOPPY_DRIVES, .ext_port = "EXT CTRL" },
-		  SCEMU_PAIRS(OUT_S770, S750_OUTPUTS), .inputs = IN_S770, .input_count = S750_INPUTS, SCEMU_JACKS(JACKS_S770), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants),
+		  SCEMU_PAIRS(OUT_S770, S750_OUTPUTS), .inputs = IN_S770, .input_count = S750_INPUTS, SCEMU_JACKS(JACKS_S770), SCEMU_OUT_JACKS(OUT_JACKS_S770), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants),
 		  .category = "Samplers" },
 	  &S750::type, 24, 0, 0, true, false, false },
 	{ 29, { SCEMU_MODEL("s770", "S-770", "S-7xx"), .emulated = true, .headless = false,
 		  .sockets = { .simm_slots = S770_WAVE_SOCKETS, .scsi_ids = S770_SCSI_UNITS, .cd_speed = S770_CD_SPEED,
 		               .floppy_drives = S770_FLOPPY_DRIVES, .ext_port = "EXT CTRL" },
-		  SCEMU_PAIRS(OUT_S770, S770_OUTPUTS), .inputs = IN_S770, .input_count = S770_INPUTS, SCEMU_JACKS(JACKS_S770), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants),
+		  SCEMU_PAIRS(OUT_S770, S770_OUTPUTS), .inputs = IN_S770, .input_count = S770_INPUTS, SCEMU_JACKS(JACKS_S770), SCEMU_OUT_JACKS(OUT_JACKS_S770), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants),
 		  .category = "Samplers", .cd_input = true },
 	  &S770::type, 23, 0, 0, true, false, false },
 };

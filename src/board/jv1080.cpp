@@ -793,9 +793,19 @@ namespace
 
 const scemu_pair_t OUT_JV1080[] = { { "MIX OUT", "mix", true, false }, { "DIRECT OUT 1", "direct1", true, false }, { "DIRECT OUT 2", "direct2", true, false } };
 
+/* each pair's jacks cross-wired through their contacts */
+const scemu_jack_t OUT_JACKS_JV1080[] = {
+	{ "MIX OUT L (MONO)", "mix-l", 0, 0, 1, 0.50027 },
+	{ "MIX OUT R", "mix-r", 0, 1, 0, 0.50027 },
+	{ "OUTPUT 1 L", "out-1-l", 1, 0, 3, 0.50027 },
+	{ "OUTPUT 1 R", "out-1-r", 1, 1, 2, 0.50027 },
+	{ "OUTPUT 2 L", "out-2-l", 2, 0, 5, 0.50027 },
+	{ "OUTPUT 2 R", "out-2-r", 2, 1, 4, 0.50027 }
+};
+
 const Model MODELS[] = {
 	{ 14, { SCEMU_MODEL("jv1080", "JV-1080", "JV"), .emulated = true, .headless = false, .sockets = { SCEMU_SRJV80_SLOTS, 0, true, true, "M-512E" },
-		  SCEMU_PAIRS(OUT_JV1080, 3), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants) },
+		  SCEMU_PAIRS(OUT_JV1080, 3), SCEMU_OUT_JACKS(OUT_JACKS_JV1080), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants) },
 	  &Jv1080::type, 1, 0, JV1080_DATA_CARD_MAX, false, false, false },
 	{ 15, { SCEMU_MODEL("jv1010", "JV-1010", "JV") },
 	  nullptr, 5, 0, 0, false, false, false },

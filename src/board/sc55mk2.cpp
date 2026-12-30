@@ -546,7 +546,7 @@ void Sc55mk2::state_register(StateRegistry *reg)
 namespace
 {
 
-#define SC_ONE SCEMU_PAIRS(OUT_ONE, 1), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
+#define SC_ONE SCEMU_PAIRS(OUT_ONE, 1), SCEMU_OUT_JACKS(OUT_JACKS_LR), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
 
 const Model MODELS[] = {
 	{ 1, { SCEMU_MODEL("sc55mk2", "SC-55mkII", "SC-55"), .emulated = true, SC_ONE, SCEMU_ANALOG(analog::standard_variants) },

@@ -650,9 +650,16 @@ namespace
 
 const scemu_pair_t OUT_M1R[] = { { "OUTPUT 1/L 2/R", "out", true, false }, { "OUTPUT 3 4", "out34", true, false } };
 
+const scemu_jack_t OUT_JACKS_M1R[] = {
+	{ "OUTPUT 1/L", "out-1", 0, 0, -1 },
+	{ "OUTPUT 2/R", "out-2", 0, 1, -1 },
+	{ "OUTPUT 3", "out-3", 1, 0, -1 },
+	{ "OUTPUT 4", "out-4", 1, 1, -1 }
+};
+
 const Model MODELS[] = {
 	{ 37, { SCEMU_MODEL("m1r", "M1R", "M1"), .emulated = true, .headless = false, .sockets = { 0, 0, true, true, "MCR-03" }, SCEMU_PAIRS(OUT_M1R, 2),
-		  SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .maker = "Korg" },
+		  SCEMU_OUT_JACKS(OUT_JACKS_M1R), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .maker = "Korg" },
 	  &M1r::type, 37, 0, M1R_CARD_SIZE, true, false, false },
 };
 

@@ -727,9 +727,21 @@ namespace
 const scemu_pair_t OUT_JD990[] = { { "MIX OUT", "mix", true, false }, { "DIRECT OUT 1", "direct1", true, false }, { "DIRECT OUT 2", "direct2", true, false },
                                           { "DIRECT OUT 3", "direct3", true, false } };
 
+/* each pair's jacks cross-wired through their contacts */
+const scemu_jack_t OUT_JACKS_JD990[] = {
+	{ "MIX L", "mix-l", 0, 0, 1, 0.50027 },
+	{ "MIX R", "mix-r", 0, 1, 0, 0.50027 },
+	{ "DIRECT 1 L", "direct-1-l", 1, 0, 3, 0.50027 },
+	{ "DIRECT 1 R", "direct-1-r", 1, 1, 2, 0.50027 },
+	{ "DIRECT 2 L", "direct-2-l", 2, 0, 5, 0.50027 },
+	{ "DIRECT 2 R", "direct-2-r", 2, 1, 4, 0.50027 },
+	{ "DIRECT 3 L", "direct-3-l", 3, 0, 7, 0.50027 },
+	{ "DIRECT 3 R", "direct-3-r", 3, 1, 6, 0.50027 }
+};
+
 const Model MODELS[] = {
 	{ 17, { SCEMU_MODEL("jd990", "JD-990", "JD"), .emulated = true, .headless = false, .sockets = { 1, 0, true, true, "M-256E" },
-		  SCEMU_PAIRS(OUT_JD990, JD990_OUTPUTS), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .fixes = SCEMU_FIX_DT1_DP },
+		  SCEMU_PAIRS(OUT_JD990, JD990_OUTPUTS), SCEMU_OUT_JACKS(OUT_JACKS_JD990), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .fixes = SCEMU_FIX_DT1_DP },
 	  &Jd990::type, 4, 0, JD990_DATA_CARD_SIZE, false, true, false },
 };
 

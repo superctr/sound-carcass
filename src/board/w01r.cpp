@@ -748,10 +748,17 @@ namespace
 
 const scemu_pair_t OUT_01RW[] = { { "OUTPUT 1/L 2/R", "out", true, false }, { "OUTPUT 3 4", "out34", true, false } };
 
+const scemu_jack_t OUT_JACKS_01RW[] = {
+	{ "OUTPUT 1/L", "out-1", 0, 0, -1 },
+	{ "OUTPUT 2/R", "out-2", 0, 1, -1 },
+	{ "OUTPUT 3", "out-3", 1, 0, -1 },
+	{ "OUTPUT 4", "out-4", 1, 1, -1 }
+};
+
 const Model MODELS[] = {
 	{ 38, { SCEMU_MODEL("01rw", "01R/W", "01/W"), .emulated = true, .headless = false,
 		  .sockets = { .pcm_card = true, .data_card = true, .data_card_kind = "SRC-512", .option_board = "01/W Pro wave ROMs", .option_board_out = true },
-		  SCEMU_PAIRS(OUT_01RW, 2), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .maker = "Korg" },
+		  SCEMU_PAIRS(OUT_01RW, 2), SCEMU_OUT_JACKS(OUT_JACKS_01RW), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .maker = "Korg" },
 	  &W01r::type, 38, 0, W01R_CARD_SIZE, true, false, false },
 };
 

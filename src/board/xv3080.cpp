@@ -851,9 +851,19 @@ namespace
 
 const scemu_pair_t OUT_XV[] = { { "OUTPUT A (MIX)", "a", true, false }, { "OUTPUT B", "b", true, false }, { "OUTPUT C", "c", true, false }, { "OUTPUT D", "d", true, false } };
 
+/* OUTPUT A's jacks cross-wired through their contacts, the others' crossed out */
+const scemu_jack_t OUT_JACKS_XV3080[] = {
+	{ "A L (MONO)", "out-a-l", 0, 0, 1, 0.50019 },
+	{ "A R", "out-a-r", 0, 1, 0, 0.50019 },
+	{ "B L", "out-b-l", 1, 0, -1 },
+	{ "B R", "out-b-r", 1, 1, -1 },
+	{ "C L", "out-c-l", 2, 0, -1 },
+	{ "C R", "out-c-r", 2, 1, -1 }
+};
+
 const Model MODELS[] = {
 	{ 18, { SCEMU_MODEL("xv3080", "XV-3080", "XV"), .emulated = true, .headless = false,
-		  .sockets = { SCEMU_SRJV80_SLOTS, XV3080_SRX_SLOTS, false, true, "SmartMedia" }, SCEMU_PAIRS(OUT_XV, 3), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE),
+		  .sockets = { SCEMU_SRJV80_SLOTS, XV3080_SRX_SLOTS, false, true, "SmartMedia" }, SCEMU_PAIRS(OUT_XV, 3), SCEMU_OUT_JACKS(OUT_JACKS_XV3080), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE),
 		  SCEMU_ANALOG(analog::standard_variants), .fixes = SCEMU_FIX_TIMER_RELINK },
 	  &Xv3080::type, 0, 32, 0, false, false, false },
 };

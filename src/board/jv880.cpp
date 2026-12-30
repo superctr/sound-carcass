@@ -693,9 +693,15 @@ namespace
 
 const scemu_pair_t OUT_JV880[] = { { "MIX OUT", "mix", true, false } };
 
+/* MAIN's jacks cross-wired through their contacts; SUB is not a pair of the library's */
+const scemu_jack_t OUT_JACKS_JV880[] = {
+	{ "MAIN L (MONO)", "out-main-l", 0, 0, 1, 0.50047 },
+	{ "MAIN R", "out-main-r", 0, 1, 0, 0.50047 }
+};
+
 const Model MODELS[] = {
 	{ 13, { SCEMU_MODEL("jv880", "JV-880", "JV"), .emulated = true, .headless = false, .sockets = { 1, 0, true, true, "M-256E" }, SCEMU_PAIRS(OUT_JV880, 1),
-		  SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants) },
+		  SCEMU_OUT_JACKS(OUT_JACKS_JV880), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants) },
 	  &Jv880::type, 3, 0, JV880_DATA_CARD_SIZE, true, false, false },
 };
 

@@ -791,10 +791,22 @@ namespace
 const scemu_pair_t OUT_SP700[] = { { "STEREO OUT A", "a", true, false }, { "STEREO OUT B", "b", true, false }, { "STEREO OUT C", "c", true, false },
                                           { "STEREO OUT D", "d", true, false } };
 
+/* A's jacks cross-wired through their contacts, the others' open */
+const scemu_jack_t OUT_JACKS_SP700[] = {
+	{ "A L (MONO)", "out-a-l", 0, 0, 1, 0.50039 },
+	{ "A R", "out-a-r", 0, 1, 0, 0.50039 },
+	{ "B L", "out-b-l", 1, 0, -1 },
+	{ "B R", "out-b-r", 1, 1, -1 },
+	{ "C L", "out-c-l", 2, 0, -1 },
+	{ "C R", "out-c-r", 2, 1, -1 },
+	{ "D L", "out-d-l", 3, 0, -1 },
+	{ "D R", "out-d-r", 3, 1, -1 }
+};
+
 const Model MODELS[] = {
 	{ 26, { SCEMU_MODEL("sp700", "SP-700", "S-7xx"), .emulated = true, .headless = false,
 		  .sockets = { .simm_slots = SP700_WAVE_SOCKETS, .scsi_ids = SP700_SCSI_UNITS, .cd_speed = SP700_CD_SPEED },
-		  SCEMU_PAIRS(OUT_SP700, 4), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .category = "Samplers" },
+		  SCEMU_PAIRS(OUT_SP700, 4), SCEMU_OUT_JACKS(OUT_JACKS_SP700), SCEMU_MIDI(MIDI_IN_ONE, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .category = "Samplers" },
 	  &Sp700::type, 22, 0, 0, true, false, false },
 };
 

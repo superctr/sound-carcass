@@ -991,8 +991,13 @@ int Sc880::segments(uint8_t *digits, int max) const
 namespace
 {
 
-#define SC_ONE SCEMU_PAIRS(OUT_ONE, 1), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
-#define SC_TWO SCEMU_PAIRS(OUT_TWO, 2), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
+#define SC_ONE SCEMU_PAIRS(OUT_ONE, 1), SCEMU_OUT_JACKS(OUT_JACKS_LR), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
+/* the SC-880's phone jacks: its board not read, taken as the SC-88Pro's, without contacts */
+const scemu_jack_t OUT_JACKS_SC880[] = { { "OUTPUT 1 L (MONO)", "out-1-l", 0, 0, -1 }, { "OUTPUT 1 R", "out-1-r", 0, 1, -1 },
+                                         { "OUTPUT 2 L (MONO)", "out-2-l", 1, 0, -1 }, { "OUTPUT 2 R", "out-2-r", 1, 1, -1 } };
+
+#define SC_TWO(jacks) SCEMU_PAIRS(OUT_TWO, 2), SCEMU_OUT_JACKS(jacks), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
+#define SC_TWO_HEADLESS SCEMU_PAIRS(OUT_TWO, 2), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE)
 
 const Model MODELS[] = {
 	{ 3, { SCEMU_MODEL("sc88", "SC-88", "SC-88"), .emulated = true, SC_ONE, SCEMU_ANALOG(analog::standard_variants) },
@@ -1001,16 +1006,17 @@ const Model MODELS[] = {
 	  &Sc88vl::type, 11, 0, 0, true, false, true },
 	{ 5, { SCEMU_MODEL("xpgs", "XP-GS", "SC-88"), .emulated = false, .headless = true },
 	  nullptr, 17, 0, 0, false, false, false },
-	{ 6, { SCEMU_MODEL("sc88pro", "SC-88Pro", "SC-88Pro"), .emulated = true, SC_TWO, SCEMU_ANALOG(analog::standard_variants) },
+	{ 6, { SCEMU_MODEL("sc88pro", "SC-88Pro", "SC-88Pro"), .emulated = true, SC_TWO(OUT_JACKS_TWO), SCEMU_ANALOG(analog::standard_variants) },
 	  &Sc88Pro::type, 12, 0, 0, true, false, true },
-	{ 7, { SCEMU_MODEL("vegspro", "VE-GS Pro", "SC-88Pro"), .emulated = true, .headless = true, SC_TWO },
+	{ 7, { SCEMU_MODEL("vegspro", "VE-GS Pro", "SC-88Pro"), .emulated = true, .headless = true, SC_TWO_HEADLESS },
 	  &VegsPro::type, 13, 0, 0, true, false, true },
-	{ 8, { SCEMU_MODEL("sc880", "SC-880", "SC-88Pro"), .emulated = true, SC_TWO, SCEMU_ANALOG(analog::standard_variants) },
+	{ 8, { SCEMU_MODEL("sc880", "SC-880", "SC-88Pro"), .emulated = true, SC_TWO(OUT_JACKS_SC880), SCEMU_ANALOG(analog::standard_variants) },
 	  &Sc880::type, 18, 0, 0, true, false, true },
 };
 
 #undef SC_ONE
 #undef SC_TWO
+#undef SC_TWO_HEADLESS
 
 }
 

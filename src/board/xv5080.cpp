@@ -1215,12 +1215,24 @@ namespace
 const scemu_pair_t OUT_XV[] = { { "OUTPUT A (MIX)", "a", true, false }, { "OUTPUT B", "b", true, false }, { "OUTPUT C", "c", true, false }, { "OUTPUT D", "d", true, false },
                                 { "DIGITAL OUT", "digital", false, true } };
 
+/* OUTPUT A's jacks cross-wired through their contacts, the others' crossed out */
+const scemu_jack_t OUT_JACKS_XV5080[] = {
+	{ "A L (MONO)", "out-a-l", 0, 0, 1, 0.50019 },
+	{ "A R", "out-a-r", 0, 1, 0, 0.50019 },
+	{ "B L", "out-b-l", 1, 0, -1 },
+	{ "B R", "out-b-r", 1, 1, -1 },
+	{ "C L", "out-c-l", 2, 0, -1 },
+	{ "C R", "out-c-r", 2, 1, -1 },
+	{ "D L", "out-d-l", 3, 0, -1 },
+	{ "D R", "out-d-r", 3, 1, -1 }
+};
+
 const Model MODELS[] = {
 	{ 19, { SCEMU_MODEL("xv5050", "XV-5050", "XV") },
 	  nullptr, 7, 0, 0, false, false, false },
 	{ 20, { SCEMU_MODEL("xv5080", "XV-5080", "XV"), .emulated = true, .headless = false,
 		  .sockets = { XV5080_SRJV80_SLOTS, XV5080_SRX_SLOTS, false, true, "SmartMedia", XV5080_SIMM_SLOTS, XV5080_SCSI_UNITS, XV5080_CD_SPEED },
-		  SCEMU_PAIRS(OUT_XV, XV5080_OUTPUTS), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .fixes = SCEMU_FIX_XFER_MASKED },
+		  SCEMU_PAIRS(OUT_XV, XV5080_OUTPUTS), SCEMU_OUT_JACKS(OUT_JACKS_XV5080), SCEMU_MIDI(MIDI_IN_AB, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants), .fixes = SCEMU_FIX_XFER_MASKED },
 	  &Xv5080::type, 2, 32, 0, false, false, false },
 };
 

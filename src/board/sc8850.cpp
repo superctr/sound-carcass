@@ -670,8 +670,8 @@ namespace
 const scemu_midi_port_t MIDI_IN_AD[] = { { "MIDI IN A", "a" }, { "MIDI IN B", "b" }, { "MIDI IN C", "c" }, { "MIDI IN D", "d" } };
 
 const Model MODELS[] = {
-	{ 10, { SCEMU_MODEL("sc8850", "SC-8850", "SC-8850"), .emulated = true, SCEMU_PAIRS(OUT_TWO, 2), SCEMU_MIDI(MIDI_IN_AD, MIDI_OUT_ONE), SCEMU_ANALOG(analog::standard_variants),
-		  .usb = true, .usb_midi_inputs = 2 },
+	{ 10, { SCEMU_MODEL("sc8850", "SC-8850", "SC-8850"), .emulated = true, SCEMU_PAIRS(OUT_TWO, 2), SCEMU_OUT_JACKS(OUT_JACKS_TWO), SCEMU_MIDI(MIDI_IN_AD, MIDI_OUT_ONE),
+		  SCEMU_ANALOG(analog::standard_variants), .usb = true, .usb_midi_inputs = 2 },
 	  &Sc8850::type, 15, 0, 0, true, false, true },
 };
 
