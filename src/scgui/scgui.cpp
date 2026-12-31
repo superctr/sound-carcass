@@ -2887,10 +2887,11 @@ int main(int argc, char **argv)
 				continue;
 			/* the machine's rate doubled or halved since the streams opened (an analog stage at two samples a word
 			 * switched on or off): they are opened again at it, as a device opened at the old rate would cut the band
-			 * at half that rate */
+			 * at half that rate.  A sampler's step between 48 and 32 kHz (a factor of 1.5) is not one: it converts
+			 * on, without a gap in a recording */
 			const uint32_t now_rate = a.mc.rate;
 			if (sounding && !a.pending[0] && now_rate && a.opened_rate
-			    && (2 * (uint64_t)now_rate >= 3 * (uint64_t)a.opened_rate || 3 * (uint64_t)now_rate <= 2 * (uint64_t)a.opened_rate))
+			    && (10 * (uint64_t)now_rate >= 19 * (uint64_t)a.opened_rate || 19 * (uint64_t)now_rate <= 10 * (uint64_t)a.opened_rate))
 				snprintf(a.pending, sizeof(a.pending), "audio");
 			if (!strcmp(a.pending, "audio"))
 			{
