@@ -19,6 +19,7 @@
 #include "core/jit.h"
 #include "analog/sc55_out.h"
 #include "analog/sc88_out.h"
+#include "analog/xv_out.h"
 #include "periph/wave_rom.h"
 
 namespace scemu::board
@@ -187,8 +188,8 @@ private:
 
 	bool xp_int_{};
 	bool mute_{};
-	/* the output stage, at two samples a word but on the SC-880, whose converter is not known: the SC-88Pro's circuit at
-	 * one sample a word stands in */
+	/* the output stage, at two samples a word but on the SC-880, whose board is not read: its D/A an AKM part not
+	 * known, the SC-8850's circuit at one sample a word stands in */
 	analog::Linear analog_model_{};
 	analog::Phased analog_phased_{};
 	bool lcd_lit_{};          /* the SC-88VL's LCDBL line, its P6-0; the glass is dark without it */

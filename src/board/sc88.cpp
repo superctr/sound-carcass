@@ -41,7 +41,7 @@ static const Sc88Family::Model VEGSPRO =
 };
 static const Sc88Family::Model SC880 =
 {
-	0x200000, false, &WAVE_SET_VEGSPRO, 0x400000, &MAP_PRO, SC880_SRAM_SIZE, &sc88_out_sc88pro_circuit,
+	0x200000, false, &WAVE_SET_VEGSPRO, 0x400000, &MAP_PRO, SC880_SRAM_SIZE, &xv_out_circuits[XV_OUT_SC8850],
 	true, true, false, true, true, true
 };
 
