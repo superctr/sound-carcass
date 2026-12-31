@@ -381,10 +381,10 @@ void W03r::reset()
 	p0_ = p1_ = p2_ = 0xff;
 	mute.set(true);
 	shift_ = lamps_ = 0;
-	held_ = 0;
+	keys_ = held_ = letting_go_ = 0;
+	down_at_ = {};
 	restore_ = Restore::none;
 	restore_at_ = 0;
-	restore_key_ = 0;
 	frame_ = 0;
 	stable_since_ = 0;
 	lcd_seen_ = {};
@@ -566,7 +566,6 @@ void W03r::state_register(StateRegistry *reg)
 	reg->flag(12, mute.muted);
 	reg->var(13, restore_);
 	reg->var(14, restore_at_);
-	reg->var(15, restore_key_);
 	reg->var(16, letting_go_);
 	reg->array(17, down_at_);
 

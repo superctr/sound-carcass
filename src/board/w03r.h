@@ -155,7 +155,6 @@ private:
 
 	Restore restore_ = Restore::none;
 	uint64_t restore_at_{};
-	int restore_key_{};
 
 	uint64_t frame_{};
 	uint64_t stable_since_{};
