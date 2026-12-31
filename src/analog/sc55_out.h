@@ -31,6 +31,13 @@ constexpr int SC55_OUT_CHANNELS = 2;
 /* linear circuits, a machine each: the model is a Linear */
 extern const Circuit sc55_out_circuits[SC55_OUT_MACHINES];
 
+/* samples a word of the SC-88VL's board circuit */
+constexpr int SC55_OUT_PHASES = 2;
+
+/* the SC-88VL at two samples a word, at the frame's start and half a frame on: the signal at the jack to 32 kHz, the
+ * hold's images above 16 kHz in it.  The model is a Phased */
+extern const Circuit sc55_out_sc88vl_phased_circuit;
+
 }
 
 #endif

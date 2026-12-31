@@ -28,4 +28,14 @@ const Circuit sc55_out_circuits[SC55_OUT_MACHINES] = {
 	CIRCUIT(SC55_OUT_SC88VL, sc88vl, SC88VL),
 	CIRCUIT(SC55_OUT_JV50, jv50, JV50),
 };
+
+static_assert(SC55_OUT_PHASES == SC55_OUT_TAB_PHASES && SC55_OUT_PHASES == MAX_PHASES);
+
+static const Route sc88vl_phased_routes[SC55_OUT_CHANNELS] = { { &sc55_out_sc88vl_ph, 0, 0 }, { &sc55_out_sc88vl_ph, 1, 1 } };
+
+const Circuit sc55_out_sc88vl_phased_circuit = {
+	.name = "sc88vl phased", .inputs = SC55_OUT_CHANNELS, .outputs = SC55_OUT_CHANNELS, .rate = SC55_OUT_SC88VL_RATE,
+	.latency = SC55_OUT_SC88VL_PH_LATENCY, .volts = sc88vl_volts, .model = model_ops<Phased>, .routes = sc88vl_phased_routes,
+	.route_count = SC55_OUT_CHANNELS, .phases = SC55_OUT_PHASES,
+};
 }
