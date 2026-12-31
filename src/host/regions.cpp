@@ -95,7 +95,6 @@ const entry_t ENTRIES[] =
 	{ "wsad", "pcm-card", RAW | WORDS, 0, WAVE, 0xa00000, 2 * 0x40000 },
 	{ "wssr", "card", RAW, 0, CARD },
 	{ "wssr", "pcm-card", RAW | WORDS, 0, WAVE, 0, 2 * 0x800000 },
-	{ "jd990", "user-memory", RAW, 0x09b1679f0b7e6a4cull, CPU, 0x80000, 0x5500, 0, 0x80000, "This is Super JD" },
 };
 
 /* whether the running machine is what the entry is for: its firmware, and the mark in its memory */
