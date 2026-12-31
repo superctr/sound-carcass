@@ -1419,12 +1419,19 @@ export function envelopeSet(store, envs, which, o = {}) {
 					if (envGuide.y != null)
 						g.line(box.L, envGuide.y, W - box.R, envGuide.y, { stroke: 'white', opacity: 0.45, dash: '2,2' });
 				}
+				// (each name at its curve's end, inside the picture, and above another's where both end together)
+				const named = [];
 				envs.forEach((e, i) => {
 					if (i === which || (o.hidden && o.hidden(e.id)))
 						return;
-					const q = points(e, u, ko).p;
+					const q = points(e, u, ko).p, wide = e.name.length * 5.2, right = q[5][0] + 5 + wide > W - 2;
 					g.path(path(q), { fill: 'none', stroke: e.color, width: 1.3, opacity: 0.38, join: 'round' });
-					g.text(q[5][0] + 5, q[5][1] + (q[5][1] > bot - 12 ? -4 : 10), e.name, { size: 8.5, fill: e.color, opacity: 0.6 });
+					const x = right ? q[5][0] - 5 : q[5][0] + 5;
+					let y = q[5][1] + (q[5][1] > bot - 12 ? -4 : 10);
+					while (named.some((n) => Math.abs(n[1] - y) < 10 && (right ? x - wide : x) < n[0] + n[2] && n[0] < (right ? x : x + wide)))
+						y -= 10;
+					named.push([right ? x - wide : x, y, wide]);
+					g.text(x, y, e.name, { size: 8.5, fill: e.color, opacity: 0.6, ...(right ? { anchor: 'end' } : {}) });
 				});
 			}
 			const p = me.p;
