@@ -134,6 +134,31 @@ export function readStored(ctx, name, fresh = false) {
 	K.stored[name] = e;
 	return e.p;
 }
+// What the unit stores replaced from elsewhere (a bank's dump or a write it took that the editor did not send, or
+// LIBRARY's SEND… of whole banks): the stored ones as read dropped, a moment after the last such answer, and on the
+// emulated unit read again from its memory at once (its card too: an M1R's dumps may fill it); over MIDI the next
+// picker or COPY FROM… reads them by the dump of all of them.  The names and pickers drawn again
+const AGAIN_MS = 300;
+export function storedAgain(ctx) {
+	const K = korgOf(ctx);
+	platform.cancel(K.again);
+	K.again = platform.timer(() => {
+		K.again = null;
+		const had = Object.keys(K.stored || {});
+		K.stored = {};
+		delete K.names;
+		if (!ctx.map.json.bank_select) {
+			K.cards = {};
+			K.asking = {};
+			K.agreed = {};
+		}
+		storedRead.emit();
+		ctx.render(false);
+		if (emulated(ctx))
+			for (const name of had)
+				storedDirect(ctx, name);
+	}, AGAIN_MS);
+}
 // the stored ones read from the emulated unit's memory alone, where they are not read yet (a page's names and slot
 // number at once), the memory card's banks too; nothing is asked of the unit (an M1R's not before its mode data has
 // told its memory allocation)
@@ -177,11 +202,11 @@ const sizeOf = (ctx, name) => recordOf(ctx, name).size;
 // whether the unit's memory allocation is known (an M1R's, from its mode data; a 01R/W has none)
 const allocKnown = (ctx) => !!ctx.map.json.bank_select || unitOf(ctx).channel != null;
 // The units' programs and combinations as the emulated unit keeps them (direct.js's regions): a 01R/W's battery memory
-// ('user-memory', raw) holds banks A and B as a card holds C and D, A in its even bytes and B in its odd ones, each
-// led by "KORG"; a 03R/W's ('user-memory', raw) its bank A as a card holds one; an M1R's (both its OSs) its 100
-// combinations and 100 programs as regions of their own ('user-combinations', 'user-programs'), as its dumps send them
-// under its usual memory allocation (one with 50 of each is dumped).  null where the unit gives none of it or it holds
-// something else
+// ('user-memory', raw) holds banks A and B as a card holds C and D, A in its even bytes and B in its odd ones, led by
+// "KORG" in A's (B's own first bytes are blank on a memory the unit filled itself, and taken as they are); a 03R/W's
+// ('user-memory', raw) its bank A as a card holds one; an M1R's (both its OSs) its 100 combinations and 100 programs
+// as regions of their own ('user-combinations', 'user-programs'), as its dumps send them under its usual memory
+// allocation (one with 50 of each is dumped).  null where the unit gives none of it or it holds something else
 const MEMORY_01 = 0x10000, REGION = { Program: 'user-programs', Combination: 'user-combinations' };
 async function storedInMemory(ctx, name) {
 	const size = sizeOf(ctx, name);
@@ -197,7 +222,7 @@ async function storedInMemory(ctx, name) {
 		if (!b)
 			return null;
 		const halves = [0, 1].map((h) => [...b].filter((_, j) => (j & 1) === h));
-		if (halves.some((x) => String.fromCharCode(...x.slice(0, 4)) !== 'KORG'))
+		if (String.fromCharCode(...halves[0].slice(0, 4)) !== 'KORG')
 			return null;
 		const lists = halves.map((x) => recordsIn(x, CARD.korg01[name], 100, size));
 		return lists.every(Boolean) ? lists.flat() : null;

@@ -156,6 +156,9 @@ async function put(ctx, name, msgs, rest = '') {
 	} finally {
 		sending = null;
 	}
+	// (the editor's store told of what may now be in the machine's memory, sent whole or in part)
+	if (msgs.some((m) => !one(m)) && ctx.store && ctx.store.sentToMemory)
+		ctx.store.sentToMemory(msgs);
 	// (the status line is soon the machine's own again once it starts)
 	if (broken) {
 		const d = view.dialog(() => [h('h3', {}, 'Broken off'), h('p', { class: 'hint' }, end),

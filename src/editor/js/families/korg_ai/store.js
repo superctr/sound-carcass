@@ -32,8 +32,12 @@ import { sendingNow } from '../../dumps.js';
 export const MODE_NAMES = { 0: 'COMBI', 1: 'EDIT COMBI', 2: 'PROG', 3: 'EDIT PROG', 4: 'GLOBAL', 6: 'SEQ', 8: 'DISK' };
 const modesOf = (map) => (map.json.modes ? Object.fromEntries(Object.entries(map.json.modes).map(([k, v]) => [Number(k), v])) : MODE_NAMES);
 const REQUEST = 0x12, MODE = 0x42, CHANGE = 0x4e, PARAM = 0x41, WRITE_PROGRAM = 0x11, WRITE_COMBINATION = 0x1a;
-const ALL_PROGRAMS = 0x1c, PROGRAMS = 0x4c, ALL_COMBINATIONS = 0x1d, COMBINATIONS = 0x4d;
+const ALL_PROGRAMS = 0x1c, PROGRAMS = 0x4c, ALL_COMBINATIONS = 0x1d, COMBINATIONS = 0x4d, ALL_DATA = 0x50;
+// the dumps that replace stored programs or combinations
+const STORED = new Set([PROGRAMS, COMBINATIONS, ALL_DATA]);
 const TAKEN = new Set([0x21, 0x23]), REFUSED = new Set([0x22, 0x24, 0x26]);
+// how long after a job's end an answer may still be its own, late
+const LATE_MS = 1000;
 // the most writes of a group that go as parameter changes, not as the record's dump
 const FEW = 4;
 
@@ -352,6 +356,11 @@ export class KorgStore extends Store {
 			this.unit.onSound(r);
 		}
 	}
+	// whole banks sent into the unit's memory elsewhere (LIBRARY's SEND…): the stored ones read again
+	sentToMemory(msgs) {
+		if (msgs.some((d) => this.unit.own(d) && STORED.has(d[4])))
+			this.unit.onStored();
+	}
 	// the history's steps on a record dropped (another sound in it)
 	stepsOn(r) {
 		return (e) => !!e.step && e.step.some((s) => s.at.base >= r.at.base && s.at.base < r.at.base + r.size);
@@ -440,6 +449,8 @@ export class KorgUnit {
 		this.onMode = () => {};       // (mode): the unit's panel changed its mode
 		this.onSound = () => {};      // (record): it chose another program or combination
 		this.onRefused = () => {};    // (what): it refused a message
+		this.onStored = () => {};     // (): it took a dump or a write another sender sent, which may have replaced what it stores
+		this.ended = 0;               // when the last job ended
 		midi.foreign = (d) => this.receive(d);
 	}
 
@@ -490,6 +501,7 @@ export class KorgUnit {
 		const end = (d) => {
 			platform.cancel(j.timer);
 			this.busy = null;
+			this.ended = platform.now();
 			j.done(d);
 			this.pump();
 		};
@@ -509,6 +521,10 @@ export class KorgUnit {
 			j.end(d);
 			if (!j.told)
 				return;
+		} else if (TAKEN.has(fn) && !sendingNow() && platform.now() - this.ended > LATE_MS) {
+			// (taken, and no message of the editor's asked: another sender's dump or write, LIBRARY's told by the store)
+			this.onStored();
+			return;
 		}
 		// what the panel sends: a mode, a program or combination chosen, the parameter under the cursor
 		if (fn === CHANGE) {

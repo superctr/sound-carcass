@@ -10,7 +10,7 @@ import { KorgStore, KorgUnit } from './store.js';
 import { platform } from '../../platform.js';
 import { enumFormat } from '../../map.js';
 import { korgFollows, paramsOf, typeAt } from './fx.js';
-import { soundChanged, KIND, cardMoved } from './copy.js';
+import { soundChanged, KIND, cardMoved, storedAgain } from './copy.js';
 import { watchSlots, unitRegion } from '../../direct.js';
 import { empty } from '../../tables.js';
 
@@ -54,6 +54,7 @@ function wire(ctx) {
 			return null;
 		return Promise.resolve(ctx.goto(tab)).then(() => tabsOf(ctx)[tab].includes(U.mode));
 	};
+	U.onStored = () => storedAgain(ctx);
 	U.onRefused = (what) => ctx.status(`The ${title} refused the ${what === 'parameter' ? 'parameter change' : what}.`);
 	// (a card put in or taken out of the emulated unit, as its host tells it; a unit over MIDI alone tells it by its mode
 	// data when asked)
