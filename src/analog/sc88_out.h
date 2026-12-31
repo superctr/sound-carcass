@@ -4,6 +4,10 @@
  * the JV-2080's stages clip (DIRECT and MIX from about -4 dBFS, its phones from -13), the model does not.  The
  * words are the D/A's own, 32 kHz, one a channel a frame, a pair a call.
  *
+ * The boards' circuits give two samples a word (SC88_OUT_PHASES), at the frame's start and half a frame on: the
+ * signal at the jack to 32 kHz, the hold's images above 16 kHz in it.  The entries at one sample a word stay beside
+ * them, the SC-880's stand-in among them.
+ *
  * Copyright (c) 2026 ian karlsson
  * SPDX-License-Identifier: BSD-3-Clause
  */
@@ -34,6 +38,14 @@ extern const Circuit sc88_out_circuits[SC88_OUT_MACHINES];
 extern const Circuit sc88_out_sc88pro_circuit;
 /* the JV-2080's MIX, OUTPUT 1 and OUTPUT 2 as one circuit: six words in, six jacks out */
 extern const Circuit sc88_out_jv2080_circuit;
+
+/* samples a word of the boards' circuits */
+constexpr int SC88_OUT_PHASES = 2;
+
+/* the SC-88's pair, the SC-88Pro's two and the JV-2080's three at two samples a word: the model is a Phased */
+extern const Circuit sc88_out_sc88_phased_circuit;
+extern const Circuit sc88_out_sc88pro_phased_circuit;
+extern const Circuit sc88_out_jv2080_phased_circuit;
 
 }
 

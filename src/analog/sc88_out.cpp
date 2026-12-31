@@ -57,4 +57,37 @@ const Circuit sc88_out_jv2080_circuit = {
 	.latency = SC88_OUT_JV2080_LATENCY, .volts = jv2080_all_volts, .model = model_ops<Linear>, .routes = jv2080_all_routes,
 	.route_count = 3 * SC88_OUT_CHANNELS,
 };
+
+static_assert(SC88_OUT_PHASES == SC88_OUT_TAB_PHASES && SC88_OUT_PHASES == MAX_PHASES);
+
+static const Route sc88_phased_routes[SC88_OUT_CHANNELS] = { { &sc88_out_sc88_ph, 0, 0 }, { &sc88_out_sc88_ph, 1, 1 } };
+
+const Circuit sc88_out_sc88_phased_circuit = {
+	.name = "sc88 phased", .inputs = SC88_OUT_CHANNELS, .outputs = SC88_OUT_CHANNELS, .rate = SC88_OUT_SC88_RATE,
+	.latency = SC88_OUT_SC88_PH_LATENCY, .volts = sc88_volts, .model = model_ops<Phased>, .routes = sc88_phased_routes,
+	.route_count = SC88_OUT_CHANNELS, .phases = SC88_OUT_PHASES,
+};
+
+static const Route sc88pro_phased_routes[2 * SC88_OUT_CHANNELS] = {
+	{ &sc88_out_sc88pro_ph, 0, 0 }, { &sc88_out_sc88pro_ph, 1, 1 }, { &sc88_out_sc88pro2_ph, 2, 2 }, { &sc88_out_sc88pro2_ph, 3, 3 },
+};
+static_assert(SC88_OUT_SC88PRO_PH_LATENCY == SC88_OUT_SC88PRO2_PH_LATENCY, "the SC-88Pro's two pairs are one circuit at one latency");
+
+const Circuit sc88_out_sc88pro_phased_circuit = {
+	.name = "sc88pro phased", .inputs = 2 * SC88_OUT_CHANNELS, .outputs = 2 * SC88_OUT_CHANNELS, .rate = SC88_OUT_SC88PRO_RATE,
+	.latency = SC88_OUT_SC88PRO_PH_LATENCY, .volts = sc88pro_both_volts, .model = model_ops<Phased>, .routes = sc88pro_phased_routes,
+	.route_count = 2 * SC88_OUT_CHANNELS, .phases = SC88_OUT_PHASES,
+};
+
+static const Route jv2080_phased_routes[3 * SC88_OUT_CHANNELS] = {
+	{ &sc88_out_jv2080_ph, 0, 0 }, { &sc88_out_jv2080_ph, 1, 1 }, { &sc88_out_jv2080dir_ph, 2, 2 }, { &sc88_out_jv2080dir_ph, 3, 3 },
+	{ &sc88_out_jv2080dir_ph, 4, 4 }, { &sc88_out_jv2080dir_ph, 5, 5 },
+};
+static_assert(SC88_OUT_JV2080_PH_LATENCY == SC88_OUT_JV2080DIR_PH_LATENCY, "the JV-2080's three pairs are one circuit at one latency");
+
+const Circuit sc88_out_jv2080_phased_circuit = {
+	.name = "jv2080 phased", .inputs = 3 * SC88_OUT_CHANNELS, .outputs = 3 * SC88_OUT_CHANNELS, .rate = SC88_OUT_JV2080_RATE,
+	.latency = SC88_OUT_JV2080_PH_LATENCY, .volts = jv2080_all_volts, .model = model_ops<Phased>, .routes = jv2080_phased_routes,
+	.route_count = 3 * SC88_OUT_CHANNELS, .phases = SC88_OUT_PHASES,
+};
 }
