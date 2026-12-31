@@ -1,0 +1,71 @@
+name: CI (Linux)
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    # glibc 2.35: the programs run on Ubuntu 22.04 and later
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - name: Install dependencies
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends ca-certificates git gcc g++ make ninja-build pkg-config python3-pip \
+          libx11-dev libxext-dev libxcursor-dev libgl-dev libopengl-dev libegl-dev libasound2-dev libdbus-1-dev
+        pip3 install --no-cache-dir cmake==3.31.6
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+        fetch-depth: 0
+    - name: Configure
+      run: |
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -Wno-dev \
+          -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++ -s"
+    - name: Build
+      run: cmake --build build -j 4
+    # everything linked in but what a desktop supplies itself
+    - name: Library needs
+      run: |
+        bad=0
+        for f in build/scgui build/scemu-cli build/scemu.clap; do
+          if objdump -p "$f" | awk '$1 == "NEEDED" { print $2 }' | grep -v \
+            -e '^libc\.so' -e '^libm\.so' -e '^libpthread\.so' -e '^libdl\.so' -e '^librt\.so' -e '^ld-linux' \
+            -e '^libX11\.so' -e '^libXext\.so' -e '^libXcursor\.so' -e '^libGL\.so' -e '^libGLX\.so' -e '^libOpenGL\.so' \
+            -e '^libasound\.so' -e '^libdbus-1\.so'; then
+            echo "::error::$f needs a library a desktop may not have (above)"; bad=1
+          fi
+        done
+        exit $bad
+    - name: Smoke test
+      run: |
+        rc=0; ./build/scemu-cli --help > help.txt 2>&1 || rc=$?
+        head -3 help.txt
+        test $rc -eq 2 && grep -q '^usage:' help.txt
+    - uses: actions/upload-artifact@v4
+      with:
+        name: scemu-linux-x86_64-${{ github.sha }}
+        path: |
+          build/scgui
+          build/scemu-cli
+          build/scemu.clap
+          LICENSE
+          README.md
+        if-no-files-found: error

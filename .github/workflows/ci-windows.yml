@@ -1,0 +1,73 @@
+name: CI (Windows)
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+    # the sources as they are in the repository, without CR LF line ends in the editor's bundled files
+    - name: Line ends
+      shell: pwsh
+      run: git config --global core.autocrlf false
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+        fetch-depth: 0
+    - uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        install: >-
+          git
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-ninja
+    - name: Configure
+      run: |
+        git config --global --add safe.directory "$(pwd)"
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -Wno-dev \
+          -DCMAKE_EXE_LINKER_FLAGS="-static -s" -DCMAKE_MODULE_LINKER_FLAGS="-static -s"
+    - name: Build
+      run: cmake --build build -j 4
+    # everything linked in: nothing but what Windows itself has
+    - name: DLL imports
+      run: |
+        bad=0
+        for f in build/scgui.exe build/scemu-cli.exe build/scemu.clap; do
+          if objdump -p "$f" | grep -i "DLL Name" | grep -iv \
+            -e kernel32 -e user32 -e gdi32 -e advapi32 -e shell32 -e ole32 -e oleaut32 -e comdlg32 -e shlwapi -e dwmapi \
+            -e winmm -e ws2_32 -e opengl32 -e imm32 -e uuid -e setupapi -e msvcrt -e api-ms-win -e ucrtbase -e version \
+            -e avrt -e winspool -e comctl32 -e uxtheme -e bcrypt -e ntdll; then
+            echo "::error::$f needs a DLL Windows does not have (above)"; bad=1
+          fi
+        done
+        exit $bad
+    - name: Smoke test
+      run: |
+        rc=0; ./build/scemu-cli.exe --help > help.txt 2>&1 || rc=$?
+        cat help.txt | head -3
+        test $rc -eq 2 && grep -q '^usage:' help.txt
+    - uses: actions/upload-artifact@v4
+      with:
+        name: scemu-windows-x86_64-${{ github.sha }}
+        path: |
+          build/scgui.exe
+          build/scemu-cli.exe
+          build/scemu.clap
+          LICENSE
+          README.md
+        if-no-files-found: error
