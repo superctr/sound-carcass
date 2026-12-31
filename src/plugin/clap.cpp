@@ -1825,16 +1825,19 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 		snprintf(in->startup_disk, sizeof(in->startup_disk), "%s", running.floppy);
 		snprintf(in->mc->profile.floppy, sizeof(in->mc->profile.floppy), "%s", drive);
 	}
-	if (in->window)
-	{
-		/* the editor started again on the new machine, with what the project keeps */
-		char err2[256];
-		scemu_editor_config(in->mc->profile.model, NULL, 0, in->run, sizeof(in->run));
-		editor_window_restart(in->window, "{\"run\":\"1\"}", in->files, in->info->title, err2, sizeof(err2));
-	}
 	/* loaded once the host activates the instrument or opens its window */
 	if (in->active || in->gui)
 		machine_start(in, false);
+	if (in->window)
+	{
+		/* the editor started again on the new machine, with what the project keeps: the run the start planned, which
+		 * names the boards fitted (the model's alone where it was not started) */
+		char err2[256];
+		snprintf(in->run, sizeof(in->run), "%s", in->mc->run[0] ? in->mc->run : "{}");
+		if (!in->mc->run[0])
+			scemu_editor_config(in->mc->profile.model, NULL, 0, in->run, sizeof(in->run));
+		editor_window_restart(in->window, "{\"run\":\"1\"}", in->files, in->info->title, err2, sizeof(err2));
+	}
 	if (in->host_params)
 		in->host_params->rescan(in->host, CLAP_PARAM_RESCAN_VALUES);
 	return true;
@@ -2248,6 +2251,13 @@ static bool op_midi_send(void *user, int port, const uint8_t *bytes, size_t coun
 	return scmachine_midi_send(((instance_t *)user)->mc, port, bytes, count);
 }
 
+/* what the board in a socket lists (the editor's wave, board and sound names), as the machine's run has them */
+static char *op_board(void *user, int socket)
+{
+	const instance_t *in = (const instance_t *)user;
+	return scmachine_board_contents(in->mc->boards, in->mc->board_count, socket);
+}
+
 static size_t op_region(void *user, const char *name, uint32_t offset, uint8_t *buffer, size_t count, editor_region_t *held)
 {
 	scemu::host::scemu_region_t r;
@@ -2300,7 +2310,7 @@ static bool window_open(instance_t *in)
 {
 	if (in->window)
 		return true;
-	const editor_host_ops_t ops = { op_midi_send, op_log, in, op_glass, op_machine, op_resize, NULL, op_kept, op_video, NULL, op_region, op_number };
+	const editor_host_ops_t ops = { op_midi_send, op_log, in, op_glass, op_machine, op_resize, NULL, op_kept, op_video, op_board, op_region, op_number };
 	char err[512];
 	snprintf(in->run, sizeof(in->run), "%s", in->mc->run[0] ? in->mc->run : "{}");
 	if (!in->mc->run[0])
