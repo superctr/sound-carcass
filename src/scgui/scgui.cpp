@@ -109,6 +109,7 @@ typedef struct app
 	/* what the MACHINE page asked for that waits for the editor's call to end: "switch NAME", "restart", "reset",
 	 * "audio" */
 	char pending[1200];
+	uint32_t opened_rate;        /* the machine's rate as the streams were opened */
 	/* the tab the editor asks to start on again (MACHINE or LIBRARY, as it was on), with a switch, restart or reset */
 	char pending_page[16];
 	/* a start with another medium than the profile's, for that start alone ("run"): the card in the slot ("card") or the
@@ -1104,7 +1105,7 @@ static void routes_noted(app_t *a)
  * unheard on the host's time */
 static bool sound_start(app_t *a, char *err, size_t err_size)
 {
-	a->stream_rate = a->mc.rate;
+	a->stream_rate = a->opened_rate = a->mc.rate;
 	a->block = (size_t)a->mc.rate * (size_t)a->settings.audio_buffer / 1000;
 	if (a->block > BLOCK_MAX)
 		a->block = BLOCK_MAX;
@@ -2884,6 +2885,13 @@ int main(int argc, char **argv)
 			/* what the MACHINE page asks waits for the load */
 			if (!loaded)
 				continue;
+			/* the machine's rate doubled or halved since the streams opened (an analog stage at two samples a word
+			 * switched on or off): they are opened again at it, as a device opened at the old rate would cut the band
+			 * at half that rate */
+			const uint32_t now_rate = a.mc.rate;
+			if (sounding && !a.pending[0] && now_rate && a.opened_rate
+			    && (2 * (uint64_t)now_rate >= 3 * (uint64_t)a.opened_rate || 3 * (uint64_t)now_rate <= 2 * (uint64_t)a.opened_rate))
+				snprintf(a.pending, sizeof(a.pending), "audio");
 			if (!strcmp(a.pending, "audio"))
 			{
 				/* another sound card: the machine plays on */
