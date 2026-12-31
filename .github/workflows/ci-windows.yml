@@ -24,7 +24,7 @@ jobs:
     - name: Line ends
       shell: pwsh
       run: git config --global core.autocrlf false
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v5
       with:
         submodules: recursive
         fetch-depth: 0
@@ -52,7 +52,7 @@ jobs:
             -e kernel32 -e user32 -e gdi32 -e advapi32 -e shell32 -e ole32 -e oleaut32 -e comdlg32 -e shlwapi -e dwmapi \
             -e winmm -e ws2_32 -e opengl32 -e imm32 -e uuid -e setupapi -e msvcrt -e api-ms-win -e ucrtbase -e version \
             -e avrt -e winspool -e comctl32 -e uxtheme -e bcrypt -e ntdll; then
-            echo "::error::$f needs a DLL Windows does not have (above)"; bad=1
+            echo "::error::$f needs a DLL Windows does not have: $(objdump -p "$f" | grep -i "DLL Name" | sed 's/.*: //' | tr '\n' ' ')"; bad=1
           fi
         done
         exit $bad

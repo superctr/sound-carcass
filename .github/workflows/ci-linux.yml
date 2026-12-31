@@ -30,7 +30,7 @@ jobs:
         apt-get install -y --no-install-recommends ca-certificates git gcc g++ make ninja-build pkg-config python3-pip \
           libx11-dev libxext-dev libxcursor-dev libgl-dev libopengl-dev libegl-dev libasound2-dev libdbus-1-dev
         pip3 install --no-cache-dir cmake==3.31.6
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v5
       with:
         submodules: recursive
         fetch-depth: 0
@@ -50,7 +50,7 @@ jobs:
             -e '^libc\.so' -e '^libm\.so' -e '^libpthread\.so' -e '^libdl\.so' -e '^librt\.so' -e '^ld-linux' \
             -e '^libX11\.so' -e '^libXext\.so' -e '^libXcursor\.so' -e '^libGL\.so' -e '^libGLX\.so' -e '^libOpenGL\.so' \
             -e '^libasound\.so' -e '^libdbus-1\.so'; then
-            echo "::error::$f needs a library a desktop may not have (above)"; bad=1
+            echo "::error::$f needs a library a desktop may not have: $(objdump -p "$f" | awk '$1 == "NEEDED" { printf "%s ", $2 }')"; bad=1
           fi
         done
         exit $bad
