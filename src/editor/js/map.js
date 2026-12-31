@@ -207,7 +207,9 @@ export function makeFormat(p) {
 	// where it reads 0
 	const bare = (l) => (unit && l.endsWith(unit.trim()) ? l.slice(0, -unit.trim().length) : l);
 	if (p.labels && !p.values) {
-		const text = (v) => (p.labels[v - p.min] != null ? (bare(p.labels[v - p.min]) === p.labels[v - p.min] ? p.labels[v - p.min] + unit : p.labels[v - p.min]) : String(v));
+		// a value past the top that the unit reads as the top (`held`) named as it
+		const held = (v) => (p.held && v > p.max ? p.max : v);
+		const text = (u) => { const v = held(u); return p.labels[v - p.min] != null ? (bare(p.labels[v - p.min]) === p.labels[v - p.min] ? p.labels[v - p.min] + unit : p.labels[v - p.min]) : String(v); };
 		const nums = p.labels.map((l) => (/^[+-]?\d+(\.\d+)?$/.test(bare(l)) ? parseFloat(bare(l)) : NaN));
 		const zero = nums.every((x) => !Number.isNaN(x)) && nums.some((x) => x < 0) && nums.some((x) => x > 0) ? nums.indexOf(0) : -1;
 		return { text, count: n, labels: Array.from({ length: n }, (_, i) => text(p.min + i)), ...(zero >= 0 ? { bipolar: true, center: p.min + zero } : {}) };
