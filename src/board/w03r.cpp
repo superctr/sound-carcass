@@ -49,7 +49,7 @@ constexpr uint16_t PULLED = 0xffffu;         /* the wave bus with nothing on it,
 constexpr uint32_t CARD_FIRST = 8 * W03R_BANK_WORDS;
 
 /* GLOBAL's MIDI filter, EXCL: the factory's setting refuses exclusive messages; its byte in the SRAM, for the OS whose
-   program ROM has this hash (17's at F64C:CF16, 13's at F66F:CCE6) */
+   program ROM has this hash (17, 13) */
 constexpr uint8_t MIDI_FILTER_EXCLUSIVE = 0x10;
 static const struct { uint64_t os; uint32_t filter; } MIDI_FILTERS[] = {
 	{ 0xfc07ded2f42f7924ull, 0x33d6 },
