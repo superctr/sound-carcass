@@ -112,6 +112,8 @@ public:
 private:
 	M1r();
 	bool init(const scemu_roms_t *roms, const scemu_config_t *config);
+	bool blank() const;
+	void enable_exclusive();
 	void power_chips();
 	uint8_t keys_selected() const;
 	uint8_t converter(int channel) const;
@@ -135,7 +137,9 @@ private:
 	uint64_t base_id_{}, rom_id_{}, pcm_id_{};
 	bool pcm_present_{};
 	std::unique_ptr<uint8_t[]> factory_;  /* the battery memory with the factory sounds, where the host has it */
+	const uint16_t *filter_at_{};         /* where the program keeps its MIDI filter, for an editor */
 	bool blank_ram_{};
+	bool defaults_pending_{};             /* EXCL to set once a blank memory's first boot is done */
 
 	uint8_t pio_latch_[5]{};
 	uint8_t pio_input_[5]{};              /* a bit a line set for input */

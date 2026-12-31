@@ -43,6 +43,10 @@ constexpr int PE_PCM_CARD = 0x08;
 
 constexpr int LAMP_COLUMNS = 3;
 constexpr int LAMP_ROWS = 5;
+/* the program ROM whose MIDI filter's places are known, and EXCL's bit there */
+constexpr uint8_t FILTER_EXCL = 0x08;
+constexpr uint64_t PROGRAM_HASH = 0x26698218b561f4f6ull;
+constexpr uint16_t FILTER_AT[2] = { 0x1447, 0x3947 };
 
 constexpr uint16_t MIDI_LAMP_FRAMES = M1R_SAMPLE_RATE / 25;
 
@@ -362,6 +366,7 @@ bool M1r::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	memcpy(program_rom.get(), roms->program_rom, M1R_ROM_SIZE);
 	memcpy(tables.get(), roms->tone_rom, M1R_TABLE_SIZE);
 	std::fill_n(card_page.get() + PCM_IN_PAGE, M1R_PCM_CARD_WORDS, 0xffff);
+	filter_at_ = scemu_program_hash(roms->program_rom, M1R_ROM_SIZE) == PROGRAM_HASH ? FILTER_AT : nullptr;
 	if (roms->factory_ram)
 	{
 		factory_.reset(new (std::nothrow) uint8_t[M1R_RAM_SIZE]);
@@ -414,8 +419,25 @@ void M1r::power_chips()
 	mde.power_on();
 }
 
+/* MIDI FILTERING's EXCL, for an editor, over a memory the OS has filled: at each reset and load, and once a blank
+   memory's first boot is done */
+bool M1r::blank() const
+{
+	return std::all_of(ram.get(), ram.get() + M1R_RAM_SIZE, [](uint8_t b) { return b == 0; });
+}
+
+void M1r::enable_exclusive()
+{
+	if (filter_at_)
+		for (int n = 0; n < 2; n++)
+			ram[filter_at_[n]] |= FILTER_EXCL;
+}
+
 void M1r::reset()
 {
+	defaults_pending_ = blank();
+	if (!defaults_pending_)
+		enable_exclusive();
 	cpu.cpu.cycles = 0;
 	cpu.reset();
 	power_chips();
@@ -478,6 +500,11 @@ void M1r::run_frame()
 		stable_since_ = frame_;
 	}
 	frame_++;
+	if (defaults_pending_ && idle())
+	{
+		enable_exclusive();
+		defaults_pending_ = false;
+	}
 }
 
 bool M1r::idle() const
@@ -512,6 +539,7 @@ bool M1r::state_restored(void *user)
 		return false;
 	b->mute.settle();
 	b->blank_ram_ = false;
+	b->defaults_pending_ = false;
 	return true;
 }
 
@@ -633,7 +661,9 @@ bool M1r::nvram_set(const void *buffer, size_t size)
 	if (size != M1R_RAM_SIZE)
 		return false;
 	memcpy(ram.get(), buffer, M1R_RAM_SIZE);
-	blank_ram_ = std::all_of(ram.get(), ram.get() + M1R_RAM_SIZE, [](uint8_t b) { return b == 0; });
+	blank_ram_ = blank();
+	if (!blank_ram_)
+		enable_exclusive();
 	return true;
 }
 
