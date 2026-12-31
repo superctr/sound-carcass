@@ -636,7 +636,28 @@ function control(n) {
 		const vals = n.values;
 		const index = () => (vals ? vals.indexOf(store.get(at, p)) : store.get(at, p) - p.min);
 		const pick = (k) => { if (k >= 0 && k < n.labels.length) store.set(at, p, vals ? vals[k] : p.min + k); };
-		keyed(e, store, at, p, (d) => pick(Math.max(0, Math.min(n.labels.length - 1, Math.max(0, index()) + d))));
+		// a step from the value: within the list to its neighbour, stopping at the ends; from a value the list does not
+		// offer, to the value the format says it was before (p.fmt.backFrom), else from just past the end it lies beyond
+		const last = n.labels.length - 1;
+		const backTo = () => {
+			const v = store.get(at, p), back = p.fmt.backFrom ? p.fmt.backFrom(store, at, v) : null;
+			const j = back == null ? -1 : vals ? vals.indexOf(back) : back - p.min;
+			return j >= 0 && j <= last ? j : null;
+		};
+		// (where a drag starts: the value's place, the one it was before, or just past the end it lies beyond)
+		const start = () => { const k = index(); return k >= 0 && k <= last ? k : backTo() ?? (store.get(at, p) > p.max ? last + 1 : -1); };
+		const step = (d) => {
+			const k = index();
+			if (k >= 0 && k <= last)
+				return pick(Math.max(0, Math.min(last, k + d)));
+			const j = backTo();
+			if (j != null)
+				return pick(j);
+			const t = start() + d;
+			if (t >= 0 && t <= last)
+				pick(t);
+		};
+		keyed(e, store, at, p, (d) => step(d));
 		// a value outside the range (an effect's left from the type before, which the unit keeps) shows as its number
 		const upd = () => {
 			const k = index();
@@ -658,7 +679,7 @@ function control(n) {
 					store.set(at, p, p.fmt.center != null ? p.fmt.center : p.min);
 					return false;
 				}
-				k0 = index();
+				k0 = start();
 				moved = false;
 				return true;
 			},
@@ -667,7 +688,11 @@ function control(n) {
 				if (k0 == null || (!moved && !d))
 					return;
 				moved = true;
-				pick(Math.max(0, Math.min(n.labels.length - 1, Math.max(0, k0) + d)));
+				const t = k0 + d;
+				if (k0 >= 0 && k0 <= last)
+					pick(Math.max(0, Math.min(last, t)));
+				else if (t >= 0 && t <= last)
+					pick(t);
 			},
 			// a press let go where it was made opens the list (the release, not a click: a captured press may send none)
 			up: (ev) => {
@@ -691,7 +716,7 @@ function control(n) {
 				const dy = Math.abs(ev.deltaY || 0);
 				if (o.nowheel || off() || !dy || Math.abs(ev.deltaX || 0) >= dy)
 					return false;
-				pick(Math.max(0, Math.min(n.labels.length - 1, Math.max(0, index()) + (ev.deltaY < 0 ? -1 : 1))));
+				step(ev.deltaY < 0 ? -1 : 1);
 			},
 		});
 		break;
