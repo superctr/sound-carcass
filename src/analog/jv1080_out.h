@@ -29,6 +29,13 @@ constexpr int JV1080_OUT_XP50_CHANNELS = 2;
 /* linear circuits, a machine each: the model is a Linear */
 extern const Circuit jv1080_out_circuits[JV1080_OUT_MACHINES];
 
+/* samples a word of the JV-1080's board circuit */
+constexpr int JV1080_OUT_PHASES = 2;
+
+/* the JV-1080 at two samples a word, at the frame's start and half a frame on: the signal at the six jacks to 32 kHz,
+ * the hold's images above 16 kHz in it.  The model is a Phased */
+extern const Circuit jv1080_out_jv1080_phased_circuit;
+
 }
 
 #endif
