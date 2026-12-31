@@ -148,6 +148,9 @@ private:
 	uint16_t keys_{};
 	/* the keys the factory restore holds or presses, beside the user's */
 	uint16_t held_{};
+	/* keys let go before their least hold, still down; when each key last went down */
+	uint16_t letting_go_{};
+	std::array<uint64_t, 10> down_at_{};
 	uint64_t lcd_clock_{};
 
 	Restore restore_ = Restore::none;

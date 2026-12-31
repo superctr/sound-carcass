@@ -220,11 +220,26 @@ void W03r::bus_uart_tx(void *user, int channel, uint8_t data)
 		b->midi_out_(0, &data, 1, b->midi_out_user_);
 }
 
+/* a key let go sooner than this after it went down stays down so long: the program reads the keys between its own work */
+constexpr uint64_t KEY_HOLD = W03R_SAMPLE_RATE / 8;
+
 void W03r::button(scemu_button_t button, bool down)
 {
 	for (int n = 0; n < KEY_COUNT; n++)
 		if (KEYS[n].button == button)
-			keys_ = (uint16_t)(down ? keys_ | 1u << n : keys_ & ~(1u << n));
+		{
+			const uint16_t bit = (uint16_t)(1u << n);
+			if (down)
+			{
+				keys_ |= bit;
+				letting_go_ &= (uint16_t)~bit;
+				down_at_[n] = frame_;
+			}
+			else if (frame_ - down_at_[n] < KEY_HOLD)
+				letting_go_ |= bit;
+			else
+				keys_ &= (uint16_t)~bit;
+		}
 }
 
 /* the M66312's 24 outputs: bit 0 COMBI, then EDIT, PROG, GLOBAL, INT and PAGE-; bits 8 to 23 the MIDI module's dots */
@@ -416,6 +431,12 @@ void W03r::run_frame()
 		stable_since_ = frame_;
 	}
 	frame_++;
+	for (int n = 0; letting_go_ && n < KEY_COUNT; n++)
+		if ((letting_go_ >> n & 1) && frame_ - down_at_[n] >= KEY_HOLD)
+		{
+			keys_ &= (uint16_t)~(1u << n);
+			letting_go_ &= (uint16_t)~(1u << n);
+		}
 	if (restore_ != Restore::none && restore_ != Restore::done)
 		restore_step();
 	if (defaults_pending_ && idle())
@@ -546,6 +567,8 @@ void W03r::state_register(StateRegistry *reg)
 	reg->var(13, restore_);
 	reg->var(14, restore_at_);
 	reg->var(15, restore_key_);
+	reg->var(16, letting_go_);
+	reg->array(17, down_at_);
 
 	reg->chunk("CPU ");
 	cpu.state(reg);
