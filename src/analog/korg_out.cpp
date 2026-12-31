@@ -49,6 +49,14 @@ static const double wsad_volts[KORG_OUT_CHANNELS] = {
 	KORG_OUT_WSAD_VOLTS, KORG_OUT_WSAD_VOLTS, KORG_OUT_WSAD_VOLTS34, KORG_OUT_WSAD_VOLTS34,
 };
 
+static const Route w03r_routes[KORG_OUT_CHANNELS] = {
+	{ &korg_out_03rw_1, 0, 0 }, { &korg_out_03rw_2, 1, 1 }, { &korg_out_03rw_3, 2, 2 }, { &korg_out_03rw_4, 3, 3 },
+};
+
+static const double w03r_volts[KORG_OUT_CHANNELS] = {
+	KORG_OUT_03RW_VOLTS, KORG_OUT_03RW_VOLTS, KORG_OUT_03RW_VOLTS34, KORG_OUT_03RW_VOLTS34,
+};
+
 const Circuit korg_out_circuits[KORG_OUT_MACHINES] = {
 	{ .name = "korg m1", .inputs = KORG_OUT_CHANNELS, .outputs = KORG_OUT_CHANNELS, .rate = KORG_OUT_RATE,
 	  .latency = KORG_OUT_M1_LATENCY, .volts = m1_volts, .model = model_ops<KorgOut>, .routes = m1_routes, .route_count = KORG_OUT_CHANNELS,
@@ -58,6 +66,9 @@ const Circuit korg_out_circuits[KORG_OUT_MACHINES] = {
 	  .phases = KORG_OUT_PHASES },
 	{ .name = "korg wsad", .inputs = KORG_OUT_CHANNELS, .outputs = KORG_OUT_CHANNELS, .rate = KORG_OUT_RATE,
 	  .latency = KORG_OUT_WSAD_LATENCY, .volts = wsad_volts, .model = model_ops<KorgOut>, .routes = wsad_routes, .route_count = KORG_OUT_CHANNELS,
+	  .phases = KORG_OUT_PHASES },
+	{ .name = "korg 03rw", .inputs = KORG_OUT_CHANNELS, .outputs = KORG_OUT_CHANNELS, .rate = KORG_OUT_RATE,
+	  .latency = KORG_OUT_03RW_LATENCY, .volts = w03r_volts, .model = model_ops<KorgOut>, .routes = w03r_routes, .route_count = KORG_OUT_CHANNELS,
 	  .phases = KORG_OUT_PHASES },
 };
 }

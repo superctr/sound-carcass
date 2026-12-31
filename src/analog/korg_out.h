@@ -1,8 +1,8 @@
 /* The line outputs of Korg's M1 and 01/W families and the Wavestation A/D, word to jack with the volume fully up: one
  * converter (a PCM54 or PCM55) taking turns between four sample-and-holds, two second-order low-passes at 23 kHz an
  * output and the amplifier.  A hold follows its word for 6 us of a 32 us frame, with a time constant of 3.6 us on the
- * M1, 1.7 on the 01R/W and 1.6 on the A/D, so a fifth, a thirtieth or a fortieth of the last word stays in it: with
- * the hold itself that is most of what the stage does, 5.6, 3.1 and 3.0 dB down at 12 kHz.
+ * M1, 1.7 on the 01R/W and the 03R/W and 1.6 on the A/D, so a fifth, a thirtieth or a fortieth of the last word stays
+ * in it: with the hold itself that is most of what the stage does, 5.6, 3.1 and 3.0 dB down at 12 kHz.
  *
  * Two samples a word (KORG_OUT_PHASES), at the frame's start and half a frame on: the signal at the jack to 31.25 kHz,
  * the hold's images above 15.6 kHz in it.  The four outputs take their turns of the converter 8 us apart, output 4
@@ -27,6 +27,7 @@ enum KorgOutMachine
 	KORG_OUT_M1,
 	KORG_OUT_01RW,
 	KORG_OUT_WSAD,
+	KORG_OUT_03RW,
 	KORG_OUT_MACHINES
 };
 
