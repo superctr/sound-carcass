@@ -18,7 +18,7 @@ namespace scemu::host
 
 //! The models this product keeps back from scgui and the plugin, by name, until it offers them (scemu-cli takes any
 //! emulated model); the list ends at a null.
-static const char *const HELD[] = { "jd990", nullptr };
+static const char *const HELD[] = { "jd990", "wsad", "wssr", nullptr };
 
 //! Whether the front ends offer the model: emulated, and not on the list of those held back.
 static inline bool product_offers(const scemu_model_info_t *info)
