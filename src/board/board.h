@@ -97,6 +97,13 @@ class Inputs
 {
 public:
 	virtual void input(int pair, int32_t left, int32_t right) = 0;
+	//! A board that gives several samples a frame (Board::output_phases) is given the host's pair at each, phase 0 ahead
+	//! of the frame, the others after it; one that takes its inputs once a frame keeps phase 0's.
+	virtual void input_at(int pair, int32_t left, int32_t right, int phase)
+	{
+		if (!phase)
+			input(pair, left, right);
+	}
 	//! Whether set_digital_input is the machine's own, not the default refusal.
 	virtual bool has_digital_input() const { return false; }
 	virtual const char *set_digital_input(int pair, uint32_t rate, bool emphasis)

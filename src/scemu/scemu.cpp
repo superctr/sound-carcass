@@ -661,7 +661,7 @@ bool scemu_idle(const scemu_t *m)
 	return m->board->idle();
 }
 
-/* a board that gives several samples a frame: a frame run where its first is due, the inputs taken there */
+/* a board that gives several samples a frame: a frame run where its first is due, the inputs given at each (input_at) */
 static void process_phased(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames,
                            const int phases)
 {
@@ -674,16 +674,14 @@ static void process_phased(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS]
 	{
 		if (m->phase >= phases)
 			m->phase = 0;
-		if (!m->phase)
+		for (int pair = 0; pair < inputs; pair++)
 		{
-			for (int pair = 0; pair < inputs; pair++)
-			{
-				const int32_t *s = in && in[pair] ? in[pair] + 2 * n : nullptr;
-				const int8_t l = m->routed ? m->route[pair][0] : 0, r = m->routed ? m->route[pair][1] : 1;
-				takes->input(pair, s && l >= 0 ? s[l] : 0, s && r >= 0 ? s[r] : 0);
-			}
-			b.run_frame();
+			const int32_t *s = in && in[pair] ? in[pair] + 2 * n : nullptr;
+			const int8_t l = m->routed ? m->route[pair][0] : 0, r = m->routed ? m->route[pair][1] : 1;
+			takes->input_at(pair, s && l >= 0 ? s[l] : 0, s && r >= 0 ? s[r] : 0, m->phase);
 		}
+		if (!m->phase)
+			b.run_frame();
 		for (int pair = 0; pair < pairs; pair++)
 		{
 			if (!out[pair])
