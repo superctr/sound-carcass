@@ -659,6 +659,15 @@ static void machine_param(instance_t *in, int id)
 	atomic_store(&in->taken[id], v);
 }
 
+/* An instrument's input lead, in host frames, where its input converts: a host block's, and never less than what both
+ * converters pull ahead of what they make, by a block of the source's and the filter's half length each, the output's
+ * counted at the machine's lowest rate (32 kHz), which a short block does not cover */
+static size_t input_lead(const instance_t *in)
+{
+	const size_t block = (size_t)in->max_frames + 128, pull = 128 + (size_t)(160.0 * in->host_rate / 32000 + 0.999);
+	return block > pull ? block : pull;
+}
+
 /* the resampler for the machine's rate and the host's, once both are known; the machine then sounds */
 static void sound_start(instance_t *in)
 {
@@ -686,7 +695,7 @@ static void sound_start(instance_t *in)
 		in->fifo_cap = (size_t)in->max_frames * 8 + 4096;
 		in->fifo = (float *)calloc(in->fifo_cap * in->in_channels, sizeof(float));
 		in->fifo_r = 0;
-		in->fifo_w = (uint32_t)(in->host_rate + 0.5) == in->rate ? 0 : in->max_frames + 128;
+		in->fifo_w = (uint32_t)(in->host_rate + 0.5) == in->rate ? 0 : input_lead(in);
 		inputs = in->in_rs && in->fifo;
 	}
 	if (in->rs && in->out && inputs)
@@ -1161,7 +1170,7 @@ static void rate_follow(instance_t *in)
 	const bool passed = in->in_rs && !resample_converts(in->in_rs);
 	if (!resample_set_rates(in->in_rs, host, rate))
 		logf_(in, CLAP_LOG_ERROR, "%s: no converter for its input at %u Hz", in->info->title, rate);
-	const size_t mark = in->max_frames + 128;
+	const size_t mark = input_lead(in);
 	if (passed && resample_converts(in->in_rs) && in->fifo)
 		for (; in->fifo_w - in->fifo_r < mark && in->fifo_w - in->fifo_r < in->fifo_cap; in->fifo_w++)
 			memset(in->fifo + (in->fifo_w % in->fifo_cap) * in->in_channels, 0, in->in_channels * sizeof(float));
