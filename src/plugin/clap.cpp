@@ -200,6 +200,7 @@ typedef struct instance
 	bool gui, floating;
 	uintptr_t parent;
 	double scale;
+	double host_scale;             /* the host's (set_scale), zero where it gave none */
 	uint32_t width, height;        /* device pixels */
 	clap_id timer;
 	bool timer_on;
@@ -2333,6 +2334,7 @@ static bool window_open(instance_t *in)
 		logf_(in, CLAP_LOG_WARNING, "%s: no window: %s", in->info->title, err);
 		return false;
 	}
+	editor_window_set_scale(in->window, in->host_scale);
 	editor_window_set_pixels(in->window, (int)in->width, (int)in->height);
 	return true;
 }
@@ -2498,7 +2500,9 @@ static bool gui_set_scale(const clap_plugin_t *plugin, double scale)
 	instance_t *in = (instance_t *)plugin->plugin_data;
 	if (scale <= 0)
 		return false;
-	in->scale = scale;
+	in->scale = in->host_scale = scale;
+	if (in->window)
+		editor_window_set_scale(in->window, scale);
 	return true;
 }
 
@@ -2582,6 +2586,8 @@ static bool gui_show(const clap_plugin_t *plugin)
 static bool gui_hide(const clap_plugin_t *plugin)
 {
 	instance_t *in = (instance_t *)plugin->plugin_data;
+	if (in->gui && in->window)
+		editor_window_hide(in->window);
 	return in->gui;
 }
 

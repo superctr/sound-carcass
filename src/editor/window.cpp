@@ -506,6 +506,16 @@ bool editor_window_show(editor_window_t *w)
 	return qdom_window_show(w->win);
 }
 
+void editor_window_hide(editor_window_t *w)
+{
+	qdom_window_hide(w->win);
+}
+
+void editor_window_set_scale(editor_window_t *w, double scale)
+{
+	qdom_window_set_scale(w->win, scale);
+}
+
 const char *editor_window_kept(const editor_window_t *w)
 {
 	return w->host ? editor_host_kept_text(w->host) : NULL;

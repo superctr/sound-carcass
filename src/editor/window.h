@@ -29,6 +29,10 @@ bool editor_window_restart(editor_window_t *w, const char *options, const char *
                            size_t err_size);
 void editor_window_destroy(editor_window_t *w);
 bool editor_window_show(editor_window_t *w);
+/* hidden again, until the next show; one in a host's then runs no frames, its timers going on */
+void editor_window_hide(editor_window_t *w);
+/* the scale a plugin's host gives, device pixels per page pixel; zero: the system's */
+void editor_window_set_scale(editor_window_t *w, double scale);
 /* its size now, in the page's pixels */
 void editor_window_size(const editor_window_t *w, int *width, int *height);
 /* its size in device pixels, now and asked for (a plugin's host sizing it) */
