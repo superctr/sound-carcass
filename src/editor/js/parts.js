@@ -235,6 +235,7 @@ export const RESERVE_H = 58 + 21;
 //   title        the first section's (PERFORMANCE), name its name's item { node, cols, h } (or its items, an array),
 //                tools its bar's buttons
 //   sections     the sections after it (MASTER), each as ownPage takes them
+//   flush        a row of one section as wide as the page (ownPage's)
 //   reserve      { S, at, names (a part's parameter each), of (the unit's voices, where the sum is told against them) }:
 //                VOICE RESERVE, a bar a part in a box with no title, last in the row and the first to go under it
 export function setTab(ctx, tab, D, o) {
@@ -245,7 +246,7 @@ export function setTab(ctx, tab, D, o) {
 		forms: [{ lines: [[{ title: false, node: h('div', { class: 'ctl tgrow' }, reserveBars(R.S, R.at, R.names, { h: RESERVE_H })),
 			cols: Math.max(R.names.length > 8 ? 6 : 3, Math.ceil(R.names.length * 14 / 68)), h: 58 }]] }] } : null;
 	const top = [own, ...(o.sections || [])].filter(Boolean);
-	return [ownPage({ key: o.key, shown: o.shown, top: true, rows: [[...top, reserve].filter(Boolean)], narrow: [top, ...(reserve ? [[reserve]] : [])],
+	return [ownPage({ key: o.key, shown: o.shown, top: true, flush: !!o.flush, rows: [[...top, reserve].filter(Boolean)], narrow: [top, ...(reserve ? [[reserve]] : [])],
 		again: () => ctx.render(false) }), ...partList(ctx, tab, D)];
 }
 

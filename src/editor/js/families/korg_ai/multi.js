@@ -145,7 +145,7 @@ function multiOwn(ctx, D) {
 	const C = setupAt(ctx), { W } = tkit(ctx);
 	return setTab(ctx, MULTI, D, { key: `multiown:${ctx.machine.id}`, shown: 'Multi', title: MULTI,
 		tools: [{ label: 'GM RESET', title: 'GM System On: every track at the unit’s GM defaults', run: () => gmReset(ctx) }],
-		name: [typePicker(ctx, C, 1, 'Effect 1', 190), typePicker(ctx, C, 2, 'Effect 2', 190), W(C, 'Effect Placement', 'Placement')], sections: [] });
+		name: [typePicker(ctx, C, 1, 'Effect 1', 190), typePicker(ctx, C, 2, 'Effect 2', 190), W(C, 'Effect Placement', 'Placement')], sections: [], flush: true });
 }
 
 // the tracks followed on the emulated unit while the tab is shown: its memory read a few times a second, what a song or
