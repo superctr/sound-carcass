@@ -343,7 +343,7 @@ bool W03r::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	for (uint32_t bank = 0; bank < (uint32_t)W03R_BANKS; bank++)
 		wave_space_.map_memory(bank * W03R_BANK_WORDS, W03R_BANK_WORDS, static_cast<const void *>(banks_.get() + bank * W03R_BANK_WORDS), 0);
 	mute.init(MUTE, W03R_SAMPLE_RATE);
-	analog_out.init(&analog::korg_out_circuits[analog::KORG_OUT_01RW], &analog_model_);
+	analog_out.init(&analog::korg_out_circuits[analog::KORG_OUT_03RW], &analog_model_);
 	hd44780.init();
 	return mde.init(&jit_);
 }
