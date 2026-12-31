@@ -127,8 +127,7 @@ static int32_t interpolate(int32_t w0, int32_t w1, int32_t w2, uint32_t fraction
 	const int64_t f = fraction;
 	const int64_t b = -3 * w0 + 4 * w1 - w2;
 	const int64_t c = w0 - 2 * w1 + w2;
-	const int64_t y = ((int64_t)w0 << 4) + ((b * f) >> 10) + ((c * f * f) >> 23);
-	return (int32_t)std::clamp<int64_t>(y, -0x80000, 0x7ffff);
+	return (int32_t)(((int64_t)w0 << 4) + ((b * f) >> 10) + ((c * f * f) >> 23));
 }
 
 /* the voice's words before its level, or only its way through the wave where it has none; whether it wrapped to its loop */
