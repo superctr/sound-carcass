@@ -266,6 +266,42 @@ static inline uint8_t data_rb(Necv *c, uint32_t a)
 
 static inline void data_wb(Necv *c, uint32_t a, uint8_t v) { c->write(a, v); }
 
+static inline void charge_write(Necv *, uint32_t, unsigned) {}
+
+/* the V25's external accesses: their wait states, none in the internal data area */
+static inline unsigned v25_waits(const Necv25 *c, uint32_t a)
+{
+	a &= BASIC_MASK;
+	const uint32_t page = a & ~0xffu;
+	if (a == BASIC_MASK || page == c->sfr_base || (c->ram_enabled && page == c->sfr_base - 0x100))
+		return 0;
+	return c->waits[a >> NECV_PAGE_SHIFT];
+}
+
+static inline void charge_read(Necv25 *c, uint32_t a, unsigned bytes)
+{
+	for (unsigned n = 0; n < bytes; n++)
+		c->waited += v25_waits(c, a + n);
+}
+
+static inline void charge_write(Necv25 *c, uint32_t a, unsigned bytes)
+{
+	for (unsigned n = 0; n < bytes; n++)
+		c->write_waits += v25_waits(c, a + n);
+}
+
+static inline uint8_t data_rb(Necv25 *c, uint32_t a)
+{
+	charge_read(c, a, 1);
+	return c->read(a);
+}
+
+static inline void data_wb(Necv25 *c, uint32_t a, uint8_t v)
+{
+	charge_write(c, a, 1);
+	c->write(a, v);
+}
+
 /* ---------------------------------------------------------------- the instruction stream */
 
 template <class C> static inline uint8_t fetch8(C *c)
@@ -304,9 +340,29 @@ typedef struct ea
 
 enum { EA_BASIC, EA_EXT, EA_IRAM };
 
-/* an instruction's clocks on either part */
-static inline void spend(Necv *c, unsigned v55, int) { c->clk += v55; }
-static inline void spend(V30 *c, unsigned, int v30) { c->clk += (uint32_t)v30; }
+/* a cell of the V25's timing table without its EA and its wait states: the internal RAM enabled, disabled, and
+ * whether its writes are posted while disabled */
+namespace
+{
+struct V25Cell
+{
+	uint16_t ram, noram;
+	bool posted;
+};
+}
+
+static constexpr V25Cell v25(unsigned both) { return { (uint16_t)both, (uint16_t)both, false }; }
+static constexpr V25Cell v25(unsigned ram, unsigned noram) { return { (uint16_t)ram, (uint16_t)noram, false }; }
+static constexpr V25Cell v25p(unsigned ram, unsigned noram) { return { (uint16_t)ram, (uint16_t)noram, true }; }
+
+/* an instruction's clocks on each part */
+static inline void spend(Necv *c, unsigned v55, int, V25Cell) { c->clk += v55; }
+static inline void spend(V30 *c, unsigned, int v30, V25Cell) { c->clk += (uint32_t)v30; }
+static inline void spend(Necv25 *c, unsigned, int, V25Cell k)
+{
+	c->clk += c->ram_enabled ? k.ram : k.noram;
+	c->posted = c->posted || k.posted;
+}
 
 static const uint8_t EA_CLOCKS[8] = { 3, 3, 3, 3, 2, 2, 2, 2 };
 
@@ -354,7 +410,7 @@ template <class C> static ea_t decode(C *c, uint8_t modrm)
 		off = off + (int8_t)fetch8(c);
 	else if (mod == 2)
 		off = off + fetch16(c);
-	spend(c, EA_CLOCKS[rm], 0);
+	spend(c, EA_CLOCKS[rm], 0, v25(mod == 2 ? 4 : 3));
 	e.off = off;
 	if (c->iram)
 		e.kind = EA_IRAM;
@@ -465,6 +521,7 @@ template <class C> static void seg_ww(C *c, uint16_t seg, uint16_t off, bool ext
 		data_ww(c, a, v);
 		return;
 	}
+	charge_write(c, a, 2);
 	c->write(a, v);
 	c->write((a + 1) & (ext ? EXT_MASK : BASIC_MASK), v >> 8);
 }
@@ -494,6 +551,8 @@ template <class C> static inline uint16_t port_in(C *c, uint16_t port, bool word
 		if (word && (port & 1))
 			c->clk += V30_CYCLE;
 	}
+	if constexpr (IS_V25<C>)
+		c->waited += c->io_waits * (word ? 2u : 1u);
 	const uint8_t lo = c->bus.in8(c->bus.user, port);
 	return word ? lo | (c->bus.in8(c->bus.user, (uint16_t)(port + 1)) << 8) : lo;
 }
@@ -510,6 +569,8 @@ template <class C> static inline void port_out(C *c, uint16_t port, uint16_t v, 
 		if (word && (port & 1))
 			c->clk += V30_CYCLE;
 	}
+	if constexpr (IS_V25<C>)
+		c->waited += c->io_waits * (word ? 2u : 1u);
 	c->bus.out8(c->bus.user, port, v);
 	if (word)
 		c->bus.out8(c->bus.user, (uint16_t)(port + 1), v >> 8);
@@ -706,10 +767,27 @@ template <class C> static int bank_switch(C *c, unsigned which, uint16_t ret_pc)
 int Necv::vector(unsigned n, uint16_t ret_pc) { return vector_entry(this, n, ret_pc); }
 int Necv::bank_entry(unsigned which, uint16_t ret_pc) { return bank_switch(this, which, ret_pc); }
 
-template <class C> static void trap(C *c, unsigned n, uint16_t ret_pc)
+/* the V25's entry through a vector: the table's clocks and the wait states of the entry's own accesses */
+static int v25_vector(Necv25 *c, unsigned n, uint16_t ret_pc, unsigned clocks)
 {
-	const int clocks = c->vector(n, ret_pc);
-	c->clk += clocks;
+	const uint32_t waited = c->waited, write_waits = c->write_waits;
+	c->waited = c->write_waits = 0;
+	vector_entry(c, n, ret_pc);
+	clocks += c->waited + c->write_waits;
+	c->waited = waited;
+	c->write_waits = write_waits;
+	c->repeating = false;
+	return (int)clocks;
+}
+
+constexpr V25Cell V25_BRK = v25(55, 43);
+
+template <class C> static void trap(C *c, unsigned n, uint16_t ret_pc, V25Cell entry = V25_BRK)
+{
+	if constexpr (IS_V25<C>)
+		c->clk += v25_vector(c, n, ret_pc, c->ram_enabled ? entry.ram : entry.noram);
+	else
+		c->clk += c->vector(n, ret_pc);
 	if constexpr (!IS_V30<C>)
 		c->no_irq = true;
 }
@@ -742,6 +820,21 @@ static uint16_t dst_seg(Necv *c, bool *ext)
 	return rr(c, NECV_DS1);
 }
 
+/* the V25's block primitives: an iteration of a repeated one, or one alone */
+static V25Cell v25_block(uint8_t op, bool repeated)
+{
+	const bool word = op & 1;
+	switch (op & 0xfe)
+	{
+	case 0xa4: return repeated ? v25p(word ? 20 : 16, 12) : word ? v25p(24, 20) : v25p(20, 16);
+	case 0xa6: return repeated ? v25(word ? 25 : 21) : word ? v25(27, 21) : v25(23, 19);
+	case 0xaa: return repeated ? v25(word ? 10 : 8, 6) : v25p(word ? 14 : 12, 10);
+	case 0xac: return v25(repeated ? (word ? 12 : 10) : (word ? 14 : 12));
+	case 0xae: return v25(repeated ? (word ? 17 : 15) : (word ? 19 : 17));
+	default: return repeated ? v25(word ? 15 : 13, 11) : v25(word ? 21 : 19, 17);
+	}
+}
+
 template <class C> static void block_op(C *c, uint8_t op)
 {
 	const bool word = op & 1;
@@ -758,7 +851,7 @@ template <class C> static void block_op(C *c, uint8_t op)
 			seg_wb(c, ds, rr(c, NECV_IY), dx, seg_rb(c, ss, rr(c, NECV_IX), sx));
 		wr(c, NECV_IX, rr(c, NECV_IX) + step_dir(c, w));
 		wr(c, NECV_IY, rr(c, NECV_IY) + step_dir(c, w));
-		spend(c, 11, 8);
+		spend(c, 11, 8, v25_block(op, c->rep != 0));
 		break;
 	}
 	case 0xa6:
@@ -770,7 +863,7 @@ template <class C> static void block_op(C *c, uint8_t op)
 			sub8(c, seg_rb(c, ss, rr(c, NECV_IX), sx), seg_rb(c, ds, rr(c, NECV_IY), dx), 0);
 		wr(c, NECV_IX, rr(c, NECV_IX) + step_dir(c, w));
 		wr(c, NECV_IY, rr(c, NECV_IY) + step_dir(c, w));
-		spend(c, 13, 14);
+		spend(c, 13, 14, v25_block(op, c->rep != 0));
 		break;
 	}
 	case 0xaa:
@@ -781,7 +874,7 @@ template <class C> static void block_op(C *c, uint8_t op)
 		else
 			seg_wb(c, ds, rr(c, NECV_IY), dx, rg8(c, 0));
 		wr(c, NECV_IY, rr(c, NECV_IY) + step_dir(c, w));
-		spend(c, 5, 4);
+		spend(c, 5, 4, v25_block(op, c->rep != 0));
 		break;
 	}
 	case 0xac:
@@ -792,7 +885,7 @@ template <class C> static void block_op(C *c, uint8_t op)
 		else
 			rs8(c, 0, seg_rb(c, ss, rr(c, NECV_IX), sx));
 		wr(c, NECV_IX, rr(c, NECV_IX) + step_dir(c, w));
-		spend(c, 3, 9);
+		spend(c, 3, 9, v25_block(op, c->rep != 0));
 		break;
 	}
 	case 0xae:
@@ -803,7 +896,7 @@ template <class C> static void block_op(C *c, uint8_t op)
 		else
 			sub8(c, rg8(c, 0), seg_rb(c, ds, rr(c, NECV_IY), dx), 0);
 		wr(c, NECV_IY, rr(c, NECV_IY) + step_dir(c, w));
-		spend(c, 7, 10);
+		spend(c, 7, 10, v25_block(op, c->rep != 0));
 		break;
 	}
 	case 0x6c:
@@ -814,7 +907,7 @@ template <class C> static void block_op(C *c, uint8_t op)
 		else
 			seg_wb(c, ds, rr(c, NECV_IY), dx, (uint8_t)port_in(c, port, false));
 		wr(c, NECV_IY, rr(c, NECV_IY) + step_dir(c, w));
-		spend(c, 10 + 3 * (unsigned)w, 8);
+		spend(c, 10 + 3 * (unsigned)w, 8, v25_block(op, c->rep != 0));
 		break;
 	}
 	default:
@@ -825,7 +918,7 @@ template <class C> static void block_op(C *c, uint8_t op)
 		else
 			port_out(c, port, seg_rb(c, ss, rr(c, NECV_IX), sx), false);
 		wr(c, NECV_IX, rr(c, NECV_IX) + step_dir(c, w));
-		spend(c, 7, 8);
+		spend(c, 7, 8, v25_block(op, c->rep != 0));
 		break;
 	}
 	}
@@ -857,19 +950,19 @@ static int block_setup(uint8_t op)
 template <class C> static void block(C *c, uint8_t op)
 {
 	bool again = false;
-	if constexpr (IS_V30<C>)
+	if constexpr (IS_V30<C> || IS_V25<C>)
 	{
 		again = c->repeating;
 		c->repeating = false;
 	}
 	if (!c->rep)
 	{
-		spend(c, 6, block_once(op));
+		spend(c, 6, block_once(op), v25(0));
 		block_op(c, op);
 		return;
 	}
 	uint16_t cw = rr(c, NECV_CW);
-	spend(c, 9, again ? 0 : block_setup(op));
+	spend(c, 9, again ? 0 : block_setup(op), v25(again ? 0 : (op & 0xfc) == 0x6c ? 18 : 16));
 	if (cw == 0)
 		return;
 	block_op(c, op);
@@ -887,7 +980,7 @@ template <class C> static void block(C *c, uint8_t op)
 	if (more)
 	{
 		c->pc = c->op_pc;
-		if constexpr (IS_V30<C>)
+		if constexpr (IS_V30<C> || IS_V25<C>)
 			c->repeating = true;
 	}
 }
@@ -898,7 +991,10 @@ template <class C> static bool io_allowed(C *c)
 		return true;
 	if (c->ibrk)
 		return true;
-	c->clk += c->vector(IS_V25<C> ? 19u : (unsigned)NECV_VEC_IO, c->op_pc);
+	if constexpr (IS_V25<C>)
+		c->clk += v25_vector(c, 19, c->op_pc, c->ram_enabled ? V25_BRK.ram : V25_BRK.noram);
+	else
+		c->clk += c->vector(NECV_VEC_IO, c->op_pc);
 	c->ibrk = 1;
 	c->no_irq = true;
 	return false;
@@ -1006,11 +1102,11 @@ template <class C> static void bcd_string(C *c, uint8_t op)
 		nonzero |= r;
 		if (op != 0x26)
 			seg_wb(c, ds, iy + i, dx, r);
-		spend(c, 15, 19);
+		spend(c, 15, 19, op == 0x26 ? v25(23) : v25(27, 25));
 	}
 	c->cy = carry;
 	c->z = nonzero == 0;
-	spend(c, 6, 7);
+	spend(c, 6, 7, v25(22));
 }
 
 template <class C> static unsigned bitfield_len(C *c, uint8_t modrm, bool immediate)
@@ -1044,7 +1140,7 @@ template <class C> static void ins(C *c, uint8_t modrm, bool immediate)
 		wr(c, NECV_IY, iy + 2);
 	}
 	rs8(c, r, next);
-	spend(c, 22 + 2 * len, 27 + 4 * len + (two ? 26 : 0));
+	spend(c, 22 + 2 * len, 27 + 4 * len + (two ? 26 : 0), v25((immediate ? 64 : 63) + ((len - 1) * 92 + 7) / 15));
 }
 
 template <class C> static void ext(C *c, uint8_t modrm, bool immediate)
@@ -1066,7 +1162,7 @@ template <class C> static void ext(C *c, uint8_t modrm, bool immediate)
 		wr(c, NECV_IX, ix + 2);
 	}
 	rs8(c, r, next);
-	spend(c, 19 + len, 25 + len + (off + len > 16 ? 14 : 0));
+	spend(c, 19 + len, 25 + len + (off + len > 16 ? 14 : 0), v25((immediate ? 42 : 41) + ((len - 1) * 80 + 7) / 15));
 }
 
 /* ---------------------------------------------------------------- the 0F page */
@@ -1078,6 +1174,23 @@ static int bitop_clocks(uint8_t op, bool reg)
 	return (reg ? REG[i] : MEM[i]) + ((op & 8) ? 1 : 0);
 }
 
+/* TEST1, CLR1, SET1 and NOT1 by CL or an immediate count on the V25: the memory forms byte and word, then the register's */
+static V25Cell v25_bitop(uint8_t op, bool reg)
+{
+	static const uint8_t MEM[4][4][2] = {
+		{ { 11, 11 }, { 8, 8 }, { 13, 13 }, { 10, 10 } },
+		{ { 14, 12 }, { 11, 9 }, { 18, 14 }, { 15, 10 } },
+		{ { 13, 11 }, { 10, 8 }, { 17, 13 }, { 14, 10 } },
+		{ { 13, 11 }, { 10, 8 }, { 17, 13 }, { 14, 10 } },
+	};
+	static const uint8_t REG[4] = { 7, 8, 7, 7 };
+	const unsigned kind = (op >> 1) & 3, imm = (op >> 3) & 1;
+	if (reg)
+		return v25(REG[kind] - imm);
+	const uint8_t *cell = MEM[kind][(op & 1) * 2 + imm];
+	return kind ? v25p(cell[0], cell[1]) : v25(cell[0]);
+}
+
 template <class C> static void bitop(C *c, uint8_t op)
 {
 	const uint8_t modrm = fetch8(c);
@@ -1087,7 +1200,7 @@ template <class C> static void bitop(C *c, uint8_t op)
 	n &= word ? 15u : 7u;
 	const uint16_t bit = 1u << n;
 	uint16_t x = word ? rm_rw(c, &e) : rm_rb(c, &e);
-	spend(c, (op & 8) ? 2 : 3, bitop_clocks(op, e.reg));
+	spend(c, (op & 8) ? 2 : 3, bitop_clocks(op, e.reg), v25_bitop(op, e.reg));
 	switch ((op >> 1) & 3)
 	{
 	case 0:
@@ -1099,7 +1212,7 @@ template <class C> static void bitop(C *c, uint8_t op)
 	case 2: x |= bit; break;
 	default: x ^= bit; break;
 	}
-	spend(c, e.reg ? 0 : 2, 0);
+	spend(c, e.reg ? 0 : 2, 0, v25(0));
 	if (word)
 		rm_ww(c, &e, x);
 	else
@@ -1162,7 +1275,8 @@ template <class C> static void op0f(C *c)
 			rs8(c, 0, (al & 0xf0) | (x & 15));
 		}
 		rm_wb(c, &e, r);
-		spend(c, 5, (e.reg ? 13 : 25) + (op == 0x2a ? 4 : 0));
+		spend(c, 5, (e.reg ? 13 : 25) + (op == 0x2a ? 4 : 0),
+			op == 0x28 ? (e.reg ? v25(17) : v25(18, 16)) : e.reg ? v25(21) : v25(24, 22));
 		return;
 	}
 	case 0x25:
@@ -1170,7 +1284,7 @@ template <class C> static void op0f(C *c)
 		const unsigned old = (rr(c, NECV_PSW_SAVE) >> 12) & BANK_MASK<C>;
 		wr(c, NECV_SS, c->bank_reg(old, NECV_SS));
 		wr(c, NECV_SP, c->bank_reg(old, NECV_SP));
-		c->clk += 8;
+		spend(c, 8, 0, v25(16));
 		c->no_irq = true;
 		return;
 	}
@@ -1178,7 +1292,13 @@ template <class C> static void op0f(C *c)
 	{
 		const uint8_t modrm = fetch8(c);
 		const unsigned bank = rg16(c, modrm & 7) & BANK_MASK<C>;
-		c->clk += c->bank_entry(bank, c->pc);
+		if constexpr (IS_V25<C>)
+		{
+			bank_switch(c, bank, c->pc);
+			spend(c, 0, 0, v25(15));
+		}
+		else
+			c->clk += c->bank_entry(bank, c->pc);
 		c->no_irq = true;
 		return;
 	}
@@ -1224,14 +1344,14 @@ template <class C> static void op0f(C *c)
 		const uint16_t pc = rr(c, NECV_PC_SAVE), psw = rr(c, NECV_PSW_SAVE);
 		c->pc = pc;
 		c->set_psw(psw, true);
-		c->clk += 9;
+		spend(c, 9, 0, v25(12));
 		c->no_irq = true;
 		return;
 	}
 	case 0x92:
 		if (c->bus.fint)
 			c->bus.fint(c->bus.user);
-		c->clk += 3;
+		spend(c, 3, 0, v25(2));
 		c->no_irq = true;
 		return;
 	case 0x94:
@@ -1243,7 +1363,7 @@ template <class C> static void op0f(C *c)
 		c->bank = bank;
 		c->set_psw(rr(c, NECV_PSW_SAVE), false);
 		c->pc = rr(c, NECV_PC_SAVE);
-		c->clk += 13;
+		spend(c, 13, 0, v25(20));
 		c->no_irq = true;
 		return;
 	}
@@ -1253,7 +1373,7 @@ template <class C> static void op0f(C *c)
 		const unsigned bank = rg16(c, modrm & 7) & BANK_MASK<C>;
 		c->set_bank_reg(bank, NECV_SS, rr(c, NECV_SS));
 		c->set_bank_reg(bank, NECV_SP, rr(c, NECV_SP));
-		c->clk += 9;
+		spend(c, 9, 0, v25(11));
 		c->no_irq = true;
 		return;
 	}
@@ -1283,10 +1403,10 @@ template <class C> static void op0f(C *c)
 		{
 			c->write(a, v & ~(1u << bit));
 			c->pc = c->pc + disp;
-			c->clk += op == 0x9c ? 21 : 20;
+			spend(c, op == 0x9c ? 21 : 20, 0, v25(29));
 		}
 		else
-			c->clk += op == 0x9c ? 14 : 13;
+			spend(c, op == 0x9c ? 14 : 13, 0, v25(21));
 		return;
 	}
 	case 0x9e:
@@ -1300,6 +1420,18 @@ template <class C> static void op0f(C *c)
 		break;
 	}
 	unknown(c, 0x0f, op);
+}
+
+/* the V25's shifts and rotates: by one (D0, D1), by CL (D2, D3) or by an immediate count (C0, C1) */
+static V25Cell v25_shift(uint8_t op, bool reg, unsigned n)
+{
+	const bool word = op & 1;
+	if ((op & 0xfe) == 0xd0)
+		return reg ? v25(8) : word ? v25p(18, 14) : v25p(14, 12);
+	const unsigned base = (op & 0xfe) == 0xd2 ? 11 : 9;
+	if (reg)
+		return v25(base + 2 * n);
+	return word ? v25p(base + 10 + 2 * n, base + 6 + 2 * n) : v25p(base + 6 + 2 * n, base + 4 + 2 * n);
 }
 
 /* ---------------------------------------------------------------- execution */
@@ -1334,21 +1466,21 @@ template <class C> static void group3(C *c, uint8_t op)
 			logic16(c, rm_rw(c, &e) & fetch16(c));
 		else
 			logic8(c, rm_rb(c, &e) & fetch8(c));
-		spend(c, e.reg ? 2 : 4, e.reg ? 4 : 10);
+		spend(c, e.reg ? 2 : 4, e.reg ? 4 : 10, e.reg ? v25(word ? 8 : 7) : v25(11));
 		return;
 	case 2:
 		if (word)
 			rm_ww(c, &e, ~rm_rw(c, &e));
 		else
 			rm_wb(c, &e, ~rm_rb(c, &e));
-		spend(c, e.reg ? 2 : 3, e.reg ? 2 : 13);
+		spend(c, e.reg ? 2 : 3, e.reg ? 2 : 13, e.reg ? v25(5) : word ? v25p(15, 11) : v25p(11, 9));
 		return;
 	case 3:
 		if (word)
 			rm_ww(c, &e, sub16(c, 0, rm_rw(c, &e), 0));
 		else
 			rm_wb(c, &e, sub8(c, 0, rm_rb(c, &e), 0));
-		spend(c, e.reg ? 2 : 3, e.reg ? 2 : 13);
+		spend(c, e.reg ? 2 : 3, e.reg ? 2 : 13, e.reg ? v25(5) : word ? v25p(15, 11) : v25p(11, 9));
 		return;
 	case 4:
 		if (word)
@@ -1357,31 +1489,33 @@ template <class C> static void group3(C *c, uint8_t op)
 			wr(c, NECV_AW, r);
 			wr(c, NECV_DW, r >> 16);
 			c->cy = c->v = (r >> 16) != 0;
-			spend(c, 15, (e.reg ? 29 : 34) + c->cy);
+			spend(c, 15, (e.reg ? 29 : 34) + c->cy, v25(e.reg ? 32 : 34));
 		}
 		else
 		{
 			const uint16_t r = rg8(c, 0) * rm_rb(c, &e);
 			wr(c, NECV_AW, r);
 			c->cy = c->v = (r >> 8) != 0;
-			spend(c, 11, (e.reg ? 21 : 26) + c->cy);
+			spend(c, 11, (e.reg ? 21 : 26) + c->cy, v25(e.reg ? 24 : 26));
 		}
 		return;
 	case 5:
 		if (word)
 		{
-			const int32_t r = (int16_t)rr(c, NECV_AW) * (int16_t)rm_rw(c, &e);
+			const int16_t a = (int16_t)rr(c, NECV_AW), b = (int16_t)rm_rw(c, &e);
+			const int32_t r = (int32_t)a * b;
 			wr(c, NECV_AW, r);
 			wr(c, NECV_DW, (uint32_t)r >> 16);
 			c->cy = c->v = r != (int16_t)r;
-			spend(c, 14, e.reg ? 44 : 49);
+			spend(c, 14, e.reg ? 44 : 49, v25((e.reg ? 39 : 43) + (a < 0 || b < 0 ? 9 : 0)));
 		}
 		else
 		{
-			const int16_t r = (int8_t)rg8(c, 0) * (int8_t)rm_rb(c, &e);
+			const int8_t a = (int8_t)rg8(c, 0), b = (int8_t)rm_rb(c, &e);
+			const int16_t r = (int16_t)(a * b);
 			wr(c, NECV_AW, r);
 			c->cy = c->v = r != (int8_t)r;
-			spend(c, 10, e.reg ? 36 : 41);
+			spend(c, 10, e.reg ? 36 : 41, v25((e.reg ? 31 : 33) + (a < 0 || b < 0 ? 9 : 0)));
 		}
 		return;
 	case 6:
@@ -1391,16 +1525,26 @@ template <class C> static void group3(C *c, uint8_t op)
 			div16(c, rm_rw(c, &e), false);
 		else
 			div8(c, rm_rb(c, &e), false);
-		spend(c, word ? 23 : 15, (word ? 25 : 19) + (e.reg ? 0 : 5));
+		spend(c, word ? 23 : 15, (word ? 25 : 19) + (e.reg ? 0 : 5), v25(word ? (e.reg ? 39 : 43) : (e.reg ? 31 : 33)));
 		return;
 	default:
 		if constexpr (IS_V25<C>)
 			c->v = 0;
+		bool negative;
 		if (word)
-			div16(c, rm_rw(c, &e), true);
+		{
+			const uint16_t d = rm_rw(c, &e);
+			negative = (rr(c, NECV_DW) & 0x8000) || (d & 0x8000);
+			div16(c, d, true);
+		}
 		else
-			div8(c, rm_rb(c, &e), true);
-		spend(c, word ? 25 : 17, (word ? 40 : 31) + (e.reg ? 0 : 5));
+		{
+			const uint8_t d = rm_rb(c, &e);
+			negative = (rr(c, NECV_AW) & 0x8000) || (d & 0x80);
+			div8(c, d, true);
+		}
+		spend(c, word ? 25 : 17, (word ? 40 : 31) + (e.reg ? 0 : 5),
+			v25(word ? (e.reg ? (negative ? 64 : 54) : (negative ? 68 : 58)) : e.reg ? (negative ? 56 : 45) : (negative ? 58 : 48)));
 		return;
 	}
 }
@@ -1449,7 +1593,8 @@ template <class C> static void exec(C *c, uint8_t op)
 					rm_wb(c, &e, v);
 			}
 		}
-		spend(c, e.reg ? 3 : ((op & 2) ? 2 : 4), e.reg ? 2 : (op & 2) || alu == 7 ? 10 : 13);
+		spend(c, e.reg ? 3 : ((op & 2) ? 2 : 4), e.reg ? 2 : (op & 2) || alu == 7 ? 10 : 13,
+			e.reg ? v25(2) : (op & 2) || alu == 7 ? v25((op & 1) ? 8 : 6) : (op & 1) ? v25p(12, 8) : v25p(8, 6));
 		return;
 	}
 	case 0x04: case 0x0c: case 0x14: case 0x1c: case 0x24: case 0x2c: case 0x34: case 0x3c:
@@ -1457,7 +1602,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint8_t v = alu8(c, op >> 3, rg8(c, 0), fetch8(c));
 		if ((op >> 3) != 7)
 			rs8(c, 0, v);
-		spend(c, 2, 4);
+		spend(c, 2, 4, v25(5));
 		return;
 	}
 	case 0x05: case 0x0d: case 0x15: case 0x1d: case 0x25: case 0x2d: case 0x35: case 0x3d:
@@ -1465,16 +1610,16 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint16_t v = alu16(c, op >> 3, rr(c, NECV_AW), fetch16(c));
 		if ((op >> 3) != 7)
 			wr(c, NECV_AW, v);
-		spend(c, 2, 4);
+		spend(c, 2, 4, v25(6));
 		return;
 	}
 	case 0x06: case 0x0e: case 0x16: case 0x1e:
 		push(c, rr(c, sregoff((op >> 3) & 3)));
-		spend(c, 7, 6);
+		spend(c, 7, 6, v25p(11, 7));
 		return;
 	case 0x07: case 0x17: case 0x1f:
 		wr(c, sregoff((op >> 3) & 3), pop(c));
-		spend(c, 4, 8);
+		spend(c, 4, 8, v25(13));
 		c->no_irq = true;
 		return;
 	case 0x0f:
@@ -1495,7 +1640,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		}
 		rs8(c, 0, al);
 		szp8(c, al);
-		spend(c, 3, 3);
+		spend(c, 3, 3, v25(9));
 		return;
 	}
 	case 0x2f:
@@ -1514,7 +1659,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		}
 		rs8(c, 0, al);
 		szp8(c, al);
-		spend(c, 3, 3);
+		spend(c, 3, 3, v25(9));
 		return;
 	}
 	case 0x37: case 0x3f:
@@ -1531,7 +1676,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		else
 			c->ac = c->cy = 0;
 		wr(c, NECV_AW, aw & 0xff0f);
-		spend(c, c->bus8 ? 6 : 9, 7);
+		spend(c, c->bus8 ? 6 : 9, 7, v25(17));
 		return;
 	}
 	case 0x26: case 0x2e: case 0x36: case 0x3e:
@@ -1546,7 +1691,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint8_t cy = c->cy;
 		rs16(c, op & 7, add16(c, rg16(c, op & 7), 1, 0));
 		c->cy = cy;
-		spend(c, 2, 2);
+		spend(c, 2, 2, v25(2));
 		return;
 	}
 	case 0x48: case 0x49: case 0x4a: case 0x4b: case 0x4c: case 0x4d: case 0x4e: case 0x4f:
@@ -1554,7 +1699,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint8_t cy = c->cy;
 		rs16(c, op & 7, sub16(c, rg16(c, op & 7), 1, 0));
 		c->cy = cy;
-		spend(c, 2, 2);
+		spend(c, 2, 2, v25(2));
 		return;
 	}
 	case 0x50: case 0x51: case 0x52: case 0x53: case 0x54: case 0x55: case 0x56: case 0x57:
@@ -1566,11 +1711,11 @@ template <class C> static void exec(C *c, uint8_t op)
 		}
 		else
 			push(c, rg16(c, op & 7));
-		spend(c, 7, 6);
+		spend(c, 7, 6, v25p(10, 6));
 		return;
 	case 0x58: case 0x59: case 0x5a: case 0x5b: case 0x5c: case 0x5d: case 0x5e: case 0x5f:
 		rs16(c, op & 7, pop(c));
-		spend(c, 4, 8);
+		spend(c, 4, 8, v25(12));
 		return;
 	case 0x60:
 	{
@@ -1583,7 +1728,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		push(c, rr(c, NECV_BP));
 		push(c, rr(c, NECV_IX));
 		push(c, rr(c, NECV_IY));
-		spend(c, c->bus8 ? 57 : 36, 33);
+		spend(c, c->bus8 ? 57 : 36, 33, v25p(82, 50));
 		return;
 	}
 	case 0x61:
@@ -1595,7 +1740,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		wr(c, NECV_DW, pop(c));
 		wr(c, NECV_CW, pop(c));
 		wr(c, NECV_AW, pop(c));
-		spend(c, 12, 43);
+		spend(c, 12, 43, v25(82, 58));
 		return;
 	case 0x62:
 	{
@@ -1605,7 +1750,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			break;
 		const int16_t v = (int16_t)rg16(c, (modrm >> 3) & 7);
 		const int16_t lo = mem_rw(c, &e, 0), hi = mem_rw(c, &e, 2);
-		spend(c, 11, 17);
+		spend(c, 11, 17, v25(26));
 		if (v < lo || v > hi)
 			trap(c, NECV_VEC_CHKIND, c->pc);
 		return;
@@ -1621,12 +1766,15 @@ template <class C> static void exec(C *c, uint8_t op)
 			c->clk += e.reg ? 2 : 10;
 			return;
 		}
+		[[maybe_unused]] const uint32_t before = c->clk;
 		decode(c, modrm);
-		trap(c, NECV_VEC_FPO, c->op_pc);
+		if constexpr (IS_V25<C>)
+			c->clk = before;
+		trap(c, NECV_VEC_FPO, c->op_pc, v25(60, 48));
 		return;
 	}
-	case 0x68: push(c, fetch16(c)); spend(c, 6, 6); return;
-	case 0x6a: push(c, (uint16_t)(int8_t)fetch8(c)); spend(c, 6, 5); return;
+	case 0x68: push(c, fetch16(c)); spend(c, 6, 6, v25p(14, 10)); return;
+	case 0x6a: push(c, (uint16_t)(int8_t)fetch8(c)); spend(c, 6, 5, v25p(13, 9)); return;
 	case 0x69: case 0x6b:
 	{
 		const uint8_t modrm = fetch8(c);
@@ -1636,7 +1784,8 @@ template <class C> static void exec(C *c, uint8_t op)
 		const int32_t r = (int32_t)a * b;
 		rs16(c, (modrm >> 3) & 7, r);
 		c->cy = c->v = r != (int16_t)r;
-		spend(c, 14, (op == 0x69 ? 39 : 31) + (e.reg ? 0 : 5));
+		spend(c, 14, (op == 0x69 ? 39 : 31) + (e.reg ? 0 : 5),
+			v25((op == 0x69 ? 40 : 39) + (e.reg ? 0 : 4) + (a < 0 || b < 0 ? 10 : 0)));
 		return;
 	}
 	case 0x6c: case 0x6d: case 0x6e: case 0x6f:
@@ -1650,10 +1799,10 @@ template <class C> static void exec(C *c, uint8_t op)
 		if (cond(c, op & 15))
 		{
 			c->pc = c->pc + d;
-			spend(c, 9, 14);
+			spend(c, 9, 14, v25(15));
 		}
 		else
-			spend(c, 3, 4);
+			spend(c, 3, 4, v25(8));
 		return;
 	}
 	case 0x80: case 0x81: case 0x82: case 0x83:
@@ -1676,7 +1825,8 @@ template <class C> static void exec(C *c, uint8_t op)
 			if (alu != 7)
 				rm_wb(c, &e, v);
 		}
-		spend(c, e.reg ? 2 : 4, e.reg ? 4 : alu == 7 ? 12 : 15);
+		spend(c, e.reg ? 2 : 4, e.reg ? 4 : alu == 7 ? 12 : 15,
+			e.reg ? v25((op & 1) ? 6 : 5) : alu == 7 ? v25((op & 1) ? 10 : 7) : (op & 1) ? v25(14, 10) : v25(9, 7));
 		return;
 	}
 	case 0x84: case 0x85:
@@ -1687,7 +1837,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			logic16(c, rm_rw(c, &e) & rg16(c, (modrm >> 3) & 7));
 		else
 			logic8(c, rm_rb(c, &e) & rg8(c, (modrm >> 3) & 7));
-		spend(c, e.reg ? 3 : 4, e.reg ? 2 : 9);
+		spend(c, e.reg ? 3 : 4, e.reg ? 2 : 9, e.reg ? v25(4) : v25((op & 1) ? 10 : 8));
 		return;
 	}
 	case 0x86: case 0x87:
@@ -1707,7 +1857,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			rs8(c, r, a);
 			rm_wb(c, &e, b);
 		}
-		spend(c, 4, e.reg ? 3 : 13);
+		spend(c, 4, e.reg ? 3 : 13, e.reg ? v25(3) : (op & 1) ? v25(14, 10) : v25(10, 8));
 		return;
 	}
 	case 0x88: case 0x89: case 0x8a: case 0x8b:
@@ -1722,7 +1872,8 @@ template <class C> static void exec(C *c, uint8_t op)
 		case 2: rs8(c, r, rm_rb(c, &e)); break;
 		default: rs16(c, r, rm_rw(c, &e)); break;
 		}
-		spend(c, 2, e.reg ? 2 : (op & 2) ? 10 : 7);
+		spend(c, 2, e.reg ? 2 : (op & 2) ? 10 : 7,
+			e.reg ? v25(2) : (op & 2) ? v25((op & 1) ? 8 : 6) : v25p((op & 1) ? 6 : 4, 2));
 		return;
 	}
 	case 0x8c:
@@ -1743,7 +1894,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			return;
 		}
 		rm_ww(c, &e, v);
-		spend(c, 2, e.reg ? 2 : 8);
+		spend(c, 2, e.reg ? 2 : 8, e.reg ? v25(3) : v25p(7, 3));
 		if constexpr (IS_V30<C>)
 			c->no_irq = true;
 		return;
@@ -1755,7 +1906,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		if (e.reg)
 			break;
 		rs16(c, (modrm >> 3) & 7, e.off);
-		spend(c, 2, 4);
+		spend(c, 2, 4, v25(2));
 		return;
 	}
 	case 0x8e:
@@ -1775,7 +1926,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			unknown(c, op, modrm);
 			return;
 		}
-		spend(c, 2, e.reg ? 2 : 10);
+		spend(c, 2, e.reg ? 2 : 10, e.reg ? v25(4) : v25(10));
 		c->no_irq = true;
 		return;
 	}
@@ -1785,20 +1936,20 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint16_t v = pop(c);
 		ea_t e = decode(c, modrm);
 		rm_ww(c, &e, v);
-		spend(c, 7, 16);
+		spend(c, 7, 16, e.reg ? v25(12) : v25p(16, 12));
 		return;
 	}
-	case 0x90: spend(c, 4, 3); return;
+	case 0x90: spend(c, 4, 3, v25(4)); return;
 	case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97:
 	{
 		const uint16_t a = rr(c, NECV_AW);
 		wr(c, NECV_AW, rg16(c, op & 7));
 		rs16(c, op & 7, a);
-		spend(c, 4, 3);
+		spend(c, 4, 3, v25(4));
 		return;
 	}
-	case 0x98: wr(c, NECV_AW, (uint16_t)(int8_t)rg8(c, 0)); spend(c, 3, 2); return;
-	case 0x99: wr(c, NECV_DW, (rr(c, NECV_AW) & 0x8000) ? 0xffff : 0); spend(c, 3, 4 + c->reg8(6) % 2); return;
+	case 0x98: wr(c, NECV_AW, (uint16_t)(int8_t)rg8(c, 0)); spend(c, 3, 2, v25(3)); return;
+	case 0x99: wr(c, NECV_DW, (rr(c, NECV_AW) & 0x8000) ? 0xffff : 0); spend(c, 3, 4 + c->reg8(6) % 2, v25(8)); return;
 	case 0x9a:
 	{
 		const uint16_t off = fetch16(c), seg = fetch16(c);
@@ -1806,16 +1957,16 @@ template <class C> static void exec(C *c, uint8_t op)
 		push(c, c->pc);
 		wr(c, NECV_PS, seg);
 		c->pc = off;
-		spend(c, c->bus8 ? 29 : 23, 21);
+		spend(c, c->bus8 ? 29 : 23, 21, v25(38, 34));
 		return;
 	}
 	case 0x9b:
-		spend(c, 4, 7);
+		spend(c, 4, 7, v25(4));
 		if constexpr (IS_V30<C>)
 			c->no_irq = true;
 		return;
-	case 0x9c: push(c, c->psw()); spend(c, 6, 6); return;
-	case 0x9d: c->set_psw(pop(c), false); spend(c, 4, 8); c->no_irq = !IS_V30<C>; return;
+	case 0x9c: push(c, c->psw()); spend(c, 6, 6, v25p(10, 6)); return;
+	case 0x9d: c->set_psw(pop(c), false); spend(c, 4, 8, v25(14)); c->no_irq = !IS_V30<C>; return;
 	case 0x9e:
 	{
 		const uint8_t ah = rg8(c, 4);
@@ -1831,10 +1982,10 @@ template <class C> static void exec(C *c, uint8_t op)
 			c->f0 = (ah >> 3) & 1;
 		}
 		c->cy = ah & 1;
-		spend(c, c->bus8 ? 3 : 2, 3);
+		spend(c, c->bus8 ? 3 : 2, 3, v25(3));
 		return;
 	}
-	case 0x9f: rs8(c, 4, c->psw()); spend(c, 2, 2); return;
+	case 0x9f: rs8(c, 4, c->psw()); spend(c, 2, 2, v25(2)); return;
 	case 0xa0: case 0xa1: case 0xa2: case 0xa3:
 	{
 		ea_t e = { 0 };
@@ -1853,21 +2004,21 @@ template <class C> static void exec(C *c, uint8_t op)
 		case 2: mem_wb(c, &e, 0, rg8(c, 0)); break;
 		default: mem_ww(c, &e, 0, rr(c, NECV_AW)); break;
 		}
-		spend(c, 4, (op & 2) ? 9 : 10);
+		spend(c, 4, (op & 2) ? 9 : 10, (op & 2) ? v25p((op & 1) ? 9 : 7, 5) : v25((op & 1) ? 11 : 9));
 		return;
 	}
 	case 0xa4: case 0xa5: case 0xa6: case 0xa7: case 0xaa: case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf:
 		block(c, op);
 		return;
-	case 0xa8: logic8(c, rg8(c, 0) & fetch8(c)); spend(c, 2, 4); return;
-	case 0xa9: logic16(c, rr(c, NECV_AW) & fetch16(c)); spend(c, 2, 4); return;
+	case 0xa8: logic8(c, rg8(c, 0) & fetch8(c)); spend(c, 2, 4, v25(5)); return;
+	case 0xa9: logic16(c, rr(c, NECV_AW) & fetch16(c)); spend(c, 2, 4, v25(6)); return;
 	case 0xb0: case 0xb1: case 0xb2: case 0xb3: case 0xb4: case 0xb5: case 0xb6: case 0xb7:
 		rs8(c, op & 7, fetch8(c));
-		spend(c, 2, 4);
+		spend(c, 2, 4, v25(5));
 		return;
 	case 0xb8: case 0xb9: case 0xba: case 0xbb: case 0xbc: case 0xbd: case 0xbe: case 0xbf:
 		rs16(c, op & 7, fetch16(c));
-		spend(c, 2, 4);
+		spend(c, 2, 4, v25(6));
 		return;
 	case 0xc0: case 0xc1: case 0xd0: case 0xd1: case 0xd2: case 0xd3:
 	{
@@ -1888,11 +2039,12 @@ template <class C> static void exec(C *c, uint8_t op)
 			rm_ww(c, &e, r);
 		else
 			rm_wb(c, &e, r);
-		spend(c, (op & 0xfe) == 0xd0 ? 3 : 5 + n, (op & 0xfe) == 0xd0 ? (e.reg ? 6 : 13) : (e.reg ? 7 : 16) + n);
+		spend(c, (op & 0xfe) == 0xd0 ? 3 : 5 + n, (op & 0xfe) == 0xd0 ? (e.reg ? 6 : 13) : (e.reg ? 7 : 16) + n,
+			v25_shift(op, e.reg, n));
 		return;
 	}
-	case 0xc2: { const uint16_t n = fetch16(c); c->pc = pop(c); wr(c, NECV_SP, rr(c, NECV_SP) + n); spend(c, c->bus8 ? 13 : 12, 20); return; }
-	case 0xc3: c->pc = pop(c); spend(c, c->bus8 ? 12 : 11, 15); return;
+	case 0xc2: { const uint16_t n = fetch16(c); c->pc = pop(c); wr(c, NECV_SP, rr(c, NECV_SP) + n); spend(c, c->bus8 ? 13 : 12, 20, v25(20)); return; }
+	case 0xc3: c->pc = pop(c); spend(c, c->bus8 ? 12 : 11, 15, v25(20)); return;
 	case 0xc4: case 0xc5:
 	{
 		const uint8_t modrm = fetch8(c);
@@ -1901,7 +2053,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			break;
 		rs16(c, (modrm >> 3) & 7, mem_rw(c, &e, 0));
 		wr(c, op == 0xc4 ? NECV_DS1 : NECV_DS0, mem_rw(c, &e, 2));
-		spend(c, 5, 17);
+		spend(c, 5, 17, v25(19));
 		return;
 	}
 	case 0xc6: case 0xc7:
@@ -1912,7 +2064,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			rm_ww(c, &e, fetch16(c));
 		else
 			rm_wb(c, &e, fetch8(c));
-		spend(c, 2, e.reg ? 4 : 9);
+		spend(c, 2, e.reg ? 4 : 9, e.reg ? v25((op & 1) ? 6 : 5) : v25(5));
 		return;
 	}
 	case 0xc8:
@@ -1930,17 +2082,18 @@ template <class C> static void exec(C *c, uint8_t op)
 				push(c, seg_rw(c, rr(c, NECV_SS), bp, false));
 			}
 			push(c, frame);
-			spend(c, 12 * level, 8 * (level - 1) + 5);
+			spend(c, 12 * level, 8 * (level - 1) + 5, v25(0));
 		}
 		wr(c, NECV_BP, frame);
 		wr(c, NECV_SP, rr(c, NECV_SP) - size);
-		spend(c, 9, 12);
+		spend(c, 9, 12,
+			level == 0 ? v25(27, 26) : level == 1 ? v25(39, 37) : v25(46 + 19 * (level - 1), 44 + 19 * (level - 1)));
 		return;
 	}
 	case 0xc9:
 		wr(c, NECV_SP, rr(c, NECV_BP));
 		wr(c, NECV_BP, pop(c));
-		spend(c, 4, 6);
+		spend(c, 4, 6, v25(12));
 		return;
 	case 0xca: case 0xcb:
 	{
@@ -1948,22 +2101,22 @@ template <class C> static void exec(C *c, uint8_t op)
 		c->pc = pop(c);
 		wr(c, NECV_PS, pop(c));
 		wr(c, NECV_SP, rr(c, NECV_SP) + n);
-		spend(c, c->bus8 ? 14 : 12, op == 0xca ? 24 : 21);
+		spend(c, c->bus8 ? 14 : 12, op == 0xca ? 24 : 21, v25(op == 0xca ? 30 : 29));
 		return;
 	}
 	case 0xcc: trap(c, NECV_VEC_BRK3, c->pc); return;
-	case 0xcd: { const uint8_t n = fetch8(c); trap(c, n, c->pc); return; }
+	case 0xcd: { const uint8_t n = fetch8(c); trap(c, n, c->pc, v25(56, 44)); return; }
 	case 0xce:
 		if (c->v)
 			trap(c, NECV_VEC_BRKV, c->pc);
 		else
-			spend(c, 3, 3);
+			spend(c, 3, 3, v25(3));
 		return;
 	case 0xcf:
 		c->pc = pop(c);
 		wr(c, NECV_PS, pop(c));
 		c->set_psw(pop(c), true);
-		spend(c, c->bus8 ? 16 : 14, 27);
+		spend(c, c->bus8 ? 16 : 14, 27, v25(45, 37));
 		c->no_irq = !IS_V30<C>;
 		return;
 	case 0xd4:
@@ -1972,7 +2125,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint8_t al = rg8(c, 0);
 		wr(c, NECV_AW, ((al / 10) << 8) | (al % 10));
 		szp8(c, al % 10);
-		spend(c, 18, 15);
+		spend(c, 18, 15, v25(19));
 		return;
 	}
 	case 0xd5:
@@ -1981,7 +2134,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint8_t al = rg8(c, 4) * 10 + rg8(c, 0);
 		wr(c, NECV_AW, al);
 		szp8(c, al);
-		spend(c, 8, 7);
+		spend(c, 8, 7, v25(20));
 		return;
 	}
 	case 0xd7:
@@ -1996,7 +2149,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			e.seg = seg_value(c, SEG_DS0);
 		}
 		rs8(c, 0, mem_rb(c, &e, 0));
-		spend(c, 6, 9);
+		spend(c, 6, 9, v25(10));
 		return;
 	}
 	case 0xe0: case 0xe1: case 0xe2:
@@ -2012,10 +2165,10 @@ template <class C> static void exec(C *c, uint8_t op)
 		if (take)
 		{
 			c->pc = c->pc + d;
-			spend(c, 10, op == 0xe2 ? 13 : 14);
+			spend(c, 10, op == 0xe2 ? 13 : 14, v25(17));
 		}
 		else
-			spend(c, 5, 5);
+			spend(c, 5, 5, v25(8));
 		return;
 	}
 	case 0xe3:
@@ -2024,10 +2177,10 @@ template <class C> static void exec(C *c, uint8_t op)
 		if (rr(c, NECV_CW) == 0)
 		{
 			c->pc = c->pc + d;
-			spend(c, 10, 13);
+			spend(c, 10, 13, v25(15));
 		}
 		else
-			spend(c, 5, 5);
+			spend(c, 5, 5, v25(8));
 		return;
 	}
 	case 0xe4: case 0xe5: case 0xec: case 0xed:
@@ -2040,7 +2193,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			wr(c, NECV_AW, v);
 		else
 			rs8(c, 0, v);
-		spend(c, 7, (op & 8) ? 8 : 9);
+		spend(c, 7, (op & 8) ? 8 : 9, (op & 8) ? v25((op & 1) ? 15 : 13) : v25((op & 1) ? 16 : 14));
 		return;
 	}
 	case 0xe6: case 0xe7: case 0xee: case 0xef:
@@ -2049,7 +2202,7 @@ template <class C> static void exec(C *c, uint8_t op)
 		if (!io_allowed(c))
 			return;
 		port_out(c, port, rr(c, NECV_AW), op & 1);
-		spend(c, 5, 8);
+		spend(c, 5, 8, v25((op & 8) ? 9 : 10));
 		return;
 	}
 	case 0xe8:
@@ -2057,35 +2210,35 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint16_t d = fetch16(c);
 		push(c, c->pc);
 		c->pc = c->pc + d;
-		spend(c, c->bus8 ? 19 : 16, 16);
+		spend(c, c->bus8 ? 19 : 16, 16, v25(22, 18));
 		return;
 	}
-	case 0xe9: { const uint16_t d = fetch16(c); c->pc = c->pc + d; spend(c, 9, 13); return; }
+	case 0xe9: { const uint16_t d = fetch16(c); c->pc = c->pc + d; spend(c, 9, 13, v25(12)); return; }
 	case 0xea:
 	{
 		const uint16_t off = fetch16(c), seg = fetch16(c);
 		wr(c, NECV_PS, seg);
 		c->pc = off;
-		spend(c, 9, 15);
+		spend(c, 9, 15, v25(15));
 		return;
 	}
-	case 0xeb: { const int8_t d = fetch8(c); c->pc = c->pc + d; spend(c, 9, 12); return; }
-	case 0xf4: c->halted = true; spend(c, 2, 2); return;
-	case 0xf5: c->cy ^= 1; spend(c, 2, 2); return;
+	case 0xeb: { const int8_t d = fetch8(c); c->pc = c->pc + d; spend(c, 9, 12, v25(12)); return; }
+	case 0xf4: c->halted = true; spend(c, 2, 2, v25(2)); return;
+	case 0xf5: c->cy ^= 1; spend(c, 2, 2, v25(2)); return;
 	case 0xf6: case 0xf7: group3(c, op); return;
-	case 0xf8: c->cy = 0; spend(c, 2, 2); return;
-	case 0xf9: c->cy = 1; spend(c, 2, 2); return;
-	case 0xfa: c->ie = 0; spend(c, 3, 2); c->no_irq = !IS_V30<C>; return;
+	case 0xf8: c->cy = 0; spend(c, 2, 2, v25(2)); return;
+	case 0xf9: c->cy = 1; spend(c, 2, 2, v25(2)); return;
+	case 0xfa: c->ie = 0; spend(c, 3, 2, v25(4)); c->no_irq = !IS_V30<C>; return;
 	case 0xfb:
 		c->ie = 1;
-		spend(c, 3, 2);
+		spend(c, 3, 2, v25(12));
 		if constexpr (IS_V30<C>)
 			c->no_int = true;
 		else
 			c->no_irq = true;
 		return;
-	case 0xfc: c->dir = 0; spend(c, 2, 2); return;
-	case 0xfd: c->dir = 1; spend(c, 2, 2); return;
+	case 0xfc: c->dir = 0; spend(c, 2, 2, v25(2)); return;
+	case 0xfd: c->dir = 1; spend(c, 2, 2, v25(2)); return;
 	case 0xfe: case 0xff:
 	{
 		const uint8_t modrm = fetch8(c);
@@ -2112,7 +2265,8 @@ template <class C> static void exec(C *c, uint8_t op)
 				rm_wb(c, &e, sub ? sub8(c, x, 1, 0) : add8(c, x, 1, 0));
 			}
 			c->cy = cy;
-			spend(c, e.reg ? 2 : 3, e.reg ? 2 : 13);
+			spend(c, e.reg ? 2 : 3, e.reg ? 2 : 13,
+				e.reg ? v25((op & 1) ? 2 : 5) : (op & 1) ? v25(15, 11) : v25(11, 9));
 			return;
 		}
 		case 2:
@@ -2120,7 +2274,7 @@ template <class C> static void exec(C *c, uint8_t op)
 			const uint16_t target = rm_rw(c, &e);
 			push(c, c->pc);
 			c->pc = target;
-			spend(c, c->bus8 ? 18 : 15, e.reg ? 14 : 23);
+			spend(c, c->bus8 ? 18 : 15, e.reg ? 14 : 23, e.reg ? v25(22, 18) : v25(26, 24));
 			return;
 		}
 		case 3:
@@ -2132,10 +2286,10 @@ template <class C> static void exec(C *c, uint8_t op)
 			push(c, c->pc);
 			wr(c, NECV_PS, seg);
 			c->pc = off;
-			spend(c, c->bus8 ? 32 : 26, 31);
+			spend(c, c->bus8 ? 32 : 26, 31, v25(36, 24));
 			return;
 		}
-		case 4: c->pc = rm_rw(c, &e); spend(c, e.reg ? 8 : 9, e.reg ? 11 : 19); return;
+		case 4: c->pc = rm_rw(c, &e); spend(c, e.reg ? 8 : 9, e.reg ? 11 : 19, v25(e.reg ? 13 : 17)); return;
 		case 5:
 		{
 			if (e.reg)
@@ -2143,10 +2297,10 @@ template <class C> static void exec(C *c, uint8_t op)
 			const uint16_t off = mem_rw(c, &e, 0), seg = mem_rw(c, &e, 2);
 			wr(c, NECV_PS, seg);
 			c->pc = off;
-			spend(c, 12, 26);
+			spend(c, 12, 26, v25(25));
 			return;
 		}
-		case 6: push(c, rm_rw(c, &e)); spend(c, 7, e.reg ? 6 : 15); return;
+		case 6: push(c, rm_rw(c, &e)); spend(c, 7, e.reg ? 6 : 15, e.reg ? v25p(10, 6) : v25(18, 14)); return;
 		default: break;
 		}
 		unknown(c, op, modrm);
@@ -2158,48 +2312,87 @@ template <class C> static void exec(C *c, uint8_t op)
 	unknown(c, op, 0);
 }
 
-int Necv::step()
+/* the V55PI's and the V25's step: prefixes, the instruction, the BRK flag's trap and the time of the bytes fetched */
+template <class C> static int run_step(C *c)
 {
-	if (halted)
+	if (c->halted)
 		return 0;
-	op_pc = pc;
-	seg = -1;
-	xseg = 0;
-	iram = false;
-	rep = REP_NONE;
-	clk = 0;
-	fetched = 0;
-	no_irq = false;
-	const bool brk_before = brk;
-	fetch_wait = waits[basic(rr(this, NECV_PS), pc) >> NECV_PAGE_SHIFT];
+	c->op_pc = c->pc;
+	c->seg = -1;
+	c->xseg = 0;
+	c->iram = false;
+	c->rep = REP_NONE;
+	c->clk = 0;
+	c->fetched = 0;
+	c->no_irq = false;
+	[[maybe_unused]] uint32_t prefix = 0;
+	if constexpr (IS_V25<C>)
+	{
+		c->waited = c->write_waits = 0;
+		c->posted = false;
+	}
+	const bool brk_before = c->brk;
+	c->fetch_wait = c->waits[basic(rr(c, NECV_PS), c->pc) >> NECV_PAGE_SHIFT];
 	uint8_t op;
 	for (;;)
 	{
-		op = fetch8(this);
+		op = fetch8(c);
 		switch (op)
 		{
-		case 0x26: seg = SEG_DS1; continue;
-		case 0x2e: seg = SEG_PS; continue;
-		case 0x36: seg = SEG_SS; continue;
-		case 0x3e: seg = SEG_DS0; continue;
-		case 0x63: xseg |= 1; xlast = NECV_DS2; continue;
-		case 0xd6: xseg |= 2; xlast = NECV_DS3; continue;
-		case 0xf1: iram = true; continue;
-		case 0x64: case 0x65: case 0xf2: case 0xf3: rep = op; continue;
-		case 0xf0: continue;
+		case 0x26: c->seg = SEG_DS1; prefix += 2; continue;
+		case 0x2e: c->seg = SEG_PS; prefix += 2; continue;
+		case 0x36: c->seg = SEG_SS; prefix += 2; continue;
+		case 0x3e: c->seg = SEG_DS0; prefix += 2; continue;
+		case 0x63:
+			if constexpr (HAS_XSEG<C>)
+			{
+				c->xseg |= 1;
+				c->xlast = NECV_DS2;
+				continue;
+			}
+			break;
+		case 0xd6:
+			if constexpr (HAS_XSEG<C>)
+			{
+				c->xseg |= 2;
+				c->xlast = NECV_DS3;
+				continue;
+			}
+			break;
+		case 0xf1:
+			if constexpr (HAS_XSEG<C>)
+			{
+				c->iram = true;
+				continue;
+			}
+			break;
+		case 0x64: case 0x65: case 0xf2: case 0xf3: c->rep = op; continue;
+		case 0xf0: prefix += 2; continue;
 		default: break;
 		}
 		break;
 	}
-	exec(this, op);
-	if (brk_before && brk && !no_irq)
-		clk += vector(NECV_VEC_BRK, pc);
-	const unsigned per = bus_states + fetch_wait;
-	const uint32_t fetch = bus8 ? fetched * per : (fetched + 1) / 2 * per;
-	const uint32_t total = clk > fetch ? clk : fetch;
-	cycles += total;
+	if constexpr (IS_V25<C>)
+	{
+		const bool block = (op >= 0xa4 && op <= 0xaf && op != 0xa8 && op != 0xa9) || (op >= 0x6c && op <= 0x6f);
+		if (c->rep && !block)
+			prefix += 2;
+		if (!c->repeating)
+			c->clk += prefix;
+	}
+	exec(c, op);
+	if constexpr (IS_V25<C>)
+		c->clk += c->waited + (c->posted && !c->ram_enabled ? 0 : c->write_waits);
+	if (brk_before && c->brk && !c->no_irq)
+		c->clk += c->vector(NECV_VEC_BRK, c->pc);
+	const unsigned per = c->bus_states + c->fetch_wait;
+	const uint32_t fetch = c->bus8 ? c->fetched * per : (c->fetched + 1) / 2 * per;
+	const uint32_t total = c->clk > fetch ? c->clk : fetch;
+	c->cycles += total;
 	return total;
 }
+
+int Necv::step() { return run_step(this); }
 
 void Necv::init(Necv::Variant kind, const Necv::Bus *wiring)
 {
@@ -2370,6 +2563,10 @@ void Necv25::init(const Necv::Bus *wiring)
 	bus_states = 2;
 	sfr_base = 0xfff00u;
 	f0 = f1 = 0;
+	ram_enabled = true;
+	io_waits = 2;
+	repeating = posted = false;
+	waited = write_waits = 0;
 }
 
 void Necv25::reset()
@@ -2380,6 +2577,7 @@ void Necv25::reset()
 	wr(this, NECV_SS, 0);
 	wr(this, NECV_DS0, 0);
 	wr(this, NECV_DS1, 0);
+	repeating = false;
 }
 
 uint16_t Necv25::psw() const
@@ -2396,58 +2594,16 @@ void Necv25::set_psw(uint16_t psw, bool with_bank)
 	f0 = (psw >> 3) & 1;
 }
 
-int Necv25::vector(unsigned n, uint16_t ret_pc)
-{
-	const unsigned y = waits[basic(rr(this, NECV_SS), rr(this, NECV_SP) - 2) >> NECV_PAGE_SHIFT];
-	vector_entry(this, n, ret_pc);
-	return (int)(58 + 6 * y + 4 * waits[0]);
-}
+int Necv25::vector(unsigned n, uint16_t ret_pc) { return v25_vector(this, n, ret_pc, 58); }
 
 int Necv25::bank_entry(unsigned which, uint16_t ret_pc)
 {
 	bank_switch(this, which, ret_pc);
+	repeating = false;
 	return 27;
 }
 
-int Necv25::step()
-{
-	if (halted)
-		return 0;
-	op_pc = pc;
-	seg = -1;
-	xseg = 0;
-	iram = false;
-	rep = REP_NONE;
-	clk = 0;
-	fetched = 0;
-	no_irq = false;
-	const bool brk_before = brk;
-	fetch_wait = waits[basic(rr(this, NECV_PS), pc) >> NECV_PAGE_SHIFT];
-	uint8_t op;
-	for (;;)
-	{
-		op = fetch8(this);
-		switch (op)
-		{
-		case 0x26: seg = SEG_DS1; continue;
-		case 0x2e: seg = SEG_PS; continue;
-		case 0x36: seg = SEG_SS; continue;
-		case 0x3e: seg = SEG_DS0; continue;
-		case 0x64: case 0x65: case 0xf2: case 0xf3: rep = op; continue;
-		case 0xf0: continue;
-		default: break;
-		}
-		break;
-	}
-	exec(this, op);
-	if (brk_before && brk && !no_irq)
-		clk += vector(NECV_VEC_BRK, pc);
-	const unsigned per = bus_states + fetch_wait;
-	const uint32_t fetch = fetched * per;
-	const uint32_t total = clk > fetch ? clk : fetch;
-	cycles += total;
-	return total;
-}
+int Necv25::step() { return run_step(this); }
 
 void Necv25::state(StateRegistry *reg)
 {
@@ -2455,6 +2611,7 @@ void Necv25::state(StateRegistry *reg)
 	reg->var(20, sfr_base);
 	reg->var(21, f0);
 	reg->var(22, f1);
+	reg->flag(state_hint(23), repeating);
 }
 
 void Necv::state(StateRegistry *reg)

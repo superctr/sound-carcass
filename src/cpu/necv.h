@@ -189,8 +189,10 @@ public:
  * The CPU of the V25 and V25+ (uPD70320, uPD70325): the V25 family's instructions without the V55PI's own, eight
  * register banks in the chip's internal RAM (rf's first 256 bytes, bank 0 at its start), the PSW's bit 15 always set
  * and the user flags F0 and F1 at bits 3 and 5, the I/O instruction trap on vector 19, BTCLR on the special function
- * registers where the chip's IDB puts them.  An external bus cycle is two clocks and its wait states; instruction
- * times are the V55PI's.  The chip (cpu/v25.c) keeps sfr_base and serves FLAG from f0 and f1.
+ * registers where the chip's IDB puts them.  An external bus cycle is two clocks and its wait states.  Instruction
+ * times follow the V25's timing table, its column for the internal RAM enabled or disabled, with the wait states of
+ * every external data access the table counts; the internal data area has none.  The chip (cpu/v25.cpp) keeps
+ * sfr_base, ram_enabled and io_waits and serves FLAG from f0 and f1.
  */
 class Necv25 : public Necv
 {
@@ -207,6 +209,16 @@ public:
 	/* the special function registers' first address, xxF00 */
 	uint32_t sfr_base;
 	uint8_t f0, f1;
+	/* PRC's RAMEN, and the I/O space's wait states */
+	bool ram_enabled;
+	uint8_t io_waits;
+	/* a repeated block instruction between two iterations */
+	bool repeating;
+
+	/* the instruction in progress: the wait states of its data accesses, those of its writes apart, and whether the
+	 * table has its writes posted while the internal RAM is disabled */
+	uint32_t waited, write_waits;
+	bool posted;
 };
 
 }

@@ -541,14 +541,22 @@ void V25::set_p1(uint8_t levels)
 
 /* ---------------------------------------------------------------- the waits */
 
+/* a WTC field's wait states, READY's taken as its two */
+static unsigned field_waits(const V25 *v, unsigned field)
+{
+	const unsigned w = (v->wtc >> (2 * field)) & 3;
+	return w == 3 ? 2 : w;
+}
+
 static void update_waits(V25 *v)
 {
 	for (uint32_t a = 0; a < 0x100000; a += 1u << NECV_PAGE_SHIFT)
 	{
 		const unsigned block = a >> 17;
-		const unsigned field = block >= 6 ? 6 : block;
-		v->cpu.waits[a >> NECV_PAGE_SHIFT] = (v->wtc >> (2 * field)) & 3;
+		v->cpu.waits[a >> NECV_PAGE_SHIFT] = (uint8_t)field_waits(v, block >= 6 ? 6 : block);
 	}
+	v->cpu.io_waits = (uint8_t)field_waits(v, 7);
+	v->cpu.ram_enabled = (v->prc & 0x40) != 0;
 }
 
 /* ---------------------------------------------------------------- the internal data area's pages */
@@ -762,6 +770,7 @@ void V25::sfr_write(uint32_t address, uint8_t d)
 			note_unimplemented(this, r);
 		const bool tb = (d ^ prc) & 0x0f;
 		prc = d & 0x4f;
+		cpu.ram_enabled = (prc & 0x40) != 0;
 		if (tb)
 		{
 			tb_origin = now(this);
