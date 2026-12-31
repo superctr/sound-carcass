@@ -65,7 +65,8 @@ Each machine plays a sine on one part, at full level and velocity, with no rever
   G4 at velocity 100, and the level is the mean square from 50 ms to 0.9 s after the notes, the median of the fifty.  At its own level the
   01R/W's factory songs reach full scale, so its fixed gain is a cut.
 - **Wavestation A/D, SR**: the same, on every performance of the bank a cold boot starts in (fifty: they have no factory memory to
-  load), the A/D with its analog stage on, the SR without, having none.  Each is set level with the 01R/W as its gain leaves it,
+  load), the A/D with its analog stage on, the SR on its words, from before it borrowed the A/D's stage (which moves a chord of its
+  first performance by 0.1 dB).  Each is set level with the 01R/W as its gain leaves it,
   measured again the same way: −17.0 dBFS, so −25.3 after its cut.  Unscaled, the A/D's stage reaches 0.95 of full scale on these
   chords, the SR's words full scale on one of them.
 
