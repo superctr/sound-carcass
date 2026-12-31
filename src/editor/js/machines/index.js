@@ -25,6 +25,7 @@ import { machine as s760 } from './s760/machine.js';
 import { machine as s770 } from './s770/machine.js';
 import { machine as s750 } from './s750/machine.js';
 import { machine as m01rw } from './01rw/machine.js';
+import { machine as m03rw } from './03rw/machine.js';
 import { machine as m1r } from './m1r/machine.js';
 
 export const MACHINES = {
@@ -50,6 +51,7 @@ export const MACHINES = {
 	s770,
 	s750,
 	'01rw': m01rw,
+	'03rw': m03rw,
 	m1r,
 };
 

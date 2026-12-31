@@ -349,4 +349,9 @@ set(EDITOR_FILES
 	panel/01rw.json
 	panel/01rw.png
 	panel/01rw_lamps.png
+	## 03rw: the 03R/W
+	js/machines/03rw/machine.js
+	panel/03rw.json
+	panel/03rw.png
+	panel/03rw_lamps.png
 )
