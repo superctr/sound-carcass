@@ -67,6 +67,7 @@ add_library(scemu_core STATIC
 	src/cpu/sh2_jit.cpp
 	src/cpu/necv.cpp
 	src/cpu/v50.cpp
+	src/cpu/v25.cpp
 	src/dsp/xp.cpp
 	src/dsp/xv.cpp
 	src/dsp/xv_drc.cpp

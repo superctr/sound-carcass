@@ -12,6 +12,7 @@ constexpr uint32_t EXT_MASK = 0xffffffu;
 
 static_assert(std::is_standard_layout_v<Necv> && std::is_trivially_copyable_v<Necv>, "the chip is plain data");
 static_assert(std::is_trivially_copyable_v<V30>, "the chip is plain data");
+static_assert(std::is_trivially_copyable_v<Necv25>, "the chip is plain data");
 using namespace scemu::core;
 
 
@@ -197,10 +198,15 @@ static inline void charge_read(Necv *c, uint32_t a, unsigned bytes)
 {
 	const unsigned t = c->waits[(a & EXT_MASK) >> NECV_PAGE_SHIFT];
 	const unsigned cycles = c->bus8 ? bytes : (bytes + 1) / 2;
-	c->clk += cycles * (3 + t);
+	c->clk += cycles * (c->bus_states + t);
 }
 
 template <class C> constexpr bool IS_V30 = std::is_same_v<C, V30>;
+template <class C> constexpr bool IS_V25 = std::is_same_v<C, Necv25>;
+/* the V55PI's DS2, DS3 and IRAM: */
+template <class C> constexpr bool HAS_XSEG = std::is_same_v<C, Necv>;
+/* the register bank field of a register or the PSW */
+template <class C> constexpr unsigned BANK_MASK = IS_V25<C> ? 7u : 15u;
 
 /* the V30's external bus cycles, four clocks and the block's wait states: a word at an odd address takes two */
 constexpr uint32_t V30_CYCLE = 4;
@@ -666,36 +672,39 @@ static uint16_t shift(Necv *c, unsigned op, uint16_t x, unsigned n, bool word)
 
 /* ---------------------------------------------------------------- interrupts */
 
-int Necv::vector(unsigned n, uint16_t ret_pc)
+template <class C> static int vector_entry(C *c, unsigned n, uint16_t ret_pc)
 {
-	push(this, psw());
-	push(this, rr(this, NECV_PS));
-	push(this, ret_pc);
-	ie = 0;
-	brk = 0;
+	push(c, c->psw());
+	push(c, rr(c, NECV_PS));
+	push(c, ret_pc);
+	c->ie = 0;
+	c->brk = 0;
 	const uint32_t at = (n & 0xff) * 4u;
-	const uint16_t off = read(at) | (read(at + 1) << 8);
-	const uint16_t segment = read(at + 2) | (read(at + 3) << 8);
-	charge_read(this, at, 4);
-	wr(this, NECV_PS, segment);
-	pc = off;
-	halted = false;
-	const unsigned t = waits[0];
-	return bus8 ? (int)(43 + 6 * t + 4 * t + 6 + 2 * t) : (int)(32 + 3 * t + 2 * t + 3 + t);
+	const uint16_t off = c->read(at) | (c->read(at + 1) << 8);
+	const uint16_t segment = c->read(at + 2) | (c->read(at + 3) << 8);
+	charge_read(c, at, 4);
+	wr(c, NECV_PS, segment);
+	c->pc = off;
+	c->halted = false;
+	const unsigned t = c->waits[0];
+	return c->bus8 ? (int)(43 + 6 * t + 4 * t + 6 + 2 * t) : (int)(32 + 3 * t + 2 * t + 3 + t);
 }
 
-int Necv::bank_entry(unsigned which, uint16_t ret_pc)
+template <class C> static int bank_switch(C *c, unsigned which, uint16_t ret_pc)
 {
-	const uint16_t saved = psw();
-	bank = which & 15;
-	ie = 0;
-	brk = 0;
-	wr(this, NECV_PSW_SAVE, saved);
-	wr(this, NECV_PC_SAVE, ret_pc);
-	pc = rr(this, NECV_VPC);
-	halted = false;
-	return 14 + (bus8 ? 6 : 3);
+	const uint16_t saved = c->psw();
+	c->bank = which & BANK_MASK<C>;
+	c->ie = 0;
+	c->brk = 0;
+	wr(c, NECV_PSW_SAVE, saved);
+	wr(c, NECV_PC_SAVE, ret_pc);
+	c->pc = rr(c, NECV_VPC);
+	c->halted = false;
+	return 14 + (c->bus8 ? 6 : 3);
 }
+
+int Necv::vector(unsigned n, uint16_t ret_pc) { return vector_entry(this, n, ret_pc); }
+int Necv::bank_entry(unsigned which, uint16_t ret_pc) { return bank_switch(this, which, ret_pc); }
 
 template <class C> static void trap(C *c, unsigned n, uint16_t ret_pc)
 {
@@ -889,7 +898,7 @@ template <class C> static bool io_allowed(C *c)
 		return true;
 	if (c->ibrk)
 		return true;
-	c->clk += c->vector(NECV_VEC_IO, c->op_pc);
+	c->clk += c->vector(IS_V25<C> ? 19u : (unsigned)NECV_VEC_IO, c->op_pc);
 	c->ibrk = 1;
 	c->no_irq = true;
 	return false;
@@ -1120,6 +1129,17 @@ template <class C> static void op0f(C *c)
 			return;
 		}
 	}
+	if constexpr (IS_V25<C>)
+	{
+		static const uint8_t V55PI_OWN[] = { 0x36, 0x3c, 0x3d, 0x3e, 0x70, 0x71, 0x72, 0x76, 0x77, 0x7e, 0x7f, 0x96, 0x9d };
+		for (uint8_t o : V55PI_OWN)
+			if (o == op)
+			{
+				c->clk += 2;
+				unknown(c, 0x0f, op);
+				return;
+			}
+	}
 	switch (op)
 	{
 	case 0x20: case 0x22: case 0x26:
@@ -1147,7 +1167,7 @@ template <class C> static void op0f(C *c)
 	}
 	case 0x25:
 	{
-		const unsigned old = (rr(c, NECV_PSW_SAVE) >> 12) & 15;
+		const unsigned old = (rr(c, NECV_PSW_SAVE) >> 12) & BANK_MASK<C>;
 		wr(c, NECV_SS, c->bank_reg(old, NECV_SS));
 		wr(c, NECV_SP, c->bank_reg(old, NECV_SP));
 		c->clk += 8;
@@ -1157,7 +1177,7 @@ template <class C> static void op0f(C *c)
 	case 0x2d:
 	{
 		const uint8_t modrm = fetch8(c);
-		const unsigned bank = rg16(c, modrm & 7) & 15;
+		const unsigned bank = rg16(c, modrm & 7) & BANK_MASK<C>;
 		c->clk += c->bank_entry(bank, c->pc);
 		c->no_irq = true;
 		return;
@@ -1217,7 +1237,7 @@ template <class C> static void op0f(C *c)
 	case 0x94:
 	{
 		const uint8_t modrm = fetch8(c);
-		const unsigned bank = rg16(c, modrm & 7) & 15;
+		const unsigned bank = rg16(c, modrm & 7) & BANK_MASK<C>;
 		wr(c, NECV_PSW_SAVE, c->psw());
 		wr(c, NECV_PC_SAVE, c->pc);
 		c->bank = bank;
@@ -1230,7 +1250,7 @@ template <class C> static void op0f(C *c)
 	case 0x95:
 	{
 		const uint8_t modrm = fetch8(c);
-		const unsigned bank = rg16(c, modrm & 7) & 15;
+		const unsigned bank = rg16(c, modrm & 7) & BANK_MASK<C>;
 		c->set_bank_reg(bank, NECV_SS, rr(c, NECV_SS));
 		c->set_bank_reg(bank, NECV_SP, rr(c, NECV_SP));
 		c->clk += 9;
@@ -1255,7 +1275,9 @@ template <class C> static void op0f(C *c)
 	{
 		const uint8_t sfr = fetch8(c), bit = fetch8(c) & 7;
 		const int8_t disp = fetch8(c);
-		const uint32_t a = (op == 0x9c ? 0xfff00u : 0xffe00u) + sfr;
+		uint32_t a = (op == 0x9c ? 0xfff00u : 0xffe00u) + sfr;
+		if constexpr (IS_V25<C>)
+			a = c->sfr_base + sfr;
 		const uint8_t v = c->read(a);
 		if (v & (1u << bit))
 		{
@@ -1363,6 +1385,8 @@ template <class C> static void group3(C *c, uint8_t op)
 		}
 		return;
 	case 6:
+		if constexpr (IS_V25<C>)
+			c->v = 0;
 		if (word)
 			div16(c, rm_rw(c, &e), false);
 		else
@@ -1370,6 +1394,8 @@ template <class C> static void group3(C *c, uint8_t op)
 		spend(c, word ? 23 : 15, (word ? 25 : 19) + (e.reg ? 0 : 5));
 		return;
 	default:
+		if constexpr (IS_V25<C>)
+			c->v = 0;
 		if (word)
 			div16(c, rm_rw(c, &e), true);
 		else
@@ -1512,7 +1538,7 @@ template <class C> static void exec(C *c, uint8_t op)
 	case 0x64: case 0x65: case 0xf2: case 0xf3: case 0xf0:
 		return;
 	case 0x63: case 0xd6: case 0xf1:
-		if constexpr (IS_V30<C>)
+		if constexpr (!HAS_XSEG<C>)
 			break;
 		return;
 	case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47:
@@ -1707,9 +1733,9 @@ template <class C> static void exec(C *c, uint8_t op)
 		uint16_t v;
 		if (r < 4)
 			v = rr(c, sregoff(r));
-		else if (r == 6 && !IS_V30<C>)
+		else if (r == 6 && HAS_XSEG<C>)
 			v = rr(c, NECV_DS3);
-		else if (r == 7 && !IS_V30<C>)
+		else if (r == 7 && HAS_XSEG<C>)
 			v = rr(c, NECV_DS2);
 		else
 		{
@@ -1740,9 +1766,9 @@ template <class C> static void exec(C *c, uint8_t op)
 		const uint16_t v = rm_rw(c, &e);
 		if (r < 4)
 			wr(c, sregoff(r), v);
-		else if (r == 6 && !IS_V30<C>)
+		else if (r == 6 && HAS_XSEG<C>)
 			wr(c, NECV_DS3, v);
-		else if (r == 7 && !IS_V30<C>)
+		else if (r == 7 && HAS_XSEG<C>)
 			wr(c, NECV_DS2, v);
 		else
 		{
@@ -1799,6 +1825,11 @@ template <class C> static void exec(C *c, uint8_t op)
 		c->p = (ah >> 2) & 1;
 		if constexpr (!IS_V30<C>)
 			c->ibrk = (ah >> 1) & 1;
+		if constexpr (IS_V25<C>)
+		{
+			c->f1 = (ah >> 5) & 1;
+			c->f0 = (ah >> 3) & 1;
+		}
 		c->cy = ah & 1;
 		spend(c, c->bus8 ? 3 : 2, 3);
 		return;
@@ -2163,7 +2194,7 @@ int Necv::step()
 	exec(this, op);
 	if (brk_before && brk && !no_irq)
 		clk += vector(NECV_VEC_BRK, pc);
-	const unsigned per = 3 + fetch_wait;
+	const unsigned per = bus_states + fetch_wait;
 	const uint32_t fetch = bus8 ? fetched * per : (fetched + 1) / 2 * per;
 	const uint32_t total = clk > fetch ? clk : fetch;
 	cycles += total;
@@ -2176,6 +2207,7 @@ void Necv::init(Necv::Variant kind, const Necv::Bus *wiring)
 	variant = kind;
 	bus = *wiring;
 	bus8 = true;
+	bus_states = 3;
 }
 
 void Necv::reset()
@@ -2328,6 +2360,101 @@ void V30::state(StateRegistry *reg)
 	Necv::state(reg);
 	reg->flag(20, repeating);
 	reg->flag(21, no_int);
+}
+
+/* ---------------------------------------------------------------- the V25 */
+
+void Necv25::init(const Necv::Bus *wiring)
+{
+	Necv::init(Necv::Variant::V25, wiring);
+	bus_states = 2;
+	sfr_base = 0xfff00u;
+	f0 = f1 = 0;
+}
+
+void Necv25::reset()
+{
+	Necv::reset();
+	set_psw(0xf002, true);
+	wr(this, NECV_PS, 0xffff);
+	wr(this, NECV_SS, 0);
+	wr(this, NECV_DS0, 0);
+	wr(this, NECV_DS1, 0);
+}
+
+uint16_t Necv25::psw() const
+{
+	return (uint16_t)(Necv::psw() | 0x8000u | (f1 ? 0x20u : 0) | (f0 ? 0x08u : 0));
+}
+
+void Necv25::set_psw(uint16_t psw, bool with_bank)
+{
+	Necv::set_psw(psw, false);
+	if (with_bank)
+		bank = (psw >> 12) & 7;
+	f1 = (psw >> 5) & 1;
+	f0 = (psw >> 3) & 1;
+}
+
+int Necv25::vector(unsigned n, uint16_t ret_pc)
+{
+	const unsigned y = waits[basic(rr(this, NECV_SS), rr(this, NECV_SP) - 2) >> NECV_PAGE_SHIFT];
+	vector_entry(this, n, ret_pc);
+	return (int)(58 + 6 * y + 4 * waits[0]);
+}
+
+int Necv25::bank_entry(unsigned which, uint16_t ret_pc)
+{
+	bank_switch(this, which, ret_pc);
+	return 27;
+}
+
+int Necv25::step()
+{
+	if (halted)
+		return 0;
+	op_pc = pc;
+	seg = -1;
+	xseg = 0;
+	iram = false;
+	rep = REP_NONE;
+	clk = 0;
+	fetched = 0;
+	no_irq = false;
+	const bool brk_before = brk;
+	fetch_wait = waits[basic(rr(this, NECV_PS), pc) >> NECV_PAGE_SHIFT];
+	uint8_t op;
+	for (;;)
+	{
+		op = fetch8(this);
+		switch (op)
+		{
+		case 0x26: seg = SEG_DS1; continue;
+		case 0x2e: seg = SEG_PS; continue;
+		case 0x36: seg = SEG_SS; continue;
+		case 0x3e: seg = SEG_DS0; continue;
+		case 0x64: case 0x65: case 0xf2: case 0xf3: rep = op; continue;
+		case 0xf0: continue;
+		default: break;
+		}
+		break;
+	}
+	exec(this, op);
+	if (brk_before && brk && !no_irq)
+		clk += vector(NECV_VEC_BRK, pc);
+	const unsigned per = bus_states + fetch_wait;
+	const uint32_t fetch = fetched * per;
+	const uint32_t total = clk > fetch ? clk : fetch;
+	cycles += total;
+	return total;
+}
+
+void Necv25::state(StateRegistry *reg)
+{
+	Necv::state(reg);
+	reg->var(20, sfr_base);
+	reg->var(21, f0);
+	reg->var(22, f1);
 }
 
 void Necv::state(StateRegistry *reg)

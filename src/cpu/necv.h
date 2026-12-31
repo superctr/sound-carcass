@@ -59,7 +59,7 @@ enum
 class Necv
 {
 public:
-	enum class Variant { V55PI = 0, V30 };
+	enum class Variant { V55PI = 0, V30, V25 };
 
 	struct Bus
 	{
@@ -113,6 +113,8 @@ public:
 	/* the wait states (T) of a bus cycle, a 4 KB page each */
 	uint8_t waits[NECV_PAGES];
 	bool bus8;
+	/* the clocks of a bus cycle without wait states */
+	uint8_t bus_states;
 
 	uint8_t rf[NECV_RF_SIZE];
 	uint8_t bank;
@@ -181,6 +183,30 @@ public:
 	/* the bus clocks of the last instruction's data and of its own bytes */
 	uint32_t data_clocks;
 	uint32_t fetch_clocks;
+};
+
+/*
+ * The CPU of the V25 and V25+ (uPD70320, uPD70325): the V25 family's instructions without the V55PI's own, eight
+ * register banks in the chip's internal RAM (rf's first 256 bytes, bank 0 at its start), the PSW's bit 15 always set
+ * and the user flags F0 and F1 at bits 3 and 5, the I/O instruction trap on vector 19, BTCLR on the special function
+ * registers where the chip's IDB puts them.  An external bus cycle is two clocks and its wait states; instruction
+ * times are the V55PI's.  The chip (cpu/v25.c) keeps sfr_base and serves FLAG from f0 and f1.
+ */
+class Necv25 : public Necv
+{
+public:
+	void init(const Necv::Bus *wiring);
+	void reset();
+	int step();
+	int vector(unsigned n, uint16_t pc);
+	int bank_entry(unsigned which, uint16_t pc);
+	uint16_t psw() const;
+	void set_psw(uint16_t psw, bool with_bank);
+	void state(core::StateRegistry *reg);
+
+	/* the special function registers' first address, xxF00 */
+	uint32_t sfr_base;
+	uint8_t f0, f1;
 };
 
 }
