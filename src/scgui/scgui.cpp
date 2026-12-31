@@ -1500,7 +1500,7 @@ static const map_choice_t SC_MAPS[] = {
 	{ "native", "As the song selects" }, { "sc55", "SC-55 map" }, { "sc88", "SC-88 map" }, { "sc88pro", "SC-88Pro map" },
 	{ "sc8850", "SC-8850 map" },
 };
-static const map_choice_t BANK_G_MAPS[] = { { "gm", "Bank G, the GM programs" }, { "native", "As the song selects" } };
+static const map_choice_t BANK_G_MAPS[] = { { "gm", "GM only" }, { "native", "As the song selects" } };
 
 static const map_choice_t *maps_of(const char *model, int *count)
 {
