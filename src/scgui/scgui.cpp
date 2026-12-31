@@ -1481,11 +1481,11 @@ static bool takes_reset(const char *model, song_reset_t reset)
 	return false;
 }
 
-/* the reset the profile names where its model takes it, else the model's own: a GS reset on a Sound Canvas, none on
- * another */
+/* the reset the profile names where its model takes it, else the model's own: a GS reset on a Sound Canvas, GM System
+ * On on the 03R/W (whose bank G map waits for it), none on another */
 static song_reset_t reset_for(const scgui_profile_t *p)
 {
-	const song_reset_t own = scmachine_sound_canvas(p->model) ? SONG_RESET_GS : SONG_RESET_NONE;
+	const song_reset_t own = scmachine_sound_canvas(p->model) ? SONG_RESET_GS : !strcmp(p->model, "03rw") ? SONG_RESET_GM : SONG_RESET_NONE;
 	const song_reset_t named = song_reset_named(p->reset, own);
 	return takes_reset(p->model, named) ? named : own;
 }
