@@ -56,7 +56,7 @@ A host that routes a mono source to a pair plugs the pair's left jack alone, and
 Which jacks have a plug is the host's fact: no state holds it, and a reset or a load leaves it as set.
 
 The analog output pairs have jacks too, `scemu_output_jacks` (the info's `output_jacks`), in the same form and with
-the same keys as the rear panel maps name the sockets (`out-a-l`, `mix-r`, `main-out-l`, `out-stereo-l`), and
+the same keys as the rear panel maps name the sockets (`out-a-l`, `mix-r`, `out-1-l`, `out-stereo-l`), and
 `scemu_set_output_plugs` says which have a plug in; every one has as a machine starts, and the pairs are as they
 always were.  An output jack's `normal` is the jack whose channel its plug also carries while that jack is empty: on
 most of these machines an empty jack's switch contact joins the pair's two output tails at the other jack's tip, so
@@ -68,11 +68,11 @@ is.
 | Machines | A lone plug in L | A lone plug in R |
 |---|---|---|
 | JV-880 MAIN, JV-1080, JV-2080, JD-990, SD-80, XV-5080 and XV-3080 OUTPUT A, SP-700 A, S-770, S-750 and S-760 STEREO OUT (1) | the sum | the sum: the jacks are cross-wired |
-| Fantom MAIN OUT | the sum | R alone: only R's contact is wired |
+| Fantom OUTPUT A (MIX) | the sum | R alone: only R's contact is wired |
 | the other pairs: the Sound Canvases and the SD-90 (pin jacks), the XV's B-D, the DIRECT OUTs, the M1R, the 01R/W | L alone | R alone |
 
 `scemu-cli --plug` names jacks of either kind and leaves the rest of that kind empty (`--plug in:in-l`,
-`--plug out:mix-l`; `in:none`, `out:none` or `none` every jack empty; a direction not named stays plugged).
+`--plug out:mix-l`; `in:none` or `none` every input jack empty, `out:none` every output jack; a direction not named stays plugged).
 
 A program that embeds the library may take what the front ends share in `src/host` (the library `scemu_host`) too.
 `host/digital.h` is a digital input's receiver (`scemu_digital_in_open`): it takes the signal on the cable at its own
