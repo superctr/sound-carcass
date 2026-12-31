@@ -118,6 +118,8 @@ private:
 	void lcd_catch_up();
 	uint32_t card_address(uint32_t address) const;
 	void restore_step();
+	bool blank() const;
+	void enable_exclusive();
 	static uint8_t bus_read8(void *user, uint32_t address);
 	static void bus_write8(void *user, uint32_t address, uint8_t data);
 	static uint8_t bus_read_port(void *user, int port);
@@ -134,6 +136,9 @@ private:
 	std::unique_ptr<uint16_t[]> pcm_;
 	uint64_t base_id_{}, rom_id_{}, pcm_id_{};
 	bool blank_ram_{};
+	/* a blank memory's MIDI defaults, set once the OS has filled it */
+	bool defaults_pending_{};
+	uint32_t midi_filter_{};
 
 	/* the ports' pins as the CPU drives them */
 	uint8_t p0_ = 0xff, p1_ = 0xff, p2_ = 0xff;

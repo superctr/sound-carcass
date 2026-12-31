@@ -48,6 +48,14 @@ enum { IC1_2B9, IC2_2B8, IC3_3B0, IC6_3B1, IC7_3B2 };
 constexpr uint16_t PULLED = 0xffffu;         /* the wave bus with nothing on it, D14-D0 pulled up and EWD15 with D14 */
 constexpr uint32_t CARD_FIRST = 8 * W03R_BANK_WORDS;
 
+/* GLOBAL's MIDI filter, EXCL: the factory's setting refuses exclusive messages; its byte in the SRAM, for the OS whose
+   program ROM has this hash (17's at F64C:CF16, 13's at F66F:CCE6) */
+constexpr uint8_t MIDI_FILTER_EXCLUSIVE = 0x10;
+static const struct { uint64_t os; uint32_t filter; } MIDI_FILTERS[] = {
+	{ 0xfc07ded2f42f7924ull, 0x33d6 },
+	{ 0x592006b5867d6378ull, 0x33d6 },
+};
+
 constexpr int32_t WORD_SCALE = 16;           /* the converter's 20 bits in a word of 24 */
 
 /* 470K and 0.047 uF at the gates, -12 V and +5 V; 4.7 uF into 100K || 10K, and 10 uF into 100K || 11K behind */
@@ -292,6 +300,9 @@ bool W03r::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	blank_ram_ = true;
 
 	base_id_ = wave_hash_add(WAVE_ID_SEED, roms->program_rom, W03R_ROM_SIZE);
+	for (const auto &f : MIDI_FILTERS)
+		if (f.os == base_id_)
+			midi_filter_ = f.filter;
 	for (int n = 0; n < W03R_WAVE_CHIPS; n++)
 		base_id_ = wave_hash_add(base_id_, roms->wave_chip[n], W03R_WAVE_CHIP_SIZE);
 	rom_id_ = base_id_;
@@ -326,9 +337,24 @@ void W03r::power_chips()
 	mde.power_on();
 }
 
+bool W03r::blank() const
+{
+	return std::all_of(sram.get(), sram.get() + W03R_NVRAM_SIZE, [](uint8_t b) { return b == 0; });
+}
+
+/* exclusive messages taken, for an editor, over a memory the OS has filled */
+void W03r::enable_exclusive()
+{
+	if (midi_filter_)
+		sram[midi_filter_] |= MIDI_FILTER_EXCLUSIVE;
+}
+
 void W03r::reset()
 {
-	blank_ram_ = std::all_of(sram.get(), sram.get() + W03R_NVRAM_SIZE, [](uint8_t b) { return b == 0; });
+	blank_ram_ = blank();
+	if (!blank_ram_)
+		enable_exclusive();
+	defaults_pending_ = blank_ram_;
 	cpu.cpu.cycles = 0;
 	cpu.reset();
 	cpu.set_p1(0x0f);
@@ -392,6 +418,11 @@ void W03r::run_frame()
 	frame_++;
 	if (restore_ != Restore::none && restore_ != Restore::done)
 		restore_step();
+	if (defaults_pending_ && idle())
+	{
+		enable_exclusive();
+		defaults_pending_ = false;
+	}
 }
 
 /* the display lit, still and past the logo, and the outputs open, for a second */
@@ -475,11 +506,12 @@ bool W03r::factory_reset()
 	std::fill_n(sram.get(), W03R_NVRAM_SIZE, 0);
 	reset();
 	restore_ = Restore::tests;
+	defaults_pending_ = true;
 	do
 		run_frame();
 	while (!idle() && frame_ < RESTORE_LIMIT + 10ull * W03R_SAMPLE_RATE);
 	blank_ram_ = false;
-	return idle() && !std::all_of(sram.get(), sram.get() + W03R_NVRAM_SIZE, [](uint8_t b) { return b == 0; });
+	return idle() && !blank();
 }
 
 /* ---------------------------------------------------------------- the state */
@@ -492,6 +524,7 @@ bool W03r::state_restored(void *user)
 		return false;
 	b->mute.settle();
 	b->blank_ram_ = false;
+	b->defaults_pending_ = false;
 	return true;
 }
 
@@ -613,6 +646,8 @@ bool W03r::nvram_set(const void *buffer, size_t size)
 	if (size != W03R_NVRAM_SIZE)
 		return false;
 	memcpy(sram.get(), buffer, W03R_NVRAM_SIZE);
+	if (!blank())
+		enable_exclusive();
 	return true;
 }
 
