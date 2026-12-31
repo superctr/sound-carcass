@@ -71,6 +71,19 @@ is.
 `scemu-cli --plug` names jacks of either kind and leaves the rest of that kind empty (`--plug in:in-l`,
 `--plug out:mix-l`; `in:none`, `out:none` or `none` every jack empty; a direction not named stays plugged).
 
+A program that embeds the library may take what the front ends share in `src/host` (the library `scemu_host`) too.
+`host/digital.h` is a digital input's receiver (`scemu_digital_in_open`): it takes the signal on the cable at its own
+rate and hands the pair's frames to `scemu_process` at the machine's, and declares the signal to the machine in
+place of `scemu_set_digital_input`.  A digital link is not resampled on its way: where the machine runs at the
+signal's rate (its own, or the S-7xx's while they sample, which take their clock from the input) the frames pass as
+they come, bit for bit; where the receiver takes a rate that is not its clock's, the unit has a rate converter, and
+the device converts, with libsamplerate standing in for the unit's own.  It holds the signal a fixed lead ahead of
+the machine (`scemu_digital_in_lead`, some 128 to 300 frames), primed with silence when the signal starts, so that a
+writer that writes a span's frames before the reads that hear them never runs it short; reads of a single frame are
+cheap.  `scemu_digital_out` tells the rate a digital output's frames are at.  It allocates and frees in
+`scemu_digital_in_open` and `scemu_digital_in_close` alone; the calls between, the signal's declaration among them,
+take nothing.
+
 ## Tools
 
 `scgui` is the player: the machine's front panel and its editor in one window, played from the computer's MIDI
