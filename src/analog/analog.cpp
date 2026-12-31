@@ -202,6 +202,39 @@ void Linear::run(const int32_t *words, int32_t *out)
 
 /* ---------------------------------------------------------------- a board's stage */
 
+void Phased::init(const Circuit *circuit, int variant)
+{
+	const Route *routes = circuit->routes + variant * circuit->route_count;
+	channels = circuit->route_count;
+	phases = circuit->phases;
+	bank.init(channels);
+	for (int n = 0; n < channels; n++)
+		bank.set(n, routes[n].def);
+}
+
+template <int COUNT> static inline void phased_run(Phased *m, const int32_t *words, int32_t *out)
+{
+	double x[COUNT], y[OUTPUTS][CHANNELS];
+	for (int n = 0; n < COUNT; n++)
+		x[n] = words[n] * (1.0 / WORD_ONE);
+	m->bank.peek_n(y, COUNT, MAX_PHASES);
+	for (int p = 0; p < MAX_PHASES; p++)
+		for (int n = 0; n < COUNT; n++)
+			out[p * COUNT + n] = word(y[p][n] + m->bank.direct[p][n] * x[n]);
+	m->bank.push_n(x, COUNT);
+}
+
+void Phased::run(const int32_t *words, int32_t *out)
+{
+	switch (channels)
+	{
+	case 2: phased_run<2>(this, words, out); break;
+	case 4: phased_run<4>(this, words, out); break;
+	case 6: phased_run<6>(this, words, out); break;
+	default: phased_run<CHANNELS>(this, words, out); break;
+	}
+}
+
 void Stage::init(const Circuit *entry, void *storage)
 {
 	*this = Stage{};

@@ -59,6 +59,7 @@ namespace scemu::analog
 constexpr int SECTIONS = 8;
 constexpr int CHANNELS = 8;
 constexpr int OUTPUTS = 4;
+constexpr int MAX_PHASES = 2;          /* a circuit's samples a word at most (Circuit::phases) */
 constexpr double WORD_ONE = 8388608.0;
 constexpr double TINY = 1e-18;         /* added to a bank's input: its states never decay into denormals */
 
@@ -408,6 +409,19 @@ private:
 	void run_delayed(const int32_t *words, int32_t *out);
 };
 
+/* a linear circuit at MAX_PHASES samples a word: a route a word and a jack, its own (in and out its index), a bank
+ * whose outputs are the phases, the states shared */
+struct Phased
+{
+	Bank bank;
+	int channels, phases;
+
+	void init(const Circuit *circuit, int variant);
+	void reset() { bank.reset(); }
+	/* words in; out[phase * channels + jack] */
+	void run(const int32_t *words, int32_t *out);
+};
+
 /* ---------------------------------------------------------------- a board's stage */
 
 /* model is the circuit's own (a Linear for a linear one), the board's to hold.  circuit is the entry at rate, the
@@ -422,7 +436,7 @@ struct Stage
 	uint32_t rate;
 	bool on, aside;
 	int variant;
-	int32_t out[CHANNELS];
+	int32_t out[CHANNELS * MAX_PHASES];
 	Stage *also;
 
 	/* off, at the circuit's first variant */
