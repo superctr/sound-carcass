@@ -58,7 +58,9 @@ static const struct { uint64_t os; uint32_t filter, stored; } MIDI_FILTERS[] = {
 
 constexpr int32_t WORD_SCALE = 16;           /* the converter's 20 bits in a word of 24 */
 
-/* 470K and 0.047 uF at the gates, -12 V and +5 V; 4.7 uF into 100K || 10K, and 10 uF into 100K || 11K behind */
+/* 470K and 0.047 uF at the gates, -12 V and +5 V; 4.7 uF into 100K || 10K, and 10 uF into 100K || 11K behind.
+   The service manual's diagram has 4.7 uF into 100K || 100K || 10K (39 ms) and 10 uF into 100K || (1K + 10K || 57K)
+   at outputs 1 and 2 (87 ms), and into 100K and the load at 3 and 4 */
 constexpr KorgMute::Circuit MUTE = { 470e3 * 0.047e-6, -12.0, 5.0, 3.6, 100e3 * 10e3 / 110e3 * 4.7e-6, 100e3 * 11e3 / 111e3 * 10e-6 };
 
 static const uint32_t CARD_SIZES[] = { W03R_CARD_SIZE, 2 * W03R_CARD_SIZE, 4 * W03R_CARD_SIZE };
