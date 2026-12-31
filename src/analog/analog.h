@@ -4,7 +4,8 @@
  * sample an output at the machine's own rate:
  *
  *   - the sample is the signal at the jack limited to the band below half the rate.  The images a D/A's hold
- *     leaves above that are not in it, and a harmonic a nonlinear stage makes there is removed, not folded;
+ *     leaves above that are not in it, and a harmonic a nonlinear stage makes there is removed, not folded; a
+ *     circuit with phases gives several samples a word, and its band is half of that rate, the images below it in;
  *   - in the band, to 20 kHz or 0.46 of the rate, the magnitude and phase of the hold and the filters are the
  *     circuit's within 0.1 dB of complex error (0.66 degrees), after a latency each model states;
  *   - the level is the words': a model has unity gain at 1 kHz, so a host's volume law holds with it on or
@@ -369,7 +370,9 @@ extern const char *const standard_variants[1];
  * volts[variant * outputs + output] is the jack's volts for a full-scale word at 1 kHz, negative where the circuit
  * inverts.  A linear circuit has routes, route_count a variant, and model_ops<Linear>; delays, where it has them,
  * the whole calls each route's word waits before its entry (a path kept aligned with another circuit's), under
- * Linear::DELAY */
+ * Linear::DELAY.  phases: the samples an output a call, at even spacing in time, out[phase * outputs + output]: more
+ * than one where the model gives a D/A's images above half its word rate, the signal at the jack limited to the band
+ * below half of phases times rate */
 struct Circuit
 {
 	const char *name;
@@ -383,6 +386,7 @@ struct Circuit
 	int route_count;
 	const Circuit *other;
 	const uint8_t *delays;
+	int phases = 1;
 };
 
 struct Linear
