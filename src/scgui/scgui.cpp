@@ -1494,6 +1494,24 @@ static const char *base_name(const char *path)
 }
 
 
+/* the profile's file as it stands, for a change to be written into it: the running profile where there is no file yet;
+ * false, with why, where there is one that does not load, which is then left as it is */
+static bool profile_file(app_t *a, scgui_profile_t *file, char *why, size_t size)
+{
+	if (scgui_profile_load(file, a->mc.profile.path, why, size))
+		return true;
+	struct stat st;
+	if (a->mc.profile.path[0] && stat(a->mc.profile.path, &st) == 0)
+	{
+		char said[256];
+		snprintf(said, sizeof(said), "%s", why);
+		snprintf(why, size, "the profile's file does not load, so it is left as it is: %s", said);
+		return false;
+	}
+	*file = a->mc.profile;
+	return true;
+}
+
 /* One of the keys the playlist's, the MIDI page's and the panel's own controls keep in the profile (reset, map,
  * active_sensing, usb, analog, analog_variant)
  * written into its file as it is, which may hold the MACHINE page's changes the machine does not run yet, and taken by
@@ -1502,10 +1520,11 @@ static const char *keep_in_profile(app_t *a, const char *key, const char *value)
 {
 	if (!a->has_machine)
 		return "no profile is playing";
-	char why[256], text[256];
+	static char why[512];
+	char text[256];
 	scgui_profile_t file, taken;
-	if (!scgui_profile_load(&file, a->mc.profile.path, why, sizeof(why)))
-		file = a->mc.profile;
+	if (!profile_file(a, &file, why, sizeof(why)))
+		return why;
 	const scgui_profile_t was = file;
 	snprintf(text, sizeof(text), "model = %s\n%s = %s\n", file.model, key, value);
 	if (!scgui_profile_parse(&taken, file.path, text, why, sizeof(why)) || why[0])
@@ -1568,12 +1587,15 @@ static const scgui_profile_t *media_profile(void *user)
 static void media_kept(void *user, const char *slot, int id, const char *value)
 {
 	app_t *a = (app_t *)user;
-	char why[256];
+	char why[512];
 	scgui_profile_t *file = (scgui_profile_t *)malloc(sizeof(*file));
 	if (!file)
 		return;
-	if (!scgui_profile_load(file, a->mc.profile.path, why, sizeof(why)))
-		*file = a->mc.profile;
+	if (!profile_file(a, file, why, sizeof(why)))
+	{
+		free(file);
+		return;
+	}
 	if (!strcmp(slot, "cd"))
 	{
 		if (strcmp(file->scsi[id], value))
@@ -1636,10 +1658,10 @@ static const char *route_request(app_t *a, const char *request)
 	char *nl = strchr(r.device, '\n');
 	if (nl)
 		*nl = 0;
-	char why[256];
+	static char why[512];
 	scgui_profile_t file;
-	if (!scgui_profile_load(&file, a->mc.profile.path, why, sizeof(why)))
-		file = a->mc.profile;
+	if (!profile_file(a, &file, why, sizeof(why)))
+		return why;
 	if (!scgui_profile_set_route(&file, &r) || !scgui_profile_set_route(&a->mc.profile, &r))
 		return "the machine has no such pair";
 	if (!scgui_profile_save(&file))
@@ -1935,14 +1957,21 @@ static char *op_machine(void *user, const char *request)
 	/* an input's knob turned: kept in the profile's file as it is, as the volume is */
 	if (got && !strcmp(word, "level") && arg2[0] && !strstr(got, "\"error\"") && a->has_machine)
 	{
-		char why[256];
+		char why[512];
 		scgui_profile_t file;
-		if (!scgui_profile_load(&file, a->mc.profile.path, why, sizeof(why)))
-			file = a->mc.profile;
-		if (memcmp(file.levels, a->mc.profile.levels, sizeof(file.levels)))
+		if (!profile_file(a, &file, why, sizeof(why)))
+		{
+			free(got);
+			got = sctext_answer(why);
+		}
+		else if (memcmp(file.levels, a->mc.profile.levels, sizeof(file.levels)))
 		{
 			memcpy(file.levels, a->mc.profile.levels, sizeof(file.levels));
-			scgui_profile_save(&file);
+			if (!scgui_profile_save(&file))
+			{
+				free(got);
+				got = sctext_answer("the profile could not be written");
+			}
 		}
 	}
 	if (got)
@@ -2161,15 +2190,16 @@ static char *op_machine(void *user, const char *request)
 			const int v = atoi(arg) < 0 ? 0 : atoi(arg) > SCEMU_VOLUME_TOP ? SCEMU_VOLUME_TOP : atoi(arg);
 			set_volume(a, v);
 			/* kept in the profile's file as it is, which may hold the MACHINE page's changes not run yet */
-			char why[256];
+			char why[512];
 			scgui_profile_t file;
-			if (!scgui_profile_load(&file, a->mc.profile.path, why, sizeof(why)))
-				file = a->mc.profile;
 			a->mc.profile.volume = v;
+			if (!profile_file(a, &file, why, sizeof(why)))
+				return sctext_answer(why);
 			if (file.volume != v)
 			{
 				file.volume = v;
-				scgui_profile_save(&file);
+				if (!scgui_profile_save(&file))
+					return sctext_answer("the profile could not be written");
 			}
 		}
 		sctext_t t = { 0 };
