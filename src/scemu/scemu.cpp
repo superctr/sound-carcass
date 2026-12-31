@@ -127,6 +127,7 @@ static void forget_fresh(scemu_t *m)
 static void board_reset(scemu_t *m)
 {
 	m->board->reset();
+	m->phase = 0;
 	if (!m->blank || m->fresh)
 		return;
 	std::unique_ptr<StateRegistry> reg = registry(m);
@@ -141,6 +142,7 @@ static void board_reset(scemu_t *m)
 
 static void analog_rest(scemu_t *m)
 {
+	m->phase = 0;
 	analog::Stage *stage = m->board->analog();
 	if (stage)
 		stage->reset();
@@ -243,7 +245,7 @@ const char *scemu_model(const scemu_t *m)
 
 uint32_t scemu_sample_rate(const scemu_t *m)
 {
-	return m->board->sample_rate();
+	return m->board->sample_rate() * (uint32_t)m->board->output_phases();
 }
 
 int scemu_output_count(const scemu_t *m)
@@ -651,7 +653,7 @@ uint64_t scemu_boot(scemu_t *m)
 	do
 		boot_frame(m);
 	while (!m->board->idle() && m->board->frame() < limit);
-	return m->board->frame() - start;
+	return (m->board->frame() - start) * (uint64_t)m->board->output_phases();
 }
 
 bool scemu_idle(const scemu_t *m)
@@ -659,9 +661,73 @@ bool scemu_idle(const scemu_t *m)
 	return m->board->idle();
 }
 
+/* a board that gives several samples a frame: a frame run where its first is due, the inputs taken there */
+static void process_phased(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames,
+                           const int phases)
+{
+	board::Board &b = *m->board;
+	board::Inputs *takes = b.inputs();
+	const int pairs = b.output_count();
+	const int inputs = scemu_input_count(m);
+	m->process_from = b.frame();
+	for (size_t n = 0; n < frames; n++)
+	{
+		if (m->phase >= phases)
+			m->phase = 0;
+		if (!m->phase)
+		{
+			for (int pair = 0; pair < inputs; pair++)
+			{
+				const int32_t *s = in && in[pair] ? in[pair] + 2 * n : nullptr;
+				const int8_t l = m->routed ? m->route[pair][0] : 0, r = m->routed ? m->route[pair][1] : 1;
+				takes->input(pair, s && l >= 0 ? s[l] : 0, s && r >= 0 ? s[r] : 0);
+			}
+			b.run_frame();
+		}
+		for (int pair = 0; pair < pairs; pair++)
+		{
+			if (!out[pair])
+				continue;
+			const int32_t l = b.output_at(pair, 0, m->phase), r = b.output_at(pair, 1, m->phase);
+			if (m->out_mixed && m->out_mix[pair].on)
+			{
+				const auto &g = m->out_mix[pair].gain;
+				out[pair][2 * n] = (int32_t)lrint(g[0][0] * l + g[0][1] * r);
+				out[pair][2 * n + 1] = (int32_t)lrint(g[1][0] * l + g[1][1] * r);
+			}
+			else
+			{
+				out[pair][2 * n] = l;
+				out[pair][2 * n + 1] = r;
+			}
+		}
+		m->phase++;
+	}
+	if (m->phase >= phases)
+		m->phase = 0;
+}
+
+/* the board's frame that the output's frame `offset` from the next falls in */
+static uint64_t board_frame_at(const scemu_t *m, uint32_t offset)
+{
+	const uint64_t frame = m->board->frame();
+	const int phases = m->board->output_phases();
+	if (phases == 1)
+		return frame + offset;
+	const uint64_t at = m->phase ? (frame - 1) * phases + m->phase : frame * phases;
+	return (at + offset) / phases;
+}
+
 void scemu_process(scemu_t *m, const int32_t *const in[SCEMU_MAX_INPUTS], int32_t *const out[SCEMU_MAX_OUTPUTS], size_t frames)
 {
 	board::Board &b = *m->board;
+	const int phases = b.output_phases();
+	if (phases > 1)
+	{
+		process_phased(m, in, out, frames, phases);
+		return;
+	}
+	m->phase = 0;
 	board::Inputs *takes = b.inputs();
 	const int pairs = b.output_count();
 	const int inputs = scemu_input_count(m);
@@ -713,7 +779,7 @@ bool scemu_midi_write(scemu_t *m, int port, const uint8_t *bytes, size_t count, 
 	const size_t room = q->room(port), slack = m->map.map ? MIDI_MAP_MAX_OUT : 0;
 	if (room < slack || room - slack < count)
 		return false;
-	const uint32_t frame = (uint32_t)m->board->frame() + frame_offset;
+	const uint32_t frame = (uint32_t)board_frame_at(m, frame_offset);
 	if (!m->map.map)
 	{
 		for (size_t n = 0; n < count; n++)
@@ -781,7 +847,7 @@ void scemu_set_midi_rate(scemu_t *m, uint32_t baud)
 bool scemu_midi_due(const scemu_t *m, int port, uint32_t frame_offset)
 {
 	const MidiQueue *q = m->board->midi();
-	return q->backlog(port) <= (uint64_t)frame_offset + q->byte_units / 100;
+	return q->backlog(port) <= (uint64_t)frame_offset / m->board->output_phases() + q->byte_units / 100;
 }
 
 uint32_t scemu_midi_rate(const scemu_t *m)

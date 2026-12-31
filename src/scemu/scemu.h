@@ -503,8 +503,8 @@ const char *scemu_model(const scemu_t *m);
 /* The machine's sample rate in Hz: 32000 (24.576 MHz / 768) until the firmware changes the
  * XP's voice count; the XV-5080's is 44100, or 48000 when the firmware selects the other clock (the SP-700 likewise,
  * which plays at 48000 once its system has started and at 44100 in its test mode); the JV-880's 64000,
- * the GP-4's two output pairs a frame of its 28 voices at 23.2 MHz.
- * One frame is one sample of it. */
+ * the GP-4's two output pairs a frame of its 28 voices at 23.2 MHz; a Korg's 31250, or 62500 with its analog
+ * output stage on (scemu_set_analog).  One frame is one sample of it. */
 uint32_t scemu_sample_rate(const scemu_t *m);
 int scemu_output_count(const scemu_t *m);
 int scemu_input_count(const scemu_t *m);
@@ -1045,7 +1045,8 @@ uint32_t scemu_midi_rate(const scemu_t *m);
 /* The analog output stage: what stands between the D/A and the jacks, where the library has a model of it (the
  * model's scemu_model_info names its variants; none, and these fail, on a machine without one).  Off, as every
  * machine starts, the outputs are the D/A's words.  On, they are the band-limited signal at each jack, at the same
- * rate and in the same words: the stage's own response, its distortion where it has any, a latency of a few
+ * rate and in the same words (on the Korgs at twice the rate, the converter's images above half its own in them:
+ * scemu_sample_rate gives it and counts frames in it from the next scemu_process on): the stage's own response, its distortion where it has any, a latency of a few
  * frames, and unity gain at 1 kHz, so that a level set for the words holds.  A sample may then pass the 24 bits of
  * a word.  A variant is a hardware revision of the stage, with other parts or values, numbered as the model
  * lists them; a unit-to-unit spread of the same parts is not one.  Turning it on, or changing the variant, starts the stage from rest.  It is the host's setting and

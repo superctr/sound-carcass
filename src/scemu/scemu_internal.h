@@ -38,6 +38,7 @@ struct scemu_machine
 	void (*boot_hook)(void *user);
 	void *boot_user;
 	uint64_t process_from;            /* the board's frame as scemu_process started */
+	int phase;                        /* the next sample of the board's frame, where it has several (output_phases) */
 	bool blank;                       /* without the board's own factory reset: the battery memory blank */
 	std::unique_ptr<uint8_t[]> fresh; /* while it is, the machine as reset, a state */
 	size_t fresh_size;

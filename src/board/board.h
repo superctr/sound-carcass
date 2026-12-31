@@ -176,6 +176,10 @@ public:
 	virtual uint32_t sample_rate() const = 0;
 	virtual int output_count() const = 0;
 	virtual int32_t output(int pair, int channel) const = 0;
+	/* the output's samples a frame, evenly spaced, where an analog stage gives more than the frame's one (the hold's
+	 * images above half the frame rate); the output's rate is sample_rate times this */
+	virtual int output_phases() const { return 1; }
+	virtual int32_t output_at(int pair, int channel, int phase) const { (void)phase; return output(pair, channel); }
 	virtual core::MidiQueue *midi() = 0;
 	virtual void set_midi_out(scemu_midi_out_fn fn, void *user) = 0;
 	virtual void button(scemu_button_t button, bool down) = 0;
