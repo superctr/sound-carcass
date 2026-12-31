@@ -26,7 +26,7 @@ export function nameTypes(ctx) {
 	if (!fx || named.has(ctx.map))
 		return;
 	named.add(ctx.map);
-	for (const r of ['Program', 'Combination'])
+	for (const r of ['Program', 'Combination', 'Multi Setup'].filter((x) => ctx.map.hasTop(x)))
 		for (const e of [1, 2]) {
 			const p = ctx.map.param(ctx.map.top(r).id, `Effect ${e} Type`);
 			const T = (v) => typeAt(ctx, v);
@@ -184,8 +184,9 @@ function effectBlock(ctx, at, e, mod) {
 	};
 }
 
-// The page.  H: what the pages know of the unit (pages.js): where ('Program' or 'Combination'), the sources
-// ({ kind: 'osc', list: [{ t, pan, level }] } or { kind: 'keys' | 'timbres', parts: [{ p, label, name, pan }], open(p) })
+// The page.  H: what the pages know of the unit (pages.js): where ('Program', 'Combination' or a 03R/W's 'Multi'), the
+// sources ({ kind: 'osc', list: [{ t, pan, level }] } or { kind: 'keys' | 'timbres' | 'tracks', parts: [{ p, label,
+// name, pan }], open(p) }), also the leaf the sources' pans are in where it is not at's (MULTI's tracks)
 export function korgEffects(ctx, H) {
 	const S = ctx.store, st = ctx.state, sel = st.fxSel, at = H.at, w01 = ctx.map.has(at.id, 'Effect 1 Mod Source');
 	if (!tables(ctx))
@@ -212,17 +213,18 @@ export function korgEffects(ctx, H) {
 				wires.push([id, t, 'ins']);
 		}
 	else {
+		const one = { keys: 'Key', timbres: 'Timbre', tracks: 'Track' }[src.kind], many = `${one.toLowerCase()}s`;
 		const C = partsCard({
 			parts: src.parts.map((x) => ({ ...x, to: destOf(x.pan) })),
 			dests: ['AB', 'C', 'CD', 'D', 'ALL', 'PRG'].map((k) => ({ key: k, label: DEST_LABEL[k], id: target(k)[0] || null, kind: 'ins' })),
-			chosen: sel === src.kind, noun: src.kind === 'keys' ? 'keys' : 'parts', one: src.kind === 'keys' ? 'Key' : 'Timbre',
+			chosen: sel === src.kind, noun: src.kind === 'keys' ? 'keys' : 'parts', one,
 			where: src.kind === 'keys' ? 'DRUM KIT' : 'MIXER', open: src.open,
 			description: src.kind === 'keys' ? 'Where the kit’s keys go, by their pans: the buses A and B into EFFECT 1, C and D.'
-				: 'Where each timbre goes, by its pan: the buses A and B into EFFECT 1, C and D.',
+				: `Where each ${one.toLowerCase()} goes, by its pan: the buses A and B into EFFECT 1, C and D.`,
 		});
 		C.block.id = src.kind;
-		C.block.title = src.kind === 'keys' ? 'KEYS' : 'TIMBRES';
-		C.block.tag = `${src.parts.length} ${src.kind === 'keys' ? 'keys' : 'timbres'}`;
+		C.block.title = many.toUpperCase();
+		C.block.tag = `${src.parts.length} ${many}`;
 		sources.push(src.kind);
 		blocks.push(C.block);
 		wires.push(...C.wires.map(([, b, k]) => [src.kind, b, k]));
@@ -283,15 +285,16 @@ export function korgEffects(ctx, H) {
 
 // the page, drawn again where the routing changes (a type, a switch, the placement, a pan, a source's mode or bus, a
 // modulation's source)
-const ROUTING = /^Effect [12] (Type|Switch|Mod Source)$|^Effect Placement$|^Output [34] Pan$|^Oscillator Mode$|Pan$| Mode$| On$/;
+const ROUTING = /^Effect [12] (Type|Switch|Mod Source)$|^Effect Placement$|^Output [34] Pan$|^Oscillator Mode$|Pan$| Mode$| On$| Switch$/;
 export function korgEffectsPage(ctx, H) {
 	const d = korgEffects(ctx, H);
 	if (!d)
 		return [];
-	ctx.store.bind(H.at, (q) => {
-		if (q && ROUTING.test(q.name))
-			ctx.render(false);
-	});
+	for (const at of [H.at, H.also].filter(Boolean))
+		ctx.store.bind(at, (q) => {
+			if (q && ROUTING.test(q.name))
+				ctx.render(false);
+		});
 	return [fxPage(d)];
 }
 export const korgEffectsViews = (ctx, H) => viewsOf(ctx, korgEffects(ctx, H));

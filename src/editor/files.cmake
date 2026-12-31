@@ -326,6 +326,7 @@ set(EDITOR_FILES
 	js/families/korg_ai/family.js
 	js/families/korg_ai/store.js
 	js/families/korg_ai/pages.js
+	js/families/korg_ai/multi.js
 	js/families/korg_ai/tone.js
 	js/families/korg_ai/fx.js
 	js/families/korg_ai/copy.js

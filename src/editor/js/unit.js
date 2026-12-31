@@ -184,10 +184,11 @@ export function followUnit(ctx) {
 // a sound mode switch the unit heard (a song's GS Reset, a sequencer's GM2 System On: midi.modeSwitch), followed
 // while the editor is on a sound tab: the tab that matches the mode the unit is now in, the unit sent nothing.  An XV
 // or a JV says its mode in its system, and answers nothing in a GM mode; a family of its own ways asks its own (a
-// Studio Canvas: its multitimbre's name).  True when the tab changed.
+// Studio Canvas: its multitimbre's name; a Korg, whose sound tabs are its own (F.soundTab), its mode).  True when the
+// tab changed.
 export async function followHeard(ctx, kind) {
 	const { state, midi, store, sys, N, machine: { family: F } } = ctx;
-	if (!ctx.map || !midi.connected() || !SOUND_TABS.includes(state.mode) || !ctx.modes)
+	if (!ctx.map || !midi.connected() || !(SOUND_TABS.includes(state.mode) || (F.soundTab && F.soundTab(ctx, state.mode))) || !ctx.modes)
 		return false;
 	const was = state.mode;
 	// the unit given a moment to switch

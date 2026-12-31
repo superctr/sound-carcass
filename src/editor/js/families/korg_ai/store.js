@@ -12,7 +12,9 @@
 // release, else a moment after the last change), the M1R's global settings as they were read with them.
 //
 // A 03R/W's parameter change numbers a parameter once (the map's change 'number': 41, the number in two bytes, the
-// value in two), with no page or position.
+// value in two), with no page or position.  Its MULTI mode's tracks are a record with no dump (the map's Multi Tracks):
+// their parameter changes alone, taken in that mode (the record's mode), read from the emulated unit's memory (memory)
+// and from nowhere over MIDI.  A track's switch goes as its program's change (change_on): off as 0, on as the program.
 //
 // The unit answers every message of these on its global channel, one at a time (23 taken, 24 not, 21 and 22 a
 // write's), and takes the next only after: so one message is out at a time, the next sent at the answer, and a run
@@ -194,7 +196,7 @@ export class KorgStore extends Store {
 		if (this.modeWait)
 			return undefined;
 		const e = this.topOf(keys, stack);
-		const r = e && e.step && this.records.find((x) => x.change && this.stepsOn(x)(e));
+		const r = e && e.step && this.records.find((x) => x.change && x.dump != null && this.stepsOn(x)(e));
 		const going = r && this.toMode ? this.toMode(r) : null;
 		if (!going)
 			return fn();
@@ -212,7 +214,7 @@ export class KorgStore extends Store {
 				const all = this.batched;
 				this.batched = null;
 				for (const [r, ws] of all)
-					if (ws.length > FEW || this.unit.reading || ws.some((w) => !w.p || !this.unit.changeOf(r, w.p))) {
+					if (r.dump != null && (ws.length > FEW || this.unit.reading || ws.some((w) => !w.p || !this.unit.changeOf(r, w.p)))) {
 						this.dirty.add(r);
 						this.soon(0);
 					} else
@@ -243,15 +245,22 @@ export class KorgStore extends Store {
 			}
 		}
 		// (while a card is read slot by slot the edit buffer is the slots': the record goes whole after it)
-		const ch = p && !this.unit.reading && this.unit.changeOf(r, p);
+		const ch = p && (!this.unit.reading || r.dump == null) && this.unit.changeOf(r, p);
 		if (ch) {
-			// (a view's shift taken off: the change carries the byte's value)
-			this.unit.change(ch, this.get(this.leafAt(addr), p) - (p.shift || 0));
+			// (a view's shift taken off: the change carries the byte's value; a switch sent as the parameter it turns on)
+			const at = this.leafAt(addr), on = p.change_on && this.map.param(at.id, p.change_on);
+			// (a program whose switch is off: kept until the switch turns it on, its change turning it on now)
+			const sw = this.map.block(at.id).params.find((q) => q.change_on === p.name);
+			if (sw && !this.get(at, sw))
+				return;
+			this.unit.change(ch, on ? (this.get(at, p) ? this.get(at, on) : -ch.bias) : this.get(at, p) - (p.shift || 0));
 			// (a parameter the unit changes more with: an effect's type its parameters, a timbre's program its switch)
 			if (p.loads)
 				this.reload(r);
 			return;
 		}
+		if (r.dump == null)
+			return;
 		this.dirty.add(r);
 		this.soon();
 	}
@@ -369,12 +378,13 @@ export class KorgStore extends Store {
 		return ls.every((x) => { const l = this.leaves.get(`${x.base}:${x.id}`); return l && l.known; });
 	}
 
-	// a leaf read: its record asked for whole
+	// a leaf read: its record asked for whole, or one with no dump read from the emulated unit's memory (memory(r): its
+	// bytes, or null)
 	async read(at) {
 		const r = this.recordOf(at.base);
 		if (!r)
 			return false;
-		const got = await this.unit.request(r);
+		const got = r.request == null ? this.memory && await this.memory(r) : await this.unit.request(r);
 		if (!got)
 			return false;
 		for (const x of this.map.leaves(r.at))
@@ -523,7 +533,7 @@ export class KorgUnit {
 
 	// a record asked for and its dump taken: its bytes, or null
 	async request(r) {
-		if (this.silent)
+		if (this.silent || r.request == null)
 			return null;
 		const msg = [...this.head(r.request), ...(r.bank ? [0] : []), 0xf7];
 		const d = await this.send(msg, (x) => x[4] === r.dump || REFUSED.has(x[4]), 4000);
@@ -535,7 +545,7 @@ export class KorgUnit {
 
 	// a record sent whole: true where taken
 	async dump(r, bytes) {
-		if (this.silent)
+		if (this.silent || r.dump == null)
 			return false;
 		const msg = [...this.head(r.dump), ...(r.bank ? [0] : []), ...pack(bytes), 0xf7];
 		const d = await this.send(msg, (x) => TAKEN.has(x[4]) || REFUSED.has(x[4]), 4000);
@@ -570,11 +580,11 @@ export class KorgUnit {
 		// (bias: what the message's value is above the parameter's, the parameter's own or its variant's)
 		const bias = p.change_bias || 0;
 		if (r.change === 'number')
-			return { page: c, stage: null, pos: null, bias };
+			return { page: c, stage: null, pos: null, bias, mode: r.mode ?? null };
 		return r.change === 'page,stage,position' ? { page: c[0], stage: c[1], pos: c[2], bias } : { page: c[0], stage: null, pos: c[1], bias: c[2] || bias };
 	}
 	// a parameter change on its way; a value waiting for its turn is replaced by a newer one.  The unit takes them in
-	// its edit modes alone: from COMBI or PROG it goes to the edit mode first
+	// its edit modes alone: from COMBI or PROG it goes to the edit mode first (a MULTI track's, to MULTI mode)
 	// A value stays in `changes` until the unit has answered it, so that what the unit sends meanwhile of that
 	// parameter (its own value, as it enters its edit mode) is not taken over it.
 	change(c, v) {
@@ -587,7 +597,11 @@ export class KorgUnit {
 			this.changes.delete(key);
 			return;
 		}
-		if (this.mode === 0 || this.mode === 2)
+		// (a record of one mode's, MULTI's tracks: the unit put in that mode first)
+		if (c.mode != null) {
+			if (this.mode !== c.mode)
+				this.setMode(c.mode);
+		} else if (this.mode === 0 || this.mode === 2)
 			this.setMode(this.mode + 1);
 		let x = null;
 		this.send(() => {
@@ -614,15 +628,22 @@ export class KorgUnit {
 		let v = lo | (hi << 7);
 		if (v & 0x2000)
 			v -= 0x4000;
-		const r = this.store.records.find((x) => x.name === ([0, 1].includes(this.mode) ? 'Combination' : 'Program'));
+		const own = this.store.records.find((x) => x.mode === this.mode);
+		const r = own || this.store.records.find((x) => x.name === ([0, 1].includes(this.mode) ? 'Combination' : 'Program'));
 		// (a value of the editor's still on its way is newer: the unit sends its own as it enters its edit mode)
-		if (!r || ![0, 1, 2, 3].includes(this.mode) || this.changes.has(`${page}:${st}:${pos}`))
+		if (!r || (!own && ![0, 1, 2, 3].includes(this.mode)) || this.changes.has(`${page}:${st}:${pos}`))
 			return;
 		for (const p of this.map.block(r.at.id).params) {
 			const c = this.changeOf(r, p);
 			if (c && c.page === page && c.pos === pos && c.stage === st) {
 				const pair = multisoundPair(this.map, r.at, p), x = v - c.bias;
-				if (pair) {
+				// (a switch's change is its program's: 0 the switch off, else the program and the switch on)
+				const sw = this.map.block(r.at.id).params.find((q) => q.change_on === p.name);
+				if (sw) {
+					if (x >= p.min)
+						this.store.fromUnit(r.at, p, x);
+					this.store.fromUnit(r.at, sw, x >= p.min ? 1 : 0);
+				} else if (pair) {
 					this.store.fromUnit(r.at, pair.bank, x >= pair.own ? CARD_BANK : 0);
 					this.store.fromUnit(r.at, pair.ms, x >= pair.own ? x - pair.own : x);
 				} else
