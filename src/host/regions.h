@@ -17,6 +17,9 @@
  *   sample-index         the table a unit keeps of where the sample memory's things are
  *   system-title         the title of the system a machine loaded from a disk, or of its program
  * and the numbers
+ *   performance-number   the performance its performance mode chose, as its system's number
+ *   patch-group, patch-group-id, patch-in-group
+ *                        the patch its patch mode chose, as its system's group, the group's ID and the number in it
  *   midi-listening       whether it takes MIDI now (1, or 0)
  *   sample-base          the first word of the wave memory, as the unit's own pointers count it
  *

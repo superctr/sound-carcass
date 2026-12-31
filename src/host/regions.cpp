@@ -74,6 +74,12 @@ const entry_t ENTRIES[] =
 	{ "xv5080", "sample-index", FIXED, 0x356d75dd1e4e9822ull, CPU, 0x01045d30, 1024 * 4 },
 	{ "xv5080", "sample-index", FIXED, 0xe0ac5fe3a497579bull, CPU, 0x01045d30, 1024 * 4 },
 	{ "xv5080", "sample-memory", RAW | WORDS, 0, WAVE, 0x0c000000, 2 * 0x04000000, 0x0c000000 },
+	/* the JV-1080: its system in the work RAM, the performance mode's number, and the patch mode's group, the group's
+	 * ID and the number in it */
+	{ "jv1080", "performance-number", NUMBER, 0x64d05f27c18ee14full, CPU, 0x010138e7, 1 },
+	{ "jv1080", "patch-group", NUMBER, 0x64d05f27c18ee14full, CPU, 0x010138e8, 1 },
+	{ "jv1080", "patch-group-id", NUMBER, 0x64d05f27c18ee14full, CPU, 0x010138e9, 1 },
+	{ "jv1080", "patch-in-group", NUMBER, 0x64d05f27c18ee14full, CPU, 0x010138eb, 1 },
 	/* the Korgs (either OS of each): the M1R's 100 combinations of 124 bytes and 100 programs of 143 at their places
 	 * under its usual memory allocation; the 01R/W's battery memory, its banks A and B in its even and its odd bytes,
 	 * each led by "KORG"; the card in the slot; the PCM card's window in the wave space, as the voices read it */
