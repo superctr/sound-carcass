@@ -102,6 +102,14 @@ are looked for beside it.  A song's menu saves it as a MIDI file.  How many time
 MIDI (twice by default): a loop a Recomposer song repeats for ever, or the one between a MIDI file's `loopStart` and
 `loopEnd` markers.
 
+The playlist's settings (its ⋯ panel) are kept in the profile: the message sent before each song (`reset`) and, on
+the Sound Canvases and the 03R/W, the instrument map (`map`).  A Sound Canvas's map is the unit's own, every part
+forced onto it (`native` leaves the song's choice).  The 03R/W's is bank G (`gm`, its default): once a GM System On
+has gone to it (choose GM System On before each song, or the song's own), the song's bank selects are left out and
+each program change is put on bank G, G01-G128, the drum parts (channel 10, and one a GS rhythm part assignment
+makes) on G129, so that a GM or GS song's bank A, variation and CM-64 selections do not take its tracks off the GM
+programs; `native` sends the song's bank selects as they are.
+
 The editor edits the sound in the unit's edit buffer, as the unit's own EDIT does, so a sound chosen on the unit's
 panel (its dial, a MODE button) replaces unwritten edits there.  Until the editor reads the unit again it still has
 them: the refresh button then offers RECOVER, which sends them back.  Once a page has read the other sound, they are

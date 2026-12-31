@@ -38,6 +38,16 @@ song_reset_t song_reset_named(const char *word, song_reset_t otherwise);
 /* the message itself, NULL for none */
 const uint8_t *song_reset_message(song_reset_t reset, size_t *size);
 
+/* Where a song's programs are played from.  SONG_MAP_BANK_G is for a 16-track GM module that keeps its GM programs
+ * in a bank of their own beside its others, the 03R/W's bank G in its MULTI mode: once a GM System On has gone to
+ * it (the reset's or the song's own), the song's bank selects are left out and each program change goes after the
+ * bank select that picks the bank, G01-G128 (MSB 38), on a drum part the drum kit G129 (MSB 3E): the tenth channel,
+ * or one a GS rhythm part assignment of the song's made one. */
+typedef enum song_map
+{
+	SONG_MAP_NATIVE, SONG_MAP_BANK_G
+} song_map_t;
+
 /* messages out on a port of the machine's, `offset` frames into the block about to be rendered: false when the
  * machine could not hold them yet, and then nothing of them went */
 typedef bool (*song_sink_fn)(void *user, int port, const uint8_t *bytes, size_t count, uint32_t offset);
@@ -52,6 +62,9 @@ typedef struct song
 	uint32_t rate;
 	int ports;                /* the machine's port groups; events for others are left out */
 	song_reset_t reset;
+	song_map_t map;
+	bool gm_on;               /* a GM System On has gone since the song started */
+	uint16_t drums[SMF_PORTS];/* the drum parts the song has made, a bit a channel */
 	double tail;              /* seconds after the last event before the song is over */
 	bool titles;              /* the title to the display before the song, as the Sound Brush sends it */
 	/* the song */

@@ -164,6 +164,7 @@ typedef struct app
 } app_t;
 
 static song_reset_t reset_for(const scgui_profile_t *p);
+static song_map_t song_map_for(const scgui_profile_t *p);
 static void ties_again(app_t *a, bool extra);
 
 /* ---------------------------------------------------------------- the machine's thread */
@@ -951,6 +952,7 @@ static void machine_loaded(void *user)
 			ties_again(a, true);
 	}
 	a->song.reset = reset_for(p);
+	a->song.map = song_map_for(p);
 	atomic_store(&a->speed, 1);
 }
 
@@ -1488,6 +1490,51 @@ static song_reset_t reset_for(const scgui_profile_t *p)
 	return takes_reset(p->model, named) ? named : own;
 }
 
+/* the instrument maps the playlist offers a model, by the profile's words: the Sound Canvases' own, which the machine
+ * plays from, and the 03R/W's bank G, which the song is put on; the first the model's where the profile names none */
+typedef struct map_choice
+{
+	const char *word, *name;
+} map_choice_t;
+static const map_choice_t SC_MAPS[] = {
+	{ "native", "As the song selects" }, { "sc55", "SC-55 map" }, { "sc88", "SC-88 map" }, { "sc88pro", "SC-88Pro map" },
+	{ "sc8850", "SC-8850 map" },
+};
+static const map_choice_t BANK_G_MAPS[] = { { "gm", "Bank G, the GM programs" }, { "native", "As the song selects" } };
+
+static const map_choice_t *maps_of(const char *model, int *count)
+{
+	*count = 0;
+	if (scmachine_sound_canvas(model))
+		return *count = (int)(sizeof(SC_MAPS) / sizeof(SC_MAPS[0])), SC_MAPS;
+	if (!strcmp(model, "03rw"))
+		return *count = (int)(sizeof(BANK_G_MAPS) / sizeof(BANK_G_MAPS[0])), BANK_G_MAPS;
+	return NULL;
+}
+
+static bool offers_map(const char *model, const char *word)
+{
+	int count;
+	const map_choice_t *maps = maps_of(model, &count);
+	for (int n = 0; n < count; n++)
+		if (!strcmp(maps[n].word, word))
+			return true;
+	return false;
+}
+
+/* the map the profile plays: the one it names, else the model's own */
+static const char *map_word(const scgui_profile_t *p)
+{
+	int count;
+	const map_choice_t *maps = maps_of(p->model, &count);
+	return p->map[0] ? p->map : count ? maps[0].word : "native";
+}
+
+static song_map_t song_map_for(const scgui_profile_t *p)
+{
+	return !strcmp(map_word(p), "gm") ? SONG_MAP_BANK_G : SONG_MAP_NATIVE;
+}
+
 static const char *base_name(const char *path)
 {
 	const char *slash = strrchr(path, '/');
@@ -1534,7 +1581,11 @@ static const char *keep_in_profile(app_t *a, const char *key, const char *value)
 	if (!strcmp(key, "reset"))
 		snprintf(file.reset, sizeof(file.reset), "%s", taken.reset);
 	else if (!strcmp(key, "map"))
-		snprintf(file.map, sizeof(file.map), "%s", !strcmp(taken.map, "native") ? "" : taken.map);
+	{
+		int count;
+		const map_choice_t *maps = maps_of(file.model, &count);
+		snprintf(file.map, sizeof(file.map), "%s", !strcmp(taken.map, count ? maps[0].word : "native") ? "" : taken.map);
+	}
 	else if (!strcmp(key, "usb"))
 		file.usb = taken.usb;
 	else if (!strcmp(key, "analog"))
@@ -1554,6 +1605,7 @@ static const char *keep_in_profile(app_t *a, const char *key, const char *value)
 	if (song_hold(a))
 	{
 		a->song.reset = reset_for(&a->mc.profile);
+		a->song.map = song_map_for(&a->mc.profile);
 		scemu_set_map(a->mc.m, scmachine_map_named(a->mc.profile.map));
 		scemu_set_active_sensing(a->mc.m, !a->mc.profile.no_sensing);
 		if (analog)
@@ -1710,9 +1762,12 @@ static char *answer_playlist(app_t *a)
 			sctext_put(&t, "%s{\"word\":\"%s\",\"name\":\"%s\"}", first ? "" : ",", song_reset_words[n], song_reset_names[n]);
 			first = 0;
 		}
-	sctext_put(&t, "],\"map\":\"%s\",\"maps\":%s,\"converting\":%s,\"generation\":%llu}",
-	    a->mc.profile.map[0] ? a->mc.profile.map : "native",
-	    a->has_machine && scmachine_sound_canvas(a->mc.profile.model) ? "true" : "false", a->conversion.on ? "true" : "false",
+	sctext_put(&t, "],\"map\":\"%s\",\"maps\":[", a->has_machine ? map_word(&a->mc.profile) : "native");
+	int map_count = 0;
+	const map_choice_t *maps = a->has_machine ? maps_of(a->mc.profile.model, &map_count) : NULL;
+	for (int n = 0; n < map_count; n++)
+		sctext_put(&t, "%s{\"word\":\"%s\",\"name\":\"%s\"}", n ? "," : "", maps[n].word, maps[n].name);
+	sctext_put(&t, "],\"converting\":%s,\"generation\":%llu}", a->conversion.on ? "true" : "false",
 	    (unsigned long long)p->generation);
 	return t.s;
 }
@@ -1822,6 +1877,8 @@ static char *playlist_request(app_t *a, const char *request)
 	{
 		if (!strcmp(word, "reset") && a->has_machine && !takes_reset(a->mc.profile.model, song_reset_named(arg, SONG_RESET_COUNT)))
 			return sctext_answer("the machine does not take that reset");
+		if (!strcmp(word, "map") && a->has_machine && !offers_map(a->mc.profile.model, arg))
+			return sctext_answer("no such map for the machine");
 		const char *why = keep_in_profile(a, word, arg);
 		if (why)
 			return sctext_answer(why);

@@ -53,6 +53,48 @@ const uint8_t *song_reset_message(song_reset_t reset, size_t *size)
 	}
 }
 
+/* the parts as a reset leaves them, the tenth channel the drum part */
+static void parts_reset(song_t *s)
+{
+	for (int port = 0; port < SMF_PORTS; port++)
+		s->drums[port] = 1u << 9;
+}
+
+/* what an exclusive message (its bytes after F0) has done to the parts: a reset, or a GS rhythm part assignment */
+static void heard_exclusive(song_t *s, int port, const uint8_t *x, size_t n)
+{
+	if (n >= 4 && x[0] == 0x7e && x[2] == 0x09 && (x[3] == 0x01 || x[3] == 0x03))
+	{
+		s->gm_on = s->gm_on || x[3] == 0x01;
+		parts_reset(s);
+	}
+	else if (n >= 7 && x[0] == 0x43 && (x[1] & 0xf0) == 0x10 && x[2] == 0x4c && !x[3] && !x[4] && x[5] == 0x7e)
+		parts_reset(s);
+	else if (n >= 8 && x[0] == 0x41 && x[2] == 0x42 && x[3] == 0x12)
+	{
+		if ((x[4] == 0x40 || x[4] == 0x00) && x[5] == 0x00 && x[6] == 0x7f)
+			parts_reset(s);
+		else if (x[4] == 0x40 && (x[5] & 0xf0) == 0x10 && x[6] == 0x15 && port < SMF_PORTS)
+		{
+			const int block = x[5] & 0x0f, ch = !block ? 9 : block <= 9 ? block - 1 : block;
+			s->drums[port] = (uint16_t)((s->drums[port] & ~(1u << ch)) | (x[7] ? 1u << ch : 0));
+		}
+	}
+}
+
+static bool mapped(const song_t *s)
+{
+	return s->map == SONG_MAP_BANK_G && s->gm_on;
+}
+
+/* the bank select a program change goes after where the song is put on bank G */
+static void bank_g(const song_t *s, int port, int ch, uint8_t *out)
+{
+	out[0] = (uint8_t)(0xb0 | ch);
+	out[1] = 0x00;
+	out[2] = port < SMF_PORTS && (s->drums[port] >> ch & 1) ? 0x3e : 0x38;
+}
+
 void song_init(song_t *s, uint32_t rate, int ports, song_sink_fn sink, void *user)
 {
 	memset(s, 0, sizeof(*s));
@@ -63,6 +105,7 @@ void song_init(song_t *s, uint32_t rate, int ports, song_sink_fn sink, void *use
 	s->reset = SONG_RESET_NONE;
 	s->tail = 2.0;
 	s->tempo = 1.0;
+	parts_reset(s);
 }
 
 static void quiet(song_t *s);
@@ -210,10 +253,22 @@ static bool emit_event(song_t *s, const smf_event_t *e, uint32_t offset)
 			s->sysex_sent += n;
 		}
 		s->sysex_sent = 0;
+		heard_exclusive(s, port, e->bytes, e->length - 1u);
 		return true;
 	}
 	if (e->bytes)
 		return s->sink(s->user, port, e->bytes, e->length, offset);
+	const int kind = e->status[0] & 0xf0, ch = e->status[0] & 0x0f;
+	if (mapped(s) && kind == 0xb0 && (!e->status[1] || e->status[1] == 32))
+		return true;
+	if (mapped(s) && kind == 0xc0)
+	{
+		uint8_t msg[5];
+		bank_g(s, port, ch, msg);
+		msg[3] = e->status[0];
+		msg[4] = e->status[1];
+		return s->sink(s->user, port, msg, sizeof(msg), offset);
+	}
 	return s->sink(s->user, port, e->status, e->length, offset);
 }
 
@@ -233,6 +288,8 @@ void song_start(song_t *s, uint64_t frame)
 	s->playing = s->started = true;
 	s->paused = false;
 	s->reset_due = true;
+	s->gm_on = false;
+	parts_reset(s);
 }
 
 void song_pause(song_t *s, bool paused)
@@ -359,13 +416,13 @@ static void put_state(uint8_t *out, size_t *size, const uint8_t *msg, size_t len
 	*size += length;
 }
 
-static size_t state_of(const chased_t *c, int port, uint8_t *out)
+static size_t state_of(const song_t *s, const chased_t *c, int port, uint8_t *out)
 {
 	size_t size = 0;
 	for (int ch = 0; ch < 16; ch++)
 	{
 		uint8_t msg[3] = { (uint8_t)(0xb0 | ch), 0, 0 };
-		for (int bank = 0; bank < 2; bank++)
+		for (int bank = 0; bank < 2 && !mapped(s); bank++)
 			if (c->cc[port][ch][bank ? 32 : 0] >= 0)
 			{
 				msg[1] = bank ? 32 : 0;
@@ -374,6 +431,11 @@ static size_t state_of(const chased_t *c, int port, uint8_t *out)
 			}
 		if (c->prog[port][ch] >= 0)
 		{
+			if (mapped(s))
+			{
+				bank_g(s, port, ch, msg);
+				put_state(out, &size, msg, 3);
+			}
 			const uint8_t pc[2] = { (uint8_t)(0xc0 | ch), (uint8_t)c->prog[port][ch] };
 			put_state(out, &size, pc, 2);
 		}
@@ -433,7 +495,7 @@ static bool chase(song_t *s, uint32_t offset)
 	{
 		if (s->chase_sent & (1u << port))
 			continue;
-		const size_t size = state_of(&c, port, state);
+		const size_t size = state_of(s, &c, port, state);
 		if (size && !s->sink(s->user, port, state, size, offset))
 			return false;
 		s->chase_sent |= (uint8_t)(1u << port);
@@ -488,7 +550,10 @@ void song_feed(song_t *s, size_t frames)
 		size_t size;
 		const uint8_t *msg = song_reset_message(s->reset, &size);
 		if (msg)
+		{
 			send_all(s, msg, size, base);
+			heard_exclusive(s, 0, msg + 1, size - 1);
+		}
 		/* the reset cleared the display the title had written */
 		if (s->titles && msg)
 			send_title(s, base);
