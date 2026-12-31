@@ -30,7 +30,7 @@ The outputs are the D/A converters' words.  Where the library has a model of a m
 JD-990, the JV-880, the JV-1080, the Sound Canvases, the XV racks, the SD-80, the Fantom, the Korg racks, the S-7xx samplers, and the
 S-770, S-750 and S-760 with their input side as well), `scemu_set_analog` puts it after them: the hold, the
 filters and whatever the stage distorts, at the same rate and level; on the Korg racks at twice the rate (62.5 kHz),
-and on the SC-88, SC-88VL, SC-88Pro and JV-1080 too (64 kHz), so that the converter's images above half its
+and on the SC-88, SC-88VL, SC-88Pro, JV-1080 and JV-2080 too (64 kHz), so that the converter's images above half its
 rate are in the sound as the jacks have them, `scemu_sample_rate` saying so and a host converting from it (and giving
 the INPUT jacks' sound at it).  A model's `scemu_model_info` names the variants
 of its stage, and `scemu-cli --analog[=VARIANT]` renders with it.  In the library and `scemu-cli` it is off unless

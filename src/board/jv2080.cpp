@@ -420,7 +420,7 @@ bool Jv2080::has_board(scemu_slot_kind_t kind, int slot) const
 
 bool Jv2080::init(const scemu_roms_t *roms, const scemu_config_t *config)
 {
-	analog_out.init(&sc88_out_jv2080_circuit, &analog_model_);
+	analog_out.init(&sc88_out_jv2080_phased_circuit, &analog_model_);
 	midi_.init(&cpu, JV2080_MIDI_PORTS, JV2080_SAMPLE_RATE);
 	jit_.init(config);
 
@@ -671,6 +671,16 @@ int Jv2080::output_count() const
 int32_t Jv2080::output(int pair, int channel) const
 {
 	return analog_out.on ? analog_out.out[pair * 2 + channel] : xp.output(pair * 2 + channel);
+}
+
+int Jv2080::output_phases() const
+{
+	return analog_out.on && xp.frame_rate == (uint32_t)analog_out.circuit->rate ? analog_out.circuit->phases : 1;
+}
+
+int32_t Jv2080::output_at(int pair, int channel, int phase) const
+{
+	return analog_out.aside ? output(pair, channel) : analog_out.out[phase * analog_out.circuit->outputs + pair * 2 + channel];
 }
 
 analog::Stage *Jv2080::analog()

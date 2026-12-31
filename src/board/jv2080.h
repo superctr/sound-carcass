@@ -93,6 +93,8 @@ public:
 	uint32_t sample_rate() const override;
 	int output_count() const override;
 	int32_t output(int pair, int channel) const override;
+	int output_phases() const override;
+	int32_t output_at(int pair, int channel, int phase) const override;
 	analog::Stage *analog() override;
 	core::MidiQueue *midi() override;
 	void set_midi_out(scemu_midi_out_fn fn, void *user) override;
@@ -186,7 +188,7 @@ private:
 	Ga ga_{};
 
 	uint64_t frame_{};
-	analog::Linear analog_model_{};
+	analog::Phased analog_model_{};
 	uint64_t stable_since_{};
 	uint32_t sed_seen_{};
 	Sh2Midi midi_{};
