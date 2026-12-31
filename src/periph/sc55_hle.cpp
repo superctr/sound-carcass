@@ -107,23 +107,20 @@ static void tx_filtered(Sc55Hle *sub, uint8_t byte)
 	tx_push(sub, byte);
 }
 
-static bool transmit_room(const Sc55Hle *sub)
+/* one step of the walk through the transmit block: a byte while its flag is set and the queue
+   has room, else the end of the block and its reason */
+static void walk_step(Sc55Hle *sub)
 {
-	uint32_t n = 0;
-
-	while (n < SC55_HLE_TX_BLOCK && flag_test(sub, DP_TX_BLOCK + n))
-		n++;
-	return sub->tx_count + n <= SC55_HLE_TX_SIZE;
-}
-
-static void transmit_block(Sc55Hle *sub)
-{
-	for (uint32_t i = 0; i < SC55_HLE_TX_BLOCK; i++)
+	if (sub->walk_index < SC55_HLE_TX_BLOCK && flag_test(sub, DP_TX_BLOCK + sub->walk_index))
 	{
-		if (!flag_test(sub, DP_TX_BLOCK + i))
-			break;
-		tx_filtered(sub, sub_read(sub, DP_TX_BLOCK + i));
+		if (sub->tx_count >= SC55_HLE_TX_SIZE)
+			return;
+		tx_filtered(sub, sub_read(sub, DP_TX_BLOCK + sub->walk_index));
+		sub->walk_index++;
+		sub->walk_frames = sub->walk_byte_reload;
+		return;
 	}
+	sub->walking = false;
 	reason_set(sub, REASON_TX_BLOCK);
 }
 
@@ -312,10 +309,15 @@ uint8_t Sc55Hle::leds() const
 
 static void restart(Sc55Hle *sub, bool ports);
 
+/* the doorbell takes the semaphore at once; the sub's handler reads the command a little later */
 static void doorbell(Sc55Hle *sub)
 {
 	sub->sem &= 0x7f;
+	sub->command_frames = sub->command_reload;
+}
 
+static void command(Sc55Hle *sub)
+{
 	const uint8_t command = sub->dpram[DP_COMMAND];
 	if (command & COMMAND_RESET)
 	{
@@ -334,12 +336,9 @@ static void doorbell(Sc55Hle *sub)
 	}
 	if (command & COMMAND_TRANSMIT)
 	{
-		if (!transmit_room(sub))
-		{
-			sub->dpram[DP_COMMAND] = COMMAND_TRANSMIT;
-			return;
-		}
-		transmit_block(sub);
+		sub->walking = true;
+		sub->walk_index = 0;
+		sub->walk_frames = sub->walk_start_reload;
 	}
 
 	sub_write(sub, DP_COMMAND, 0x00);
@@ -480,11 +479,19 @@ void Sc55Hle::frame()
 
 	deliver(this);
 
-	if (!(sem & 0x80) && (dpram[DP_COMMAND] & COMMAND_TRANSMIT) && transmit_room(this))
+	if (command_frames && !--command_frames)
 	{
-		transmit_block(this);
-		sub_write(this, DP_COMMAND, 0x00);
-		sem |= 0x80;
+		command(this);
+		if (boot_frames)
+			return;
+	}
+
+	if (walking)
+	{
+		if (walk_frames)
+			walk_frames--;
+		if (!walk_frames)
+			walk_step(this);
 	}
 
 	if (tx_frames)
@@ -525,6 +532,10 @@ static void restart(Sc55Hle *sub, bool ports)
 	sub->tx_head = sub->tx_count = 0;
 	sub->tx_status = 0;
 	sub->tx_frames = 0;
+	sub->command_frames = 0;
+	sub->walking = false;
+	sub->walk_index = 0;
+	sub->walk_frames = 0;
 
 	sub->tick_frames = sub->tick_reload;
 	sub->sense_div = 0;
@@ -552,6 +563,9 @@ void Sc55Hle::init(uint32_t rate, void (*on_attention)(void *user), void (*on_mi
 	boot_reload = rate * 24 / 10000;
 	if (!boot_reload)
 		boot_reload = 1;
+	command_reload = std::max<uint32_t>(rate / 50000, 1);
+	walk_start_reload = std::max<uint32_t>(rate / 10000, 1);
+	walk_byte_reload = std::max<uint32_t>(rate * 65 / 1000000, 1);
 
 	memset(keys, 0xff, sizeof(keys));
 	restart(this, true);
@@ -630,5 +644,9 @@ void Sc55Hle::state(StateRegistry *reg)
 	reg->var(18, tick_frames);
 	reg->var(19, sense_div);
 	reg->flag(20, sensing);
+	reg->var(21, command_frames);
+	reg->flag(22, walking);
+	reg->var(23, walk_index);
+	reg->var(24, walk_frames);
 }
 }

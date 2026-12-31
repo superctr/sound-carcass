@@ -91,6 +91,11 @@ public:
 	uint32_t boot_frames; /* the 2.4 ms the sub takes to come up, before which it answers as cleared */
 	uint32_t tick_frames; /* until the next 10 ms tick */
 	uint32_t tick_reload, tx_reload, boot_reload;
+	uint32_t command_frames; /* until the sub's handler reads the command the doorbell rang for */
+	uint32_t command_reload, walk_start_reload, walk_byte_reload;
+	bool walking;         /* reading the transmit block, one byte a step */
+	uint8_t walk_index;
+	uint32_t walk_frames; /* until the walk's next step */
 	uint8_t sense_div;    /* the 25-tick divider under the 250 ms generator */
 	bool sensing;
 	bool sense_out_on;
