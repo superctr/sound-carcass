@@ -467,8 +467,7 @@ static void sync_all(V25 *v)
 		timer_sync(v, t, at);
 	for (int ch = 0; ch < 2; ch++)
 		uart_sync(v, ch, at);
-	if (!(v->ic[V25_INTTB] & IC_MK))
-		tb_sync(v, at);
+	tb_sync(v, at);
 }
 
 /* whether a timer's expiry reaches the CPU: a source unmasked; a masked one's flag is caught up as it is read */
