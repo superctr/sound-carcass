@@ -138,7 +138,7 @@ private:
 	bool blank_ram_{};
 	/* a blank memory's MIDI defaults, set once the OS has filled it */
 	bool defaults_pending_{};
-	uint32_t midi_filter_{};
+	uint32_t midi_filter_{}, midi_filter_stored_{};
 
 	/* the ports' pins as the CPU drives them */
 	uint8_t p0_ = 0xff, p1_ = 0xff, p2_ = 0xff;

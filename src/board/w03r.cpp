@@ -48,12 +48,12 @@ enum { IC1_2B9, IC2_2B8, IC3_3B0, IC6_3B1, IC7_3B2 };
 constexpr uint16_t PULLED = 0xffffu;         /* the wave bus with nothing on it, D14-D0 pulled up and EWD15 with D14 */
 constexpr uint32_t CARD_FIRST = 8 * W03R_BANK_WORDS;
 
-/* GLOBAL's MIDI filter, EXCL: the factory's setting refuses exclusive messages; its byte in the SRAM, for the OS whose
-   program ROM has this hash (17, 13) */
+/* GLOBAL's MIDI filter, EXCL: the factory's setting refuses exclusive messages; its bytes in the SRAM, for the OS whose
+   program ROM has this hash (17, 13): the one the OS tests, and the stored one it copies there at each mode change */
 constexpr uint8_t MIDI_FILTER_EXCLUSIVE = 0x10;
-static const struct { uint64_t os; uint32_t filter; } MIDI_FILTERS[] = {
-	{ 0xfc07ded2f42f7924ull, 0x33d6 },
-	{ 0x592006b5867d6378ull, 0x33d6 },
+static const struct { uint64_t os; uint32_t filter, stored; } MIDI_FILTERS[] = {
+	{ 0xfc07ded2f42f7924ull, 0x33d6, 0x380e },
+	{ 0x592006b5867d6378ull, 0x33d6, 0x380e },
 };
 
 constexpr int32_t WORD_SCALE = 16;           /* the converter's 20 bits in a word of 24 */
@@ -317,7 +317,10 @@ bool W03r::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	base_id_ = wave_hash_add(WAVE_ID_SEED, roms->program_rom, W03R_ROM_SIZE);
 	for (const auto &f : MIDI_FILTERS)
 		if (f.os == base_id_)
+		{
 			midi_filter_ = f.filter;
+			midi_filter_stored_ = f.stored;
+		}
 	for (int n = 0; n < W03R_WAVE_CHIPS; n++)
 		base_id_ = wave_hash_add(base_id_, roms->wave_chip[n], W03R_WAVE_CHIP_SIZE);
 	rom_id_ = base_id_;
@@ -361,7 +364,10 @@ bool W03r::blank() const
 void W03r::enable_exclusive()
 {
 	if (midi_filter_)
+	{
 		sram[midi_filter_] |= MIDI_FILTER_EXCLUSIVE;
+		sram[midi_filter_stored_] |= MIDI_FILTER_EXCLUSIVE;
+	}
 }
 
 void W03r::reset()
