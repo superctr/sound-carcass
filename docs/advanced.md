@@ -24,7 +24,7 @@ scemu_render(m, out, frames);
 ```
 
 `scemu_factory_reset` on the 03R/W needs no file: it clears the memory and runs the program's test mode to its end,
-which puts the factory sounds back (some 17 s of the machine's time, the tests on its display).
+which puts the factory sounds back (some 30 s of the machine's time, the tests on its display).
 
 `scemu_models` lists the models, and marks the ones the library was built with as emulated.  Panel keys, lamps, knobs and the display are exposed for a front end; the machine
 state, the battery-backed memory and the cards can be saved and restored.

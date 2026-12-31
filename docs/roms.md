@@ -332,7 +332,7 @@ high level.  The SC-8850 has no sub-CPU.
   wave banks through the tone generator, split as the board wires them; 3B2's lowest bit reaches no pin and is 0.
 - **Sounds**: a blank memory boots to InitCombi and InitProg.  The factory reset clears the memory and runs the
   program's test mode to its end, the way the unit itself puts the factory sounds back: the display shows the tests
-  (T0:SW/LED to T6:LEVEL) going by, then the logo, then combination A00, MIDI Piano (about 17 s of the machine's
+  (T0:SW/LED to T6:LEVEL) going by, then the logo, then combination A00, MIDI Piano (about 30 s of the machine's
   time, no file needed).  A battery memory file is 64 KiB, the SRAM at 00000 then the one at 10000.
 - **Slots**: a memory card of 32, 64 or 128 KiB (in 32 KiB windows), a PCM card up to 16 MiB, the 01/W's.
 - **Panel and outputs**: its ten keys, six lamps and the sixteen MIDI channel dots; outputs 1/L and 2/R, 3 and 4.
