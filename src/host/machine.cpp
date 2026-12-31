@@ -1126,6 +1126,8 @@ bool scmachine_load(scmachine_t *mc, bool reset, char *err, size_t err_size)
 	scemu_set_map(mc->m, scmachine_map_named(p->map));
 	scemu_set_active_sensing(mc->m, !p->no_sensing);
 	scmachine_take_analog(mc);
+	/* (an analog stage at two samples a word gives the machine twice the rate: the streams are opened at that) */
+	mc->rate = scemu_sample_rate(mc->m);
 	if (mc->hooks.loaded)
 		mc->hooks.loaded(mc->hooks.user);
 	atomic_store(&mc->power, SCMACHINE_ON);
