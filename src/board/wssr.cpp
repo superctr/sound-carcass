@@ -272,6 +272,10 @@ Wssr::Wssr() : card(WS_PROG_CARD_SIZES, 1, "PROG cards are 32 KB")
 {
 }
 
+constexpr WsMidiDefaults MIDI_DEFAULTS[] = {
+	{ 0x5b90230b135bf9ffull, 0x448d, 0x4499 },
+};
+
 bool Wssr::init(const scemu_roms_t *roms, const scemu_config_t *config)
 {
 	midi_.init(1, WS_SAMPLE_RATE);
@@ -291,6 +295,7 @@ bool Wssr::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	waves_.wide(WsWaves::EX_WIDE, chip(IC1_814), whole / 2);
 
 	rom_id_ = wave_hash_add(WAVE_ID_SEED, roms->program_rom, WSSR_ROM_SIZE);
+	midi_defaults_ = ws_midi_defaults_for(MIDI_DEFAULTS, roms->program_rom, WSSR_ROM_SIZE);
 	for (int n = 0; n < WSSR_WAVE_CHIPS; n++)
 		rom_id_ = wave_hash_add(rom_id_, roms->wave_chip[n], WSSR_WAVE_CHIP_SIZE);
 
@@ -322,13 +327,12 @@ void Wssr::power_chips()
 	mde.power_on();
 }
 
-constexpr WsMidiDefaults MIDI_DEFAULTS = { 0x448d, 0x4499 };
 
 void Wssr::reset()
 {
 	blank_ram_ = std::all_of(ram.get(), ram.get() + WS_RAM_SIZE, [](uint8_t b) { return b == 0; });
 	if (!blank_ram_)
-		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
+		ws_midi_defaults(ram.get(), midi_defaults_);
 	defaults_pending_ = blank_ram_;
 	cpu.cycles = 0;
 	cpu.reset();
@@ -393,7 +397,7 @@ void Wssr::run_frame()
 	frame_++;
 	if (defaults_pending_ && idle())
 	{
-		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
+		ws_midi_defaults(ram.get(), midi_defaults_);
 		defaults_pending_ = false;
 	}
 }
@@ -534,7 +538,7 @@ bool Wssr::nvram_set(const void *buffer, size_t size)
 		return false;
 	memcpy(ram.get(), buffer, WS_RAM_SIZE);
 	if (!std::all_of(ram.get(), ram.get() + WS_RAM_SIZE, [](uint8_t b) { return b == 0; }))
-		ws_midi_defaults(ram.get(), MIDI_DEFAULTS);
+		ws_midi_defaults(ram.get(), midi_defaults_);
 	return true;
 }
 

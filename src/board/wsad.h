@@ -151,6 +151,7 @@ private:
 	bool blank_ram_{};
 	/* a blank memory's MIDI defaults, set once its first boot is done */
 	bool defaults_pending_{};
+	const WsMidiDefaults *midi_defaults_{};
 	uint64_t rom_id_{};
 
 	bool booted_{};
