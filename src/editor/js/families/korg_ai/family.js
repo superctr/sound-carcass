@@ -5,7 +5,7 @@
 // mode or its edit mode already.  The unit's panel changing the mode takes a sound tab to the mode's.
 
 import { fx } from '../../machine_kit.js';
-import { KorgStore, KorgUnit, MODE_NAMES } from './store.js';
+import { KorgStore, KorgUnit } from './store.js';
 import { platform } from '../../platform.js';
 import { enumFormat } from '../../map.js';
 import { korgFollows, paramsOf, typeAt } from './fx.js';
@@ -33,7 +33,7 @@ function wire(ctx) {
 		const tab = tabOf(mode);
 		if (!SOUND_TABS.includes(ctx.state.mode) || !tab || tab === ctx.state.mode)
 			return;
-		ctx.status(`The ${title} is in ${MODE_NAMES[mode]} mode: the editor followed.`);
+		ctx.status(`The ${title} is in ${U.modes[mode]} mode: the editor followed.`);
 		ctx.goto(tab);
 	};
 	U.onSound = (r) => {
@@ -109,6 +109,8 @@ export const korg = {
 		const names = await platform.load(`maps/names/${machine.id}.json`, 'json');
 		if (!names)
 			return;
+		// (the lists by name, for what no parameter names: a ROM bank's programs, a 03R/W's ROM kits)
+		map.korgNames = names;
 		const lists = map.json.name_values || {};
 		for (const b of Object.values(map.blocks))
 			for (const p of b.params || [])
@@ -124,7 +126,7 @@ export const korg = {
 	sysParams: null,
 	channel: (ctx) => unitOf(ctx).channel ?? 0,
 	tabFor: (ctx, mode) => tabOf(mode) || 'MACHINE',
-	modeLabel: (ctx) => `${MODE_NAMES[unitOf(ctx).mode] || 'another'} mode`,
+	modeLabel: (ctx) => `${unitOf(ctx).modes[unitOf(ctx).mode] || 'another'} mode`,
 	// the unit found as the ports are chosen: its tab followed where the editor is on a sound tab
 	async connect(ctx) {
 		if (!(await ask(ctx)))
@@ -132,7 +134,7 @@ export const korg = {
 		const U = unitOf(ctx), tab = tabOf(U.mode);
 		if (tab && SOUND_TABS.includes(ctx.state.mode))
 			ctx.state.mode = tab;
-		ctx.status(`The ${ctx.machine.title} answers on channel ${U.channel + 1}, in ${MODE_NAMES[U.mode] || 'another'} mode.`);
+		ctx.status(`The ${ctx.machine.title} answers on channel ${U.channel + 1}, in ${U.modes[U.mode] || 'another'} mode.`);
 		return true;
 	},
 	// the refresh icon: the mode asked again, the tab following it
@@ -157,7 +159,7 @@ export const korg = {
 		// (an M1R left on the card's bank for a timbre's program goes back to the bank the combination is in)
 		const ok = await U.setMode(TABS[tab][0], back && back.bank != null ? back.bank : null);
 		if (ok === false)
-			ctx.status(`The ${ctx.machine.title} did not go to ${MODE_NAMES[TABS[tab][0]]} mode.`);
+			ctx.status(`The ${ctx.machine.title} did not go to ${U.modes[TABS[tab][0]]} mode.`);
 		// (a bank changed loads the combination stored: the edit buffer as the editor holds it sent back)
 		if (ok && back && back.bytes)
 			await U.dump(ctx.store.records.find((r) => r.name === 'Combination'), back.bytes);

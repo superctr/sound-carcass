@@ -21,7 +21,7 @@ import { noteName } from '../../map.js';
 import { korgEffectsPage, korgEffectsViews, korgTypeBrowser, typeAt, nameTypes } from './fx.js';
 import { soundTools } from '../../head.js';
 import { systemOwn, sysSection, sysGroup, known, table } from '../../system.js';
-import { readStored, putStored, wholeActions, kitTools, unitBanks, KIND, slotNow, timbreSlot, storedAt, saveTool, storedRead, cardAgain, cardPress, storedDirect } from './copy.js';
+import { readStored, putStored, wholeActions, kitTools, unitBanks, KIND, slotNow, timbreSlot, timbreValue, saveTool, storedRead, cardAgain, cardPress, storedDirect, slotName, slotTitle } from './copy.js';
 
 const NAME = 10;
 
@@ -41,9 +41,8 @@ function groups(ctx, id) {
 const controls = (ctx, at, ps) => ps.map((p) => auto(ctx.store, at, p.name, { label: p.name }));
 const silent = (ctx) => !ctx.midi.connected() || unitOf(ctx).silent;
 
-// the banks of programs and combinations, as the map names them, with the number a write request gives each
-const banks = (ctx) => ctx.map.json.banks.map((b, i) => [b, i]);
-const slotText = (ctx, s) => (s ? `${banks(ctx).find(([, b]) => b === s.bank)[0]}${String(s.n).padStart(2, '0')}` : '---');
+// a slot as the unit shows it, by its bank's letter (the number a write request gives it) and its number
+const slotText = (ctx, s) => (s ? slotName(ctx, s.bank, s.n) : '---');
 
 // WRITE…: the edit buffer into a slot chosen in a list of those the unit can write (its internal banks, and the card's
 // where one is in and not protected), by their numbers and names as read (the slot it is in selected); written by the
@@ -205,7 +204,7 @@ const own = (ctx) => !typeOf(ctx) || typeOf(ctx) === 'multi';
 // unit's memory again as a picker opens); told as they come
 const namesRead = storedRead;
 const readNames = (ctx) => (silent(ctx) ? Promise.resolve() : readStored(ctx, 'Program', true));
-const progName = (ctx, v) => { const at = timbreSlot(ctx, v), b = storedAt(ctx, 'Program', at.bank, at.n); return b ? String.fromCharCode(...b.slice(0, NAME).map((c) => (c < 32 || c > 126 ? 32 : c))).trim() : ''; };
+const progName = (ctx, v) => { const at = timbreSlot(ctx, v); return slotTitle(ctx, 'Program', at.bank, at.n); };
 
 // a timbre's mode: a 01R/W's OFF, INT or EXT; an M1R's, in MULTI, whether it is on; null where it has none
 const modeName = (ctx, t) => (has(ctx, Tn(t, 'Mode')) ? Tn(t, 'Mode') : typeOf(ctx) === 'multi' ? Tn(t, 'On') : null);
@@ -242,7 +241,7 @@ function soundOf(ctx, t) {
 	if (isExt(ctx, t))
 		return { bank: 'EXT', name: `P${pad(v, 3)}` };
 	const at = timbreSlot(ctx, v);
-	return { bank: `${ctx.map.json.banks[at.bank]}${pad(at.n)}`, name: progName(ctx, v) };
+	return { bank: slotName(ctx, at.bank, at.n), name: progName(ctx, v) };
 }
 
 // a timbre's program chosen: in the browser of the unit's programs, their names read while it is open; an EXT
@@ -257,9 +256,9 @@ function pickProgram(ctx, t, e) {
 		return;
 	}
 	// (the unit's stored programs a timbre can play: an M1R's internal and card ones; a 01R/W's of its combination's
-	// side, A and B, or C and D on the card)
+	// side, A and B, or C and D on the card; a 03R/W's of its combination's bank, and bank G)
 	let update = () => {};
-	const value = (i, k) => (ctx.map.json.bank_select ? (i % 2) * 100 + k : i * 100 + k);
+	const value = (i, k) => timbreValue(ctx, i, k);
 	const banks = () => unitBanks(ctx, 'Program', () => update()).filter((b) => b.i === timbreSlot(ctx, value(b.i, 0)).bank);
 	const src = () => ({ id: 'PROGRAMS', label: 'Programs', group: ctx.machine.title, banks: banks() });
 	return soundPicker(ctx, null, 'PROGRAMS', { title: `Timbre ${t + 1}’s program`, channel: () => chanOf(ctx, t),
@@ -428,11 +427,11 @@ function kitsOf(ctx) {
 	return ctx.map.block(top.id).entries.filter((e) => /^Drum Kit /.test(e.name)).map((e) => ({ name: e.name, at: ctx.map.child(top, e.name) }));
 }
 const kitRecord = (ctx) => ctx.store.records.find((r) => r.name === (ctx.map.hasTop('Drum Kits') ? 'Drum Kits' : 'Global Data'));
-// the kit the program plays, by its index among the unit's
+// the kit the program plays, by its index among the unit's (null: one in ROM, a 03R/W's)
 const kitNo = (ctx) => kitIndex(ctx, ctx.store.get(ctx.map.top('Program'), 'OSC1 Multisound'));
-const kitNow = (ctx) => kitsOf(ctx)[kitNo(ctx)];
-// the kit's keys' leaves, in its order
-const kitKeys = (ctx) => { const k = kitNow(ctx); return ctx.map.block(k.at.id).entries.map((e) => ctx.map.child(k.at, e.name)); };
+const kitNow = (ctx) => (kitNo(ctx) == null ? null : kitsOf(ctx)[kitNo(ctx)]);
+// the kit's keys' leaves, in its order (none in ROM)
+const kitKeys = (ctx) => { const k = kitNow(ctx); return k ? ctx.map.block(k.at.id).entries.map((e) => ctx.map.child(k.at, e.name)) : []; };
 const kitList = (ctx) => `${ctx.machine.id}:kit:${kitNo(ctx)}`;
 const sounding = (S, a) => S.get(a, 'Inst Number') > 0;
 // a kit key's drum by name (a PCM card's by the card's, where it is read)
@@ -449,7 +448,10 @@ function findRow(ctx, i) {
 	chooseRows(kitList(ctx), [i]);
 	ctx.render(false);
 }
-const kitLabel = (ctx, k = kitNow(ctx)) => k.name.replace(/^Drum /, '');
+// a kit's name, by the value that chooses it (the program's now by default): the names file's where it has them (a
+// 03R/W's, its ROM kits among them), else the kit's place's
+const kitLabel = (ctx, v = ctx.store.get(ctx.map.top('Program'), 'OSC1 Multisound')) => (kitNames(ctx) ? kitNames(ctx)[Math.min(v, kitNames(ctx).length - 1)]
+	: kitsOf(ctx)[kitIndex(ctx, v)].name.replace(/^Drum /, ''));
 
 // the key strip over the chips, and the notes played followed to their rows
 function kitStrip(ctx) {
@@ -478,8 +480,19 @@ function kitStrip(ctx) {
 const KIT_HEADS = (ex) => [{ t: 'Key', w: 36 }, { t: 'Sound', w: 96 }, { t: 'Tune', w: 48 }, { t: 'Level', w: 48 }, { t: 'Decay', w: 48 }, { t: 'Pan', w: 46 },
 	...(ex ? [{ t: 'Excl', w: 40 }] : [])];
 function kitBlock(ctx, watch) {
-	const S = ctx.store, K = korgOf(ctx), P = ctx.map.top('Program'), keys = kitKeys(ctx), ex = ctx.map.has(keys[0].id, 'Exclusive Group'), { G } = tkit(ctx);
-	const heads = KIT_HEADS(ex), x = 'OSC1 Multisound';
+	const S = ctx.store, K = korgOf(ctx), P = ctx.map.top('Program'), x = 'OSC1 Multisound', { G } = tkit(ctx);
+	const n = kitsFor(ctx), cur = S.get(P, x);
+	const kits = h('div', { class: 'envsw' }, Array.from({ length: n }, (_, v) => h('span', { class: Math.min(cur, n - 1) === v ? 'on' : null,
+		title: `The program plays ${kitLabel(ctx, v)}`, onclick: () => { K.row = null; S.set(P, x, v); } }, kitLabel(ctx, v))));
+	// (a kit in ROM: chosen, not edited)
+	if (!kitNow(ctx))
+		return { id: KIT, title: 'DRUM KIT', kind: 'path', color: 'accent', watch, tag: () => `${kitLabel(ctx)} · in ROM`,
+			card: { waves: [h('b', { class: 'msname' }, kitLabel(ctx))], rows: [['Level', slider(S, P, 'OSC1 Level')]] },
+			cols: 2, lines: [[G('Oscillator', tkit(ctx).K(P, 'OSC1 Level', 'OSC level'))]],
+			picture: { title: 'Keys', tools: [kits], tall: 120, min: 80, draw: (w, hh) => h('div', { class: 'none', style: { width: `${w}px`, height: `${hh}px`, padding: '8px' } },
+				`${kitLabel(ctx)} is in the unit’s ROM: its keys are not edited.`) } };
+	const keys = kitKeys(ctx), ex = ctx.map.has(keys[0].id, 'Exclusive Group');
+	const heads = KIT_HEADS(ex);
 	const list = pickList({ id: kitList(ctx), keys: keys.map((_, i) => i), at: (i) => keys[i], store: S, title: '',
 		label: (i) => pad(i + 1), tip: (i) => `Key ${i + 1}: its key on the strip`, open: (i) => findRow(ctx, i), render: () => ctx.render(false),
 		here: K.row, heads, w: heads.reduce((a, c) => a + c.w, 0) + 6 * (heads.length - 1),
@@ -487,9 +500,6 @@ function kitBlock(ctx, watch) {
 			slider(M, keys[i], 'Tune'), slider(M, keys[i], 'Level'), slider(M, keys[i], 'Decay'), select(M, keys[i], 'Pan', { label: '', w: 46 }),
 			ex ? select(M, keys[i], 'Exclusive Group', { label: '', w: 40, labels: (v) => v.replace('GROUP ', '') }) : null] });
 	const used = () => keys.filter((a) => sounding(S, a)).length;
-	const n = kitsFor(ctx), cur = S.get(P, x);
-	const kits = h('div', { class: 'envsw' }, Array.from({ length: n }, (_, v) => h('span', { class: Math.min(cur, n - 1) === v ? 'on' : null,
-		title: `The program plays ${kitLabel(ctx, kitsOf(ctx)[kitIndex(ctx, v)])}`, onclick: () => { K.row = null; S.set(P, x, v); } }, kitLabel(ctx, kitsOf(ctx)[kitIndex(ctx, v)]))));
 	return { id: KIT, title: 'DRUM KIT', kind: 'path', color: 'accent', watch: [...watch, ...keys.map((a) => watchStore(S, a, (q) => !q || q.name === 'Inst Number'))],
 		tag: () => `${kitLabel(ctx)} · shared by its programs`,
 		card: { waves: [h('b', { class: 'msname' }, kitLabel(ctx))], rows: [['Level', slider(S, P, 'OSC1 Level')], ['Sounds', h('span', {}, `${used()} of ${keys.length}`)]] },
@@ -520,16 +530,19 @@ const progNames = (ctx) => [OWN, oscSub(0, blockFor(ctx, 0, blockNow(ctx))), osc
 const palette = (ctx) => !!ctx.state.palette;
 
 // the drum kits a DRUMS program chooses among, and the kit a value plays: the M1R's four; the 01R/W's two of the
-// program's bank (A1 and A2, or B1 and B2)
-const kitsFor = (ctx) => (ctx.map.hasTop('Drum Kits') ? 2 : 4);
-const kitIndex = (ctx, v) => (ctx.map.hasTop('Drum Kits') ? Math.min(1, v) + ((korgOf(ctx).number.Program || {}).bank === 1 ? 2 : 0) : Math.min(3, v));
+// program's bank (A1 and A2, or B1 and B2); the 03R/W's the names file's list, its two in memory and then the ROM's,
+// which play no kit of the map (null)
+const kitNames = (ctx) => (ctx.map.korgNames || {}).kits || null;
+const kitsFor = (ctx) => (kitNames(ctx) ? kitNames(ctx).length : ctx.map.hasTop('Drum Kits') ? 2 : 4);
+const kitIndex = (ctx, v) => (kitNames(ctx) ? (v < kitsOf(ctx).length ? v : null)
+	: ctx.map.hasTop('Drum Kits') ? Math.min(1, v) + ((korgOf(ctx).number.Program || {}).bank === 1 ? 2 : 0) : Math.min(3, v));
 
 // what the tone pages are told (tone.js)
 const knows = (ctx) => ({
 	go: (t, block) => ctx.goto('PROGRAM', oscSub(t, blockFor(ctx, t, block || blockNow(ctx)))),
 	goOwn: () => ctx.goto('PROGRAM', OWN),
 	effects: () => ctx.goto('PROGRAM', FX),
-	kitName: (v) => kitsOf(ctx)[kitIndex(ctx, v)].name.toUpperCase(),
+	kitName: (v) => (kitNames(ctx) ? kitLabel(ctx, v) : kitsOf(ctx)[kitIndex(ctx, v)].name).toUpperCase(),
 	kitBlock: (watch) => kitBlock(ctx, watch),
 	// the combination's timbres that play a program of the unit, and its value, for COPY FROM…: none before it is read
 	timbres: () => (ctx.store.leaf(combiAt(ctx)).known ? timbres(ctx).filter((t) => !isOff(ctx, t) && !isExt(ctx, t))

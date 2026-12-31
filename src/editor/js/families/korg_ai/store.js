@@ -11,6 +11,9 @@
 // drum kits and the global data have no parameter change: their record goes whole once an edit ends (a drag's
 // release, else a moment after the last change), the M1R's global settings as they were read with them.
 //
+// A 03R/W's parameter change numbers a parameter once (the map's change 'number': 41, the number in two bytes, the
+// value in two), with no page or position.
+//
 // The unit answers every message of these on its global channel, one at a time (23 taken, 24 not, 21 and 22 a
 // write's), and takes the next only after: so one message is out at a time, the next sent at the answer, and a run
 // of one parameter's values (a drag) sends only the latest.  It takes a parameter change in its edit modes alone, so
@@ -23,8 +26,9 @@ import { Store } from '../../store.js';
 import { platform } from '../../platform.js';
 import { sendingNow } from '../../dumps.js';
 
-// the unit's modes, by the number its mode data gives
+// the unit's modes, by the number its mode data gives (a map's own `modes` where it has them: the 03R/W's)
 export const MODE_NAMES = { 0: 'COMBI', 1: 'EDIT COMBI', 2: 'PROG', 3: 'EDIT PROG', 4: 'GLOBAL', 6: 'SEQ', 8: 'DISK' };
+const modesOf = (map) => (map.json.modes ? Object.fromEntries(Object.entries(map.json.modes).map(([k, v]) => [Number(k), v])) : MODE_NAMES);
 const REQUEST = 0x12, MODE = 0x42, CHANGE = 0x4e, PARAM = 0x41, WRITE_PROGRAM = 0x11, WRITE_COMBINATION = 0x1a;
 const ALL_PROGRAMS = 0x1c, PROGRAMS = 0x4c, ALL_COMBINATIONS = 0x1d, COMBINATIONS = 0x4d;
 const TAKEN = new Set([0x21, 0x23]), REFUSED = new Set([0x22, 0x24, 0x26]);
@@ -411,6 +415,7 @@ export class KorgUnit {
 		this.id = map.modelId[0];
 		this.channel = null;          // its global channel, once it has answered
 		this.mode = null;             // its mode, as it last told
+		this.modes = modesOf(map);    // its modes' names, by number
 		this.alloc = 0;               // an M1R's memory allocation (1: 50 programs and 50 combinations)
 		this.silent = false;          // it answered no mode request: EXCL at DIS, or not there
 		this.cardByte = 0;            // its mode data's card byte: the kind of card in the slot and what it holds
@@ -421,7 +426,7 @@ export class KorgUnit {
 		this.busy = null;
 		this.reading = false;         // a card being read slot by slot (copy.js): edits held, WRITE refused
 		this.choosing = null;         // a sound being chosen and read (pages.js): a promise edits wait for
-		this.changes = new Map();     // a parameter's latest value to send, by its page and position
+		this.changes = new Map();     // a parameter's latest value to send, by its page and position (or number)
 		this.onMode = () => {};       // (mode): the unit's panel changed its mode
 		this.onSound = () => {};      // (record): it chose another program or combination
 		this.onRefused = () => {};    // (what): it refused a message
@@ -552,17 +557,20 @@ export class KorgUnit {
 		const [name, values] = r.variant;
 		return values[this.store.get(r.at, name)] ?? null;
 	}
-	// where the parameter change reaches a parameter now: { page, stage, pos, bias }, or null
+	// where the parameter change reaches a parameter now: { page, stage, pos, bias } (a 03R/W's number as the page, no
+	// stage or position), or null
 	changeOf(r, p) {
 		let c = p.change;
-		if (!c)
+		if (c == null)
 			return null;
-		if (!Array.isArray(c))
+		if (typeof c === 'object' && !Array.isArray(c))
 			c = c[this.variant(r)];
-		if (!c)
+		if (c == null)
 			return null;
 		// (bias: what the message's value is above the parameter's, the parameter's own or its variant's)
 		const bias = p.change_bias || 0;
+		if (r.change === 'number')
+			return { page: c, stage: null, pos: null, bias };
 		return r.change === 'page,stage,position' ? { page: c[0], stage: c[1], pos: c[2], bias } : { page: c[0], stage: null, pos: c[1], bias: c[2] || bias };
 	}
 	// a parameter change on its way; a value waiting for its turn is replaced by a newer one.  The unit takes them in
@@ -586,6 +594,8 @@ export class KorgUnit {
 			x = this.changes.get(key);
 			x.sent = true;
 			const w = x.v & 0xffff;
+			if (x.c.pos == null)
+				return [[...this.head(PARAM), x.c.page & 127, x.c.page >> 7, w & 127, (w >> 7) & 127, 0xf7]];
 			return [[...this.head(PARAM), x.c.page, ...(x.c.stage != null ? [x.c.stage] : []), x.c.pos, w & 127, (w >> 7) & 127, 0xf7]];
 		}, (m) => TAKEN.has(m[4]) || REFUSED.has(m[4]), 400).then((d) => {
 			if (this.changes.get(key) === x)
@@ -598,8 +608,8 @@ export class KorgUnit {
 	// a parameter change the unit sent (its cursor on a parameter, an edit on its panel): the value in the edit
 	// buffer of the mode it is in
 	heardChange(d) {
-		const stage = this.map.json.records.Program.change === 'page,stage,position';
-		const page = d[5], st = stage ? d[6] : null, pos = d[stage ? 7 : 6];
+		const form = this.map.json.records.Program.change, stage = form === 'page,stage,position', number = form === 'number';
+		const page = number ? d[5] | (d[6] << 7) : d[5], st = stage ? d[6] : null, pos = number ? null : d[stage ? 7 : 6];
 		const lo = d[stage ? 8 : 7], hi = d[stage ? 9 : 8];
 		let v = lo | (hi << 7);
 		if (v & 0x2000)
@@ -625,7 +635,7 @@ export class KorgUnit {
 	// the unit's mode changed (4E): `mode` its number, `bank` an M1R's bank to go to (0 internal, 1 the card); true
 	// where it was taken
 	async setMode(mode, bank = null) {
-		const korg01 = this.map.json.records.Program.change === 'page,stage,position';
+		const korg01 = this.map.json.records.Program.change !== 'page,position';
 		// (an M1R takes the bank only in the mode it is in already: from another, the mode first)
 		if (!korg01 && bank != null && this.mode !== mode) {
 			const ok = await this.setMode(mode);
@@ -678,19 +688,25 @@ export class KorgUnit {
 		return d && d[4] === COMBINATIONS ? unpack(d.slice(6, -1)) : null;
 	}
 
-	// a program change on the global channel, after the bank (01R/W, controller 32: A to D)
+	// a program change on the global channel, after the bank (01R/W, controller 32: A to D; a 03R/W's controller 0
+	// too, 0 but for its ROM bank's last program, which the map's `last` chooses by the two controllers alone)
+	selects(n, bank) {
+		const ch = this.channel ?? 0, rom = this.map.json.rom_banks;
+		if (bank == null)
+			return [[0xc0 | ch, n]];
+		const last = rom && rom[bank] && rom[bank].last && n === rom[bank].count - 1 ? rom[bank].last : null;
+		const msb = rom ? [[0xb0 | ch, 0, last ? last[0] : 0]] : [];
+		return [...msb, [0xb0 | ch, 32, last ? last[1] : bank], [0xc0 | ch, last ? 0 : n]];
+	}
 	choose(n, bank = null) {
-		const ch = this.channel ?? 0;
-		if (bank != null)
-			this.midi.send([0xb0 | ch, 32, bank]);
-		this.midi.send([0xc0 | ch, n]);
+		for (const m of this.selects(n, bank))
+			this.midi.send(m);
 	}
 	// the same in turn with the messages to the unit, record r's sound chosen: done once the unit sends that record's
 	// dump, as it does when it chooses another (or a moment after, where it was on it already), so that what is sent
 	// next goes to the sound chosen
 	chooseInTurn(r, n, bank = null) {
-		const ch = this.channel ?? 0;
-		return this.send([...(bank != null ? [[0xb0 | ch, 32, bank]] : []), [0xc0 | ch, n]], (d) => d[4] === r.dump, 1000, null, true);
+		return this.send(this.selects(n, bank), (d) => d[4] === r.dump, 1000, null, true);
 	}
 
 	// the edit buffer written into a slot (11 a program, 1A a combination): true where written

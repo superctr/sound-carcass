@@ -26,8 +26,10 @@ const COLUMN = metrics.column;
 export const OSC_COLORS = ['accent', 'green'];
 const MG_FORMS = { TRIANGLE: 'TRI', 'SAW UP': 'SAW-UP', 'SAW DOWN': 'SAW-DW', SQUARE: 'SQR', RANDOM: 'RND' };
 
-// the machine: the 01R/W has waveshaping, pans an oscillator and its own pitch MG an oscillator
-const is01 = (ctx) => ctx.machine.id === '01rw';
+// the machine: the 01R/W and the 03R/W (machine.korg01) pan an oscillator and have its own pitch MG an oscillator; the
+// 01R/W has waveshaping too (its map's WS Table)
+const is01 = (ctx) => !!ctx.machine.korg01;
+const hasWs = (ctx) => ctx.map.has(programAt(ctx).id, 'OSC1 WS Table');
 export const programAt = (ctx) => ctx.map.top('Program');
 // an oscillator's parameter's name (t 0 or 1)
 const O = (t, x) => `OSC${t + 1} ${x}`;
@@ -37,7 +39,7 @@ export const oscMode = (ctx) => ctx.store.get(programAt(ctx), 'Oscillator Mode')
 export const oscOn = (ctx, t) => t === 0 || oscMode(ctx) === 1;
 
 // the blocks of an oscillator's page, in the pipeline's order; those the program has once
-export const blocksOf = (ctx) => (is01(ctx) ? ['OSC', 'PITCH', 'WS', 'VDF', 'VDA', 'OUTPUT', 'PITCH MG', 'VDF MG', 'CONTROL'] : ['OSC', 'PITCH', 'VDF', 'VDA', 'PITCH MG', 'VDF MG', 'CONTROL']);
+export const blocksOf = (ctx) => (is01(ctx) ? ['OSC', 'PITCH', ...(hasWs(ctx) ? ['WS'] : []), 'VDF', 'VDA', 'OUTPUT', 'PITCH MG', 'VDF MG', 'CONTROL'] : ['OSC', 'PITCH', 'VDF', 'VDA', 'PITCH MG', 'VDF MG', 'CONTROL']);
 export const KIT = 'DRUM KIT';
 // an oscillator's blocks as the program's mode has them
 export const blocksFor = (ctx, t) => (t === 0 && oscMode(ctx) === 2 ? blocksOf(ctx).map((b) => (b === 'OSC' ? KIT : b)) : blocksOf(ctx));
@@ -497,7 +499,7 @@ export function korgOsc(ctx, t, block, H) {
 				K(at, is01(ctx) ? 'Pitch EG Time Velocity Sense' : x('Pitch EG Time Velocity Sense'), 'Time'))]),
 			picture: pitchEnv, tools: tools('PITCH') },
 	];
-	if (is01(ctx))
+	if (hasWs(ctx))
 		blocks.push({ id: 'WS', title: 'WS', kind: 'path', color: 'orange', watch, tag: () => (S.get(at, x('WS Switch')) ? 'off' : S.text(at, x('WS Table'))),
 			card: { rows: [['Table', wsTable(ctx, at, x('WS Table'), { bare: true })], ['Start', sl(x('WS EG Start Level'))], ['Sustain', sl(x('WS EG Sustain Level'))]] },
 			lines: lines([G('Wave shaping', W(at, x('WS Switch'), 'Switch'), { ...L(at, x('WS Table'), 'Table', 188), node: wsTable(ctx, at, x('WS Table'), { label: 'Table', w: 140 }) }, K(at, x('WS Velocity Sense'), 'Velocity')),
@@ -548,7 +550,7 @@ export function korgChips(ctx, t, H, block = null) {
 // to each oscillator it is set to.  At its own size in the middle of w by hh, larger where it has room
 const SIG = { w: 760, h: 230 };
 function signalPicture(ctx, H, w, hh) {
-	const S = ctx.store, at = programAt(ctx), path = is01(ctx) ? ['OSC', 'WS', 'VDF', 'VDA'] : ['OSC', 'VDF', 'VDA'];
+	const S = ctx.store, at = programAt(ctx), path = is01(ctx) ? ['OSC', ...(hasWs(ctx) ? ['WS'] : []), 'VDF', 'VDA'] : ['OSC', 'VDF', 'VDA'];
 	return picture({ w, h: hh, cls: 'struct', title: 'A box opens its block', watch: watchStore(S, at), draw: (g) => {
 		const k = Math.min(1.3, w / SIG.w, hh / SIG.h), ox = (w - SIG.w * k) / 2, oy = (hh - SIG.h * k) / 2;
 		const X = (v) => ox + v * k, Y = (v) => oy + v * k, n = path.length, L = 82, R = 230, lane = 58, T = 16, bw = 84, bh = 26;
@@ -643,7 +645,7 @@ export function korgPalette(ctx, t, block, H) {
 			sub(p01 ? 'Pitch EG (shared)' : 'Pitch EG'),
 			p01 ? one('Level by velocity', 'Pitch EG Level Velocity Sense') : R('Level by velocity', 'Pitch EG Level Velocity Sense'),
 			p01 ? one('Time by velocity', 'Pitch EG Time Velocity Sense') : R('Time by velocity', 'Pitch EG Time Velocity Sense'), pitchFaders()]),
-		p01 ? sec('WS', 'orange', [R('Switch', 'WS Switch'), { label: 'Table', cells: N.map((i) => wsTable(ctx, at, O(i, 'WS Table'), { label: '', nowheel: true })) }, R('Velocity', 'WS Velocity Sense'), sub('Level over time'),
+		hasWs(ctx) ? sec('WS', 'orange', [R('Switch', 'WS Switch'), { label: 'Table', cells: N.map((i) => wsTable(ctx, at, O(i, 'WS Table'), { label: '', nowheel: true })) }, R('Velocity', 'WS Velocity Sense'), sub('Level over time'),
 			R('Start', 'WS EG Start Level'), R('Decay time', 'WS EG Decay Time'), R('Sustain', 'WS EG Sustain Level')]) : null,
 		sec('VDF', 'orange', [R('Cutoff', 'VDF Cutoff'), R('EG intensity', 'VDF EG Intensity'), p01 ? R('Emphasis', 'Emphasis Intensity') : null,
 			p01 ? R('Emphasis by velocity', 'Emphasis Velocity Sense') : null, sub('Velocity'), R('EG intensity', 'VDF EG Intensity Velocity Sense'),

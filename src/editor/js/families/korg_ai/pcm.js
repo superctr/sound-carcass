@@ -6,14 +6,14 @@
 // unit or with no card: count null, no names.  Read once a card goes in, the page drawn again then (family.js drops
 // it as the card changes).
 //
-// A card's multisounds are numbered after the M1R's 100, or as the 01R/W's CARD bank; its drum sounds after the
-// unit's own (the map's first run of drum names), from 45 on the M1R and 120 on the 01R/W.
+// A card's multisounds are numbered after the M1R's 100, or as the 01R/W's and the 03R/W's CARD bank; its drum sounds
+// after the unit's own (the map's first run of drum names), from 45 on the M1R, 120 on the 01R/W and 115 on the 03R/W.
 
 import { unitRegion } from '../../direct.js';
 import { korgOf } from './family.js';
 
 const HEAD = 0x20, KEY = [0x4b, 0x4f, 0x52, 0x47], NAME = 10, MS = 14, DRUM = 12, MOST = 256;
-const is01 = (ctx) => ctx.machine.id === '01rw';
+const is01 = (ctx) => !!ctx.machine.korg01;
 
 // n of the card's bytes from byte `at` on, or null
 async function cardBytes(ctx, at, n) {

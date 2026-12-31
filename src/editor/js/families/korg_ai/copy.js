@@ -29,6 +29,21 @@ const silent = (ctx) => !ctx.midi.connected() || unitOf(ctx).silent;
 const pad = (n) => String(n).padStart(2, '0');
 const recordOf = (ctx, name) => ctx.store.records.find((r) => r.name === name);
 export const textOf = (b) => String.fromCharCode(...b.slice(0, NAME).map((c) => (c < 32 || c > 126 ? 32 : c))).trim();
+// A bank in ROM (the map's rom_banks: a 03R/W's G, its General MIDI programs): { count, first (the number its first
+// slot shows), names (its list's in the names file), records (those it holds), last (the bank select of its last) },
+// by its bank's number, or null.  Its records are read only by choosing them; nothing is written to it
+export const romBank = (ctx, i) => (ctx.map.json.rom_banks || {})[i] || null;
+const romBanks = (ctx, name) => Object.keys(ctx.map.json.rom_banks || {}).map(Number).filter((i) => romBank(ctx, i).records.includes(name));
+const romNames = (ctx, i) => (ctx.map.korgNames || {})[romBank(ctx, i).names] || [];
+// a slot as the unit shows it: its bank's letter and its number (a ROM bank's from its first)
+export const slotName = (ctx, bank, n) => `${ctx.map.json.banks[bank]}${pad(n + ((romBank(ctx, bank) || {}).first || 0))}`;
+// a stored slot's name: a ROM bank's from the names file, another's from its bytes as read, else ''
+export function slotTitle(ctx, name, bank, n) {
+	if (romBank(ctx, bank))
+		return romNames(ctx, bank)[n] || '';
+	const b = storedAt(ctx, name, bank, n);
+	return b ? textOf(b) : '';
+}
 // A record's every parameter, as [leaf, parameter] pairs, to set it from the bytes `from`: of those that share bits (a
 // switch over both of an effect's channels) the first alone, so that each bit is set once; then a byte whole where
 // bits of it are no parameter's, or a parameter of it does not read back as it is written (a switch's polarity while
@@ -163,15 +178,21 @@ const sizeOf = (ctx, name) => recordOf(ctx, name).size;
 const allocKnown = (ctx) => !!ctx.map.json.bank_select || unitOf(ctx).channel != null;
 // The units' programs and combinations as the emulated unit keeps them (direct.js's regions): a 01R/W's battery memory
 // ('user-memory', raw) holds banks A and B as a card holds C and D, A in its even bytes and B in its odd ones, each
-// led by "KORG"; an M1R's (both its OSs) its 100 combinations and 100 programs as regions of their own
-// ('user-combinations', 'user-programs'), as its dumps send them under its usual memory allocation (one with 50 of
-// each is dumped).  null where the unit gives none of it or it holds something else
+// led by "KORG"; a 03R/W's ('user-memory', raw) its bank A as a card holds one; an M1R's (both its OSs) its 100
+// combinations and 100 programs as regions of their own ('user-combinations', 'user-programs'), as its dumps send them
+// under its usual memory allocation (one with 50 of each is dumped).  null where the unit gives none of it or it holds
+// something else
 const MEMORY_01 = 0x10000, REGION = { Program: 'user-programs', Combination: 'user-combinations' };
 async function storedInMemory(ctx, name) {
 	const size = sizeOf(ctx, name);
 	try {
 		if (!ctx.map.json.bank_select)
 			return !allocKnown(ctx) || unitOf(ctx).alloc ? null : recordsIn(await unitRegion(ctx, REGION[name], 100 * size), 0, 100, size);
+		// (a 03R/W's one bank, A, a card bank's image as it is)
+		if (ctx.map.json.internal_banks === 1) {
+			const one = await unitRegion(ctx, 'user-memory', null, 0, MEMORY_01 / 2);
+			return one && String.fromCharCode(...one.slice(0, 4)) === 'KORG' ? recordsIn(one, CARD.korg01[name], 100, size) : null;
+		}
 		const b = await unitRegion(ctx, 'user-memory', null, 0, MEMORY_01);
 		if (!b)
 			return null;
@@ -393,10 +414,20 @@ export function storedAt(ctx, name, bank, n) {
 	return (storedNow(ctx, name) || [])[bank * 100 + n] || null;
 }
 // the slot a combination's timbre plays (its program value v): an M1R's 100 up the card's (bank C); a 01R/W's banks A
-// and B, which a combination stored on the card takes as C and D
+// and B, which a combination stored on the card takes as C and D; a 03R/W's 100 up its ROM bank's, and below that the
+// programs of the combination's bank (A, or C or D on the card)
 export function timbreSlot(ctx, v) {
-	const card = ctx.map.json.bank_select && ((slotNow(ctx, 'Combination') || {}).bank || 0) >= 2;
+	const here = (slotNow(ctx, 'Combination') || {}).bank || 0, card = ctx.map.json.bank_select && here >= 2;
+	const rom = romBanks(ctx, 'Program')[0];
+	if (rom != null)
+		return v >= 100 ? { bank: rom, n: v - 100 } : { bank: card ? here : 0, n: v };
 	return { bank: Math.floor(v / 100) + (card ? 2 : 0), n: v % 100 };
+}
+// the value a timbre takes for a slot (bank i, k): timbreSlot's other way
+export function timbreValue(ctx, i, k) {
+	if (romBanks(ctx, 'Program').length)
+		return romBank(ctx, i) ? 100 + k : k;
+	return ctx.map.json.bank_select ? (i % 2) * 100 + k : i * 100 + k;
 }
 // every stored slot read: [{ bank, n, bytes }]
 function storedAll(ctx, name) {
@@ -535,7 +566,7 @@ function sources(ctx, name, o) {
 		if (ts.length)
 			out.push({ id: 'TIMBRES', label: 'Combination’s timbres', group: null, banks: [b] });
 	}
-	const unit = unitBanks(ctx, name, () => o.update());
+	const unit = unitBanks(ctx, name, () => o.update()).filter((b) => !b.rom);
 	unit.forEach((b) => { b.area = held(b); });
 	out.push({ id: 'UNIT', label: 'Memory', group: ctx.machine.title, banks: unit });
 	for (const s of fileSources(ctx, name, o)) {
@@ -545,16 +576,17 @@ function sources(ctx, name, o) {
 	return out;
 }
 // The unit's stored programs (or combinations) as a picker's banks: the internal ones the dump of all of them holds (an
-// M1R's bank I, a 01R/W's A and B; 100 each until it is read), then the card's where one is in (an M1R's C, a 01R/W's C
-// and D), each read the first time its names are asked for, told(update) as it comes.  A bank: { id, i (the bank's
-// number, as a write request or a bank select gives it), card, protect, label, count, names(), num(k), own(k), said(k),
-// sel(k), bytes(k), off(k) }
+// M1R's bank I, a 01R/W's A and B, a 03R/W's A; 100 each until it is read), a ROM bank (a 03R/W's G, named from the
+// names file, chosen but not copied from or written to), then the card's where one is in (an M1R's C, a 01R/W's and a
+// 03R/W's C and D), each read the first time its names are asked for, told(update) as it comes.  A bank: { id, i (the
+// bank's number, as a write request or a bank select gives it), card, rom, protect, label, count, names(), num(k),
+// own(k), said(k), sel(k), bytes(k), off(k) }
 export function unitBanks(ctx, name, told = () => {}) {
 	const list = () => storedNow(ctx, name), banks = ctx.map.json.banks;
 	const bank = (i, count, card, read) => {
 		const b = { id: `U${i}`, i, card: !!card, lazy: !!card, protect: !!(card && card.protect), label: `${card ? 'Card' : 'Bank'} ${banks[i]}`, get count() { return count(); },
-			names: () => { read(); return Array.from({ length: b.count }, (_, k) => { const x = storedAt(ctx, name, i, k); return x ? textOf(x) : ''; }); },
-			num: (k) => `${banks[i]}${pad(k)}`, own: (k) => `${banks[i]}${pad(k)}`, said: (k) => `${banks[i]}${pad(k)}`, sel: (k) => [name, i, k],
+			names: () => { read(); return Array.from({ length: b.count }, (_, k) => slotTitle(ctx, name, i, k)); },
+			num: (k) => slotName(ctx, i, k), own: (k) => slotName(ctx, i, k), said: (k) => slotName(ctx, i, k), sel: (k) => [name, i, k],
 			bytes: (k) => storedAt(ctx, name, i, k),
 			off: () => {
 				if (silent(ctx))
@@ -566,9 +598,11 @@ export function unitBanks(ctx, name, told = () => {}) {
 			} };
 		return b;
 	};
-	const internal = Array.from({ length: list() ? Math.ceil(list().length / 100) : banks.length > 2 ? 2 : 1 }, (_, i) =>
+	const internal = Array.from({ length: list() ? Math.ceil(list().length / 100) : ctx.map.json.internal_banks || (banks.length > 2 ? 2 : 1) }, (_, i) =>
 		bank(i, () => (list() ? Math.min(100, list().length - i * 100) : 100), null, () => {}));
-	return [...internal, ...cardBanks(ctx).map((c) => bank(c.i, () => c.count, c, () => { if (!cardOf(ctx, name, c.i)) readCard(ctx, name, c.i, told); }))];
+	const rom = romBanks(ctx, name).map((i) => Object.assign(bank(i, () => romBank(ctx, i).count, null, () => {}), { rom: true, protect: true, label: `Bank ${banks[i]} (ROM)`,
+		bytes: () => null, off: () => (silent(ctx) ? 'The unit does not answer' : null) }));
+	return [...internal, ...rom, ...cardBanks(ctx).map((c) => bank(c.i, () => c.count, c, () => { if (!cardOf(ctx, name, c.i)) readCard(ctx, name, c.i, told); }))];
 }
 
 // what a copy's picker takes (soundbrowser.js's, or blockFrom's): the sources as its catalog, why a sound cannot be
@@ -604,10 +638,13 @@ function kitPlaces(ctx) {
 }
 const offsetOf = (ctx, n) => ctx.map.param(ctx.map.top('Program').id, n).offset;
 export const isDrums = (ctx, bytes) => bytes[offsetOf(ctx, 'Oscillator Mode')] === 2;
-// the kit a program's bytes play in a bank (an M1R's one of four; a 01R/W's one of the two of its bank's side)
+// the kit a program's bytes play in a bank (an M1R's one of four; a 01R/W's one of the two of its bank's side; a
+// 03R/W's one of its two, or null for one in ROM)
 export function kitOf(ctx, bytes, bank) {
-	const v = bytes[offsetOf(ctx, 'OSC1 Multisound')];
-	return kitPlaces(ctx)[ctx.map.hasTop('Drum Kits') ? Math.min(1, v) + (bank === 1 ? 2 : 0) : Math.min(3, v)];
+	const v = bytes[offsetOf(ctx, 'OSC1 Multisound')], places = kitPlaces(ctx);
+	if ((ctx.map.korgNames || {}).kits)
+		return v < places.length ? places[v] : null;
+	return places[ctx.map.hasTop('Drum Kits') ? Math.min(1, v) + (bank === 1 ? 2 : 0) : Math.min(3, v)];
 }
 const message = (ctx, r, bytes) => [...unitOf(ctx).head(r.dump), ...(r.bank ? [0] : []), ...pack(bytes), 0xf7];
 // the bank the edit buffer's program is in, as far as the editor knows
@@ -652,6 +689,8 @@ export function drumFile(ctx, msgs) {
 // { place, bytes (the kit's), record (the unit's kits' record as read, the kit put in) }
 export async function kitAsked(ctx, file) {
 	const U = unitOf(ctx), kr = kitRecordOf(ctx), P = kitOf(ctx, file.program, programBank(ctx));
+	if (!P)
+		return null;
 	const mine = file.kits.slice(P.off, P.off + P.size), now = await U.request(kr);
 	if (!now) {
 		ctx.status(`The ${ctx.machine.title} did not send its drum kits: the file’s ${P.name} is not loaded.`);

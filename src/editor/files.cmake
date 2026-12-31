@@ -351,6 +351,10 @@ set(EDITOR_FILES
 	panel/01rw_lamps.png
 	## 03rw: the 03R/W
 	js/machines/03rw/machine.js
+	maps/03rw.json=${EDITOR_SYNTHFS_MAPS}/03rw.json
+	maps/fx_03rw.json
+	maps/init_03rw.json
+	maps/names/03rw.json
 	panel/03rw.json
 	panel/03rw.png
 	panel/03rw_lamps.png
