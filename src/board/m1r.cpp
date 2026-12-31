@@ -467,9 +467,10 @@ void M1r::run_frame()
 	if (analog_out.on)
 	{
 		analog_out.run(words.data(), M1R_SAMPLE_RATE);
-		std::copy_n(analog_out.out, KORG_MUTE_CHANNELS, words.begin());
+		mute.run_phases(analog_out.out, analog::KORG_OUT_PHASES);
 	}
-	mute.run(words);
+	else
+		mute.run(words);
 
 	if ((frame_ & 1023) == 0 && memcmp(lcd_seen_.data(), hd44780.out.ddram, sizeof(lcd_seen_)) != 0)
 	{
@@ -592,6 +593,13 @@ analog::Stage *M1r::analog() { return &analog_out; }
 int32_t M1r::output(int pair, int channel) const
 {
 	return pair < 0 || pair > 1 ? 0 : mute.out[2 * pair + (channel & 1)];
+}
+
+int M1r::output_phases() const { return analog_out.on ? analog::KORG_OUT_PHASES : 1; }
+
+int32_t M1r::output_at(int pair, int channel, int phase) const
+{
+	return pair < 0 || pair > 1 ? 0 : mute.phased[phase][2 * pair + (channel & 1)];
 }
 
 MidiQueue *M1r::midi() { return &midi_; }

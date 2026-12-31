@@ -66,6 +66,8 @@ public:
 	uint32_t sample_rate() const override;
 	int output_count() const override;
 	int32_t output(int pair, int channel) const override;
+	int output_phases() const override;
+	int32_t output_at(int pair, int channel, int phase) const override;
 	core::MidiQueue *midi() override;
 	void set_midi_out(scemu_midi_out_fn fn, void *user) override;
 	const scemu_lcd_t *lcd() override;
@@ -96,6 +98,8 @@ public:
 	WsProgCard card;
 	/* the outputs as the jacks have them, the MDE's words through the mute */
 	std::array<int32_t, 4> out{};
+	/* with the analog stage, the frame's samples a phase each; out is the last */
+	std::array<std::array<int32_t, 4>, analog::KORG_OUT_PHASES> phased{};
 	/* the A/D's output stage, the SR's own not being drawn; the mute a switch after it */
 	analog::Stage analog_out{};
 

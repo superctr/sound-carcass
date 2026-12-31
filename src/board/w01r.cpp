@@ -552,9 +552,10 @@ void W01r::run_frame()
 	if (analog_out.on)
 	{
 		analog_out.run(words.data(), W01R_SAMPLE_RATE);
-		std::copy_n(analog_out.out, KORG_MUTE_CHANNELS, words.begin());
+		mute.run_phases(analog_out.out, analog::KORG_OUT_PHASES);
 	}
-	mute.run(words);
+	else
+		mute.run(words);
 
 	if ((frame_ & 1023) == 0)
 	{
@@ -678,6 +679,13 @@ analog::Stage *W01r::analog() { return &analog_out; }
 int32_t W01r::output(int pair, int channel) const
 {
 	return pair < 0 || pair > 1 ? 0 : -mute.out[2 * pair + (channel & 1)];
+}
+
+int W01r::output_phases() const { return analog_out.on ? analog::KORG_OUT_PHASES : 1; }
+
+int32_t W01r::output_at(int pair, int channel, int phase) const
+{
+	return pair < 0 || pair > 1 ? 0 : -mute.phased[phase][2 * pair + (channel & 1)];
 }
 
 MidiQueue *W01r::midi() { return &midi_; }

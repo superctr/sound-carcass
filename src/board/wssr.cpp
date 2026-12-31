@@ -377,8 +377,10 @@ void Wssr::run_frame()
 	{
 		ws_chips_frame(tg, df, mde, out, false);
 		analog_out.run(out.data(), WS_SAMPLE_RATE);
-		for (size_t i = 0; i < out.size(); i++)
-			out[i] = muted() ? 0 : analog_out.out[i];
+		for (int p = 0; p < analog::KORG_OUT_PHASES; p++)
+			for (size_t i = 0; i < out.size(); i++)
+				phased[p][i] = muted() ? 0 : analog_out.out[p * out.size() + i];
+		out = phased[analog::KORG_OUT_PHASES - 1];
 	}
 
 	if (!hd44780.out.display_on || muted())
@@ -491,6 +493,13 @@ int Wssr::output_count() const { return 2; }
 int32_t Wssr::output(int pair, int channel) const
 {
 	return pair < 0 || pair > 1 ? 0 : out[2 * pair + (channel & 1)];
+}
+
+int Wssr::output_phases() const { return analog_out.on ? analog::KORG_OUT_PHASES : 1; }
+
+int32_t Wssr::output_at(int pair, int channel, int phase) const
+{
+	return pair < 0 || pair > 1 ? 0 : phased[phase][2 * pair + (channel & 1)];
 }
 
 MidiQueue *Wssr::midi() { return &midi_; }

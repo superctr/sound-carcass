@@ -29,7 +29,9 @@ state, the battery-backed memory and the cards can be saved and restored.
 The outputs are the D/A converters' words.  Where the library has a model of a machine's analog output stage (the
 JD-990, the JV-880, the JV-1080, the Sound Canvases, the XV racks, the SD-80, the Fantom, the Korg racks, the S-7xx samplers, and the
 S-770, S-750 and S-760 with their input side as well), `scemu_set_analog` puts it after them: the hold, the
-filters and whatever the stage distorts, at the same rate and level.  A model's `scemu_model_info` names the variants
+filters and whatever the stage distorts, at the same rate and level; on the Korg racks at twice the rate (62.5 kHz),
+so that the converter's images above 15.6 kHz are in the sound as the jacks have them, `scemu_sample_rate` saying so
+and a host converting from it.  A model's `scemu_model_info` names the variants
 of its stage, and `scemu-cli --analog[=VARIANT]` renders with it.  In the library and `scemu-cli` it is off unless
 asked for.  The player and the plugin have it on: in `scgui` it is switched on MACHINE → Hardware (ANALOG OUTPUT, with
 the variant beside it where a machine has more than one) or from the VOLUME knob's menu (a right click), and kept in

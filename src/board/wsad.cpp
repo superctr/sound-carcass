@@ -451,14 +451,13 @@ void Wsad::run_frame()
 		std::array<int32_t, KORG_MUTE_CHANNELS> words;
 		ws_chips_frame(tg, df, mde, words, false);
 		analog_out.run(words.data(), WSAD_SAMPLE_RATE);
-		std::copy_n(analog_out.out, KORG_MUTE_CHANNELS, words.begin());
 		mute.set(muted);
 		if (!mute_circuit_)
 		{
 			mute.settle();
 			mute_circuit_ = true;
 		}
-		mute.run(words);
+		mute.run_phases(analog_out.out, analog::KORG_OUT_PHASES);
 		out = mute.out;
 	}
 
@@ -581,6 +580,13 @@ analog::Stage *Wsad::analog() { return &analog_out; }
 int32_t Wsad::output(int pair, int channel) const
 {
 	return pair < 0 || pair > 1 ? 0 : out[2 * pair + (channel & 1)];
+}
+
+int Wsad::output_phases() const { return analog_out.on ? analog::KORG_OUT_PHASES : 1; }
+
+int32_t Wsad::output_at(int pair, int channel, int phase) const
+{
+	return pair < 0 || pair > 1 ? 0 : mute.phased[phase][2 * pair + (channel & 1)];
 }
 
 MidiQueue *Wsad::midi() { return &midi_; }
