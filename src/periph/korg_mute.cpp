@@ -39,16 +39,24 @@ double pass(double input, double limit)
 void KorgMute::init(const Circuit &parts, double rate)
 {
 	circuit_ = parts;
-	decay_ = std::exp(-1.0 / (parts.gate * rate));
-	in_ = 1.0 - std::exp(-1.0 / (parts.before * rate));
-	behind_ = 1.0 - std::exp(-1.0 / (parts.behind * rate));
+	rate_ = rate;
+	step(rate);
 	reset();
+}
+
+void KorgMute::step(double rate)
+{
+	stepped_ = rate;
+	decay_ = std::exp(-1.0 / (circuit_.gate * rate));
+	in_ = 1.0 - std::exp(-1.0 / (circuit_.before * rate));
+	behind_ = 1.0 - std::exp(-1.0 / (circuit_.behind * rate));
 }
 
 void KorgMute::reset()
 {
 	muted = true;
 	out = {};
+	phased = {};
 	settle();
 }
 
@@ -60,6 +68,26 @@ void KorgMute::settle()
 }
 
 void KorgMute::run(const std::array<int32_t, KORG_MUTE_CHANNELS> &words)
+{
+	if (stepped_ != rate_)
+		step(rate_);
+	sample(words);
+}
+
+void KorgMute::run_phases(const int32_t *samples, int phases)
+{
+	if (stepped_ != rate_ * phases)
+		step(rate_ * phases);
+	for (int p = 0; p < phases; p++)
+	{
+		std::array<int32_t, KORG_MUTE_CHANNELS> words;
+		std::copy_n(samples + p * KORG_MUTE_CHANNELS, KORG_MUTE_CHANNELS, words.begin());
+		sample(words);
+		phased[p] = out;
+	}
+}
+
+void KorgMute::sample(const std::array<int32_t, KORG_MUTE_CHANNELS> &words)
 {
 	const double target = muted ? circuit_.low : circuit_.high;
 	gate_ = target + (gate_ - target) * decay_;

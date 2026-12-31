@@ -31,12 +31,21 @@ public:
 	void settle();
 	/* a frame of words into out, 24 bits both */
 	void run(const std::array<int32_t, KORG_MUTE_CHANNELS> &words);
+	/* a frame of a stage that gives several samples a word, samples[phase * 4 + channel], stepped at phases times the
+	 * rate (the charges kept from one rate to the other) into phased[phase]; out is the last */
+	void run_phases(const int32_t *samples, int phases);
 
+	static constexpr int PHASES = 4;
 	std::array<int32_t, KORG_MUTE_CHANNELS> out;
+	std::array<std::array<int32_t, KORG_MUTE_CHANNELS>, PHASES> phased;
 	bool muted;
 
 private:
+	void step(double rate);
+	void sample(const std::array<int32_t, KORG_MUTE_CHANNELS> &words);
+
 	Circuit circuit_;
+	double rate_, stepped_;
 	double decay_, in_, behind_;
 	double gate_;
 	double charge_[2][KORG_MUTE_CHANNELS];
