@@ -236,7 +236,7 @@ typedef struct scgui_profile
 	int levels[SCGUI_LEVELS];        /* the input's knobs, 0-127 (rec_level, rec_level_l, rec_level_r, sens); -1 the
 	                                  * place where the input is taken as it comes */
 	char reset[16];                  /* the playlist's reset before each song; "" the model's own */
-	char map[16];                    /* the instrument map forced; "" native */
+	char map[16];                    /* the instrument map; "" the model's own: native, the 03R/W's bank G ("gm") */
 	bool no_sensing;                 /* the MIDI OUT's active sensing left out */
 	bool no_analog;                  /* the analog output stage's model left out */
 	char analog_variant[24];         /* the stage's variant by name; "" the model's first */

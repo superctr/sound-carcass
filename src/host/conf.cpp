@@ -1125,11 +1125,11 @@ static bool take_profile(void *target, const char *key, const char *value, char 
 	}
 	if (!strcmp(key, "map"))
 	{
-		static const char *const words[] = { "native", "sc55", "sc88", "sc88pro", "sc8850" };
+		static const char *const words[] = { "native", "sc55", "sc88", "sc88pro", "sc8850", "gm" };
 		for (size_t n = 0; n < sizeof(words) / sizeof(words[0]); n++)
 			if (!strcmp(value, words[n]))
 				return snprintf(p->map, sizeof(p->map), "%s", value), true;
-		return snprintf(why, why_size, "a map is native, sc55, sc88, sc88pro or sc8850"), false;
+		return snprintf(why, why_size, "a map is native, sc55, sc88, sc88pro, sc8850 or gm"), false;
 	}
 	if (!strcmp(key, "program_version"))
 		return fits(p->program_version, sizeof(p->program_version), value, why, why_size);
