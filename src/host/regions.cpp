@@ -21,6 +21,7 @@ enum
 	FIXED = 1,          /* a region whose size is a layout's */
 	NUMBER = 2,         /* a number: one byte, or four, the low one first */
 	WORDS = 4,          /* a region of 16-bit words, given as bytes, the high one first; its address in words */
+	EVEN = 8,           /* a region whose mark is in its even bytes, every other byte from mark_at */
 };
 
 struct entry_t
@@ -89,7 +90,7 @@ const entry_t ENTRIES[] =
 	{ "m1r", "user-programs", FIXED, 0, CPU, 0xc820, 100 * 143 },
 	{ "m1r", "card", RAW, 0, CARD },
 	{ "m1r", "pcm-card", RAW | WORDS, 0, WAVE, 0x380000, 2 * 0x80000 },
-	{ "01rw", "user-memory", RAW, 0, CPU, 0x50000, 0x10000, 0, 0x50000, "KKOORRGG" },
+	{ "01rw", "user-memory", RAW | EVEN, 0, CPU, 0x50000, 0x10000, 0, 0x50000, "KORG" },
 	{ "01rw", "card", RAW, 0, CARD },
 	{ "01rw", "pcm-card", RAW | WORDS, 0, WAVE, 0x800000, 2 * 0x800000 },
 	{ "03rw", "user-memory", RAW, 0, CPU, 0x10000, 0x8000, 0, 0x10000, "KORG" },
@@ -114,7 +115,15 @@ bool holds(scemu_t *m, const entry_t &e)
 		return true;
 	char held[48] = { 0 };
 	const size_t length = std::min(strlen(e.mark), sizeof(held));
-	scemu_read(m, e.space, e.mark_at, held, length, 8);
+	if (e.kind & EVEN)
+	{
+		char both[2 * sizeof(held)];
+		scemu_read(m, e.space, e.mark_at, both, 2 * length, 8);
+		for (size_t i = 0; i < length; i++)
+			held[i] = both[2 * i];
+	}
+	else
+		scemu_read(m, e.space, e.mark_at, held, length, 8);
 	return !memcmp(held, e.mark, length);
 }
 
