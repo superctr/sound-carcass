@@ -14,11 +14,9 @@ class StateRegistry;
 namespace scemu::dsp
 {
 
-/* Korg TG88 (Fujitsu MB87726), the 01/W family's tone generator: 32 voices of 16-bit words, 8 taps of interpolation and a
-   linear level ramp each. */
+/* Korg TG88 (Fujitsu MB87726), the 01/W family's tone generator: 32 voices of 16-bit words, a three-word quadratic
+   interpolation and a linear level ramp each. */
 
-constexpr int KORG_TG88_TAPS = 8;
-constexpr int KORG_TG88_PHASES = 4096;
 constexpr int KORG_TG88_VOICE_REGISTERS = 16;
 
 class KorgTg88
@@ -58,8 +56,6 @@ public:
 	std::array<uint16_t, KORG_01W_VOICES * KORG_TG88_VOICE_REGISTERS> registers;
 	std::array<Voice, KORG_01W_VOICES> voices;
 	Korg01wVoices out;
-	/* the weights of a phase, the oldest word's first */
-	int16_t kernel[KORG_TG88_PHASES][KORG_TG88_TAPS];
 };
 
 }

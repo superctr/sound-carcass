@@ -1,7 +1,4 @@
 #include <algorithm>
-#include <cmath>
-#include <iterator>
-#include <numbers>
 #include <type_traits>
 #include "dsp/korg_tg88.h"
 #include "core/state.h"
@@ -17,37 +14,10 @@ constexpr int FRACTION_BITS = 13;
 constexpr unsigned KEY = 0x0d;
 constexpr uint16_t SYNC = 0x40;
 
-/* a window of cosines, its centre a little late, every phase's weights summing to the same */
-static void make_kernel(int16_t (*kernel)[KORG_TG88_TAPS])
-{
-	static constexpr double SERIES[] = { 1.0, 2.0177, 1.8596, 1.5115, 0.8269, 0.1604 };
-	static constexpr int UNITY = 2048;
-	static constexpr double LAG = 0.045;
-
-	for (int phase = 0; phase < KORG_TG88_PHASES; phase++)
-	{
-		int row[KORG_TG88_TAPS];
-		int rest = UNITY;
-		for (int tap = 0; tap < KORG_TG88_TAPS; tap++)
-		{
-			const double position = (double)phase / KORG_TG88_PHASES + tap - KORG_TG88_TAPS / 2.0 - LAG;
-			double sum = 0.0;
-			for (size_t n = 0; n < std::size(SERIES); n++)
-				sum += SERIES[n] * std::cos((double)n * std::numbers::pi * position * 2.0 / KORG_TG88_TAPS);
-			row[tap] = (int)std::lround(sum * UNITY / KORG_TG88_TAPS);
-			rest -= row[tap];
-		}
-		*std::max_element(row, row + KORG_TG88_TAPS) += rest;
-		for (int tap = 0; tap < KORG_TG88_TAPS; tap++)
-			kernel[phase][KORG_TG88_TAPS - 1 - tap] = (int16_t)row[tap];
-	}
-}
-
 void KorgTg88::init(const Bus *wave_bus)
 {
 	*this = KorgTg88{};
 	wave = wave_bus;
-	make_kernel(kernel);
 }
 
 void KorgTg88::reset()
@@ -96,7 +66,7 @@ void KorgTg88::write(unsigned offset, uint16_t data, uint16_t mask)
 		Voice &v = voices[number];
 		v.active = (data >> 7) & 1;
 		v.start = start_of(registers_of(this, number));
-		v.address = v.start + KORG_TG88_TAPS / 2;
+		v.address = v.start;
 		v.fraction = 0;
 		v.looped = false;
 		v.restart = false;
@@ -151,37 +121,15 @@ struct Course
 	bool stops;
 };
 
-/* the words round a place where they are not simply the last eight: before the start, before the loop or past the bank's end */
-static void gather(const Bus *wave, const KorgTg88::Voice &v, const Course &c, int16_t *words)
+/* the quadratic through the word at the address and the two after it, at the fraction */
+static int32_t interpolate(int32_t w0, int32_t w1, int32_t w2, uint32_t fraction)
 {
-	const int32_t length = c.end - c.loop;
-	for (int tap = 0; tap < KORG_TG88_TAPS; tap++)
-	{
-		int32_t address = (int32_t)(v.address - tap);
-		int16_t &word = words[KORG_TG88_TAPS - 1 - tap];
-		if (!v.looped && address < (int32_t)v.start)
-		{
-			word = 0;
-			continue;
-		}
-		if (v.looped && length > 0 && address < c.loop)
-			address = c.loop + (length - 1 - (int32_t)(((uint32_t)c.loop - 1 - (uint32_t)address) % (uint32_t)length));
-		word = (int16_t)wave->load16(c.bank | (address & PAGE_WORDS));
-	}
+	const int64_t f = fraction;
+	const int64_t b = -3 * w0 + 4 * w1 - w2;
+	const int64_t c = w0 - 2 * w1 + w2;
+	const int64_t y = ((int64_t)w0 << 4) + ((b * f) >> 10) + ((c * f * f) >> 23);
+	return (int32_t)std::clamp<int64_t>(y, -0x80000, 0x7ffff);
 }
-
-static int32_t weigh(const int16_t *words, const int16_t *weights)
-{
-	int32_t sum = 0;
-/* unrolled, the compilers leave it scalar */
-#pragma GCC unroll 1
-	for (int n = 0; n < KORG_TG88_TAPS; n++)
-		sum += words[n] * weights[n];
-	return std::clamp(sum >> 7, -0x80000, 0x7ffff);
-}
-
-/* how many places of the oldest word from `floor` on have all eight words in order in the bank's page */
-static uint32_t plain_places(int32_t floor) { return std::max((int32_t)PAGE_WORDS + 1 - (KORG_TG88_TAPS - 1) - floor, 0); }
 
 /* the voice's words before its level, or only its way through the wave where it has none; whether it wrapped to its loop */
 template <bool SOUNDS>
@@ -200,9 +148,6 @@ static bool run_voice(const KorgTg88 *tg, KorgTg88::Voice &v, const Course &c, i
 	}
 	const uint16_t *const page = tg->wave->page16[c.bank >> BUS_PAGE_BITS];
 	const int32_t length = c.end - c.loop;
-	const int32_t looped_floor = length > 0 ? c.loop : 0;
-	uint32_t floor = v.looped ? looped_floor : v.start;
-	uint32_t places = page ? plain_places(floor) : 0;
 	uint32_t address = v.address, fraction = v.fraction;
 	bool wrapped = false;
 
@@ -210,17 +155,13 @@ static bool run_voice(const KorgTg88 *tg, KorgTg88::Voice &v, const Course &c, i
 	{
 		if (SOUNDS)
 		{
-			const int16_t *const weights = tg->kernel[fraction >> 1];
-			const uint32_t oldest = address - (KORG_TG88_TAPS - 1);
-			if (oldest - floor < places)
-				out[f] = weigh(reinterpret_cast<const int16_t *>(page) + oldest, weights);
-			else
+			int32_t w[3];
+			for (uint32_t n = 0; n < 3; n++)
 			{
-				int16_t words[KORG_TG88_TAPS];
-				v.address = address;
-				gather(tg->wave, v, c, words);
-				out[f] = weigh(words, weights);
+				const uint32_t at = (address + n) & PAGE_WORDS;
+				w[n] = (int16_t)(page ? page[at] : tg->wave->load16(c.bank | at));
 			}
+			out[f] = interpolate(w[0], w[1], w[2], fraction);
 		}
 
 		const uint32_t position = fraction + c.pitch;
@@ -239,8 +180,6 @@ static bool run_voice(const KorgTg88 *tg, KorgTg88::Voice &v, const Course &c, i
 				address = c.loop + (address - c.loop) % length;
 			v.looped = true;
 			wrapped = true;
-			floor = looped_floor;
-			places = page ? plain_places(floor) : 0;
 		}
 	}
 	v.address = address;
@@ -279,7 +218,7 @@ void KorgTg88::run_voices(int first, int frames)
 			{
 				v.active = true;
 				v.start = start_of(reg);
-				v.address = v.start + KORG_TG88_TAPS / 2;
+				v.address = v.start;
 				v.fraction = 0;
 				v.looped = false;
 				v.restart = false;
@@ -321,7 +260,7 @@ void KorgTg88::run(int frames)
 
 /* ---------------------------------------------------------------- the state */
 
-/* the places the voices read the wave space and the kernel from, and the levels, which a ramp keeps within its words */
+/* the places the voices read the wave space from, and the levels, which a ramp keeps within its words */
 static bool state_restored(void *user)
 {
 	const KorgTg88 *tg = static_cast<const KorgTg88 *>(user);
