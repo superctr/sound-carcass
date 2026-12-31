@@ -105,6 +105,8 @@ public:
 	uint32_t sample_rate() const override;
 	int output_count() const override;
 	int32_t output(int pair, int channel) const override;
+	int output_phases() const override;
+	int32_t output_at(int pair, int channel, int phase) const override;
 	analog::Stage *analog() override;
 	core::MidiQueue *midi() override;
 	void set_midi_out(scemu_midi_out_fn fn, void *user) override;
@@ -153,6 +155,7 @@ private:
 	void display_restored();
 	int decode(uint32_t address, uint32_t *offset) const;
 	int32_t dac_word(int pair, int channel) const;
+	bool phased() const;
 	static void ga_irq(void *user, bool state);
 	static void xp_irq(void *user, bool state);
 	static void sub_irq(void *user, bool state);
@@ -184,7 +187,10 @@ private:
 
 	bool xp_int_{};
 	bool mute_{};
-	analog::Linear analog_model_{};    /* the output stage; the SC-880's is the SC-88Pro's until its own is read */
+	/* the output stage, at two samples a word but on the SC-880, whose converter is not known: the SC-88Pro's circuit at
+	 * one sample a word stands in */
+	analog::Linear analog_model_{};
+	analog::Phased analog_phased_{};
 	bool lcd_lit_{};          /* the SC-88VL's LCDBL line, its P6-0; the glass is dark without it */
 	bool lcd_powered_{};      /* the controller's own display-on bit, before that line */
 	bool lsp_mute_{};

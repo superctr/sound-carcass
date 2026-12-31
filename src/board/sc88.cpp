@@ -21,17 +21,17 @@ static const Sc88Family::Map MAP_PRO = { 0xc00000, { 0, 0 }, 0xc80000, 0xe00000,
 
 static const Sc88Family::Model SC88 =
 {
-	0x080000, false, &WAVE_SET_SC88, 0x200000, &MAP_SC88, SC88_SRAM_SIZE, &sc88_out_circuits[SC88_OUT_SC88],
+	0x080000, false, &WAVE_SET_SC88, 0x200000, &MAP_SC88, SC88_SRAM_SIZE, &sc88_out_sc88_phased_circuit,
 	false, true, false, false, false, false
 };
 static const Sc88Family::Model SC88VL =
 {
-	0x080000, true, &WAVE_SET_SC88, 0x200000, &MAP_SC88, SC88_SRAM_SIZE, &sc55_out_circuits[SC55_OUT_SC88VL],
+	0x080000, true, &WAVE_SET_SC88, 0x200000, &MAP_SC88, SC88_SRAM_SIZE, &sc55_out_sc88vl_phased_circuit,
 	false, true, true, false, false, false
 };
 static const Sc88Family::Model SC88PRO =
 {
-	0x100000, false, &WAVE_SET_SC88PRO, 0x400000, &MAP_PRO, SC88_SRAM_SIZE, &sc88_out_sc88pro_circuit,
+	0x100000, false, &WAVE_SET_SC88PRO, 0x400000, &MAP_PRO, SC88_SRAM_SIZE, &sc88_out_sc88pro_phased_circuit,
 	true, true, false, true, false, false
 };
 static const Sc88Family::Model VEGSPRO =
@@ -508,7 +508,7 @@ bool Sc88Family::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	wave_space.init(8, space_pulled_up, this);
 	wave_map_selects(&wave_space, wave.data, wave.size, model->wave_select);
 	if (model->circuit)
-		analog_out.init(model->circuit, &analog_model_);
+		analog_out.init(model->circuit, model->circuit->phases > 1 ? (void *)&analog_phased_ : (void *)&analog_model_);
 	if (!xp.init(&link, &jit_, &wave_space.bus))
 		return false;
 
@@ -721,6 +721,18 @@ int Sc88Family::output_count() const { return has_lsp_ ? 2 : 1; }
 int32_t Sc88Family::output(int pair, int channel) const
 {
 	return analog_out.on && pair * 2 < analog_out.circuit->outputs ? analog_out.out[pair * 2 + channel] : dac_word(pair, channel);
+}
+
+bool Sc88Family::phased() const { return analog_out.on && analog_out.circuit->phases > 1 && xp.frame_rate == (uint32_t)analog_out.circuit->rate; }
+
+int Sc88Family::output_phases() const { return phased() ? analog_out.circuit->phases : 1; }
+
+int32_t Sc88Family::output_at(int pair, int channel, int phase) const
+{
+	if (analog_out.aside)
+		return output(pair, channel);
+	const int outputs = analog_out.circuit->outputs;
+	return pair * 2 < outputs ? analog_out.out[phase * outputs + pair * 2 + channel] : dac_word(pair, channel);
 }
 
 analog::Stage *Sc88Family::analog() { return &analog_out; }
