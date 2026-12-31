@@ -1,9 +1,11 @@
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <new>
 #include "board/wsad.h"
 #include "board/matrix.h"
 #include "board/model.h"
+#include "analog/ak5339.h"
 #include "core/state.h"
 #include "periph/wave_rom.h"
 #include "scemu/scemu_internal.h"
@@ -276,6 +278,27 @@ void Wsad::input(int pair, int32_t left, int32_t right)
 		in_ = { left, right };
 }
 
+/* the AK5339's half-band: its pairs at twice the word rate to one word */
+void Wsad::input_at(int pair, int32_t left, int32_t right, int phase)
+{
+	if (pair != 0)
+		return;
+	if (output_phases() == 1)
+	{
+		if (!phase)
+			input(pair, left, right);
+		return;
+	}
+	if (phase)
+	{
+		in_late_ = { left, right };
+		return;
+	}
+	const int32_t now[2] = { left, right };
+	for (int c = 0; c < 2; c++)
+		in_[c] = (int32_t)std::lround(in_decimator_[c].run(in_late_[c], now[c]));
+}
+
 /* a 24-bit word to the converter's sample, rounded to 16 bits, its lowest undriven */
 static uint16_t input_latch(int32_t word)
 {
@@ -365,6 +388,8 @@ bool Wsad::init(const scemu_roms_t *roms, const scemu_config_t *config)
 	t6963c.set_cg_rom(cg_rom_.get());
 	mute.init(MUTE, WSAD_SAMPLE_RATE);
 	analog_out.init(&analog::korg_out_circuits[analog::KORG_OUT_WSAD], &analog_model_);
+	for (analog::Halfband &d : in_decimator_)
+		d.init(&analog::ak5339_halfband);
 	return mde.init(&jit_);
 }
 
@@ -399,6 +424,9 @@ void Wsad::reset()
 	out = {};
 	latches = {};
 	in_ = {};
+	in_late_ = {};
+	for (analog::Halfband &d : in_decimator_)
+		d.reset();
 	waves_.inputs_heard(false);
 	mute.reset();
 	mute_circuit_ = false;

@@ -101,6 +101,7 @@ public:
 	Slots *slots() override { return this; }
 	Inputs *inputs() override { return this; }
 	void input(int pair, int32_t left, int32_t right) override;
+	void input_at(int pair, int32_t left, int32_t right, int phase) override;
 	DataCard *data_card() override { return &card; }
 
 	/* the dial's detents still to turn */
@@ -161,6 +162,9 @@ private:
 	std::array<uint16_t, 4> controls_{};
 	WsMidi midi_line_{};
 	std::array<int32_t, 2> in_{};
+	/* at two samples a frame, the host's later one and the converter's decimation to the word rate */
+	std::array<int32_t, 2> in_late_{};
+	analog::Halfband in_decimator_[2]{};
 
 	uint64_t frame_{};
 	uint64_t stable_since_{};
