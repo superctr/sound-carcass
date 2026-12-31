@@ -82,8 +82,9 @@ const entry_t ENTRIES[] =
 	{ "jv1080", "patch-in-group", NUMBER, 0x64d05f27c18ee14full, CPU, 0x010138eb, 1 },
 	/* the Korgs (either OS of each): the M1R's 100 combinations of 124 bytes and 100 programs of 143 at their places
 	 * under its usual memory allocation; the 01R/W's battery memory, its banks A and B in its even and its odd bytes,
-	 * each led by "KORG"; the 03R/W's bank A, its second SRAM, led by "KORG"; the card in the slot; the PCM card's window
-	 * in the wave space, as the voices read it */
+	 * each led by "KORG"; the 03R/W's bank A, its second SRAM, led by "KORG", and MULTI mode's sixteen tracks (eleven bytes
+	 * each, then their bend ranges and levels) in the first, the same in 17 and 13; the card in the slot; the PCM card's
+	 * window in the wave space, as the voices read it */
 	{ "m1r", "user-combinations", FIXED, 0, CPU, 0x97b0, 100 * 124 },
 	{ "m1r", "user-programs", FIXED, 0, CPU, 0xc820, 100 * 143 },
 	{ "m1r", "card", RAW, 0, CARD },
@@ -92,6 +93,7 @@ const entry_t ENTRIES[] =
 	{ "01rw", "card", RAW, 0, CARD },
 	{ "01rw", "pcm-card", RAW | WORDS, 0, WAVE, 0x800000, 2 * 0x800000 },
 	{ "03rw", "user-memory", RAW, 0, CPU, 0x10000, 0x8000, 0, 0x10000, "KORG" },
+	{ "03rw", "multi-tracks", FIXED, 0, CPU, 0x3419, 16 * 11 + 2 * 16, 0, 0x10000, "KORG" },
 	{ "03rw", "card", RAW, 0, CARD },
 	{ "03rw", "pcm-card", RAW | WORDS, 0, WAVE, 0x800000, 2 * 0x800000 },
 	/* the Wavestations' PROG card, and the PCM card's window in the wave space */
