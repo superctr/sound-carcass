@@ -10,7 +10,8 @@
 // A DRUMS program's oscillator 1 has its drum kit (DRUM KIT) in OSC's place.
 //
 // H: what pages.js knows: go(t, block) an oscillator's block shown, goOwn() the program's own page, kitBlock(watch)
-// the DRUM KIT block, kitName(v) the kit a DRUMS program's value plays, effects() the effects' page
+// the DRUM KIT block, kitName(v) the kit a DRUMS program's value plays, kits() the values that choose a kit, kitLabel(v)
+// its name, kitChooser() the kits side by side, effects() the effects' page
 
 import { h, nameField, select, choice, live, watchStore, watchSignal, picture, signal, lfoTimeline, heldNote, previewNote, holdHandlers } from '../../ui.js';
 import { slider, confirmCopy } from '../../strips.js';
@@ -638,9 +639,13 @@ export function korgPalette(ctx, t, block, H) {
 	linkOscillators(ctx);
 	const tools = oscTools(ctx, t, H);
 	const sec = (id, color, rows) => ({ id, title: id === 'PITCH MG' && is01(ctx) ? 'PITCH MG' : id, color, rows: rows.filter(Boolean), tools: tools(id) });
-	const p01 = is01(ctx);
+	const p01 = is01(ctx), drums = oscMode(ctx) === 2;
+	// (a DRUMS program's oscillator 1 plays a kit: the kits its choice)
+	const kitCell = () => select(S, at, O(0, 'Multisound'), { label: '', nowheel: true, labels: (l, v) => H.kitLabel(v), only: H.kits() });
+	const chooser = drums ? H.kitChooser() : null;
 	const sections = [
-		sec('OSC', null, [R('Multisound', 'Multisound'), p01 ? R('Bank', 'Multisound Bank') : null, R('Level', 'Level'), two('Delay', 'Delay Start')]),
+		sec('OSC', null, [drums ? { label: 'Drum kit', cells: [kitCell(), cell(O(1, 'Multisound'))] } : R('Multisound', 'Multisound'), p01 ? R('Bank', 'Multisound Bank') : null,
+			R('Level', 'Level'), two('Delay', 'Delay Start')]),
 		sec('PITCH', 'accent', [R('Octave', 'Octave'), two('Interval', 'Interval'), two('Detune', 'Detune'), p01 ? R('EG intensity', 'Pitch EG Intensity') : null,
 			sub(p01 ? 'Pitch EG (shared)' : 'Pitch EG'),
 			p01 ? one('Level by velocity', 'Pitch EG Level Velocity Sense') : R('Level by velocity', 'Pitch EG Level Velocity Sense'),
@@ -678,6 +683,9 @@ export function korgPalette(ctx, t, block, H) {
 		}
 		if (block === 'VDF MG')
 			return [{ title: 'VDF MG from key on', tag: 'both oscillators', draw: mgPicture(S, at, 'VDF MG ', 'orange', false) }];
+		if (block === 'OSC' && drums && t === 0)
+			return [{ title: 'Drum kit', tag, tools: legend(N.map((i) => ({ id: i, name: String(i + 1), color: OSC_COLORS[i] })), t, hid, alone),
+				draw: (w, hh) => h('div', { style: { width: `${w}px`, height: `${hh}px`, padding: '8px', display: 'flex', alignItems: 'flex-start' } }, chooser) }];
 		if (block === 'OSC')
 			return [{ title: 'Multisounds', tag, tools: legend(N.map((i) => ({ id: i, name: String(i + 1), color: OSC_COLORS[i] })), t, hid, alone), draw: (w, hh) => multisoundList(ctx, t, w, hh) }];
 		return [];

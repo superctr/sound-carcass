@@ -479,11 +479,18 @@ function kitStrip(ctx) {
 // INIT and COPY FROM…
 const KIT_HEADS = (ex) => [{ t: 'Key', w: 36 }, { t: 'Sound', w: 96 }, { t: 'Tune', w: 48 }, { t: 'Level', w: 48 }, { t: 'Decay', w: 48 }, { t: 'Pan', w: 46 },
 	...(ex ? [{ t: 'Excl', w: 40 }] : [])];
-function kitBlock(ctx, watch) {
-	const S = ctx.store, K = korgOf(ctx), P = ctx.map.top('Program'), x = 'OSC1 Multisound', { G } = tkit(ctx);
+// the kits a DRUMS program chooses among, side by side; the page drawn again as the kit changes (its keys, or none
+// for one in ROM)
+function kitChooser(ctx) {
+	const S = ctx.store, K = korgOf(ctx), P = ctx.map.top('Program'), x = 'OSC1 Multisound';
 	const n = kitsFor(ctx), cur = S.get(P, x);
-	const kits = h('div', { class: 'envsw' }, Array.from({ length: n }, (_, v) => h('span', { class: Math.min(cur, n - 1) === v ? 'on' : null,
+	S.bind(P, (q) => { if (q && q.name === x) platform.timer(() => ctx.render(false), 0); });
+	return h('div', { class: 'envsw' }, Array.from({ length: n }, (_, v) => h('span', { class: Math.min(cur, n - 1) === v ? 'on' : null,
 		title: `The program plays ${kitLabel(ctx, v)}`, onclick: () => { K.row = null; S.set(P, x, v); } }, kitLabel(ctx, v))));
+}
+function kitBlock(ctx, watch) {
+	const S = ctx.store, K = korgOf(ctx), P = ctx.map.top('Program'), { G } = tkit(ctx);
+	const kits = kitChooser(ctx);
 	// (a kit in ROM: chosen, not edited)
 	if (!kitNow(ctx))
 		return { id: KIT, title: 'DRUM KIT', kind: 'path', color: 'accent', watch, tag: () => `${kitLabel(ctx)} · in ROM`,
@@ -544,6 +551,10 @@ const knows = (ctx) => ({
 	effects: () => ctx.goto('PROGRAM', FX),
 	kitName: (v) => (kitNames(ctx) ? kitLabel(ctx, v) : kitsOf(ctx)[kitIndex(ctx, v)].name).toUpperCase(),
 	kitBlock: (watch) => kitBlock(ctx, watch),
+	// PALETTE's: the kits' values and names, their chooser
+	kits: () => Array.from({ length: kitsFor(ctx) }, (_, v) => v),
+	kitLabel: (v) => kitLabel(ctx, v),
+	kitChooser: () => kitChooser(ctx),
 	// the combination's timbres that play a program of the unit, and its value, for COPY FROM…: none before it is read
 	timbres: () => (ctx.store.leaf(combiAt(ctx)).known ? timbres(ctx).filter((t) => !isOff(ctx, t) && !isExt(ctx, t))
 		.map((t) => ({ t, v: ctx.store.get(combiAt(ctx), Tn(t, 'Program')) })) : []),
