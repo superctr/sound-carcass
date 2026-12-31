@@ -17,7 +17,7 @@ namespace scemu::cpu
  * The NEC V-series CPU core of the V25 family: the V20/V30 native instruction
  * set, the V25/V35 additions (register banks, BRKCS, TSKSW, RETRBI, FINT,
  * BTCLR) and, by variant, a part's own additions.  The core is the CPU alone:
- * a chip (cpu/v50.cpp) wraps it with its special function registers, interrupt
+ * a chip (cpu/v50.cpp, cpu/v25.cpp) wraps it with its special function registers, interrupt
  * controller and peripherals, and reaches memory and I/O through Necv::Bus.
  *
  * The general registers live where the part keeps them, in a register file

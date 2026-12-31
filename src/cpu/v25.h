@@ -14,7 +14,7 @@ namespace scemu::cpu
 {
 
 /*
- * The NEC uPD70325 V25+: the V25 CPU (cpu/necv.c) with its eight register banks in the 256 bytes of internal RAM,
+ * The NEC uPD70325 V25+: the V25 CPU (cpu/necv.cpp) with its eight register banks in the 256 bytes of internal RAM,
  * and the chip around it: the special function registers at xxF00-xxFFF and the RAM at xxE00-xxEFF, xx the IDB
  * register's (FF from reset, and always at FFFFF), the interrupt controller with its eight priority levels, register
  * bank switching and macro service, the two timers, the time base counter, the two serial channels with their status
