@@ -200,10 +200,9 @@ function settings() {
 		field('Before each song', h('select', { title: 'The message sent before each song, kept in the profile',
 			onchange: (e) => request(`playlist reset ${e.value}`) },
 			(st.resets || []).map((r) => h('option', { value: r.word, selected: r.word === st.reset }, r.name)))),
-		st.maps ? field('Instrument map', h('select', { title: 'The map every part plays from, whatever the song selects; kept in the profile',
+		(st.maps || []).length ? field('Instrument map', h('select', { title: 'The map every part plays from, whatever the song selects; kept in the profile',
 			onchange: (e) => request(`playlist map ${e.value}`) },
-			[['native', 'As the song selects'], ['sc55', 'SC-55 map'], ['sc88', 'SC-88 map'], ['sc88pro', 'SC-88Pro map'], ['sc8850', 'SC-8850 map']]
-				.map(([w, n]) => h('option', { value: w, selected: w === st.map }, n)))) : null,
+			st.maps.map((m) => h('option', { value: m.word, selected: m.word === st.map }, m.name)))) : null,
 		platform.midi && platform.midi.routing ? [
 			field('The song to A', choose('song-a', 'A device the song’s port A goes to as well, for a unit beside the emulated one')),
 			field('The song to B', choose('song-b', 'A device the song’s port B goes to as well')),
