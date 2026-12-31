@@ -140,15 +140,12 @@ function gmReset(ctx) {
 		ctx.store.apply(tracksAt(ctx).base, gmTracks(), false);
 }
 
-// MULTI's own: what the unit keeps of it (the effects' types and placement) and what is not set here
+// MULTI's own: what the unit keeps of it, the effects' types and placement
 function multiOwn(ctx, D) {
-	const S = ctx.store, C = setupAt(ctx), { W, G } = tkit(ctx);
-	const fx = { id: 'EFFECTS', title: 'EFFECTS', tag: () => S.text(C, 'Effect Placement'), watch: watchStore(S, C, (q) => !q || q.name === 'Effect Placement'),
-		forms: [{ lines: [[G('Effects', typePicker(ctx, C, 1, 'Effect 1', 190), typePicker(ctx, C, 2, 'Effect 2', 190), W(C, 'Effect Placement', 'Placement'))]] }] };
-	const note = h('div', { class: 'opt dim', style: { whiteSpace: 'normal' } }, emulated(ctx) ? 'Track n on channel n. Kept: the effects alone.' : 'Track n on channel n. The unit sends no tracks: as last set.');
+	const C = setupAt(ctx), { W } = tkit(ctx);
 	return setTab(ctx, MULTI, D, { key: `multiown:${ctx.machine.id}`, shown: 'Multi', title: MULTI,
 		tools: [{ label: 'GM RESET', title: 'GM System On: every track at the unit’s GM defaults', run: () => gmReset(ctx) }],
-		name: { node: note, cols: 4, h: 50 }, sections: [fx] });
+		name: [typePicker(ctx, C, 1, 'Effect 1', 190), typePicker(ctx, C, 2, 'Effect 2', 190), W(C, 'Effect Placement', 'Placement')], sections: [] });
 }
 
 // the tracks followed on the emulated unit while the tab is shown: its memory read a few times a second, what a song or
