@@ -397,7 +397,7 @@ bool Jv1080::has_board(scemu_slot_kind_t kind, int slot) const
 
 bool Jv1080::init(const scemu_roms_t *roms, const scemu_config_t *config)
 {
-	analog_out.init(&jv1080_out_circuits[JV1080_OUT_JV1080], &analog_model_);
+	analog_out.init(&jv1080_out_jv1080_phased_circuit, &analog_model_);
 	display_period_ = JV1080_DISPLAY_REQUEST_CYCLES;
 	midi_.init(&cpu, JV1080_MIDI_PORTS, JV1080_SAMPLE_RATE);
 	jit_.init(config);
@@ -639,6 +639,16 @@ int Jv1080::output_count() const
 int32_t Jv1080::output(int pair, int channel) const
 {
 	return analog_out.on ? analog_out.out[pair * 2 + channel] : xp.output(pair * 2 + channel);
+}
+
+int Jv1080::output_phases() const
+{
+	return analog_out.on && xp.frame_rate == (uint32_t)analog_out.circuit->rate ? analog_out.circuit->phases : 1;
+}
+
+int32_t Jv1080::output_at(int pair, int channel, int phase) const
+{
+	return analog_out.aside ? output(pair, channel) : analog_out.out[phase * analog_out.circuit->outputs + pair * 2 + channel];
 }
 
 analog::Stage *Jv1080::analog()

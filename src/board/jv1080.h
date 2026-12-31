@@ -80,6 +80,8 @@ public:
 	uint32_t sample_rate() const override;
 	int output_count() const override;
 	int32_t output(int pair, int channel) const override;
+	int output_phases() const override;
+	int32_t output_at(int pair, int channel, int phase) const override;
 	//! The CPU cycles between the display's DMA requests (a test shortens them).
 	void set_display_period(uint32_t cycles) { display_period_ = cycles; }
 	analog::Stage *analog() override;
@@ -173,7 +175,7 @@ private:
 	Ga ga_{};
 
 	uint64_t frame_{};
-	analog::Linear analog_model_{};
+	analog::Phased analog_model_{};
 	uint64_t stable_since_{};
 	uint8_t lcd_seen_[80]{};
 	Sh2Midi midi_{};
