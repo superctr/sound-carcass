@@ -123,6 +123,7 @@ private:
 	void power_chips();
 	void map_waves();
 	void update_rom_id();
+	bool blank() const;
 	void enable_exclusive();
 	void ppi_out();
 	uint8_t io_read(uint16_t port);
@@ -152,6 +153,7 @@ private:
 	std::unique_ptr<uint16_t[]> shapes_;
 	std::unique_ptr<uint8_t[]> factory_;
 	bool blank_ram_{};
+	bool defaults_pending_{};               /* EXCL to set once a blank memory's first boot is done */
 	bool has_pro_{}, pro_waves_{};
 	uint64_t base_id_{}, rom_id_{}, pcm_id_{};
 

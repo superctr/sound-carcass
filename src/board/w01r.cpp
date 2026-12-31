@@ -488,17 +488,23 @@ void W01r::power_chips()
 }
 
 /* GLOBAL's MIDI filter, EXCL: the factory's setting takes no exclusive messages.  A blank memory is left to the OS,
-   which fills it at the first power-on, so whether it is one is asked of its bytes */
+   which fills it at the first power-on, so whether it is one is asked of its bytes; it is set once that boot is done */
+bool W01r::blank() const
+{
+	return std::all_of(sram.get(), sram.get() + W01R_SRAM_SIZE, [](uint8_t b) { return b == 0; });
+}
+
 void W01r::enable_exclusive()
 {
-	blank_ram_ = std::all_of(sram.get(), sram.get() + W01R_SRAM_SIZE, [](uint8_t b) { return b == 0; });
-	if (!blank_ram_)
-		sram[GLOBAL_MIDI_FILTER] |= MIDI_FILTER_EXCLUSIVE;
+	sram[GLOBAL_MIDI_FILTER] |= MIDI_FILTER_EXCLUSIVE;
 }
 
 void W01r::reset()
 {
-	enable_exclusive();
+	blank_ram_ = blank();
+	if (!blank_ram_)
+		enable_exclusive();
+	defaults_pending_ = blank_ram_;
 	memset(dram.get(), 0, W01R_DRAM_SIZE);
 	cpu.cpu.cycles = 0;
 	cpu.reset();
@@ -569,6 +575,11 @@ void W01r::run_frame()
 		}
 	}
 	frame_++;
+	if (defaults_pending_ && idle())
+	{
+		enable_exclusive();
+		defaults_pending_ = false;
+	}
 }
 
 bool W01r::idle() const
@@ -600,6 +611,7 @@ bool W01r::state_restored(void *user)
 		return false;
 	b->mute.settle();
 	b->blank_ram_ = false;
+	b->defaults_pending_ = false;
 	return true;
 }
 
@@ -724,7 +736,9 @@ bool W01r::nvram_set(const void *buffer, size_t size)
 		return false;
 	memcpy(sram.get(), buffer, W01R_SRAM_SIZE);
 	memcpy(sequencer.get(), static_cast<const uint8_t *>(buffer) + W01R_SRAM_SIZE, W01R_SEQUENCER_SIZE);
-	enable_exclusive();
+	blank_ram_ = blank();
+	if (!blank_ram_)
+		enable_exclusive();
 	return true;
 }
 
