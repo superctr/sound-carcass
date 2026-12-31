@@ -96,25 +96,34 @@ async function pickStored(ctx, name) {
 	let update = () => {};
 	const banks = () => unitBanks(ctx, name, () => update());
 	const src = () => ({ id: 'UNIT', label: `${name}s`, group: ctx.machine.title, banks: banks() });
-	return soundPicker(ctx, null, KIND[name], { title: `The ${what}`,
+	// (the edit buffer read once the picker closes, as the Rolands' pages are: a sound chosen is heard at once, and the
+	// last one chosen is the one read; an edit made meanwhile waits for it)
+	let last = null;
+	const readChosen = () => {
+		if (!last)
+			return;
+		const done = (async () => {
+			// (a choice queued behind the one under way as it closed is waited for too)
+			for (let seen = null; seen !== last;) {
+				seen = last;
+				await seen;
+				await platform.sleep(50);
+			}
+			last = null;
+			await ctx.store.read(r.at);
+			ctx.loaded(name);
+		})();
+		U.choosing = done;
+		done.finally(() => { if (U.choosing === done) U.choosing = null; });
+	};
+	return soundPicker(ctx, null, KIND[name], { title: `The ${what}`, closed: readChosen,
 		load: async (kind, alive, up) => { update = () => { if (alive()) up(); }; cardAgain(ctx); await U.ask(); await readStored(ctx, name, true); update(); return true; },
 		catalog: { kinds: [KIND[name]], sources: () => [src()], opensBank: true,
 			current: () => { const n = slotNow(ctx, name), b = n && banks().find((x) => x.i === n.bank); return b ? { bank: b, k: n.n } : null; },
 			offs: () => (b, k) => b.off(k), offPress: (kind, b, k) => cardPress(ctx, name, () => update())(kind, b, k),
 			choose: async (kind, b, k) => {
-				// (an edit made meanwhile waits for the sound chosen and read, and goes to it)
-				const done = (async () => {
-					await chooseSlot(ctx, name, b.i, k);
-					await ctx.store.read(r.at);
-					ctx.loaded(name);
-				})();
-				U.choosing = done;
-				try {
-					await done;
-				} finally {
-					if (U.choosing === done)
-						U.choosing = null;
-				}
+				last = chooseSlot(ctx, name, b.i, k);
+				await last;
 				return true;
 			} } });
 }
