@@ -327,8 +327,11 @@ endif()
 
 # ---------------------------------------------------------------------------
 # zlib, for the ROM zips and the plugin's state
-find_package(ZLIB QUIET)
-# where the system has none (the Windows build): miniz's zlib, from thirdparty/miniz
+# on Windows always miniz's, from thirdparty/miniz: a system's zlib there is a DLL beside the programs
+if(NOT WIN32)
+	find_package(ZLIB QUIET)
+endif()
+# and where the system has none
 if(NOT ZLIB_FOUND AND NOT TARGET ZLIB::ZLIB)
 	add_library(miniz STATIC thirdparty/miniz/miniz.c)
 	target_include_directories(miniz PUBLIC thirdparty/miniz/zlib thirdparty/miniz)
