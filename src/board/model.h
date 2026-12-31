@@ -38,6 +38,7 @@ extern const Models jv1080_models;
 extern const Models jv2080_models;
 extern const Models jv880_models;
 extern const Models m1r_models;
+extern const Models w03r_models;
 extern const Models wsad_models;
 extern const Models wssr_models;
 extern const Models s760_models;

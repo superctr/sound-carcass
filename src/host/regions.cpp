@@ -90,6 +90,8 @@ const entry_t ENTRIES[] =
 	{ "01rw", "user-memory", RAW, 0, CPU, 0x50000, 0x10000, 0, 0x50000, "KKOORRGG" },
 	{ "01rw", "card", RAW, 0, CARD },
 	{ "01rw", "pcm-card", RAW | WORDS, 0, WAVE, 0x800000, 2 * 0x800000 },
+	{ "03rw", "card", RAW, 0, CARD },
+	{ "03rw", "pcm-card", RAW | WORDS, 0, WAVE, 0x800000, 2 * 0x800000 },
 	/* the Wavestations' PROG card, and the PCM card's window in the wave space */
 	{ "wsad", "card", RAW, 0, CARD },
 	{ "wsad", "pcm-card", RAW | WORDS, 0, WAVE, 0xa00000, 2 * 0x40000 },

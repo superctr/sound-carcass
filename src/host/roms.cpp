@@ -41,7 +41,7 @@ enum
 	SET_SD80_CTL, SET_SD90_CTL, SET_SD_WAVE, SET_SD_WAVE_JOINED, SET_FANTOM_CTL, SET_SP700_CTL, SET_SP700_BOOT,
 	SET_S760_CTL, SET_S770_CTL, SET_S750_CTL, SET_T6963C_CG, SET_M1R_CTL, SET_M1R_HALF, SET_M1_TABLE, SET_M1_WAVE, SET_M1R_FACTORY,
 	SET_01RW_CTL, SET_01RW_HALF, SET_01RW_WAVE, SET_01WPRO_WAVE, SET_01RW_FACTORY, SET_01RW_FACTORY_SEQ,
-	SET_WSAD_CTL, SET_WSAD_HALF, SET_WSAD_WAVE, SET_WSSR_CTL, SET_WSSR_HALF, SET_WSSR_WAVE,
+	SET_WSAD_CTL, SET_WSAD_HALF, SET_WSAD_WAVE, SET_WSSR_CTL, SET_WSSR_HALF, SET_WSSR_WAVE, SET_03RW_CTL, SET_03RW_WAVE,
 	SET_NONE = -1
 };
 
@@ -223,6 +223,14 @@ static const rom_image_t IMAGES[] =
 	{ 0x6c5987b3, 0x100000, SET_WSSR_WAVE,  2, 0, NULL, false, "wave ROM 816 ic3", "816.ic3" },
 	{ 0x78765e22, 0x100000, SET_WSSR_WAVE,  3, 0, NULL, false, "wave ROM 817 ic4", "817.ic4" },
 
+	{ 0x1940d2eb, 0x040000, SET_03RW_CTL,   0, 17, "17", false, "program EPROM 912017 ic29", "912017.ic29" },
+	{ 0xdf9185f1, 0x040000, SET_03RW_CTL,   0, 13, "13", false, "program EPROM X-144 ic29", "x-144.ic29" },
+	{ 0xb6c879ff, 0x100000, SET_03RW_WAVE,  0, 0, NULL, false, "wave ROM 2B9 ic1, rebuilt", "mb838000-20pf-g-2b9-ef.ic1" },
+	{ 0x6ca535e2, 0x100000, SET_03RW_WAVE,  1, 0, NULL, false, "wave ROM 2B8 ic2, rebuilt", "mb838000-20pf-g-2b8-ef.ic2" },
+	{ 0x02660088, 0x100000, SET_03RW_WAVE,  2, 0, NULL, false, "wave ROM 3B0 ic3, rebuilt", "mb838000-20pf-g-3b0-ef.ic3" },
+	{ 0xb470a651, 0x100000, SET_03RW_WAVE,  3, 0, NULL, false, "wave ROM 3B1 ic6, rebuilt", "mb838000-20pf-g-3b1-ef.ic6" },
+	{ 0x5f71b8a5, 0x100000, SET_03RW_WAVE,  4, 0, NULL, false, "wave ROM 3B2 ic7, rebuilt", "mb838000-20pf-g-3b2-ef.ic7" },
+
 	{ 0xca5f8352, 0x004000, SET_S770_CTL,   0, 112, "1.12", false, "monitor ROM ic18", "s770_1.12.ic18" },
 	{ 0xd1ed0a5b, 0x004000, SET_S770_CTL,   0, 100, "1.00", false, "monitor ROM ic18", "s770_1.00.ic18" },
 	{ 0x29d9ed2d, 0x008000, SET_S750_CTL,   0, 102, "1.02", false, "monitor ROM ic18", "s750_1.02.ic18" },
@@ -291,6 +299,7 @@ static const model_def_t MODELS[] =
 	{ "01rw", SET_01RW_CTL, { { SET_01WPRO_WAVE, 5 }, { SET_01RW_WAVE, 6 } }, NO, NO, NO, false, true, SET_01RW_HALF, SET_01RW_FACTORY, SET_01RW_FACTORY_SEQ },
 	{ "wsad", SET_WSAD_CTL, { { SET_WSAD_WAVE, 8 } }, NO, NO, NO, false, true, SET_WSAD_HALF },
 	{ "wssr", SET_WSSR_CTL, { { SET_WSSR_WAVE, 4 } }, NO, NO, NO, false, false, SET_WSSR_HALF },
+	{ "03rw", SET_03RW_CTL, { { SET_03RW_WAVE, 5 } }, NO, NO, NO, false, false },
 	{ "s750", SET_S750_CTL, { { 0 } }, NO, NO, NO, false, true },
 };
 

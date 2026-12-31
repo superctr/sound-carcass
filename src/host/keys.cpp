@@ -143,10 +143,15 @@ static const key_name_t WS_KEYS[] = {
 	{ "write-compare", SCEMU_BUTTON_WRITE }, { "midi-global", SCEMU_BUTTON_MIDI },
 };
 
+static const key_name_t W03_KEYS[] = {
+	{ "page-minus", SCEMU_BUTTON_PAGE_DOWN }, { "page-plus", SCEMU_BUTTON_PAGE_UP }, { "plus-1", SCEMU_BUTTON_INC },
+	{ "minus-1", SCEMU_BUTTON_DEC }, { "plus-10", SCEMU_BUTTON_INC_10 }, { "minus-10", SCEMU_BUTTON_DEC_10 },
+};
+
 static const model_keys_t OWN_KEYS[] =
 {
 	KEYS("SD", NULL, SD_KEYS), KEYS("SC-", NULL, SC_KEYS), KEYS(NULL, "jd990", JD_KEYS),
-	KEYS("M1", NULL, M1_KEYS), KEYS("01/W", NULL, W01_KEYS),
+	KEYS("M1", NULL, M1_KEYS), KEYS(NULL, "03rw", W03_KEYS), KEYS("01/W", NULL, W01_KEYS),
 	KEYS("Wavestation", NULL, WS_KEYS),
 };
 

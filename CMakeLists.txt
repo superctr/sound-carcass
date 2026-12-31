@@ -219,6 +219,7 @@ add_library(scemu STATIC src/scemu/scemu.cpp src/scemu/midi_map.cpp src/scemu/mo
 	src/board/fantom.cpp
 	src/board/m1r.cpp
 	src/board/w01r.cpp
+	src/board/w03r.cpp
 	src/board/wsad.cpp
 	src/board/wssr.cpp
 	${CMAKE_CURRENT_BINARY_DIR}/ws89_bundle.cpp
