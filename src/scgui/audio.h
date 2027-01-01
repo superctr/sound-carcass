@@ -64,7 +64,11 @@ void audio_push(audio_t *a, const int16_t *frames_in, size_t frames);
 /* An input's next `frames` at the machine's rate as 24-bit words, silence
  * where it has none yet (or ran dry); returns how many were the device's. */
 size_t audio_pull(audio_t *a, int32_t *out, size_t frames);
-void audio_pause(audio_t *a, bool paused);
+/* Whether a stream's failures are told on stderr (scgui's --debug): a start, stop or close PortAudio refused, with
+ * the device's name and the host's error, and a stream its host ended. */
+extern bool audio_debug;
+/* A stream started or stopped: false where PortAudio refused. */
+bool audio_pause(audio_t *a, bool paused);
 
 /* The machine's rate from the next frames pushed on (an output's) or pulled (an input's), and the producer's block at
  * it: a stream that converts (a follower, an input, or one opened with `convert`) steps its ratio there, without a
@@ -74,6 +78,8 @@ void audio_pause(audio_t *a, bool paused);
 void audio_set_rate(audio_t *a, uint32_t rate, size_t block);
 
 uint32_t audio_underruns(const audio_t *a);
+/* what the stream is doing, for a message: the device, whether it was started, its queue and what it has taken */
+void audio_state_text(const audio_t *a, char *out, size_t size);
 /* Seconds from the producer's push to the jack: the queue kept and the device's own. */
 double audio_latency(const audio_t *a);
 const char *audio_device_name(const audio_t *a);

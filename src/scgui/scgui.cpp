@@ -52,6 +52,7 @@
 
 /* the sound card's block, the settings' time in frames up to this */
 #define BLOCK_MAX 2048u
+#define STALL_MS 5000.0            /* the machine's clock standing this long while it runs is told */
 #define LIST_WIDTH 520             /* the playlist's window as it opens */
 #define LIST_HEIGHT 640
 
@@ -2570,7 +2571,7 @@ static void usage(const char *argv0)
 {
 	char settings[1024], dir[1024];
 	fprintf(stderr, "usage: %s [PROFILE] [--page MODE/PAGE] [--panel full|sb55|compact|crt|none] [--shot FILE.ppm [--after SECONDS]] [--shots DIR [--only MODE/PAGE,...]] [--size WxH]\n"
-	                "       [--control DIR] [--eval LINE]... [--slow-boot] [--no-analog] [--editor-source DIR]\n"
+	                "       [--control DIR] [--eval LINE]... [--slow-boot] [--no-analog] [--editor-source DIR] [--debug]\n"
 	                "PROFILE is NAME for %s/NAME.conf, or a file; by default the one %s names.\n"
 	                "--control DIR drives the window from DIR/cmd for tests, each command answered in DIR/out: press TEXT, find TEXT, wait idle|boot|text TEXT,\n"
 	                "  shot NAME, click X Y, dbl X Y, wheel X Y DY, text STRING, key NAME, req REQUEST, quit (src/scgui/control.h); any other\n"
@@ -2579,6 +2580,8 @@ static void usage(const char *argv0)
 	                "  answered on standard output (and before DIR/cmd's with --control).\n"
 	                "--slow-boot lets the machine boot as it plays, from power on, rather than restoring its state or booting it ahead.\n"
 	                "--no-analog leaves the analog output stages' models out whatever a profile says: the outputs are the D/A's words.\n"
+	                "--debug tells on stderr what the sound devices refuse (a stream that will not start, stop or close, one its\n"
+	                "  host ends), and once where the machine's clock stands for 5 s while it runs, with the sound's state.\n"
 	                "--size WxH draws a test window at that size (1600x1000 by default).\n"
 	                "--editor-source DIR runs the editor from its sources (src/editor) instead of the built-in copy, and Ctrl+R in\n"
 	                "  its window starts it again on the same page with the machine playing on; SCEMU_EDITOR_SOURCE=DIR does the same.\n"
@@ -2708,6 +2711,8 @@ int main(int argc, char **argv)
 			source = argv[++n];
 		else if (!strcmp(argv[n], "--no-analog"))
 			no_analog = true;
+		else if (!strcmp(argv[n], "--debug"))
+			audio_debug = true;
 		else if (!strcmp(argv[n], "--slow-boot"))
 			slow_boot = true;
 		else if (!strcmp(argv[n], "--size") && more && sscanf(argv[n + 1], "%dx%d", &size_w, &size_h) == 2 && size_w > 0 && size_h > 0)
@@ -2881,6 +2886,10 @@ int main(int argc, char **argv)
 		const double base = a.now;
 		double ready_at = 0;
 		bool loaded = !a.has_machine, sounding = false;
+		/* (--debug) the machine's clock not moving for STALL_MS while it runs, told once: how far it had come and since when */
+		uint64_t stall_us = 0;
+		double stall_at = 0;
+		bool stall_told = false;
 		while (!editor_window_closed(w) && !stopping)
 		{
 			clock_gettime(CLOCK_MONOTONIC, &t);
@@ -2942,6 +2951,24 @@ int main(int argc, char **argv)
 			/* what the MACHINE page asks waits for the load */
 			if (!loaded)
 				continue;
+			if (audio_debug && sounding && !stall_told)
+			{
+				const uint64_t us = atomic_load(&a.clock_us);
+				if (us != stall_us || !stall_at)
+				{
+					stall_us = us;
+					stall_at = wall;
+				}
+				else if (wall - stall_at >= STALL_MS)
+				{
+					char state[384] = "no output stream: the host's time";
+					if (a.out_stream[0])
+						audio_state_text(a.out_stream[0], state, sizeof(state));
+					fprintf(stderr, "the machine has not moved for %.0f s, at %.2f s of its time; the sound: %s\n",
+					        (wall - stall_at) / 1000.0, (double)us / 1e6, state);
+					stall_told = true;
+				}
+			}
 			/* the machine's rate doubled or halved since the streams opened (an analog stage at two samples a word
 			 * switched on or off): they are opened again at it, as a device opened at the old rate would cut the band
 			 * at half that rate.  A sampler's step between 48 and 32 kHz (a factor of 1.5) is not one: it converts

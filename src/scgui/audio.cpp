@@ -42,6 +42,8 @@ namespace scemu::scgui
 {
 using namespace scemu::host;
 
+bool audio_debug = false;
+
 
 typedef struct resampler
 {
@@ -74,6 +76,7 @@ struct audio
 	SCEMU_ATOMIC(size_t) tail;            /* frames read */
 	SCEMU_ATOMIC(uint32_t) underruns;
 	bool running;
+	SCEMU_ATOMIC(bool) stopping;          /* the stream stopped or aborted by us, not by its host */
 	char driver[64], device[128];
 	double stream_latency;
 	resampler_t *rs;
@@ -495,6 +498,25 @@ static int input_callback(const void *input, void *output, unsigned long frames,
 
 /* ---------------------------------------------------------------- devices */
 
+/* PortAudio's text for an error, with the host API's own where it gives one (ALSA's, for one) */
+static const char *pa_error_text(PaError e, char *out, size_t size)
+{
+	const PaHostErrorInfo *h = e == paUnanticipatedHostError ? Pa_GetLastHostErrorInfo() : NULL;
+	if (h && h->errorText && h->errorText[0])
+		snprintf(out, size, "%s: %s (%ld)", Pa_GetErrorText(e), h->errorText, h->errorCode);
+	else
+		snprintf(out, size, "%s", Pa_GetErrorText(e));
+	return out;
+}
+
+/* the stream ended: told where it was not us that stopped it (its host's, as a device taken away) */
+static void stream_finished(void *user)
+{
+	audio_t *a = (audio_t *)user;
+	if (audio_debug && !atomic_load(&a->stopping))
+		fprintf(stderr, "sound: %s (%s) ended its %s stream\n", a->device, a->driver, a->input ? "input" : "output");
+}
+
 /* PortAudio's JACK host opens a client whenever it starts up, and PipeWire's JACK locks the graph's quantum to
  * whatever it is while that client is in it, often another program's long one, which a stream opened for a
  * short latency cannot keep up with.  The lock is lifted unless the user's environment says otherwise. */
@@ -691,8 +713,14 @@ static audio_t *open_stream(uint32_t rate, uint32_t want_rate, int device, size_
 	                  paClipOff | paDitherOff, input ? input_callback : audio_callback, a);
 	if (e != paNoError)
 	{
-		snprintf(err, err_size, "%s: %s", info->name, Pa_GetErrorText(e));
+		char text[256];
+		snprintf(err, err_size, "%s: %s", info->name, pa_error_text(e, text, sizeof(text)));
 		goto fail;
+	}
+	if ((e = Pa_SetStreamFinishedCallback(a->stream, stream_finished)) != paNoError && audio_debug)
+	{
+		char text[256];
+		fprintf(stderr, "sound: %s: its stream's end will not be told: %s\n", info->name, pa_error_text(e, text, sizeof(text)));
 	}
 	const PaStreamInfo *si = Pa_GetStreamInfo(a->stream);
 	a->stream_latency = si ? input ? si->inputLatency : si->outputLatency : 0;
@@ -731,9 +759,16 @@ void audio_close(audio_t *a)
 {
 	if (!a)
 		return;
+	char text[256];
+	PaError e;
 	if (a->running)
-		Pa_AbortStream(a->stream);
-	Pa_CloseStream(a->stream);
+	{
+		atomic_store(&a->stopping, true);
+		if ((e = Pa_AbortStream(a->stream)) != paNoError && audio_debug)
+			fprintf(stderr, "sound: %s (%s) did not stop: %s\n", a->device, a->driver, pa_error_text(e, text, sizeof(text)));
+	}
+	if ((e = Pa_CloseStream(a->stream)) != paNoError && audio_debug)
+		fprintf(stderr, "sound: %s (%s) did not close: %s\n", a->device, a->driver, pa_error_text(e, text, sizeof(text)));
 	Pa_Terminate();
 	resampler_free(a->plain ? a->rs_made : a->rs);
 	free(a->ring);
@@ -795,18 +830,29 @@ size_t audio_pull(audio_t *a, int32_t *out, size_t frames)
 	return made;
 }
 
-void audio_pause(audio_t *a, bool paused)
+bool audio_pause(audio_t *a, bool paused)
 {
+	char text[256];
+	PaError e = paNoError;
 	if (paused && a->running)
 	{
-		Pa_StopStream(a->stream);
+		atomic_store(&a->stopping, true);
+		if ((e = Pa_StopStream(a->stream)) != paNoError && audio_debug)
+			fprintf(stderr, "sound: %s (%s) did not stop: %s\n", a->device, a->driver, pa_error_text(e, text, sizeof(text)));
 		a->running = false;
 	}
 	else if (!paused && !a->running)
 	{
-		if (Pa_StartStream(a->stream) == paNoError)
+		atomic_store(&a->stopping, false);
+		if ((e = Pa_StartStream(a->stream)) == paNoError)
 			a->running = true;
+		else if (audio_debug)
+			fprintf(stderr, "sound: %s (%s) did not start its %s stream, so %s: %s\n", a->device, a->driver,
+			        a->input ? "input" : "output", a->input ? "the machine hears nothing from it"
+			        : a->follow ? "it plays nothing" : "the machine stops once its queue is full",
+			        pa_error_text(e, text, sizeof(text)));
 	}
+	return e == paNoError;
 }
 
 void audio_set_rate(audio_t *a, uint32_t rate, size_t block)
@@ -837,6 +883,14 @@ void audio_set_rate(audio_t *a, uint32_t rate, size_t block)
 	atomic_store_explicit(&a->block_next, block, memory_order_relaxed);
 	atomic_store_explicit(&a->rate_at, atomic_load_explicit(&a->head, memory_order_relaxed), memory_order_relaxed);
 	atomic_store_explicit(&a->rate_seq, s + 2, memory_order_release);
+}
+
+void audio_state_text(const audio_t *a, char *out, size_t size)
+{
+	const size_t head = atomic_load_explicit(&a->head, memory_order_acquire), tail = atomic_load_explicit(&a->tail, memory_order_acquire);
+	snprintf(out, size, "%s (%s) %s, its queue %zu frames of %zu, %zu taken, %u underruns", a->device, a->driver,
+	         a->running ? "started" : "not started", head - tail, (size_t)atomic_load_explicit(&a->target, memory_order_relaxed),
+	         tail, (unsigned)atomic_load_explicit(&a->underruns, memory_order_relaxed));
 }
 
 uint32_t audio_underruns(const audio_t *a)
