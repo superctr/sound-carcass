@@ -336,7 +336,7 @@ high level.  The SC-8850 has no sub-CPU.
   time, no file needed).  A battery memory file is 64 KiB, the SRAM at 00000 then the one at 10000.
 - **Slots**: a memory card of 32, 64 or 128 KiB (in 32 KiB windows), a PCM card up to 16 MiB, the 01/W's.
 - **Panel and outputs**: its ten keys, six lamps and the sixteen MIDI channel dots; outputs 1/L and 2/R, 3 and 4.
-  VOLUME is the output stage's alone.  The analog stage is the 01R/W's, its own not having been drawn.
+  VOLUME is the output stage's alone.
 
 ## The mouse and the RC-100 (S-760, S-770, S-750)
 

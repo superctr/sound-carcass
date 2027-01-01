@@ -30,6 +30,7 @@ scemu can emulate the following targets:
 - **Fantom** (FA-76)
 - **M1R**
 - **01R/W**
+- **03R/W**
 
 ## Features
 
