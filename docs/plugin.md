@@ -24,7 +24,9 @@ player and the plugin alike.  An instrument whose set is not there says so in it
 - **Parameters**: the volume (0 to 127, 64 the machine's own level, starting at its model's place:
   [the volume](volume.md)); the instrument map on the Sound Canvases (the song's own, or every part forced onto one
   map); active sensing on the MIDI OUT; the computer switch on USB, on the SD-80 and SD-90; the write protect of the
-  DATA card, on the machines that take one.
+  DATA card, on the machines that take one; and Host MIDI, on the machines with more than one MIDI IN: `Every port`
+  (the default) takes each note port's events to its MIDI IN, the first MIDI IN alone (`PART A only` on the SD-90)
+  drops what the host sends on the others, for a host that plays one keyboard into every note port of an instrument.
 - **State**: the project keeps the whole instrument: its settings (what a player's profile holds: the ROM set, the
   boards and cards, the parameters), the editor's view and storage, the battery memory, the card's contents and the
   whole machine.  A project reopens with the machine as it was saved; notes that were held are let go.  A state

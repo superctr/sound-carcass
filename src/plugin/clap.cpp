@@ -87,8 +87,11 @@ static uint32_t model_count;
 
 /* the volume, and the profile's settings the machine takes at once: a Sound Canvas's instrument map, the active
  * sensing, the computer on an SD's USB, the DATA card's write protect, and the analog simulation: off or on (as a
- * new instance has it), and on a model whose stage has several variants off and then each of them */
-enum { PARAM_VOLUME, PARAM_MAP, PARAM_SENSING, PARAM_USB, PARAM_PROTECT, PARAM_ANALOG, PARAM_COUNT };
+ * new instance has it), and on a model whose stage has several variants off and then each of them.  Last, on a model
+ * of more than one MIDI IN, whether the host's MIDI reaches every one of them or the first alone (a host that plays
+ * one keyboard into every note port): its id for the host PORTS_ID, where later parameters leave it room */
+enum { PARAM_VOLUME, PARAM_MAP, PARAM_SENSING, PARAM_USB, PARAM_PROTECT, PARAM_ANALOG, PARAM_PORTS, PARAM_COUNT };
+#define PORTS_ID 17
 
 static const char *const map_words[] = { "native", "sc55", "sc88", "sc88pro", "sc8850" };
 static const char *const map_names[] = { "the song's own", "SC-55", "SC-88", "SC-88Pro", "SC-8850" };
@@ -110,11 +113,23 @@ static const struct
 	{ "Computer on USB", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
 	{ "Card write protect", 0, 1, 0, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
 	{ "Analog simulation", 0, 1, 1, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
+	{ "Host MIDI", 0, 1, 0, CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM },
 };
 
 static const char *const *const param_names[PARAM_COUNT] = {
-	NULL, map_names, sensing_names, usb_names, protect_names, analog_names,
+	NULL, map_names, sensing_names, usb_names, protect_names, analog_names, NULL,
 };
+
+/* a parameter by the host's id, and the host's id of one */
+static int param_of(clap_id id)
+{
+	return id == PORTS_ID ? PARAM_PORTS : id < PARAM_PORTS ? (int)id : -1;
+}
+
+static clap_id id_of(int param)
+{
+	return param == PARAM_PORTS ? PORTS_ID : (clap_id)param;
+}
 
 /* ---------------------------------------------------------------- the instance */
 
@@ -129,6 +144,7 @@ typedef struct instance
 	const clap_host_state_t *host_state;
 	const scemu_model_info_t *info;
 	bool canvas;                   /* a Sound Canvas: the instrument map is a parameter */
+	char first_only[48];           /* Host MIDI's step for the first MIDI IN alone */
 	scgui_settings_t settings;     /* scgui's: where the ROM sets are */
 	scmachine_t *mc;
 	scgui_profile_t kept;          /* the profile as the MACHINE page last kept it, taken at the next start */
@@ -254,6 +270,7 @@ static bool param_has(const instance_t *in, int id)
 	case PARAM_USB: return scmachine_studio_canvas(in->info->name);
 	case PARAM_PROTECT: return in->card_wanted;
 	case PARAM_ANALOG: return in->info->analog_variant_count > 0;
+	case PARAM_PORTS: return in->info->midi_input_count > 1;
 	default: return false;
 	}
 }
@@ -267,6 +284,8 @@ static int param_top(const instance_t *in, int id)
 
 static const char *param_text(const instance_t *in, int id, int v)
 {
+	if (id == PARAM_PORTS)
+		return v ? in->first_only : "Every port";
 	return id == PARAM_ANALOG && v > 0 && in->info->analog_variant_count > 1 ? in->info->analog_variants[v - 1] : param_names[id][v];
 }
 
@@ -638,7 +657,7 @@ static size_t in_source(void *user, const float **frames, size_t want);
 /* a setting the parameters hold given to the machine, where it has not got it; the machine's lock held */
 static void machine_param(instance_t *in, int id)
 {
-	if (!param_has(in, id) || id == PARAM_VOLUME || !scmachine_ready(in->mc))
+	if (!param_has(in, id) || id == PARAM_VOLUME || id == PARAM_PORTS || !scmachine_ready(in->mc))
 		return;
 	const int v = (int)in->params[id];
 	if (atomic_load(&in->taken[id]) == v)
@@ -1058,10 +1077,11 @@ static uint32_t machine_offset(const instance_t *in, uint32_t time)
 	return at <= 0 ? 0 : (uint32_t)(at + 0.5);
 }
 
-/* a message from the host to the machine, and to the editor, which follows what the machine hears */
+/* a message from the host to the machine, and to the editor, which follows what the machine hears; with PARAM_PORTS
+ * set, the first MIDI IN's alone */
 static void to_machine(instance_t *in, int port, const uint8_t *bytes, size_t count, uint32_t time)
 {
-	if (port < 0 || port >= in->info->midi_input_count || !count)
+	if (port < 0 || port >= in->info->midi_input_count || !count || (port > 0 && in->params[PARAM_PORTS] > 0.5))
 		return;
 	scmachine_midi_hold(in->mc, port, bytes, count, machine_offset(in, time));
 	if (port < SCMACHINE_PORTS)
@@ -1078,7 +1098,7 @@ static void take_event(instance_t *in, const clap_event_header_t *h, bool machin
 	case CLAP_EVENT_PARAM_VALUE:
 	{
 		const clap_event_param_value_t *e = (const clap_event_param_value_t *)h;
-		apply_param(in, (int)e->param_id, e->value, machine);
+		apply_param(in, param_of(e->param_id), e->value, machine);
 		break;
 	}
 	case CLAP_EVENT_MIDI:
@@ -1401,7 +1421,7 @@ static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_pa
 	if (id < 0)
 		return false;
 	memset(info, 0, sizeof *info);
-	info->id = (clap_id)id;
+	info->id = id_of(id);
 	info->flags = param_infos[id].flags;
 	snprintf(info->name, sizeof info->name, "%s", param_infos[id].name);
 	info->min_value = param_infos[id].min;
@@ -1410,18 +1430,20 @@ static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_pa
 	return true;
 }
 
-static bool params_get_value(const clap_plugin_t *plugin, clap_id id, double *value)
+static bool params_get_value(const clap_plugin_t *plugin, clap_id host_id, double *value)
 {
 	instance_t *in = (instance_t *)plugin->plugin_data;
-	if (id >= PARAM_COUNT || !param_has(in, (int)id))
+	const int id = param_of(host_id);
+	if (id < 0 || !param_has(in, (int)id))
 		return false;
 	*value = in->params[id];
 	return true;
 }
 
-static bool params_value_to_text(const clap_plugin_t *plugin, clap_id id, double value, char *out, uint32_t size)
+static bool params_value_to_text(const clap_plugin_t *plugin, clap_id host_id, double value, char *out, uint32_t size)
 {
-	if (id >= PARAM_COUNT || !param_has((const instance_t *)plugin->plugin_data, (int)id))
+	const int id = param_of(host_id);
+	if (id < 0 || !param_has((const instance_t *)plugin->plugin_data, (int)id))
 		return false;
 	if (id == PARAM_VOLUME)
 		snprintf(out, size, "%d", (int)(value * 127 + 0.5));
@@ -1433,9 +1455,10 @@ static bool params_value_to_text(const clap_plugin_t *plugin, clap_id id, double
 	return true;
 }
 
-static bool params_text_to_value(const clap_plugin_t *plugin, clap_id id, const char *text, double *value)
+static bool params_text_to_value(const clap_plugin_t *plugin, clap_id host_id, const char *text, double *value)
 {
-	if (id >= PARAM_COUNT || !param_has((const instance_t *)plugin->plugin_data, (int)id))
+	const int id = param_of(host_id);
+	if (id < 0 || !param_has((const instance_t *)plugin->plugin_data, (int)id))
 		return false;
 	if (id != PARAM_VOLUME)
 		for (int n = 0; n <= param_top((const instance_t *)plugin->plugin_data, (int)id); n++)
@@ -1545,7 +1568,7 @@ static const char *editor_kept(instance_t *in)
 }
 
 /* The magic, then chunks: RUNP the profile the machine is and PROF the profile as kept (texts as a file holds them),
- * PARM the parameters, VIEW the panel and the editor shown, BRDS the boards' identities, EDIT what the editor keeps,
+ * PARM the parameters, PORT the host's MIDI to the first MIDI IN alone (1) or to every one (0), VIEW the panel and the editor shown, BRDS the boards' identities, EDIT what the editor keeps,
  * ROMS where the machine's ROM set was found (host/roms.h's roms_found_text), for the project's next load, DRIV
  * the disk in the floppy drive ("" none), which the state is loaded with, and ZMEM the machine as it stands,
  * compressed (zlib; its size before, then the stream): chunks of their own, NVRM its battery SRAM, CARD its DATA card
@@ -1564,10 +1587,15 @@ static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream
 	ok = ok && put_chunk(stream, "RUNP", text, strlen(text));
 	scgui_profile_text(&kept, text, PROFILE_TEXT);
 	ok = ok && put_chunk(stream, "PROF", text, strlen(text));
-	uint8_t params[8 * PARAM_COUNT];
-	for (int n = 0; n < PARAM_COUNT; n++)
+	uint8_t params[8 * PARAM_PORTS];
+	for (int n = 0; n < PARAM_PORTS; n++)
 		put_f64(params + 8 * n, in->params[n]);
 	ok = ok && put_chunk(stream, "PARM", params, sizeof(params));
+	if (param_has(in, PARAM_PORTS))
+	{
+		snprintf(text, PROFILE_TEXT, "%d\n", in->params[PARAM_PORTS] > 0.5 ? 1 : 0);
+		ok = ok && put_chunk(stream, "PORT", text, strlen(text));
+	}
 	snprintf(text, PROFILE_TEXT, "%s\n%d\n", in->panel, in->editor_shown ? 1 : 0);
 	ok = ok && put_chunk(stream, "VIEW", text, strlen(text));
 	if (roms_found_text(running.model, in->mc->romdir, text, PROFILE_TEXT))
@@ -1749,8 +1777,10 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
 		else if (!memcmp(tag, "PROF", 4) && text)
 			has_kept = scgui_profile_parse(&kept, "", text, err, sizeof(err)) && !strcmp(kept.model, in->info->name);
 		else if (!memcmp(tag, "PARM", 4))
-			for (size_t k = 0; k < PARAM_COUNT && 8 * k + 8 <= n; k++)
+			for (size_t k = 0; k < PARAM_PORTS && 8 * k + 8 <= n; k++)
 				apply_param(in, (int)k, get_f64(body + 8 * k), false);
+		else if (!memcmp(tag, "PORT", 4) && text)
+			apply_param(in, PARAM_PORTS, atoi(text), false);
 		else if (!memcmp(tag, "BRDS", 4) && text)
 			for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
 			{
@@ -2658,6 +2688,8 @@ static const clap_plugin_t *factory_create(const clap_plugin_factory_t *f, const
 	in->host = host;
 	in->info = models[n].info;
 	in->canvas = scmachine_sound_canvas(in->info->name);
+	if (in->info->midi_input_count > 0)
+		snprintf(in->first_only, sizeof(in->first_only), "%s only", in->info->midi_inputs[0].name);
 	in->pairs = in->info->output_count;
 	in->channels = 2 * in->pairs;
 	in->in_pairs = in->info->input_count;
