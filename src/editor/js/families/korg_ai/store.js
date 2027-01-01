@@ -23,6 +23,11 @@
 // panel changes the mode, a program's or combination's dump (40, 49) when it chooses another, and a parameter change
 // for the parameter under its cursor (entering an edit mode too); with EXCL at DIS in GLOBAL it sends and takes none
 // of these, which no answer to the mode request tells.
+//
+// A 03R/W's dump can stop after its first five bytes: its program queues the rest without starting the transmitter
+// again, which has run dry where one of its own long interrupts came between, and sends it only with its next message.
+// So a request not answered in its dump's time and a margin is followed by the mode request, ahead of whose answer
+// the rest of the dump goes out (that answer then unasked).
 
 import { Store } from '../../store.js';
 import { platform } from '../../platform.js';
@@ -38,6 +43,10 @@ const STORED = new Set([PROGRAMS, COMBINATIONS, ALL_DATA]);
 const TAKEN = new Set([0x21, 0x23]), REFUSED = new Set([0x22, 0x24, 0x26]);
 // how long after a job's end an answer may still be its own, late
 const LATE_MS = 1000;
+// a record's dump on the cable (ten bits a byte at 31250 baud: its head, bank, bytes in sevens, F7), and the margin
+// after it before the mode request follows a request
+const dumpMs = (r) => (6 + (r.bank ? 1 : 0) + Math.ceil(r.size * 8 / 7)) * 0.32;
+const NUDGE_MS = 100;
 // the most writes of a group that go as parameter changes, not as the record's dump
 const FEW = 4;
 
@@ -476,8 +485,8 @@ export class KorgUnit {
 	}
 
 	// messages out, in turn behind those before, and the answer wanted (or null at the time given): `msgs` a message
-	// or several, `wanted(d)` the answer's test
-	send(msgs, wanted, ms, many = null, told = false) {
+	// or several, `wanted(d)` the answer's test, `nudge` (where a dump answers) when the mode request follows
+	send(msgs, wanted, ms, many = null, told = false, nudge = 0) {
 		if (!this.midi.reaches()) {
 			// (held back: told, as a data set held back is)
 			if (this.midi.held)
@@ -485,7 +494,7 @@ export class KorgUnit {
 			return Promise.resolve(null);
 		}
 		return new Promise((done) => {
-			this.jobs.push({ msgs: many || (typeof msgs === 'function' ? msgs : Array.isArray(msgs[0]) ? msgs : [msgs]), wanted, ms, done, told });
+			this.jobs.push({ msgs: many || (typeof msgs === 'function' ? msgs : Array.isArray(msgs[0]) ? msgs : [msgs]), wanted, ms, done, told, nudge });
 			this.pump();
 		});
 	}
@@ -500,6 +509,7 @@ export class KorgUnit {
 		const j = this.busy = this.jobs.shift();
 		const end = (d) => {
 			platform.cancel(j.timer);
+			platform.cancel(j.nudger);
 			this.busy = null;
 			this.ended = platform.now();
 			j.done(d);
@@ -507,6 +517,8 @@ export class KorgUnit {
 		};
 		j.end = end;
 		j.timer = platform.timer(() => end(null), j.ms);
+		if (j.nudge)
+			j.nudger = platform.timer(() => this.midi.send([...this.head(REQUEST), 0xf7]), j.nudge);
 		this.writes++;
 		for (const m of typeof j.msgs === 'function' ? j.msgs() : j.msgs)
 			this.midi.send(m);
@@ -552,7 +564,7 @@ export class KorgUnit {
 		if (this.silent || r.request == null)
 			return null;
 		const msg = [...this.head(r.request), ...(r.bank ? [0] : []), 0xf7];
-		const d = await this.send(msg, (x) => x[4] === r.dump || REFUSED.has(x[4]), 4000);
+		const d = await this.send(msg, (x) => x[4] === r.dump || REFUSED.has(x[4]), 4000, null, false, NUDGE_MS + dumpMs(r));
 		if (!d || d[4] !== r.dump)
 			return null;
 		const bytes = unpack(d.slice(5 + (r.bank ? 1 : 0), -1)).slice(0, r.size);
